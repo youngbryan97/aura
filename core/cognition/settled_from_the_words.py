@@ -14,22 +14,30 @@ part counts as settled:
 - It read every mention of the things the problem is about, and every "not", by the same measure.
 - Only the one question is answered. Another that is joined to it is left for the rest of the reply.
 
-What each engine reads is its own affair (``Reader``). Nothing here knows a kind of puzzle.
+Which engines there are is not known here. Each is a way of thinking of hers that said, where it is registered
+(core/cognition/her_ways_of_thinking.py), that it can read a problem from words, so one she turns to in the middle of a task and
+one that settles a question in conversation are the same one, and what came of it is kept in one record. Nothing here knows a
+kind of puzzle.
 """
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Collection, Hashable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import Random
-from typing import Any
+from typing import Any, Protocol
 
 logger = logging.getLogger("Aura.Cognition.SettledFromTheWords")
 
-__all__ = ["READERS", "Reader", "SettledPart", "asks_nothing_else", "seating_worked_out", "settled_parts"]
+__all__ = ["FILLING_IN", "PUT_TOGETHER", "RULE_OF_EXAMPLES", "SEATED", "ReadsWords", "Reader", "SettledPart", "asks_nothing_else",
+           "seating_worked_out", "settled_parts"]
 
-#: The longest request read, in characters: as much as her other readers of a whole request take.
+#: The longest request put to an engine whose reading is measured, in characters: as much as her other readers of a whole request
+#: take. Each statement is taken away in turn, so what that costs grows as the square of the length.
 LONGEST = 4096
+#: The longest put to one that reads through her grammar once: as much as her workers take of an observed problem.
+LONGEST_READ_ONCE = 60_000
 #: How many seatings two rules are compared on. Two different rules about neighbours or distance agree on one seating taken at
 #: random less than nine times in ten, and so on this many of them fewer than once in a billion.
 SEATINGS_TRIED = 200
@@ -38,20 +46,9 @@ _SPEAKS_OF = frozenset({"NOUN", "PROPN", "NUM"})
 
 
 @dataclass(frozen=True, slots=True)
-class Reader:
-    """An engine that reads a problem from words: the problem as something two readings can be compared by, what it is about,
-    and the answer, or "" where it comes to none."""
-
-    producer: str
-    reads: Callable[[str], Hashable | None]
-    about: Callable[[Any], Collection[str]]
-    settles: Callable[[str], str]
-    scope: str
-
-
-@dataclass(frozen=True, slots=True)
 class SettledPart:
-    """One question answered: its words and where they are, the statements the answer rests on, and the answer."""
+    """One question answered: by which way of hers, its words and where they are, the statements the answer rests on, the
+    answer, and how long it took."""
 
     producer: str
     asked: str
@@ -59,6 +56,73 @@ class SettledPart:
     premises: tuple[str, ...]
     answer: str
     scope: str
+    took_s: float = 0.0
+
+
+class ReadsWords(Protocol):
+    """A way of hers that reads problems from words. ``producer`` is the name it is registered by."""
+
+    @property
+    def producer(self) -> str: ...
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        """The questions of ``request`` it settles, where it read all that bears on them."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Reader:
+    """An engine that reads a problem from words and does not say what it left unread: the problem as something two readings can
+    be compared by, what it is about, and the answer, or "" where it comes to none. What it read is measured here."""
+
+    producer: str
+    reads: Callable[[str], Hashable | None]
+    about: Callable[[Any], Collection[str]]
+    settles: Callable[[str], str]
+    scope: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        if len(request) > LONGEST:
+            return ()
+        spans = _sentences(request)
+        # Reading is cheap and grammar is not: a sentence is parsed only once a problem is read with it in.
+        if self.reads(request) is None and all(self.reads(request[start:end]) is None for start, end in spans):
+            return ()
+        asks = [_asks(request[start:end]) for start, end in spans]
+        if None in asks:
+            return ()
+        stated = [place for place, asking in enumerate(asks) if not asking]
+        found = (_settled(self, request, spans, place, stated) for place, asking in enumerate(asks) if asking)
+        return tuple(part for part in found if part is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class _PutTogether:
+    """Statements about people or things and what follows from them. Its reader takes a sentence whole or leaves it, and says
+    which it left (core/cognition/what_follows_from_it.py)."""
+
+    producer: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        from core.cognition.what_follows_from_it import what_is_said
+        from core.reasoning.what_is_said import NOT_SETTLED, what_follows
+
+        said = what_is_said(request) if len(request) <= LONGEST_READ_ONCE else None
+        if said is None:
+            return ()
+        problem = said.problem(request)
+        premises = tuple(one.rstrip(" .!?") for one in said.premises)
+        found = []
+        for question, asked, came_to in zip(said.asked, problem["asked"], what_follows(problem), strict=True):
+            if came_to is None:
+                continue
+            # The question is taken out of what is left to answer, so each answer says what it is the answer to.
+            answer = " ".join(part.answered(one) for part, one in zip(question.parts, came_to, strict=True))
+            scope = ("Everything that was said was put together, and nothing else is possible." if NOT_SETTLED not in came_to else
+                     "Everything that was said was put together. Where it is not settled, both ways fit all of it.")
+            start = question.span[0]
+            found.append(SettledPart(self.producer, asked["words"], (start, start + len(asked["words"])), premises, answer, scope))
+        return tuple(found)
 
 
 def _sentences(request: str) -> list[tuple[int, int]]:
@@ -172,30 +236,35 @@ def _settled(reader: Reader, request: str, spans: list[tuple[int, int]], at: int
                        tuple(given[place].rstrip(" .!?") for place in used), answer, reader.scope)
 
 
-def settled_parts(request: str, readers: Collection[Reader] | None = None) -> tuple[SettledPart, ...]:
-    """The questions of ``request`` her engines settle, in the order they are asked. Not on her event loop."""
-    if not request.strip() or len(request) > LONGEST:
+def settled_parts(request: str, readers: Collection[ReadsWords] | None = None) -> tuple[SettledPart, ...]:
+    """The questions of ``request`` that ways of hers settle, in the order they are asked. Not on her event loop."""
+    if not request.strip():
         return ()
-    engines = READERS if readers is None else readers
-    spans = _sentences(request)
-    # Reading is cheap and grammar is not: a sentence is parsed only once some engine reads a problem with it in.
-    if not any(reader.reads(request) is not None or any(reader.reads(request[start:end]) is not None for start, end in spans)
-               for reader in engines):
-        return ()
-    asks = [_asks(request[start:end]) for start, end in spans]
-    if None in asks:
-        return ()
-    stated = [place for place, asking in enumerate(asks) if not asking]
-    found = []
-    for place in (place for place, asking in enumerate(asks) if asking):
-        settled = [part for reader in engines if (part := _settled(reader, request, spans, place, stated)) is not None]
+    if readers is None:
+        from core.cognition.her_ways_of_thinking import ways_that_read_words
+
+        readers = ways_that_read_words()
+    found: list[SettledPart] = []
+    for reader in readers:
+        began = time.monotonic()
+        parts = reader.parts(request)
+        took = (time.monotonic() - began) / max(1, len(parts))
+        found.extend(replace(part, took_s=took) for part in parts)
+    kept: list[SettledPart] = []
+    for part in sorted(found, key=lambda one: one.span):
+        same = [one for one in found if one.span[0] < part.span[1] and part.span[0] < one.span[1]]
         # Two engines that answer one question differently leave it open.
-        if len({part.answer for part in settled}) == 1:
-            found.append(settled[0])
-    return tuple(found)
+        if len({one.answer for one in same}) == 1 and all(one.span[1] <= part.span[0] for one in kept):
+            kept.append(part)
+    return tuple(kept)
 
 
-def asks_nothing_else(request: str, parts: Collection[SettledPart]) -> bool:
+class _Placed(Protocol):
+    @property
+    def span(self) -> tuple[int, int]: ...
+
+
+def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
     """Whether ``parts`` answer everything ``request`` asks. A question joined to one of them is another."""
     for start, end in _sentences(request):
         stop = start + len(request[start:end].rstrip(" .!?"))
@@ -207,8 +276,7 @@ def asks_nothing_else(request: str, parts: Collection[SettledPart]) -> bool:
 
 def seating_worked_out(request: str) -> str:
     """What the clues of a seating or an order come to, where every clue of it was read; "" where there is none."""
-    seatings = [reader for reader in READERS if reader.reads is _seating]
-    return "\n\n".join(part.answer for part in settled_parts(request, seatings))
+    return "\n\n".join(part.answer for part in settled_parts(request, [SEATED]))
 
 
 def _sequence(text: str) -> Hashable | None:
@@ -272,11 +340,10 @@ def _grid_answer(text: str) -> str:
     return describe_grid_answer(puzzle, settled) if settled.proven or len(settled.solutions) > 1 else ""
 
 
-#: Her engines that read a problem from the words it is put in.
-READERS: tuple[Reader, ...] = (
-    Reader("the rule of a sequence", _sequence, lambda _problem: (), _sequence_answer,
-           "The rule is the one that accounts for every example given."),
-    Reader("every arrangement tried", _seating, lambda problem: [one for one in problem[0] if one.isalpha()], _seating_answer,
-           "Every arrangement the clues allow was gone through."),
-    Reader("the grid worked out", _grid, lambda _problem: (), _grid_answer, "This is worked from the grid as it was given."),
-)
+RULE_OF_EXAMPLES = Reader("working out the rule behind examples", _sequence, lambda _problem: (), _sequence_answer,
+                          "The rule is the one that accounts for every example given.")
+SEATED = Reader("trying every seating the clues allow", _seating, lambda problem: [one for one in problem[0] if one.isalpha()],
+                _seating_answer, "Every arrangement the clues allow was gone through.")
+FILLING_IN = Reader("filling in a grid puzzle", _grid, lambda _problem: (), _grid_answer,
+                    "This is worked from the grid as it was given.")
+PUT_TOGETHER = _PutTogether("working out what follows from what is said")

@@ -343,7 +343,9 @@ def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
 
 
 async def _keep_what_her_engines_settle(request: str) -> None:
-    """Keep the answer to each question her engines settle from the request's own words, with what it rests on."""
+    """Keep the answer to each question ways of hers settle from the request's own words, with what it rests on, and put each
+    use of one in her record of what turning to it came to."""
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.cognition.settled_from_the_words import settled_parts
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -362,6 +364,10 @@ async def _keep_what_her_engines_settle(request: str) -> None:
             request, producer=part.producer, source=part.asked, observed=part.answer, scope=part.scope,
             evidence_roots=(digest,), completes_clause=True, premises=part.premises, source_span=part.span,
         )
+        concern = Concern(part.asked, "a question put to her", task="conversation", private=True, has_s=SETTLED_WITHIN_S,
+                          no_more_than="pure_compute")
+        await record_closed_invocation(concern, part.producer, {"receipt_sha256": digest, "status": "checked"}, part.took_s,
+                                       verified=True)
 
 
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:

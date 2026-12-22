@@ -20,9 +20,12 @@ Left out:
 - simulating her own actions (core/simulation/internal_simulator.py): it gives every choice the same cost and risk
   unless told otherwise, and reads her values by matching words, so what it says would look like foresight;
 - the audit of inferences (core/reasoning/inference_audit.py), the reading of sentences into logic beside it, and the
-  readings of seating puzzles and of games (core/reasoning/positional_constraints.py, game_planner.py): they find a
-  problem by its wording. The first read none of five plain arguments of several sentences, and the third neither of
-  two plain puzzles. Expressing prose as a sound formal problem remains a separate grounding task.
+  reading of games (core/reasoning/game_planner.py): they find a problem by its wording. The first read none of five
+  plain arguments of several sentences.
+
+A way that reads a problem from words says so here (``ways_that_read_words``). What it can read, she knows she can settle, in the
+middle of a task or in conversation, and nothing keeps a list of its own beside this one. Statements about people or things are
+read through her grammar (core/cognition/what_follows_from_it.py). Most prose is still read by none of them.
 
 Running code and designing physical things are skills she has, and are turned to as those.
 """
@@ -75,12 +78,21 @@ from core.cognition.numeric_scale import NumericScale, read_numeric_scale_reques
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.ranked_threshold_game import RankedThresholdGame
+from core.cognition.settled_from_the_words import (
+    FILLING_IN,
+    PUT_TOGETHER,
+    RULE_OF_EXAMPLES,
+    SEATED,
+    Reader,
+    ReadsWords,
+)
 from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
+from core.reasoning.what_is_said import is_a_statement
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
 
@@ -134,6 +146,38 @@ class _Arrangement(Form):
     unknowns: list[_Unknown]
     rules: list[str] = Field(description="Each rule, written of the names with + - * == != < <= > >= and or not abs: abs(ana - ben) == 1")
     all_different: list[list[str]] = Field(default_factory=list, description="Each group of names no two of which are the same number.")
+
+
+class _AskedOfOne(Form):
+    name: str = Field("", description="Who or what this part is about, where a question is about several.")
+    statement: list[Any] | None = Field(None, description="The statement that may have to hold.")
+    who: str = Field("", description="Whoever's place is asked, where that is what is asked.")
+
+    @model_validator(mode="after")
+    def one_thing_asked(self) -> _AskedOfOne:
+        if bool(self.who) == (self.statement is not None) or self.statement is not None and not is_a_statement(self.statement):
+            raise ValueError("a part of a question asks whether one statement holds, or where one of them stands")
+        return self
+
+
+class _AskedOfThem(Form):
+    words: str
+    parts: list[_AskedOfOne] = Field(min_length=1)
+
+
+class _Statements(Form):
+    places: int = Field(0, ge=0, le=64, description="How many places there are in the order they stand in, 0 where there is none.")
+    ring: bool = Field(False, description="Whether the last place is beside the first.")
+    apart: list[list[str]] = Field(default_factory=list, description="Each list of descriptions no two of which are of one of them.")
+    claims: list[list[Any]] = Field(min_length=1, description="What is said, each a statement as core/reasoning/what_is_said.py has it.")
+    asked: list[_AskedOfThem] = Field(min_length=1)
+    all_read: bool = Field(True, description="Whether every statement there was is among them.")
+
+    @model_validator(mode="after")
+    def each_is_a_statement(self) -> _Statements:
+        if not all(map(is_a_statement, self.claims)):
+            raise ValueError("what is said is given as statements")
+        return self
 
 
 class _Piece(Form):
@@ -339,10 +383,8 @@ def _problem(engine: str, form: type[BaseModel], concern: Concern) -> dict[str, 
         if puzzle is not None:
             given = {"rows": [list(puzzle.cells[start:start + puzzle.side])
                               for start in range(0, len(puzzle.cells), puzzle.side)]}
-    if given is None and engine == "strict comparison order":
-        from core.cognition.strict_comparisons import read_strict_comparisons
-
-        given = read_strict_comparisons(concern.what)
+    if given is None and engine in ("strict comparison order", "statements"):
+        given = _NATIVE_SURFACES[engine](concern.what)
     if given is None and engine == "integer list function":
         from core.cognition.integer_list_function import read_integer_list_function
 
@@ -364,6 +406,7 @@ async def _put_to(engine: str, form: type[BaseModel], concern: Concern) -> Worke
 
 _NATIVE_FORMS: dict[str, tuple[str, type[BaseModel]]] = {}
 _NATIVE_SURFACES: dict[str, Callable[[str], dict[str, Any] | None]] = {}
+_READ_WORDS: dict[str, ReadsWords] = {}
 
 
 def native_problem_form(backend: str) -> tuple[str, type[BaseModel]] | None:
@@ -375,6 +418,28 @@ def native_surface_readings(said: str) -> tuple[tuple[str, dict[str, Any]], ...]
     """Only a registered specialist may bind its own complete public input."""
     return tuple((backend, inputs) for backend, reader in _NATIVE_SURFACES.items()
                  if (inputs := reader(said)) is not None)
+
+
+def ways_that_read_words() -> tuple[ReadsWords, ...]:
+    """The ways of hers that read a problem from words, each by the name it is registered by."""
+    return tuple(_READ_WORDS.values())
+
+
+def _reads_words(reader: ReadsWords) -> ReadsWords:
+    """Say that the way ``reader`` names can read a problem from words."""
+    _READ_WORDS[reader.producer] = reader
+    return reader
+
+
+def _statements_read(said: str) -> dict[str, Any] | None:
+    """The statements of ``said`` and what it asks of them, where that is all it asks and all of it was read."""
+    from core.cognition.settled_from_the_words import asks_nothing_else
+    from core.cognition.what_follows_from_it import what_is_said
+
+    read = what_is_said(said)
+    if read is None or read.unread:
+        return None
+    return read.problem(said) if asks_nothing_else(said, read.asked) else None
 
 
 def _comparisons_read(said: str) -> dict[str, Any] | None:
@@ -472,7 +537,38 @@ async def arrangement(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("arrangement", _Arrangement, concern)
 
 
-@_exact_way("grid", _Grid, "filling in a grid puzzle",
+@_exact_way("statements", _Statements, PUT_TOGETHER.producer,
+            "works out what has to be so, who is who and who stands where from statements about people or things, and says "
+            "where the statements leave it open", read_surface=_statements_read)
+async def what_follows_from_them(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("statements", _Statements, concern)
+
+
+async def _read_and_settled(reader: Reader, concern: Concern) -> Worked | None:
+    """What ``reader`` makes of a concern put in words, for a way whose engine keeps what it learns and so runs here."""
+    parts = await asyncio.to_thread(reader.parts, concern.what)
+    if not parts:
+        return None
+    return Worked(reader.producer, "; ".join(part.asked for part in parts), "\n\n".join(part.answer for part in parts), parts[0].scope)
+
+
+@a_way_she_can(RULE_OF_EXAMPLES.producer, "finds the rule that turns each example into the next from a few of them, and applies it to another",
+               available=lambda concern: RULE_OF_EXAMPLES.reads(concern.what) is not None, exact_input=True)
+async def rule_of_examples(concern: Concern) -> Worked | None:
+    return await _read_and_settled(RULE_OF_EXAMPLES, concern)
+
+
+@a_way_she_can(SEATED.producer, "goes through every way people can sit or stand that the clues allow, and says what is the same in all of them",
+               available=lambda concern: SEATED.reads(concern.what) is not None, exact_input=True)
+async def every_seating(concern: Concern) -> Worked | None:
+    return await _read_and_settled(SEATED, concern)
+
+
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER):
+    _reads_words(_reader)
+
+
+@_exact_way("grid", _Grid, FILLING_IN.producer,
                "solves a square number grid and checks the uniqueness of the solution")
 async def grid(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("grid", _Grid, concern)

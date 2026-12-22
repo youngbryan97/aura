@@ -1285,6 +1285,22 @@ def _finite_abstraction_result(
     )
 
 
+def _statements(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.reasoning.what_is_said import NOT_SETTLED, what_follows
+
+    came_to = what_follows(given)
+    asked = "; ".join(question["words"] for question in given["asked"])
+    evidence = {"schema": "aura.what_follows.v1", "status": "unresolved" if None in came_to else "proved", "answers": came_to,
+                "statements": len(given["claims"])}
+    if None in came_to:
+        return asked, "unresolved", "The statements that were read leave this open, or cannot all hold.", evidence
+    said = "; ".join(", ".join(f"{part['name']}: {one}" if part["name"] else one for part, one in zip(question["parts"], found, strict=True))
+                     for question, found in zip(given["asked"], came_to, strict=True))
+    open_ = any(NOT_SETTLED in one for one in came_to if one)
+    how = "more than one way fits all of them where it is not settled" if open_ else "nothing else is possible"
+    return asked, said, f"All {len(given['claims'])} statements were put together, and {how}.", evidence
+
+
 #: Each engine, by name: what it is given, to what it was asked, what it came to and how that is known.
 def _strict_comparison_order(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.cognition.strict_comparisons import StrictComparisonProblem, premises_written, prove_comparison_order
@@ -1706,7 +1722,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order,
     "integer list function": _integer_list_function,
-    "arrangement": _arrangement, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
+    "arrangement": _arrangement, "statements": _statements, "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
     "procedure observation": _procedure_observation,

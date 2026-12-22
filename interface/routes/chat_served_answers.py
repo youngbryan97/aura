@@ -337,11 +337,11 @@ def _serve_lifetime(user_message: object, reply: object) -> object:
 
 def _settled_before_the_draft(user_message: object) -> bool:
     """Whether her engines had already settled a question of this message, so that their answer is in the reply."""
-    from core.cognition.settled_from_the_words import READERS
+    from core.cognition.her_ways_of_thinking import ways_that_read_words
     from core.conversation.supporting_evidence import checked_specialist_observations
 
     asked = hashlib.sha256(str(user_message or "").encode()).hexdigest()
-    producers = {one.producer for one in READERS}
+    producers = {one.producer for one in ways_that_read_words()}
     return any(item["request_sha256"] == asked and item["producer"] in producers for item in checked_specialist_observations())
 
 
