@@ -62,6 +62,34 @@ def test_heartbeat_reaches_actual_readers_without_orchestrator_stubs(monkeypatch
     assert current_influence() is None
 
 
+@pytest.mark.asyncio
+async def test_bound_heartbeat_reads_only_the_matching_bond(monkeypatch):
+    from core.agency.agency_core import AgencyCore
+    from core.affect import nociception
+    from core.container import ServiceContainer
+
+    monkeypatch.setattr(ServiceContainer, "get", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        nociception, "get_nociception_engine",
+        lambda: SimpleNamespace(nociceptive_pressure=lambda: 0.0, grounded_valence=lambda: 0.0),
+    )
+
+    async def pulse(person_key):
+        integrator = PhenomenalIntegrator()
+        await integrator.record_attachment_event(
+            "participant-a", "collaboration", "Verified shared work", "turn-1",
+            trust_delta=0.5, care_delta=0.8, familiarity_delta=0.6,
+        )
+        agency = SimpleNamespace(orch=None, current_user_key=person_key)
+        return AgencyCore._phenomenal_pulse_blocking(agency, integrator)
+
+    bound = await pulse("participant-a")
+    other = await pulse("participant-b")
+    anonymous = await pulse(None)
+    assert bound.care > other.care == anonymous.care
+    assert bound.policy_priors["social_repair"] > other.policy_priors["social_repair"]
+
+
 def test_policy_publication_expires_and_failed_sample_clears_the_previous_value(monkeypatch):
     being = runtime.BeingRuntime()
     monkeypatch.setattr(runtime, "_RUNTIME", being)

@@ -334,7 +334,8 @@ class PhenomenalIntegrator:
                 rupture_delta=rupture_delta,
                 repair_delta=repair_delta,
             )
-            self.engine.record_attachment(event)
+            with self._engine_lock:
+                self.engine.record_attachment(event)
             logger.debug(
                 "Attachment event recorded: %s[%s] -> %s",
                 person_key,
@@ -655,6 +656,7 @@ class PhenomenalIntegrator:
                         rupture=rupture,
                         repair=repair,
                     ),
+                    person_key=person_key,
                 )
                 self.last_state = state
                 self._published = HeartbeatInfluence.read(state)

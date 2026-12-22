@@ -60,6 +60,13 @@ These are functional claims. Use the evidence stages in
 
 ## Runtime evidence
 
+- A heartbeat with an explicit participant key passes it to the attachment
+  engine. An isolated runtime test records a shared event and compares the
+  care and social-repair readings for the matching participant, a different
+  participant and an anonymous heartbeat. This exercises the worker
+  boundary with a supplied key. Live participant admission and continuity
+  across restart still need separate evidence.
+  [Heartbeat tests](../tests/test_operational_policy_readers.py)
 - A queued desktop remark retains the source exchange when it was created
   in one. The delivery path checks that exchange again before publishing.
   A switch to another conversation withholds the remark. A confirmed
