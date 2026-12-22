@@ -44,6 +44,28 @@ async def test_a_sure_answer_is_the_reply_with_its_sentence_and_its_article(says
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("question", "sentence", "partial"), [
+    ("How many visitors did the terminal count?", "The terminal counted 7 million visitors.", "7"),
+    ("Who designed the terminal?", "The terminal was designed by Lina Bo Bardi.", "Lina"),
+    ("When did Cook die?", "Cook died in Hawaii on 14 February 1779.", "1779"),
+])
+async def test_an_incomplete_value_keeps_the_full_source_without_settling_the_clause(
+    says, question, sentence, partial,
+):
+    says(Said(partial, "Reference", sentence, sentence, 0.98))
+    (found,), reply = await _turn(question)
+    assert found["observation"] == sentence and not reply
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_year_question_can_use_the_year_of_a_full_date(says):
+    date = "Cook died in Hawaii on 14 February 1779."
+    says(Said("1779", "James Cook", date, date, 0.98))
+    _, reply = await _turn(ASKED)
+    assert reply.startswith("1779")
+
+
+@pytest.mark.asyncio
 async def test_an_answer_she_is_not_sure_of_is_found_but_leaves_the_question_open(says):
     says(Said("1779", "James Cook", DIED, DIED, 0.6))
     (found,), reply = await _turn(ASKED)

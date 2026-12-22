@@ -95,11 +95,12 @@ async def _keep(request: str, question: str) -> None:
     if not found or found[0].sure < 0.5:
         return
     best = found[0]
-    names_it = await asyncio.to_thread(_is_a_name_or_a_number, best)
+    names_it = await asyncio.to_thread(_is_a_name_or_a_number, best, question=question)
     source = question.rstrip(" .!?")
     start = request.find(source)
     record_supporting_reply_evidence(
-        request, producer="her library", source=source, observed=_told(best), scope=await asyncio.to_thread(where_it_is_read, best.title),
+        request, producer="her library", source=source, observed=_told(best) if names_it else best.sentence,
+        scope=await asyncio.to_thread(where_it_is_read, best.title),
         evidence_roots=(sha256(f"{best.title}\n{best.paragraph}".encode()).hexdigest(),),
         completes_clause=names_it and best.sure >= SURE,
         source_span=(start, start + len(source)) if start >= 0 and request.count(source) == 1 else None,
@@ -110,14 +111,46 @@ def _told(best: Said) -> str:
     return best.words if best.sentence.strip(" .") == best.words.strip(" .") else f"{best.words}\n\n“{best.sentence}”"
 
 
-def _is_a_name_or_a_number(best: Said) -> bool:
-    """Whether the words are a name, a number or a date, by the grammar of the sentence they stand in. A reason, a description or
-    a way of doing something is for the reply to put into words."""
+def _is_a_name_or_a_number(best: Said, *, question: str = "") -> bool:
+    """A complete named or numeric value can settle the clause directly."""
+    from core.knowledge.what_her_library_says import _calendar_date
     from core.language.english_grammar import parse
 
     document = parse(best.sentence)
     at = best.sentence.find(best.words)
-    inside = [word for word in document or () if at >= 0 and at <= word.idx < at + len(best.words) and not word.is_punct]
+    if document is None or at < 0 or best.sentence.count(best.words) != 1:
+        return False
+    end = at + len(best.words)
+    inside = [word for word in document if word.idx < end and word.idx + len(word) > at and not word.is_punct]
+    if any(word.idx < at or word.idx + len(word) > end for word in inside):
+        return False
+
+    def year_answer(date: tuple[int, int, int] | None) -> bool:
+        year = _calendar_date(best.words)
+        return (year is not None and date is not None and year[1] == 0 and year[0] == date[0]
+                and any(word.lemma_ == "year" and any(child.tag_ == "WDT" for child in word.children)
+                        for word in parse(question) or ()))
+
+    for entity in document.ents:
+        shared = at < entity.end_char and entity.start_char < end
+        whole = at <= entity.start_char and entity.end_char <= end
+        if shared and not whole and not (entity.label_ == "DATE" and year_answer(_calendar_date(entity.text))):
+            return False
+
+    for word in inside:
+        if word.pos_ == "PROPN" and (
+            (word.dep_ in {"compound", "flat"} and word.head.pos_ == "PROPN" and word.head not in inside)
+            or any(part.dep_ in {"compound", "flat"} and part.pos_ == "PROPN" and part not in inside for part in word.children)
+        ):
+            return False
+        if word.pos_ != "NUM" or word.dep_ not in {"nummod", "compound"} or word.head in inside:
+            continue
+        if word.head.pos_ == "NUM":
+            return False
+        nominal = document[word.head.left_edge.i:word.head.right_edge.i + 1].text
+        date = _calendar_date(nominal)
+        if date is not None and date[1] != 0 and not year_answer(date):
+            return False
     heads = [word for word in inside if word.head.i == word.i or word.head not in inside]
     return bool(heads) and all(word.pos_ in ("PROPN", "NUM") or word.ent_type_ or any(
         child.pos_ == "NUM" for child in word.children if child in inside) for word in heads)
