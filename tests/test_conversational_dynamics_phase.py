@@ -234,3 +234,48 @@ def test_the_phase_updates_discourse_without_asking_the_model(monkeypatch):
             assert state.cognition.conversation_energy == 0.8
             assert state.cognition.user_emotional_trend == ""
     assert tracker.get_status()["turn_count"] == 7
+
+
+def test_dynamics_keeps_rolling_threads_by_conversation_and_principal():
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversational.dynamics import ConversationalDynamicsEngine
+
+    engine = ConversationalDynamicsEngine()
+    question = "What is the new budget for the confidential supply contract?"
+    original = SharedPastScope("same", "first", "owner")
+    with bind_shared_past_scope(original):
+        first = engine.update(question, "user", [])
+        assert first.open_threads
+        earlier_prompt = engine.get_prompt_injection()
+
+    for scope in (
+        SharedPastScope("same", "second", "owner"),
+        SharedPastScope("another", "first", "owner"),
+        SharedPastScope("same", "first", "guest"),
+    ):
+        with bind_shared_past_scope(scope):
+            assert engine.get_current_state().open_threads == []
+            engine.update("Hello.", "user", [])
+            assert "confidential supply contract" not in engine.get_prompt_injection()
+            assert not engine.get_current_state().open_threads
+
+    with bind_shared_past_scope(original):
+        assert engine.get_current_state() is first
+        assert engine.get_prompt_injection() == earlier_prompt
+        engine.update("Here is the answer.", "assistant", [])
+        assert not engine.get_current_state().open_threads
+    assert not engine.get_current_state().open_threads
+
+
+def test_dynamics_limits_rolling_records_to_recent_conversations():
+    from core.conversation.session_scope import conversation_session_scope
+    from core.conversational.dynamics import ConversationalDynamicsEngine
+
+    engine = ConversationalDynamicsEngine()
+    for number in range(130):
+        with conversation_session_scope(str(number)):
+            engine.get_current_state()
+    assert len(engine._conversations) == 128
+    with conversation_session_scope("0"):
+        assert not engine.get_current_state().open_threads
+    assert len(engine._conversations) == 128

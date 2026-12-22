@@ -289,3 +289,13 @@ recorded exchange. The [history tests](../tests/test_a_typed_message_reaches_her
 mix speakers, sessions and surfaces. This covers the order of observation
 and recording. It leaves open whether the observations change a reply
 during generation.
+
+
+The conversational dynamics engine keeps separate rolling records for
+the admitted session, principal and surface. It retains its existing
+shared service identity for callers and snapshot recovery. Its bounded
+cache holds 128 recent conversations in memory. The
+[regression](../tests/test_conversational_dynamics_phase.py) switches
+between three different identities, returns to the original question,
+and checks the retained thread and guidance. Durable reconstruction of
+this rolling state across process restarts remains open.

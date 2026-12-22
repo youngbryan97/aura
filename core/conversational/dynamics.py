@@ -22,9 +22,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.conversation.session_scope import conversation_message_identity, entries_in_current_conversation
 from core.conversation.word_markers import names_any
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.ConversationalDynamics")
+_SCOPE_LOCK = checked_lock("conversational.dynamics.scopes")
 
 
 # ── Dataclasses for Tracked State ─────────────────────────────────────────────
@@ -194,9 +197,29 @@ class ConversationalDynamicsEngine:
     MAX_OPEN_THREAD_AGE_TURNS = 4
     OPEN_THREAD_URGENCY_DECAY = 0.82
 
-    def __init__(self):
+    def __init__(self, *, scoped: bool = False):
         self._state = ConversationalDynamicsState()
         self._message_count = 0
+        self._scoped = scoped
+        # Each record holds a bounded rolling window. Bound their number too,
+        # since callers may create arbitrary conversation identifiers.
+        self._conversations: dict[tuple[str, str, str], ConversationalDynamicsEngine] = {}
+
+    def _in_conversation(self) -> ConversationalDynamicsEngine:
+        if self._scoped:
+            return self
+        identity = conversation_message_identity()
+        key = (identity["session_id"], identity.get("principal_id", ""), identity.get("principal_surface", ""))
+        if not any(key):
+            return self
+        with _SCOPE_LOCK:
+            engine = self._conversations.pop(key, None)
+            if engine is None:
+                engine = ConversationalDynamicsEngine(scoped=True)
+            self._conversations[key] = engine
+            if len(self._conversations) > 128:
+                self._conversations.pop(next(iter(self._conversations)))
+        return engine
 
     def update(self, message: str, role: str, working_memory: List[Dict]) -> ConversationalDynamicsState:
         """
@@ -211,6 +234,9 @@ class ConversationalDynamicsEngine:
         working_memory : list
             Full conversation history
         """
+        engine = self._in_conversation()
+        if engine is not self:
+            return engine.update(message, role, entries_in_current_conversation(working_memory))
         self._message_count += 1
 
         new_state = ConversationalDynamicsState()
@@ -545,6 +571,9 @@ class ConversationalDynamicsEngine:
         Generate the conversational dynamics block for injection into system prompt.
         Compact, direct, actionable.
         """
+        engine = self._in_conversation()
+        if engine is not self:
+            return engine.get_prompt_injection()
         s = self._state
         lines = ["## LIVE CONVERSATIONAL STATE"]
 
@@ -614,7 +643,7 @@ class ConversationalDynamicsEngine:
         return "\n".join(lines)
 
     def get_current_state(self) -> ConversationalDynamicsState:
-        return self._state
+        return self._in_conversation()._state
 
 
 # ── Singleton ──────────────────────────────────────────────────────────────────

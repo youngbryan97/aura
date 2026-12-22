@@ -101,8 +101,8 @@ def conversation_message_identity() -> dict[str, str]:
     """The admitted identity that may be attached to a retained message."""
     from core.conversation.our_shared_past import current_shared_past_scope
 
-    session_id = current_conversation_session()
     scope = current_shared_past_scope()
+    session_id = current_conversation_session(scope.session_id if scope is not None else "")
     identity = {"session_id": session_id}
     if scope is not None:
         identity.update(principal_id=scope.principal_id, principal_surface=scope.principal_surface)
