@@ -34,23 +34,87 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import re
 import subprocess
 import sys
+from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-#: Ways a service name is asked for. Anything not matched here reads as unused,
-#: so a new lookup idiom belongs in this list.
-LOOKUPS: tuple[str, ...] = (
-    "ServiceContainer.get(",
-    "container.get(",
-    "get_runtime_service(",
-    "resolve_",
-    "has_runtime_service(",
-)
+_KEY_FUNCTIONS = frozenset({"get_runtime_service", "has_runtime_service", "get_runtime_or_override"})
+_CONTAINER_METHODS = frozenset({"get", "peek", "is_registered", "has"})
+_CONTAINER_NAMES = frozenset({"ServiceContainer", "container"})
+
+
+@dataclass
+class SourceReferences:
+    keyed_reads: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    presence_checks: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    method_references: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    dynamic_lookup_files: set[str] = field(default_factory=set)
+    unparsed_files: set[str] = field(default_factory=set)
+
+    def read(self, path: str, source: str, *, count_methods: bool) -> None:
+        try:
+            tree = ast.parse(source, filename=path)
+        except (SyntaxError, ValueError):
+            self.unparsed_files.add(path)
+            return
+
+        aliases = {name: name for name in _KEY_FUNCTIONS}
+        containers = set(_CONTAINER_NAMES)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            for alias in node.names:
+                if node.module in ("core.container", "core.runtime.service_registry") and alias.name in _KEY_FUNCTIONS:
+                    aliases[alias.asname or alias.name] = alias.name
+                if node.module == "core.container" and alias.name == "ServiceContainer":
+                    containers.add(alias.asname or alias.name)
+
+        for node in ast.walk(tree):
+            if count_methods and isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                # Attribute references include bound callbacks and method calls.
+                self.method_references[node.attr].add(path)
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            presence = False
+            if isinstance(function, ast.Name) and (access := aliases.get(function.id)):
+                presence = access == "has_runtime_service"
+            elif isinstance(function, ast.Attribute) and function.attr in _CONTAINER_METHODS:
+                owner = function.value
+                if not ((isinstance(owner, ast.Name) and owner.id in containers)
+                        or (isinstance(owner, ast.Attribute) and owner.attr in containers)):
+                    continue
+                presence = function.attr in ("is_registered", "has")
+            else:
+                continue
+            name = node.args[0] if node.args else next(
+                (argument.value for argument in node.keywords if argument.arg in ("name", "service_name")), None,
+            )
+            if isinstance(name, ast.Constant) and isinstance(name.value, str):
+                index = self.presence_checks if presence else self.keyed_reads
+                index[name.value].add(path)
+            else:
+                self.dynamic_lookup_files.add(path)
+
+
+def indexed_references(*, count_methods: bool) -> SourceReferences:
+    files = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "core", "interface", "skills", "aura_main.py"], cwd=REPO,
+    ).decode().split("\0")
+    index = SourceReferences()
+    for path in sorted(file for file in files if file.endswith(".py")):
+        try:
+            source = (REPO / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            index.unparsed_files.add(path)
+        else:
+            index.read(path, source, count_methods=count_methods)
+    return index
 
 
 def registered_names() -> list[str]:
@@ -63,30 +127,6 @@ def registered_names() -> list[str]:
     register_all_services()
     services = getattr(ServiceContainer, "_services", {})
     return sorted(services)
-
-
-def askers(name: str) -> list[str]:
-    """Every file that mentions this service name in a lookup-shaped line."""
-    # Both quote styles, because the tree uses both and matching one of them
-    # reports half the runtime as dead.
-    pattern = f"[\"']{re.escape(name)}[\"']"
-    try:
-        out = subprocess.run(
-            ["grep", "-rnE", "--include=*.py", pattern, "core", "interface", "skills"],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
-    hits: list[str] = []
-    for line in out.splitlines():
-        if "register" in line:
-            continue
-        if any(idiom in line for idiom in LOOKUPS):
-            hits.append(line.split(":", 1)[0])
-    return sorted(set(hits))
 
 
 #: Methods every object has or that a framework calls for you. Counting these
@@ -124,23 +164,7 @@ def public_methods(module_path: Path) -> list[str]:
     return sorted(names)
 
 
-def method_callers(name: str, own: Path) -> int:
-    """How many files outside the defining one call a method of this name."""
-    try:
-        out = subprocess.run(
-            ["grep", "-rln", "--include=*.py", f"\\.{name}(", "core", "interface", "skills"],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return 0
-    files = {line for line in out.splitlines() if line and Path(line) != own}
-    return len(files)
-
-
-def dead_abilities(limit: int = 40) -> list[dict[str, object]]:
+def dead_abilities(index: SourceReferences, limit: int = 40) -> list[dict[str, object]]:
     """Public methods on the organs, defined once and called from nowhere else.
 
     Scoped to the packages the cognitive cycle runs through, because a sweep of
@@ -163,7 +187,7 @@ def dead_abilities(limit: int = 40) -> list[dict[str, object]]:
             if module.name == "__init__.py":
                 continue
             for name in public_methods(module):
-                if method_callers(name, module.relative_to(REPO)) == 0:
+                if not index.method_references.get(name, set()) - {str(module.relative_to(REPO))}:
                     found.append({"module": str(module.relative_to(REPO)), "method": name})
                     if len(found) >= limit * 4:
                         return found
@@ -178,16 +202,10 @@ def main() -> int:
     args = parser.parse_args()
 
     names = registered_names()
-    unused: list[str] = []
-    thin: list[tuple[str, int]] = []
-    for name in names:
-        found = askers(name)
-        if not found:
-            unused.append(name)
-        elif len(found) == 1:
-            thin.append((name, 1))
-
-    abilities = [] if args.skip_methods else dead_abilities()
+    index = indexed_references(count_methods=not args.skip_methods)
+    unused = [name for name in names if not index.keyed_reads.get(name)]
+    thin = [name for name in names if len(index.keyed_reads.get(name, ())) == 1]
+    abilities = [] if args.skip_methods else dead_abilities(index)
     # Names reached by a mechanism other than a container lookup, so the list
     # above can be read without re-deriving this every time. Each one was
     # checked by hand and the reason is the value.
@@ -202,20 +220,23 @@ def main() -> int:
         "registered": len(names),
         "reached_without_being_named": reached_otherwise,
         "never_asked_for": unused,
-        "asked_for_once": [name for name, _ in thin],
+        "asked_for_once": thin,
+        "presence_checks_only": sorted(name for name in unused if name in index.presence_checks),
+        "dynamic_lookup_files": sorted(index.dynamic_lookup_files),
+        "unparsed_files": sorted(index.unparsed_files),
         "methods_nothing_calls": abilities,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2))
     if not args.quiet:
         print(f"{len(names)} services registered")
-        print(f"{len(unused)} never asked for:")
+        print(f"{len(unused)} registered names without a statically resolved keyed read:")
         for name in unused:
             print(f"  {name}")
         print(f"{len(thin)} asked for in exactly one place:")
-        for name, _ in thin:
+        for name in thin:
             print(f"  {name}")
-        print(f"{len(abilities)} public methods called from nowhere else:")
+        print(f"{len(abilities)} public methods without an external attribute reference:")
         for entry in abilities:
             print(f"  {entry['module']}::{entry['method']}")
     return 0
