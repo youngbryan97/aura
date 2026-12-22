@@ -167,6 +167,20 @@ def test_a_count_question_can_declare_a_single_unit(question, amount, expected):
         assert read and not read.open and read.arguments == {"period": expected}
 
 
+def test_a_counted_noun_that_two_inputs_share_leaves_it_to_what_was_pointed_at():
+    """"512 pixels wide and 768 high" was read as nothing, because its width and its height are both counted in pixels."""
+    class Loom(BaseModel):
+        wanted: ClassVar[dict[str, Wanted]] = {"": Wanted("Someone wants a cloth woven.", ("wide", "long"))}
+        asked_for: ClassVar[dict[str, str]] = {"wide": "How many threads wide is it?", "long": "How many threads long is it?"}
+        wide: int | None = None
+        long: int | None = None
+
+    said = "Weave a cloth 512 threads wide and 768 long"
+    read = reading_of(said, {"loom": Loom}, points=pointing({
+        Loom.wanted[""].sentence: (said, 8.0), Loom.asked_for["wide"]: ("512", 6.0), Loom.asked_for["long"]: ("768", 6.0)}))
+    assert read is not None and read.given == {"wide": 512, "long": 768}
+
+
 def test_nothing_is_read_where_nothing_is_asked_for():
     said = "the blue bowls were fired last week"
     assert reading_of(said, TOOLS, points=pointing({Kiln.asked_for["pots"]: ("the blue bowls", 5.0)})) is None
@@ -237,6 +251,32 @@ def test_a_path_rules_out_every_action_with_no_place_for_one():
     assert read.arguments == {"does": "log", "book": "/srv/kiln.log", "line": "cone ten"}
 
 
+def test_a_path_among_the_words_of_an_input_is_a_part_of_them():
+    """"Run wc -l /tmp/a.txt inside /tmp" was read whole and thrown away, because the path in the command had no place of its own."""
+    said = "Put a note that /tmp/glaze.txt is stale in /tmp/kiln.log"
+    read = reading_of(said, TOOLS, points=pointing({
+        LOG: (said, 9.0), "Which file is the log?": ("/tmp/kiln.log", 9.0), "What is the line to say?": ("/tmp/glaze.txt is stale", 8.0)}))
+    assert read is not None and read.given == {"book": "/tmp/kiln.log", "line": "/tmp/glaze.txt is stale"}
+
+
+def test_a_path_that_ends_up_in_no_input_leaves_the_request_unread():
+    said = "Put a note that the glaze is stale in /tmp/kiln.log and not in /tmp/old.log"
+    assert reading_of(said, TOOLS, points=pointing({
+        LOG: (said, 9.0), "Which file is the log?": ("/tmp/kiln.log", 9.0), "What is the line to say?": ("the glaze is stale", 8.0)})) is None
+
+
+def test_an_app_is_named_by_where_it_is_as_well_as_by_its_name():
+    from core.skills.sovereign_terminal import TerminalInput
+
+    tools, close = {"terminal": TerminalInput}, TerminalInput.wanted["close_app"].sentence
+    for target in ("/Applications/Glaze Lab.app".replace(" ", ""), "GlazeLab"):
+        said = f"Close {target} for me"
+        read = reading_of(said, tools, points=pointing({close: (said, 9.0), "What is to be opened or closed?": (target, 9.0)}))
+        assert read is not None and read.arguments == {"action": "close_app", "target": target} and not read.open
+    said = "Close /tmp/notes.txt for me"
+    assert reading_of(said, tools, points=pointing({close: (said, 9.0), "What is to be opened or closed?": ("/tmp/notes.txt", 9.0)})) is None
+
+
 def test_two_things_asked_at_once_are_each_read_from_their_own_words():
     said = "Cut a green tile. Fire the blue bowls"
     points = pointing({CUT: ("Cut a green tile.", 6.0), FIRE: ("Fire the blue bowls", 8.0), Kiln.asked_for["pots"]: ("the blue bowls", 5.0),
@@ -258,6 +298,72 @@ def test_the_same_thing_asked_for_twice_is_read_twice():
 
     read = [part.read.given if part.read else None for part in parts_of(said, TOOLS, points=points)]
     assert read == [{"pots": "the blue bowls"}, {"pots": "the red cups"}]
+
+
+POTS, SHELVES = Kiln.asked_for["pots"], Kiln.asked_for["shelves"]
+
+
+def _sentence_by_sentence(alone: Mapping[str, Mapping[str, tuple[str, float]]], together: Mapping[str, tuple[str, float]],
+                          lesser: Mapping[str, tuple[str, float]] = {}):  # noqa: B006 - it is only read
+    """A reader that points one way in each sentence by itself and another in all of them, where ``lesser`` answers too, but less."""
+    def points(words: str, questions: Sequence[str]) -> list[Pointed]:
+        by_itself = alone.get(words.strip(" ."))
+        read = pointing(together if by_itself is None else by_itself)(words, questions)
+        if by_itself is not None:
+            return read
+        less = pointing(lesser)(words, questions)
+        return [Pointed(one.places, tuple(map(max, one.starts, other.starts)), tuple(map(max, one.ends, other.ends)), 0.0)
+                for one, other in zip(read, less, strict=True)]
+
+    return points
+
+
+def test_what_is_said_of_the_second_thing_is_not_given_to_the_first():
+    """"Draw a red fox. Draw a grey owl in watercolor" was read as one picture, of a fox, in watercolor."""
+    first, second = "Fire the blue bowls now", "Fire the red cups on 3 shelves"
+    points = _sentence_by_sentence(
+        {first: {FIRE: (first, 9.0), POTS: ("the blue bowls", 9.0)},
+         second: {FIRE: (second, 9.0), POTS: ("the red cups", 9.0), SHELVES: ("3", 9.0)}},
+        {FIRE: (first, 9.0), POTS: ("the blue bowls", 9.0), SHELVES: ("3", 9.0)}, lesser={POTS: ("the red cups", 4.0)})
+    read = [part.read and part.read.given for part in parts_of(f"{first}. {second}.", TOOLS, points=points)]
+    assert read == [{"pots": "the blue bowls"}, {"pots": "the red cups", "shelves": 3}]
+
+
+def test_one_thing_told_in_two_sentences_is_done_once():
+    """"I need something square for the flyer. Make it three envelopes on a table" was read as two pictures, one of them of a flyer."""
+    first, second = "Fire something for the shop now", "Make it the blue bowls on 3 shelves"
+    points = _sentence_by_sentence(
+        {first: {FIRE: (first, 9.0), POTS: ("the shop", 2.0)},
+         second: {FIRE: (second, 9.0), POTS: ("the blue bowls", 9.0), SHELVES: ("3", 9.0)}},
+        {FIRE: (first, 9.0), POTS: ("the blue bowls", 9.0), SHELVES: ("3", 9.0)}, lesser={POTS: ("the shop", 2.0)})
+    (only,) = parts_of(f"{first}. {second}.", TOOLS, points=points)
+    assert only.read is not None and only.read.given == {"pots": "the blue bowls", "shelves": 3}
+
+
+def test_a_request_she_is_only_sure_enough_to_ask_about_still_gets_its_details():
+    said = "Something about firing, and keep it to 3 shelves"
+    points = pointing({FIRE: ("Something about firing", 2.0), SHELVES: ("3", 9.0)})
+    (only,) = parts_of(said, TOOLS, points=points, bars=Bars(asks=0.0, acts=4.0))
+    assert only.read is not None and only.read.open == ("pots",) and only.read.given == {"shelves": 3}
+
+
+def test_no_request_ends_in_the_middle_of_a_path(monkeypatch):
+    """"/tmp/photos/autumn" was read as two folders, because her grammar took a word inside it for an act."""
+    from core.cognition import reading_a_request
+
+    said = "Put cone ten in /tmp/fire/log.txt"
+    # What her grammar did there, for a path it does not do it with.
+    monkeypatch.setattr(reading_a_request, "directed_predicates", lambda document: (0, next(
+        word.i for word in document if word.idx > said.index("/tmp"))))
+    monkeypatch.setattr(reading_a_request, "asked_clause", lambda word: (word,))
+
+    def points(words: str, questions: Sequence[str]) -> list[Pointed]:
+        book = words[words.index("/"):] if "/" in words else ""
+        return pointing({LOG: (words, 9.0), "Which file is the log?": (book, 9.0), "What is the line to say?": ("cone ten", 9.0)})(
+            words, questions)
+
+    read = [part.read and part.read.given for part in parts_of(said, TOOLS, points=points)]
+    assert read == [{"book": "/tmp/fire/log.txt", "line": "cone ten"}]
 
 
 def test_what_no_tool_is_asked_for_is_kept_beside_what_one_is():

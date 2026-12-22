@@ -78,6 +78,7 @@ from core.learning.semantic_argument_optimization import (
     ArgumentOptimizationIncompleteError,
     solve_factored_binary_assignment,
 )
+from core.runtime.app_target_resolution import is_an_app_bundle
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
@@ -1332,7 +1333,9 @@ def _has_the_semantic_type(one: Held, kind: ArgumentType | None) -> bool:
             return True
         except InvalidName:
             return False
-    return kind is ArgumentType.ENTITY_NAME and _nominal(value)
+    if kind is ArgumentType.APPLICATION and is_an_app_bundle(value):
+        return True
+    return kind in (ArgumentType.ENTITY_NAME, ArgumentType.APPLICATION) and _nominal(value)
 
 
 def _could_be(

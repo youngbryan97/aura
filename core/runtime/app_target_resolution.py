@@ -16,7 +16,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from core.runtime.os_automation_effects import canonical_app_target
 
@@ -73,6 +73,11 @@ def _normal_name(value: str) -> str:
     if raw.endswith(".app"):
         raw = raw[:-4]
     return "".join(character for character in raw if character.isalnum())
+
+
+def is_an_app_bundle(path: str) -> bool:
+    """Whether a path is that of an app, by the suffix the system gives its bundles."""
+    return "/" in path and PurePath(path).suffix.casefold() == ".app"
 
 
 def _launchservices_app_path(name: str) -> str | None:
@@ -265,13 +270,17 @@ def exact_installed_app(
     """Return one concrete bundle for the stated name without lexical correction.
 
     A name is written with a space by one and a hyphen by another: "En Croissant" is installed as ``en-croissant.app``.
-    Where no bundle is spelled as stated, the one bundle with the same letters and digits is the one named."""
+    Where no bundle is spelled as stated, the one bundle with the same letters and digits is the one named.
+    A path names the app installed at that place and no other, whatever it is called."""
     def spelling(value: str) -> str:
         return unicodedata.normalize("NFC", value.strip()).casefold().removesuffix(".app")
 
     wanted = spelling(name)
     inventory = installed_app_inventory(refresh=refresh) if installed_apps is None else installed_apps
     inventory = tuple(inventory)
+    if is_an_app_bundle(name):
+        place = Path(name.strip()).expanduser().resolve()
+        return next((app for app in inventory if Path(app.path).resolve() == place), None)
     matches = {app.path: app for app in inventory if wanted and spelling(app.name) == wanted}
     if not matches and (letters := _normal_name(wanted)):
         matches = {app.path: app for app in inventory if _normal_name(app.name) == letters}

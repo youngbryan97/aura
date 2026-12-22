@@ -54,6 +54,7 @@ from core.language.what_she_is_asked_to_do import (
     directed_predicates,
     requested_predicates,
 )
+from core.runtime.app_target_resolution import is_an_app_bundle
 from core.runtime.argument_types import ArgumentType, SequenceComponent
 from core.runtime.what_is_wanted import Wanted, one_of_few, wants_of
 from core.voice.duplex.spoken_form import two_digit_cardinal
@@ -122,10 +123,11 @@ class _Way:
         """``one`` as the input ``name`` takes it; None where it cannot be that."""
         info = self.form.model_fields[name]
         kind = self.wanted.sorts.get(name) or _semantic_type(info)
-        if one.sort in _ADDRESSES and kind is not _ADDRESSES[one.sort]:
+        if one.sort in _ADDRESSES and kind is not _ADDRESSES[one.sort] and not (
+                kind is ArgumentType.APPLICATION and is_an_app_bundle(str(one.value))):
             # Words are wanted here, or another sort of address, and an address by itself is no words.
             return None
-        if one.sort in ("quoted words", "words") and kind in (ArgumentType.QUOTED_TEXT, ArgumentType.ENTITY_NAME):
+        if one.sort in ("quoted words", "words") and kind in (ArgumentType.QUOTED_TEXT, *_NAMES):
             # What is quoted, or pointed at as the answer, is the text or the name that was asked for.
             kind = None
         question_unit = None
@@ -136,7 +138,11 @@ class _Way:
 
     def names_a_thing(self, name: str) -> bool:
         """Whether the input is what something is called."""
-        return (self.wanted.sorts.get(name) or _semantic_type(self.form.model_fields[name])) is ArgumentType.ENTITY_NAME
+        return (self.wanted.sorts.get(name) or _semantic_type(self.form.model_fields[name])) in _NAMES
+
+    def takes_words(self, name: str) -> bool:
+        """Whether the input is words of any kind, which may have a path or an address among them, as a command does."""
+        return not self.names_a_thing(name) and self.as_the_input(name, _ANY_WORDS) is not None
 
     def sizes(self, said: str) -> tuple[dict[str, Any], tuple[int, int] | None]:
         """A size written as one number by another, in the inputs that say they are its parts, and where it is.
@@ -155,6 +161,8 @@ class _Way:
 #: What has to have a place of its own in whatever is asked for. A number may be part of the words instead: "the 1969 landing".
 _NEEDS_A_PLACE = frozenset({"web address", "email address", "file path", "quoted words", "data"})
 _NEVER = -1e6
+_NAMES = (ArgumentType.ENTITY_NAME, ArgumentType.APPLICATION)
+_ANY_WORDS = Held("some words", "words", "words", "what was said")
 _ADDRESSES = {"web address": ArgumentType.WEB_ADDRESS, "email address": ArgumentType.MAILBOX_ADDRESS,
               "file path": ArgumentType.FILESYSTEM_PATH}
 
@@ -288,6 +296,7 @@ def _question_unit(question: str) -> QuantityInput | None:
 
 def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) -> dict[str, Held] | None:
     """Each exact thing in one input, by how well it answers that input's question; None where one that needs a place has none.
+    One that is only a part of the words that answer an input is left to them: "run wc -l /tmp/a.txt inside /tmp".
 
     With no answers yet, whether there is a place for each."""
     from scipy.optimize import linear_sum_assignment
@@ -296,17 +305,18 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) ->
     names = [name for name in way.wanted.takes if name in way.asked_for]
     if not ones:
         return {}
+    wordy = [name for name in names if way.takes_words(name)]
     roles = {}
     if answers and any(one.sort == "number" and one.role_label and one.measure is None for one in ones):
         for name in names:
             if {int, float} & _kinds(way.form.model_fields[name]) and (role := _count_role(way.asked_for[name])):
                 roles.setdefault(role, []).append(name)
-    # A number may also take no input, for nothing: a column of its own for each thing, open to numbers only.
+    # "How many pixels wide is it?" and "How many pixels high?" count the same thing, so the word says nothing of which is meant.
+    roles = {role: named for role, named in roles.items() if len(named) == 1}
+    # A number may also take no input, for nothing: a column of its own for each thing, open to numbers and to parts of words.
     worth = np.full((len(ones), len(names) + len(ones)), _NEVER)
     for row, one in enumerate(ones):
         declared = roles.get(one.role_label, ()) if one.sort == "number" and one.measure is None else ()
-        if len(declared) > 1:
-            return None
         for column, name in enumerate(names):
             if declared and name not in declared:
                 continue
@@ -314,6 +324,9 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed]) ->
                 worth[row, column] = answers[name].of(*one.at) if answers else 0.0
         if not declared and one.sort not in _NEEDS_A_PLACE:
             worth[row, len(names) + row] = 0.0
+        elif among := [sure for name in wordy if answers for sure, start, end in [answers[name].best()]
+                       if sure > 0.0 and start <= one.at[0] and one.at[1] <= end and end - start > one.at[1] - one.at[0] + 1]:
+            worth[row, len(names) + row] = max(among)
     rows, columns = linear_sum_assignment(worth, maximize=True)
     if (worth[rows, columns] <= _NEVER / 2).any():
         return None
@@ -350,9 +363,11 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
         if sure <= bars.asks:
             break
         start, end = _without_space(said, *at)
-        if _placed(way, _exact(said[start:end], held_in(said[start:end])), {}) is None:
-            continue
         rivals = [index for index, (_, other, _) in enumerate(found) if not _apart((start, end), other)]
+        has_places = _placed(way, _exact(said[start:end], held_in(said[start:end])), {}) is not None
+        if not has_places and (rivals or not any(way.takes_words(name) for name in way.wanted.takes if name in way.asked_for)):
+            # What is exact in it can at best be a part of other words, and that is seen only once they are read.
+            continue
         for index in rivals:
             whole = found[index][1]
             if whole[0] <= start and end <= whole[1]:
@@ -364,13 +379,15 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
             words = said[start:end]
             held = held_in(words)
             read = _given_to(way, words, held, _exact(words, held), sure, points)
+            if read is None and not has_places:
+                continue
             if read is not None:
                 end, read = _as_far_as_it_goes(way, words, start, read, heard, points, bars)
             found.append((sure, (start, end), read if read is None or read.open or sure > bars.acts else None))
     if not found:
         return []
     found = _without_what_is_denied(said, _without_what_waits(found, waits))
-    if len(found) == 1 and found[0][1] not in contested and (whole := _with_its_details(said, found[0], ways, points)) is not None:
+    if len(found) == 1 and found[0][1] not in contested and (whole := _with_its_details(said, found[0], ways, heard, points, bars)) is not None:
         return [Part((0, len(said)), whole)]
     parts = [one for _, at, read in found for one in (at in contested and _half_by_half(said, at, heard, points, bars) or (Part(at, read),))]
     for start, end, clause in _said_besides(said, [at for _, at, _ in found]):
@@ -380,7 +397,7 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
         parts += [Part((start + part.at[0], start + part.at[1]), part.read) for part in inside]
         if clause and not inside:
             parts.append(Part((start, end), None))
-    return sorted(parts, key=lambda part: part.at)
+    return _one_told_in_two(said, sorted(parts, key=lambda part: part.at), ways, points)
 
 
 def _half_by_half(said: str, at: tuple[int, int], ways: Sequence[_Way], points: Points, bars: Bars) -> list[Part]:
@@ -410,7 +427,10 @@ def _as_far_as_it_goes(way: _Way, words: str, start: int, read: Read, ways: Sequ
         return start + len(words), read
     asks = requested_predicates(document)
     acts = {min(word.i for word in asked_clause(document[act])) for act in sorted(directed_predicates(document))[1:]}
+    whole = [one.at for one in _exact(words, held_in(words))]
     for first in sorted({*acts, *(sentence.start for sentence in document.sents)} - {0}, reverse=True):
+        if any(start < document[first].idx < end for start, end in whole):
+            continue  # Nothing ends in the middle of a path, whatever verb her grammar sees in it.
         rest = [part.read for part in _parts(words[document[first].idx:], ways, points, bars)]
         while first and document[first - 1].pos_ in ("CCONJ", "PUNCT", "SPACE") and document[first - 1].text not in ".?!":
             first -= 1
@@ -422,10 +442,60 @@ def _as_far_as_it_goes(way: _Way, words: str, start: int, read: Read, ways: Sequ
         without = words[:document[first].idx].rstrip()
         held = held_in(without)
         shorter = _given_to(way, without, held, _exact(without, held), read.sure, points) if without else None
-        if shorter is None or (shorter.given, shorter.open) != (read.given, read.open):
+        another = shorter is not None and any(
+            one is not None and _asks_for_another(way, words, shorter, one, words[document[first].idx:], points) for one in rest)
+        if shorter is None or (not another and (shorter.given, shorter.open) != (read.given, read.open)):
             break
         words, read = without, shorter
     return start + len(words), read
+
+
+def _asks_for_another(way: _Way, words: str, first: Read, later: Read, said_later: str, points: Points) -> bool:
+    """Whether ``said_later``, in ``words``, asks for the same act again and not for more of the first: "draw a fox. Draw an owl".
+
+    Each is whole by itself, they are done to different things, and nothing in the later one stands for what the first named:
+    "make it a watercolor" does. What each is done to is still an answer when all of it is read together, where a word that only
+    says what sort of thing is wanted is none: "square image. Pixel art: a vending machine"."""
+    if (first.tool, first.action) != (way.tool, way.action) or (later.tool, later.action) != (way.tool, way.action):
+        return False
+    apart = [name for name in way.wanted.needs if first.given.get(name) != later.given.get(name)]
+    if first.open or later.open or not apart or _stands_for_what_was_named_before(said_later):
+        return False
+    answers = points(words, [way.asked_for[name] for name in apart]) or []
+    begins = words.rindex(said_later)
+    for name, answer in zip(apart, answers, strict=False):
+        for value, since in ((str(first.given[name]), 0), (str(later.given[name]), begins)):
+            at = words.find(value, since)
+            if at >= 0 and answer.of(at, at + len(value)) <= 0.0:
+                return False
+    return bool(answers)
+
+
+def _stands_for_what_was_named_before(words: str) -> bool:
+    """Whether a word in ``words`` stands for something named before them, as "it" does in "make it a watercolor". In "draw an owl
+    and give it a hat" it has the owl to stand for."""
+    return any(word.pos_ == "PRON" and "3" in word.morph.get("Person") + (["3"] if "Dem" in word.morph.get("PronType") else [])
+               and {"Prs", "Dem"} & set(word.morph.get("PronType")) and word.dep_ != "poss"
+               and not any(one.pos_ in ("NOUN", "PROPN") for one in word.doc[:word.i]) for word in parse(words) or ())
+
+
+def _one_told_in_two(said: str, parts: list[Part], ways: Sequence[_Way], points: Points) -> list[Part]:
+    """Two halves of one request, read together: "I need something square for the flyer. Make it three envelopes on a table"."""
+    if len(parts) != 2 or any(part.read is None or part.read.open for part in parts):
+        return parts
+    first, later = (part.read for part in parts)
+    if (first.tool, first.action) != (later.tool, later.action):
+        return parts
+    way = next(way for way in ways if (way.tool, way.action) == (first.tool, first.action))
+    (start, _), (begins, end) = parts[0].at, parts[1].at
+    words = said[start:end]
+    if _asks_for_another(way, words, first, later, said[begins:end], points):
+        return parts
+    held = held_in(words)
+    whole = _given_to(way, words, held, _exact(words, held), min(first.sure, later.sure), points)
+    kept = whole is not None and not whole.open and later.given.items() <= whole.given.items() and all(
+        whole.given.get(name) == one for name, one in first.given.items() if name not in later.given)
+    return [Part((start, end), whole)] if kept else parts
 
 
 def _without_what_waits(found: list[tuple[float, tuple[int, int], Read | None]], waits: Pointed,
@@ -463,8 +533,10 @@ def _without_what_is_denied(said: str, found: list[tuple[float, tuple[int, int],
     return [(sure, at, None if holds(denied, at) and not holds(asked, at) else read) for sure, at, read in found]
 
 
-def _with_its_details(said: str, found: tuple[float, tuple[int, int], Read | None], ways: Sequence[_Way], points: Points) -> Read | None:
-    """The one thing asked for, read from all that was said, where what stands beside it only gives it more: "Give it 12 seconds"."""
+def _with_its_details(said: str, found: tuple[float, tuple[int, int], Read | None], ways: Sequence[_Way], heard: Sequence[_Way],
+                      points: Points, bars: Bars) -> Read | None:
+    """The one thing asked for, read from all that was said, where what stands beside it only gives it more: "Give it 12 seconds".
+    "Draw an owl in watercolor" gives a fox drawn before it nothing."""
     sure, at, read = found
     if read is None or at == (0, len(said)):
         return read
@@ -472,7 +544,10 @@ def _with_its_details(said: str, found: tuple[float, tuple[int, int], Read | Non
     held = held_in(said)
     whole = _given_to(way, said, held, _exact(said, held), sure, points)
     more = whole is not None and len(whole.given) > len(read.given) and all(whole.given.get(name) == one for name, one in read.given.items())
-    return whole if more else None
+    if not more or any(part.read is not None and _asks_for_another(way, said, read, part.read, said[start:end], points)
+                       for start, end, _ in _said_besides(said, [at]) for part in _parts(said[start:end], heard, points, bars)):
+        return None
+    return whole
 
 
 def _said_besides(said: str, parts: Sequence[tuple[int, int]]) -> Iterable[tuple[int, int, bool]]:
@@ -528,10 +603,10 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     for (name, value, _), one in zip(choices, pointed[len(names):], strict=True):
         if (worth := one.best()[0]) > max(0.0, chosen.get(name, 0.0)):
             given[name], chosen[name] = value, worth
-    taken = [one.at for one in exact if one.sort in _NEEDS_A_PLACE or one in placed.values()] + ([sized] if sized else [])
+    taken = [one.at for one in placed.values()] + ([sized] if sized else [])
     unclear = _pointed_at(way, said, held, answers, given, taken)
-    if any(one.sort not in _NEEDS_A_PLACE and all(_apart(one.at, at) for at in taken) for one in exact):
-        # A number was said that is no input and no part of one, so something that was said has not been read.
+    if any(all(_apart(one.at, at) for at in taken) for one in exact):
+        # Something exact was said that is no input and no part of one, so something that was said has not been read.
         return None
     lacks = [name for name in way.wanted.needs if name not in given and name not in unclear]
     return Read(way.tool, way.selector, way.action, given, (*lacks, *unclear), sure)

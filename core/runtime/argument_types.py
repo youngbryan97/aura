@@ -24,6 +24,8 @@ class ArgumentType(Enum):
     MAILBOX_ADDRESS = "mailbox address"
     PYTHON_DISTRIBUTION = "Python distribution name"
     ENTITY_NAME = "entity name"
+    #: An app, by its name or by where its bundle is.
+    APPLICATION = "application"
     INQUIRY_SOURCE = "inquiry source"
     QUOTED_TEXT = "quoted text"
 

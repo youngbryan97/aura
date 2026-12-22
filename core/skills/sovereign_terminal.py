@@ -8,10 +8,11 @@ import subprocess
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from core.config import config
 from core.engineering.units import QuantityInput
+from core.runtime.app_target_resolution import is_an_app_bundle
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
@@ -49,8 +50,8 @@ class TerminalInput(BaseModel):
     wanted_by: ClassVar[str] = "action"
     wanted: ClassVar[dict[str, Wanted]] = {
         "execute": Wanted("Someone wants a shell command run.", ("command",), ("cwd", "timeout")),
-        "open_app": Wanted("Someone wants an app opened.", ("target",), sorts={"target": ArgumentType.ENTITY_NAME}),
-        "close_app": Wanted("Someone wants an app closed.", ("target",), sorts={"target": ArgumentType.ENTITY_NAME}),
+        "open_app": Wanted("Someone wants an app opened.", ("target",), sorts={"target": ArgumentType.APPLICATION}),
+        "close_app": Wanted("Someone wants an app closed.", ("target",), sorts={"target": ArgumentType.APPLICATION}),
         "open_file": Wanted("Someone wants a file opened in the app it belongs to.", ("target",), sorts={"target": ArgumentType.FILESYSTEM_PATH}),
         "view_file": Wanted("Someone wants a file shown on the screen, in the terminal.", ("target",), sorts={"target": ArgumentType.FILESYSTEM_PATH}),
     }
@@ -101,6 +102,13 @@ class TerminalInput(BaseModel):
         OperationBudget("allow", anchor="command"), OperationBudget("give", anchor="command"),
         PrepositionalOperand("with", anchor="command"),
     ] = Field(15, gt=0, description="Timeout in seconds for execution.")
+
+    @model_validator(mode="after")
+    def an_app_opened_as_a_file_is_an_app_opened(self):
+        """Opening a bundle runs a program, so it gets the check an app gets, however it was asked for."""
+        if self.action == "open_file" and is_an_app_bundle(self.target or ""):
+            self.action = "open_app"
+        return self
 
     @classmethod
     def literal_action_gap(cls, arguments: dict[str, Any]) -> str:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from core.runtime.app_target_resolution import (
     InstalledApp,
+    exact_installed_app,
     resolve_installed_app_target,
 )
 
@@ -69,3 +70,24 @@ def test_generic_app_word_is_not_launchable() -> None:
 
     assert result.launchable is False
     assert result.method == "missing_target"
+
+
+def test_a_path_names_the_app_at_that_place_and_no_other(tmp_path) -> None:
+    here, elsewhere = tmp_path / "Applications" / "Glaze.app", tmp_path / "Downloads" / "Glaze.app"
+    for bundle in (here, elsewhere):
+        bundle.mkdir(parents=True)
+    installed = (InstalledApp(name="Glaze", path=str(here)),)
+
+    assert exact_installed_app(str(here), installed_apps=installed) == installed[0]
+    assert exact_installed_app(f"{here}/", installed_apps=installed) == installed[0]
+    # The same name in another folder is another program.
+    assert exact_installed_app(str(elsewhere), installed_apps=installed) is None
+    assert exact_installed_app("Glaze", installed_apps=installed) == installed[0]
+
+
+def test_an_app_opened_as_a_file_gets_the_check_an_app_gets() -> None:
+    from core.skills.sovereign_terminal import TerminalInput
+
+    assert TerminalInput(action="open_file", target="/tmp/Glaze.app").action == "open_app"
+    assert TerminalInput(action="open_file", target="/tmp/glaze.pdf").action == "open_file"
+    assert TerminalInput(action="view_file", target="/tmp/notes.app.txt").action == "view_file"
