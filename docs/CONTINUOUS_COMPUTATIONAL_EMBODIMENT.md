@@ -515,6 +515,14 @@ complete file observations and reports the first differing character
 without opening either file again. A repeated or unavailable result
 reference leaves the comparison open.
 
+A later calculation can also take a checked procedure from one step and
+new inputs from another. On reopening the plan it checks both result
+bindings, replays the procedure's original evidence, then computes on the
+new inputs. The application receipt identifies the derivation and the
+input observation. The test uses a separate file with a typed input
+document and checks that a plain file observation cannot fill the
+procedure slot.
+
 For count inputs, a tool's declared question can supply the grammatical
 role of the number. The reader retains that role with the exact number
 from the request and uses it to rule out incompatible inputs. The

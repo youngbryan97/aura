@@ -692,7 +692,9 @@ def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     text, path, apply = given["text"], given["path"], given["apply"]
     if not isinstance(text, str) or not isinstance(path, str) or type(apply) is not bool:
         raise ValueError("A procedure needs a complete observed text source and an operation.")
-    status, summary, receipt = work_observed_procedure(text, path, apply=apply)
+    status, summary, receipt = work_observed_procedure(
+        text, path, apply=apply, retained_artifact=given.get("retained_artifact"),
+    )
     operation = "apply the checked procedure" if apply else "derive a procedure from observed examples"
     return operation, status, summary, receipt
 

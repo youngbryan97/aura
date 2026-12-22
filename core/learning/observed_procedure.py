@@ -30,6 +30,7 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 EXAMPLES_SCHEMA = "aura.procedure_examples.v1"
 ARTIFACT_SCHEMA = "aura.observed_procedure.v1"
 APPLICATION_SCHEMA = "aura.observed_procedure_application.v1"
+INPUTS_SCHEMA = "aura.procedure_inputs.v1"
 MAX_SOURCE_BYTES = 56_000
 MAX_EXAMPLES_BYTES = 16_000
 MAX_ROWS = 32
@@ -189,7 +190,7 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
 
 
 def work_observed_procedure(
-    text: str, path: str, *, apply: bool,
+    text: str, path: str, *, apply: bool, retained_artifact: dict[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     """Return a typed disposition, a scoped report and any checked artifact."""
     source_sha = canonical_request_hash({"path": path, "text": text})
@@ -198,6 +199,11 @@ def work_observed_procedure(
         if len(text.encode()) > budget:
             raise ValueError("The observed document exceeds the procedure input budget.")
         request = json.loads(text, object_pairs_hook=_unique_object)
+        if retained_artifact is not None:
+            if (not apply or not isinstance(request, dict) or request.keys() != {"schema", "inputs"}
+                    or request["schema"] != INPUTS_SCHEMA):
+                raise ValueError("A retained procedure needs a typed document containing the new inputs.")
+            request = {"schema": APPLICATION_SCHEMA, "artifact": retained_artifact, "inputs": request["inputs"]}
         if apply:
             summary, artifact = _apply(request, source_sha)
         else:

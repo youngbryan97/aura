@@ -4,21 +4,26 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NewType
 
 from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultTransform
 from core.cognition.worked_apart import DeferredWork, worked_apart
 
+CheckedProcedureArtifact = NewType("CheckedProcedureArtifact", dict[str, Any])
 
-async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
+
+async def _work(
+    source: ObservedFileText, *, apply: bool, artifact: CheckedProcedureArtifact | None = None,
+) -> dict[str, Any]:
     from core.cognition.invoking_herself import Concern, publish_closed_invocation
     from core.learning.observed_procedure import observed_receipt_matches
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     observation = source.model_dump()
-    outcome = await worked_apart(
-        "observed_procedure", {**observation, "apply": apply}, within_s=12.0,
-    )
+    arguments = {**observation, "apply": apply}
+    if artifact is not None:
+        arguments["retained_artifact"] = artifact
+    outcome = await worked_apart("observed_procedure", arguments, within_s=12.0)
     if isinstance(outcome, DeferredWork):
         return {"ok": False, "status": "deferred", "reason": "Procedure computation is waiting for resources."}
     if outcome is None:
@@ -27,6 +32,8 @@ async def _work(source: ObservedFileText, *, apply: bool) -> dict[str, Any]:
         return {"ok": False, "error": outcome.how}
     if not observed_receipt_matches(outcome.evidence, canonical_request_hash(observation), apply=apply):
         return {"ok": False, "error": "The procedure receipt could not be matched to this observation."}
+    if artifact is not None and outcome.evidence.get("procedure_receipt_sha256") != artifact["receipt_sha256"]:
+        return {"ok": False, "error": "The computation did not use the selected procedure."}
     way = apply_procedure.__name__ if apply else derive_procedure.__name__
     publish_closed_invocation(
         Concern("", "checked procedure computation", task="procedure", private=True),
@@ -43,6 +50,11 @@ async def derive_procedure(source: ObservedFileText) -> dict[str, Any]:
 async def apply_procedure(source: ObservedFileText) -> dict[str, Any]:
     """Reverify an explicitly provided computation before executing fresh inputs."""
     return await _work(source, apply=True)
+
+
+async def apply_retained_procedure(artifact: CheckedProcedureArtifact, source: ObservedFileText) -> dict[str, Any]:
+    """Recheck the selected earlier procedure and evaluate independently observed inputs."""
+    return await _work(source, apply=True, artifact=artifact)
 
 
 async def compare_observed_text(left: ObservedFileText, right: ObservedFileText) -> dict[str, Any]:
@@ -70,11 +82,14 @@ async def compare_observed_text(left: ObservedFileText, right: ObservedFileText)
 
 OBSERVED_PROCEDURE_TRANSFORMS = (
     (ResultTransform("derive", "source", "Derive and check an exact procedure from the observed examples."),
-     derive_procedure),
+     derive_procedure, {"source": ObservedFileText}),
     (ResultTransform("apply", "source", "Reverify and run the supplied procedure on the observed inputs."),
-     apply_procedure),
+     apply_procedure, {"source": ObservedFileText}),
+    (ResultTransform("apply", "artifact", "Reverify the selected procedure and run it on the new inputs.",
+                     peer_field="source"),
+     apply_retained_procedure, {"artifact": CheckedProcedureArtifact, "source": ObservedFileText}),
     (ResultTransform("compare", "left", "Compare two complete observations of text.", peer_field="right"),
-     compare_observed_text),
+     compare_observed_text, {"left": ObservedFileText, "right": ObservedFileText}),
 )
 
 
@@ -84,3 +99,15 @@ def checked_procedure_text(result: Any) -> AttributedSourceText:
             or result.get("ok") is not True or not isinstance(result.get("procedure_evidence"), dict)):
         raise ValueError("The procedure computation produced no checked record.")
     return AttributedSourceText(json.dumps(result["procedure_evidence"], sort_keys=True, ensure_ascii=False))
+
+
+def checked_procedure_artifact(result: Any) -> CheckedProcedureArtifact:
+    """Project a derivation receipt without turning a report into a procedure."""
+    from core.learning.observed_procedure import observed_receipt_matches
+
+    if not isinstance(result, Mapping) or result.get("ok") is not True or result.get("verified") is not True:
+        raise ValueError("The derivation was not verified.")
+    artifact = result.get("procedure_evidence")
+    if not isinstance(artifact, dict) or not observed_receipt_matches(artifact, artifact.get("source_sha256"), apply=False):
+        raise ValueError("The operation did not return a checked procedure artifact.")
+    return CheckedProcedureArtifact(artifact)

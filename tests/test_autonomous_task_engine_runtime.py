@@ -838,6 +838,71 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
 
 
 @pytest.mark.asyncio
+async def test_a_checked_procedure_consumes_new_inputs_after_plan_recovery(monkeypatch, tmp_path):
+    from core.cognition import invoking_herself
+    from core.learning.observed_procedure import EXAMPLES_SCHEMA, INPUTS_SCHEMA
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.skills.file_operation import FileOperationSkill
+
+    file_skill = FileOperationSkill()
+    file_skill.root_dir = str(tmp_path)
+    form = file_skill.input_model
+    registration = SimpleNamespace(name=file_skill.name, enabled=True, skill_class=type(file_skill),
+                                   input_model=form, schema_def=form.model_json_schema(), effect_scope="state_mutation")
+    monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {file_skill.name: registration})
+    examples, new_inputs = tmp_path / "examples.json", tmp_path / "inputs.json"
+    examples.write_text(json.dumps({
+        "schema": EXAMPLES_SCHEMA,
+        "support": [{"inputs": [4, 5], "output": 9}, {"inputs": [3, -2], "output": 1}],
+        "checks": [{"inputs": [2, 17], "output": 19}, {"inputs": [-7, 3], "output": -4}],
+    }), encoding="utf-8")
+    inputs_text = json.dumps({"schema": INPUTS_SCHEMA, "inputs": [19, 14]})
+    new_inputs.write_text(inputs_text, encoding="utf-8")
+    reads = []
+
+    async def dispatch(name, arguments, **_context):
+        assert name == file_skill.name and arguments["action"] == "read"
+        reads.append(arguments["path"])
+        return await file_skill.execute(arguments)
+
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=dispatch))
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    goal = (f"Read {examples}. Then derive the first result. Read {new_inputs}. "
+            "Then apply the second result to the third result.")
+    plan = await engine._decompose_goal(goal, "apply", None)
+    assert [step.tool for step in plan.steps] == ["read_file", "derive_procedure", "read_file", "apply_retained_procedure"]
+    unsafe = await engine._decompose_goal(goal.replace("second result to", "first result to"), "wrong", None)
+    assert not unsafe.steps and "no unique compatible output" in unsafe.context["unbound_result"]
+
+    plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    await engine._execute_step_with_retry(plan.steps[1], plan)
+    artifact = plan.steps[1].observed_outputs["procedure"]
+    restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    application_receipts = []
+    verify_step = engine._verify_step
+
+    async def verify_and_record(step, raw_result):
+        verified = await verify_step(step, raw_result)
+        if verified and step.tool == "apply_retained_procedure":
+            application_receipts.append(raw_result["procedure_evidence"])
+        return verified
+
+    monkeypatch.setattr(engine, "_verify_step", verify_and_record)
+    await engine._execute_plan(restored, on_progress=None)
+    result = await engine._synthesize_result(restored, duration=0)
+    assert result.succeeded and "computed 33" in result.summary
+    assert reads == [str(examples), str(new_inputs)]
+    evidence, = application_receipts
+    assert evidence["procedure_receipt_sha256"] == artifact["receipt_sha256"]
+    assert evidence["source_sha256"] == canonical_request_hash({"path": str(new_inputs), "text": inputs_text})
+    assert evidence["input_previously_checked"] is False
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("case", ["matching", "ambiguous", "changed_before_dispatch", "independent_sources",
                                   "ambiguous_sources", "failed_independent_source", "failed_prerequisite",
                                   "first_result", "second_result", "missing_result", "wrong_result_type"])

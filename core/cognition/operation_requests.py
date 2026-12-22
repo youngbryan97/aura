@@ -433,7 +433,7 @@ def result_consumer(
     destination = None
     peer_result_number = None
     if allow_result_pair and result_number is not None and not destination_relation:
-        peers = [word for word in root.children if word.dep_ == "prep" and word.lemma_ == "with"]
+        peers = [word for word in root.children if word.dep_ == "prep" and word.lemma_ in {"with", "to"}]
         if len(peers) == 1:
             connector, = peers
             targets = [word for word in connector.children if word.dep_ == "pobj"]
