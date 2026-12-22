@@ -134,7 +134,7 @@ class GoalRecord:
     #: Each earlier offer that reached a commit, oldest first: a goal tried again keeps what became of every draft.
     offers_before: list[dict[str, Any]] = field(default_factory=list)
     notes_from_bryan: list[dict[str, Any]] = field(default_factory=list)
-    started_at: float = field(default_factory=time.time)
+    started_at: float = field(default_factory=lambda: time.time())
     last_worked_at: float = 0.0
     #: The commit of her source when the goal stalled; a goal stalled on older source is worked again.
     stalled_on: str = ""

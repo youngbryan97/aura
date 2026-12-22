@@ -99,7 +99,7 @@ class SettingChange:
     setting: str
     previous_value: SettingValue
     new_value: SettingValue
-    timestamp: float = field(default_factory=time.time)
+    timestamp: float = field(default_factory=lambda: time.time())
 
 
 class OSSettingsAdapter:

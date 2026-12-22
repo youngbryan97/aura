@@ -61,7 +61,7 @@ class SharedPastScope:
     principal_id: str
     principal_surface: str
     desktop_continuity: bool = False
-    admitted_at: float = field(default_factory=time.time)
+    admitted_at: float = field(default_factory=lambda: time.time())
     exchange_id: str = ""
     delivered_appraisal: bool = False
 

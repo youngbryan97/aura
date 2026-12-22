@@ -66,7 +66,7 @@ class Work:
     kind: str = ""
     #: ``going``, ``held``, ``done`` or ``stopped``.
     state: str = "going"
-    began: float = field(default_factory=time.time)
+    began: float = field(default_factory=lambda: time.time())
     ended: float = 0.0
     #: What is happening now: what, since when, what it waits on, and what is being written.
     now: dict[str, Any] = field(default_factory=dict)

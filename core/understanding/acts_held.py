@@ -66,7 +66,7 @@ class HeldAct:
     scope: str = ""
     #: The request it is for.
     request_id: str = ""
-    at: float = field(default_factory=time.time)
+    at: float = field(default_factory=lambda: time.time())
     stands: str = WAITS
     #: Each place it goes into that she has not been let into (core/skills/where_it_goes.py Place).
     into: list[dict[str, str]] = field(default_factory=list)

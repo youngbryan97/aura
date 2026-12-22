@@ -58,7 +58,7 @@ class Agent:
     confined: bool = False
     #: Whether a run that asks for her may open her when she is closed.
     wakes: bool = False
-    made_at: float = field(default_factory=time.time)
+    made_at: float = field(default_factory=lambda: time.time())
     paused: bool = False
 
     @property

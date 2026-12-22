@@ -62,7 +62,7 @@ class HerPlace:
     to: str = ""
     #: How long she expects to be away, in seconds; 0 where she cannot say.
     expects_s: float = 0.0
-    since: float = field(default_factory=time.time)
+    since: float = field(default_factory=lambda: time.time())
     #: Which one of its sort it is, where there can be several at once.
     instance: str = ""
     #: Put down to come back to later, rather than to come back to as soon as the other thing is done.
