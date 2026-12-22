@@ -9,6 +9,7 @@ on:
       - core/cognition/finite_outcome_memory.py
       - core/cognition/finite_state_abstraction.py
       - core/cognition/finite_trace_model.py
+      - core/cognition/observed_task_learning.py
       - core/cognition/finite_game_history.py
       - core/cognition/what_a_small_world_comes_to.py
 permissions:
