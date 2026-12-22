@@ -38,7 +38,7 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
-## December 22 continuation evidence
+### December 22 continuation evidence
 
 The checked task learner acquired a bounded SQLite transaction from
 public control readings and observed operation results. It derived 22
@@ -61,6 +61,12 @@ vendor page. The browser search now preserves sparse results across
 providers and the collector binds a directly stated publication date
 to the identified article. The date and fallback controls passed
 offline. Live broad-news completion is open.
+
+The published v15 suite replayed through isolated owner HTTP ingress
+with 32 exact stages and 10 typed open stages. Each external effect
+was intercepted.
+
+### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
 records checked native chat and a live mixed request that remained incomplete.
