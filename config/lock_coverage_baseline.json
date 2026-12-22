@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 636,
+  "raw_lock_calls": 635,
   "files_with_raw_locks": 401,
-  "files_using_checked_locks": 410,
+  "files_using_checked_locks": 411,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -251,7 +251,7 @@
     "core/organism/welfare.py": 2,
     "core/perception/ambient_developer_stream.py": 1,
     "core/perception/multimodal_sync.py": 1,
-    "core/perception/perception_daemon.py": 2,
+    "core/perception/perception_daemon.py": 1,
     "core/perception/perception_sentinel.py": 2,
     "core/perception/sensory_integration.py": 3,
     "core/perception/sensory_runtime.py": 2,
