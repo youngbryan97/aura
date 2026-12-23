@@ -49,17 +49,29 @@
     return { indent: Math.round((parseFloat(cs.marginLeft) || 0) * 0.75), after: Math.round((parseFloat(cs.marginBottom) || 0) * 0.75 * 2) / 2,
       before: Math.round((parseFloat(cs.marginTop) || 0) * 0.75 * 2) / 2, lineHeight: isFinite(lh) ? Math.round((lh / size) * 100) / 100 : 0 };
   }
+  // A line under or through words is drawn over everything inside the element that asks for it, though only that element's style says so.
+  function drawnOver(el) {
+    let said = "";
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e); said += ` ${cs.textDecorationLine || cs.textDecoration || ""}`;
+      if (BLOCK.test(e.nodeName) || /^T[DH]$/.test(e.nodeName) || e === documentElement()) break;
+    }
+    return said;
+  }
   function runStyle(el, base) {
-    const cs = getComputedStyle(el), deco = cs.textDecorationLine || cs.textDecoration || "";
+    const cs = getComputedStyle(el), deco = drawnOver(el), raised = el.closest("sup, sub");
     const size = parseFloat(cs.fontSize) * 0.75;
     return {
       b: Number(cs.fontWeight) >= 600 || cs.fontWeight === "bold", i: cs.fontStyle === "italic",
-      u: /underline/.test(deco), s: /line-through/.test(deco), color: hex(cs.color),
+      u: /underline/.test(deco), s: /line-through/.test(deco),
+      // Words in the page's own ink are left to the ink of whatever shows the file, which on a dark page is a light one.
+      color: cs.color === getComputedStyle(documentElement()).color ? "" : hex(cs.color),
       size: Math.abs(size - base) > 0.4 ? Math.round(size * 2) / 2 : 0,
       font: (cs.fontFamily || "").split(",")[0].replace(/["']/g, "").trim(), href: el.closest("a") ? el.closest("a").href : "",
-      bg: highlight(el),
+      bg: highlight(el), v: raised ? raised.nodeName.toLowerCase() : "",
     };
   }
+  let listCount = 0;
   function blocks(root = documentElement()) {
     const base = parseFloat(getComputedStyle(root).fontSize) * 0.75, out = [];
     let current = null;
@@ -71,8 +83,12 @@
     const inline = (node, el) => {
       if (!current) start("p", el);
       if (node.nodeType === 3) {
-        const text = node.textContent.replace(/\s+/g, " ");
-        if (text.trim() || (text && current.runs.length)) current.runs.push({ text, ...runStyle(node.parentElement, base) });
+        // Where the page keeps spaces and line ends as typed, as in a block of code, so does the file.
+        const kept = /^pre/.test(getComputedStyle(node.parentElement).whiteSpace), pieces = kept ? node.textContent.split("\n") : [node.textContent.replace(/\s+/g, " ")];
+        pieces.forEach((text, n) => {
+          if (n) current.runs.push({ br: true, text: "" });
+          if (text.trim() || (text && (kept || current.runs.length))) current.runs.push({ text, ...runStyle(node.parentElement, base) });
+        });
       } else if (node.nodeName === "BR") {
         current.runs.push({ br: true, text: "" });
       } else if (node.nodeName === "IMG") {
@@ -87,7 +103,8 @@
       if (getComputedStyle(node).display === "none" || tag === "SCRIPT" || tag === "STYLE") return;
       if (!BLOCK.test(tag)) return inline(node, parentEl);
       if (tag === "UL" || tag === "OL") {
-        for (const child of node.children) walk(child, node, { kind: tag === "OL" ? "ol" : "ul", level: (list ? list.level + 1 : 0) });
+        const id = list ? list.id : ++listCount;
+        for (const child of node.children) walk(child, node, { kind: tag === "OL" ? "ol" : "ul", level: (list ? list.level + 1 : 0), id });
         current = null; return;
       }
       if (tag === "HR") { start("hr", node); current = null; return; }
@@ -97,7 +114,7 @@
         start("table", node, { rows }); current = null; return;
       }
       const type = /^H[1-6]$/.test(tag) ? tag.toLowerCase() : tag === "LI" ? "li" : "p";
-      start(type, node, { ...paragraphOf(node), ...(type === "li" ? { list: list ? list.kind : "ul", level: list ? list.level : 0 } : {}) });
+      start(type, node, { ...paragraphOf(node), ...(type === "li" ? { list: list ? list.kind : "ul", level: list ? list.level : 0, id: list ? list.id : 0 } : {}) });
       for (const child of node.childNodes) {
         if (child.nodeType === 1 && BLOCK.test(child.nodeName)) { walk(child, node, list); start("p", node); }
         else walk(child, node, list);
@@ -109,118 +126,241 @@
   }
 
   // ── writing ─────────────────────────────────────────────────────────
-  function docxRun(r) {
-    if (r.br) return "<w:r><w:br/></w:r>";
-    const p = [r.b && "<w:b/>", r.i && "<w:i/>", r.u && '<w:u w:val="single"/>', r.s && "<w:strike/>", r.color && `<w:color w:val="${r.color}"/>`,
-      r.size && `<w:sz w:val="${Math.round(r.size * 2)}"/>`, r.font && `<w:rFonts w:ascii="${esc(r.font)}" w:hAnsi="${esc(r.font)}"/>`].filter(Boolean).join("");
-    return `<w:r>${p ? `<w:rPr>${p}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(r.text)}</w:t></w:r>`;
+  const twips = (points) => Math.round(points * 20);
+  // The colours of a Word highlighter by name; any other colour behind words is shading, which some readers do not show.
+  const NAMED = { yellow: "FFFF00", green: "00FF00", cyan: "00FFFF", magenta: "FF00FF", blue: "0000FF", red: "FF0000", darkBlue: "000080", darkCyan: "008080", darkGreen: "008000",
+    darkMagenta: "800080", darkRed: "800000", darkYellow: "808000", darkGray: "808080", lightGray: "C0C0C0", black: "000000" };
+  const marker = (color) => Object.keys(NAMED).find((name) => NAMED[name] === color);
+  // A picture's own bytes where the page holds them, else as it is drawn; null where the page may not read it.
+  function pictureOf(img) {
+    let url = img.currentSrc || img.src || "";
+    if (!/^data:image\/(png|jpeg);base64,/.test(url)) {
+      const c = document.createElement("canvas"); c.width = img.naturalWidth || 1; c.height = img.naturalHeight || 1;
+      try { c.getContext("2d").drawImage(img, 0, 0); url = c.toDataURL("image/png"); } catch (e) { return null; }
+    }
+    const said = url.match(/^data:image\/(png|jpeg);base64,([\s\S]*)$/);
+    return said ? { type: `image/${said[1]}`, ext: said[1] === "jpeg" ? "jpg" : "png", bytes: Uint8Array.from(atob(said[2]), (ch) => ch.charCodeAt(0)) } : null;
   }
-  function docxBlock(b) {
+  // Items given flat with their depths, set as the lists inside lists they are, in a format's own marks.
+  function nested(items, marks) {
+    const open = []; let out = "";
+    for (const b of items) {
+      const depth = (b.level || 0) + 1;
+      while (open.length > depth) out += marks.endItem + marks.end(open.pop());
+      if (open.length === depth) { out += marks.endItem; if (open[depth - 1].list !== b.list) out += marks.end(open.pop()); }
+      while (open.length < depth) { out += marks.list(b, open.length); open.push(b); if (open.length < depth) out += marks.item(null); }
+      out += marks.item(b);
+    }
+    while (open.length) out += marks.endItem + marks.end(open.pop());
+    return out;
+  }
+  // The blocks in order, the items of one list handed over together.
+  function inOrder(bs, one, items) {
+    let out = "";
+    for (let n = 0; n < bs.length; n++) {
+      if (bs[n].type !== "li") { out += one(bs[n], n); continue; }
+      let to = n; while (to + 1 < bs.length && bs[to + 1].type === "li" && bs[to + 1].id === bs[n].id) to++;
+      out += items(bs.slice(n, to + 1)); n = to;
+    }
+    return out;
+  }
+  // Every list of a document with the kind each of its levels is, so that one list's numbers never run on from another's.
+  function listsOf(bs, found = new Map()) {
+    for (const b of bs) {
+      if (b.type === "table") b.rows.forEach((row) => row.forEach((cell) => listsOf(cell, found)));
+      if (b.type !== "li") continue;
+      if (!found.has(b.id)) found.set(b.id, []);
+      found.get(b.id)[b.level || 0] = b.list;
+    }
+    return found;
+  }
+
+  // What is said of a run and of a paragraph has an order in this format (ECMA-376, CT_RPr and CT_PPr). Out of order, a reader may
+  // leave out what it did not expect there: Apple's dropped every bold and italic that came before the typeface.
+  function docxRun(r, kept) {
+    if (r.br) return "<w:r><w:br/></w:r>";
+    if (r.img) return docxPicture(r, kept);
+    const p = [r.font && `<w:rFonts w:ascii="${esc(r.font)}" w:hAnsi="${esc(r.font)}" w:cs="${esc(r.font)}"/>`, r.b && "<w:b/>", r.i && "<w:i/>", r.s && "<w:strike/>",
+      r.color && `<w:color w:val="${r.color}"/>`, r.size && !r.v && `<w:sz w:val="${Math.round(r.size * 2)}"/>`,
+      r.bg && marker(r.bg) && `<w:highlight w:val="${marker(r.bg)}"/>`, r.u && '<w:u w:val="single"/>',
+      r.bg && `<w:shd w:val="clear" w:color="auto" w:fill="${r.bg}"/>`, r.v && `<w:vertAlign w:val="${r.v === "sup" ? "superscript" : "subscript"}"/>`].filter(Boolean).join("");
+    const run = `<w:r>${p ? `<w:rPr>${p}</w:rPr>` : ""}<w:t xml:space="preserve">${esc(r.text)}</w:t></w:r>`;
+    return r.href ? `<w:hyperlink r:id="${kept.linked(r.href)}">${run}</w:hyperlink>` : run;
+  }
+  function docxPicture(r, kept) {
+    const pic = pictureOf(r.img);
+    if (!pic) return "";
+    const id = kept.pictured(pic), n = kept.pictures.length, size = `cx="${Math.round(r.width * 12700)}" cy="${Math.round(r.height * 12700)}"`, name = esc(r.img.alt || `Picture ${n}`);
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent ${size}/><wp:docPr id="${n}" name="Picture ${n}" descr="${name}"/>` +
+      `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="Picture ${n}"/><pic:cNvPicPr/></pic:nvPicPr>` +
+      `<pic:blipFill><a:blip r:embed="${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${size}/></a:xfrm>` +
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+  }
+  function docxBlock(b, kept) {
     if (b.type === "pagebreak") return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     if (b.type === "hr") return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="auto"/></w:pBdr></w:pPr></w:p>';
     if (b.type === "table") {
+      const cell = (c) => `<w:tc>${(c.length ? c : [{ type: "p", runs: [] }]).map((x) => docxBlock(x, kept)).join("")}${c.length && c[c.length - 1].type === "table" ? "<w:p/>" : ""}</w:tc>`;
       return `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"]
         .map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join("")}</w:tblBorders></w:tblPr><w:tblGrid>${(b.rows[0] || [])
-        .map(() => `<w:gridCol w:w="${Math.floor(9360 / Math.max(1, (b.rows[0] || []).length))}"/>`).join("")}</w:tblGrid>${b.rows.map((row) => `<w:tr>${row
-        .map((cell) => `<w:tc>${(cell.length ? cell : [{ type: "p", runs: [] }]).map(docxBlock).join("")}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`;
+        .map(() => `<w:gridCol w:w="${Math.floor(9360 / Math.max(1, (b.rows[0] || []).length))}"/>`).join("")}</w:tblGrid>${b.rows.map((row) => `<w:tr>${row.map(cell).join("")}</w:tr>`).join("")}</w:tbl>`;
     }
+    const li = b.type === "li", inset = (li ? 36 * ((b.level || 0) + 1) : 0) + (b.indent || 0);
+    const apart = [b.before !== undefined && `w:before="${twips(b.before)}"`, b.after !== undefined && `w:after="${twips(b.after)}"`,
+      b.lineHeight && `w:line="${Math.round(b.lineHeight * 240)}" w:lineRule="auto"`].filter(Boolean).join(" ");
     const pPr = [/^h[1-6]$/.test(b.type) && `<w:pStyle w:val="Heading${b.type[1]}"/>`,
-      b.type === "li" && `<w:numPr><w:ilvl w:val="${b.level || 0}"/><w:numId w:val="${b.list === "ol" ? 2 : 1}"/></w:numPr>`,
+      li && `<w:numPr><w:ilvl w:val="${b.level || 0}"/><w:numId w:val="${kept.lists.indexOf(b.id) + 1}"/></w:numPr>`, apart && `<w:spacing ${apart}/>`,
+      inset && `<w:ind w:left="${twips(inset)}"${li ? ' w:hanging="360"' : ""}/>`,
       b.align && b.align !== "left" && `<w:jc w:val="${b.align === "justify" ? "both" : b.align}"/>`].filter(Boolean).join("");
-    return `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${b.runs.map(docxRun).join("")}</w:p>`;
+    return `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${b.runs.map((r) => docxRun(r, kept)).join("")}</w:p>`;
   }
   function docx(bs) {
-    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const lists = listsOf(bs), kept = { lists: [...lists.keys()], links: [], pictures: [],
+      linked(href) { let at = this.links.indexOf(href); if (at < 0) at = this.links.push(href) - 1; return `link${at + 1}`; }, pictured(pic) { return `picture${this.pictures.push(pic)}`; } };
+    const body = bs.map((b) => docxBlock(b, kept)).join("");
     const heading = (n) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>` +
       `<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[40, 32, 28, 26, 24, 22][n - 1]}"/></w:rPr></w:style>`;
-    const lvl = (i, fmt, text) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>`;
+    const lvl = (kind, i) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="${kind === "ol" ? ["decimal", "lowerLetter", "lowerRoman"][i % 3] : "bullet"}"/>` +
+      `<w:lvlText w:val="${kind === "ol" ? `%${i + 1}.` : ["•", "◦", "▪"][i % 3]}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 * (i + 1)}" w:hanging="360"/></w:pPr></w:lvl>`;
+    const ofLists = [...lists.values()].map((kinds) => Array.from({ length: 9 }, (_, i) => kinds[i] || kinds.find(Boolean)));
     return app.zip({
       "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+        '<Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/>' +
         '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
         '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
         '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
       "_rels/.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        `<Relationship Id="rId1" Type="${OFFICE}/officeDocument" Target="word/document.xml"/></Relationships>`,
       "word/_rels/document.xml.rels": '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
-        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>',
+        `<Relationship Id="rId1" Type="${OFFICE}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${OFFICE}/numbering" Target="numbering.xml"/>` +
+        kept.links.map((href, n) => `<Relationship Id="link${n + 1}" Type="${OFFICE}/hyperlink" Target="${esc(href)}" TargetMode="External"/>`).join("") +
+        kept.pictures.map((pic, n) => `<Relationship Id="picture${n + 1}" Type="${OFFICE}/image" Target="media/picture${n + 1}.${pic.ext}"/>`).join("") + "</Relationships>",
+      ...Object.fromEntries(kept.pictures.map((pic, n) => [`word/media/picture${n + 1}.${pic.ext}`, pic.bytes])),
       "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>` +
         '<w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' + [1, 2, 3, 4, 5, 6].map(heading).join("") +
         '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/></w:style></w:styles>',
       "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering ${W}>` +
-        `<w:abstractNum w:abstractNumId="0">${[0, 1, 2].map((i) => lvl(i, "bullet", ["•", "◦", "▪"][i])).join("")}</w:abstractNum>` +
-        `<w:abstractNum w:abstractNumId="1">${[0, 1, 2].map((i) => lvl(i, ["decimal", "lowerLetter", "lowerRoman"][i], `%${i + 1}.`)).join("")}</w:abstractNum>` +
-        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
-      "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${bs.map(docxBlock).join("")}` +
+        ofLists.map((kinds, n) => `<w:abstractNum w:abstractNumId="${n}"><w:multiLevelType w:val="hybridMultilevel"/>${kinds.map(lvl).join("")}</w:abstractNum>`).join("") +
+        ofLists.map((_, n) => `<w:num w:numId="${n + 1}"><w:abstractNumId w:val="${n}"/></w:num>`).join("") + "</w:numbering>",
+      "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W} xmlns:r="${OFFICE}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+        `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body}` +
         `<w:sectPr><w:pgSz w:w="${Math.round(paper().w * 20)}" w:h="${Math.round(paper().h * 20)}"${paper().w > paper().h ? ' w:orient="landscape"' : ""}/>` +
         `<w:pgMar w:top="${Math.round(paper().m * 20)}" w:right="${Math.round(paper().m * 20)}" w:bottom="${Math.round(paper().m * 20)}" w:left="${Math.round(paper().m * 20)}" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`,
     }, KINDS.docx.type);
   }
   function odt(bs) {
-    const styles = [], styleOf = (r) => {
-      const props = [r.b && 'fo:font-weight="bold"', r.i && 'fo:font-style="italic"', r.u && 'style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"',
-        r.s && 'style:text-line-through-style="solid"', r.color && `fo:color="#${r.color}"`, r.size && `fo:font-size="${r.size}pt"`, r.font && `style:font-name="${esc(r.font)}"`].filter(Boolean).join(" ");
-      if (!props) return "";
-      let at = styles.indexOf(props); if (at < 0) { styles.push(props); at = styles.length - 1; }
-      return `T${at + 1}`;
+    const texts = [], paras = [], lists = [], pictures = [];
+    const named = (all, said, letter) => { if (!said) return ""; let at = all.indexOf(said); if (at < 0) at = all.push(said) - 1; return `${letter}${at + 1}`; };
+    const textStyle = (r) => named(texts, [r.b && 'fo:font-weight="bold"', r.i && 'fo:font-style="italic"', r.u && 'style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"',
+      r.s && 'style:text-line-through-style="solid"', r.color && `fo:color="#${r.color}"`, r.bg && `fo:background-color="#${r.bg}"`, r.size && !r.v && `fo:font-size="${r.size}pt"`,
+      r.font && `fo:font-family="${esc(r.font)}"`, r.v && `style:text-position="${r.v === "sup" ? "super" : "sub"} 58%"`].filter(Boolean).join(" "), "T");
+    const paraStyle = (b, turned) => named(paras, [b.align && b.align !== "left" && `fo:text-align="${b.align === "right" ? "end" : b.align}"`, b.indent && `fo:margin-left="${b.indent}pt"`,
+      b.before !== undefined && `fo:margin-top="${b.before}pt"`, b.after !== undefined && `fo:margin-bottom="${b.after}pt"`, b.lineHeight && `fo:line-height="${Math.round(b.lineHeight * 100)}%"`,
+      b.type === "hr" && 'fo:border-bottom="0.5pt solid #000000"', turned && 'fo:break-before="page"'].filter(Boolean).join(" "), "P");
+    const span = (r) => {
+      if (r.br) return "<text:line-break/>";
+      if (r.img) {
+        const pic = pictureOf(r.img); if (!pic) return "";
+        const n = pictures.push(pic);
+        return `<draw:frame draw:name="Picture ${n}" text:anchor-type="as-char" svg:width="${r.width.toFixed(2)}pt" svg:height="${r.height.toFixed(2)}pt"><draw:image xlink:href="Pictures/picture${n}.${pic.ext}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+      }
+      const style = textStyle(r), text = style ? `<text:span text:style-name="${style}">${esc(r.text)}</text:span>` : esc(r.text);
+      return r.href ? `<text:a xlink:type="simple" xlink:href="${esc(r.href)}">${text}</text:a>` : text;
     };
-    const span = (r) => r.br ? "<text:line-break/>" : (styleOf(r) ? `<text:span text:style-name="${styleOf(r)}">${esc(r.text)}</text:span>` : esc(r.text));
-    const para = (b) => b.type === "table"
-      ? `<table:table>${b.rows.map((row) => `<table:table-row>${row.map((cell) => `<table:table-cell office:value-type="string">${cell.map(para).join("") || "<text:p/>"}</table:table-cell>`).join("")}</table:table-row>`).join("")}</table:table>`
-      : /^h[1-6]$/.test(b.type) ? `<text:h text:outline-level="${b.type[1]}">${b.runs.map(span).join("")}</text:h>`
-        : b.type === "li" ? `<text:list><text:list-item><text:p>${b.runs.map(span).join("")}</text:p></text:list-item></text:list>`
-          : `<text:p${b.align && b.align !== "left" ? ` text:style-name="P${b.align}"` : ""}>${b.runs.map(span).join("")}</text:p>`;
-    const body = bs.map(para).join("");
-    const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
+    const attr = (name) => (name ? ` text:style-name="${name}"` : "");
+    const para = (b, turned) => b.type === "table"
+      ? `<table:table table:name="Table"><table:table-column table:number-columns-repeated="${Math.max(1, (b.rows[0] || []).length)}"/>${b.rows.map((row) => `<table:table-row>${row.map((cell) =>
+        `<table:table-cell table:style-name="Cell" office:value-type="string">${all(cell) || "<text:p/>"}</table:table-cell>`).join("")}</table:table-row>`).join("")}</table:table>`
+      : /^h[1-6]$/.test(b.type) ? `<text:h${attr(paraStyle(b, turned))} text:outline-level="${b.type[1]}">${b.runs.map(span).join("")}</text:h>`
+        : `<text:p${attr(paraStyle(b, turned))}>${b.runs.map(span).join("")}</text:p>`;
+    const items = (some) => {
+      const style = named(lists, [...listsOf(some).values()].map((kinds) => Array.from({ length: 9 }, (_, i) => kinds[i] || kinds.find(Boolean)).join())[0], "L");
+      return nested(some, { list: (b, at) => `<text:list${at ? "" : attr(style)}>`, end: () => "</text:list>", endItem: "</text:list-item>",
+        item: (b) => `<text:list-item>${b ? `<text:p${attr(paraStyle(b))}>${b.runs.map(span).join("")}</text:p>` : ""}` });
+    };
+    // A page is turned by the paragraph that starts the next one.
+    const all = (some) => inOrder(some, (b, n) => b.type === "pagebreak" ? (some[n + 1] && /^(p|h[1-6])$/.test(some[n + 1].type) ? "" : para({ type: "p", runs: [] }, true)) : para(b, n > 0 && some[n - 1].type === "pagebreak"), items);
+    const body = all(bs);
+    const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
+      'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" ' +
       'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
-    const automatic = styles.map((p, n) => `<style:style style:name="T${n + 1}" style:family="text"><style:text-properties ${p}/></style:style>`).join("") +
-      ["center", "right", "justify"].map((a) => `<style:style style:name="P${a}" style:family="paragraph"><style:paragraph-properties fo:text-align="${a === "right" ? "end" : a}"/></style:style>`).join("");
+    const automatic = texts.map((p, n) => `<style:style style:name="T${n + 1}" style:family="text"><style:text-properties ${p}/></style:style>`).join("") +
+      paras.map((p, n) => `<style:style style:name="P${n + 1}" style:family="paragraph"><style:paragraph-properties ${p}/></style:style>`).join("") +
+      '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:border="0.5pt solid #000000" fo:padding="4pt"/></style:style>' +
+      lists.map((said, n) => `<text:list-style style:name="L${n + 1}">${said.split(",").map((kind, i) => { const room = `<style:list-level-properties text:space-before="${18 + 36 * i}pt" text:min-label-width="18pt"/>`;
+        return kind === "ol" ? `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="${["1", "a", "i"][i % 3]}">${room}</text:list-level-style-number>`
+          : `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${["•", "◦", "▪"][i % 3]}">${room}</text:list-level-style-bullet>`; }).join("")}</text:list-style>`).join("");
     return app.zip({
       mimetype: KINDS.odt.type,
       "META-INF/manifest.xml": '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
-        `<manifest:file-entry manifest:full-path="/" manifest:media-type="${KINDS.odt.type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`,
+        `<manifest:file-entry manifest:full-path="/" manifest:media-type="${KINDS.odt.type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>` +
+        pictures.map((pic, n) => `<manifest:file-entry manifest:full-path="Pictures/picture${n + 1}.${pic.ext}" manifest:media-type="${pic.type}"/>`).join("") + "</manifest:manifest>",
+      ...Object.fromEntries(pictures.map((pic, n) => [`Pictures/picture${n + 1}.${pic.ext}`, pic.bytes])),
       "content.xml": `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS} office:version="1.2"><office:automatic-styles>${automatic}</office:automatic-styles>` +
         `<office:body><office:text>${body}</office:text></office:body></office:document-content>`,
     }, KINDS.odt.type);
   }
   function rtf(bs) {
     const colors = [], fonts = ["Calibri"];
-    const u = (s) => [...s].map((ch) => { const c = ch.codePointAt(0); return ch === "\\" || ch === "{" || ch === "}" ? "\\" + ch : c > 127 ? (c > 0xffff ? "?" : `\\u${c > 32767 ? c - 65536 : c}?`) : ch; }).join("");
+    const at = (all, what) => { let n = all.indexOf(what); if (n < 0) n = all.push(what) - 1; return n; };
+    const u = (s) => [...s].map((ch) => { const c = ch.codePointAt(0); return ch === "\\" || ch === "{" || ch === "}" ? "\\" + ch : ch === "\t" ? "\\tab " : c > 0xffff
+      ? [...Array(ch.length)].map((_, n) => `\\u${ch.charCodeAt(n) - 65536}?`).join("") : c > 127 ? `\\u${c > 32767 ? c - 65536 : c}?` : ch; }).join("");
     const run = (r) => {
       if (r.br) return "\\line ";
-      let pre = "";
-      if (r.color) { let at = colors.indexOf(r.color); if (at < 0) { colors.push(r.color); at = colors.length - 1; } pre += `\\cf${at + 1}`; }
-      if (r.font) { let at = fonts.indexOf(r.font); if (at < 0) { fonts.push(r.font); at = fonts.length - 1; } pre += `\\f${at}`; }
-      pre += (r.b ? "\\b" : "") + (r.i ? "\\i" : "") + (r.u ? "\\ul" : "") + (r.s ? "\\strike" : "") + (r.size ? `\\fs${Math.round(r.size * 2)}` : "");
-      return pre ? `{${pre} ${u(r.text)}}` : u(r.text);
+      if (r.img) {
+        const pic = pictureOf(r.img); if (!pic) return "";
+        const bytes = [...pic.bytes].map((n) => n.toString(16).padStart(2, "0")).join("").replace(/.{128}/g, "$&\n");
+        return `{\\pict\\${pic.ext === "jpg" ? "jpegblip" : "pngblip"}\\picw${r.img.naturalWidth || 1}\\pich${r.img.naturalHeight || 1}\\picwgoal${twips(r.width)}\\pichgoal${twips(r.height)}\n${bytes}}`;
+      }
+      const pre = [r.color && `\\cf${at(colors, r.color) + 1}`, r.bg && `\\chshdng0\\chcbpat${at(colors, r.bg) + 1}\\cb${at(colors, r.bg) + 1}`, r.font && `\\f${at(fonts, r.font)}`, r.b && "\\b", r.i && "\\i", r.u && "\\ul",
+        r.s && "\\strike", r.v && (r.v === "sup" ? "\\super" : "\\sub"), r.size && !r.v && `\\fs${Math.round(r.size * 2)}`].filter(Boolean).join("");
+      const text = pre ? `{${pre} ${u(r.text)}}` : u(r.text);
+      return r.href ? `{\\field{\\*\\fldinst{HYPERLINK "${u(r.href)}"}}{\\fldrslt ${text}}}` : text;
     };
-    const para = (b) => b.type === "table" ? b.rows.map((row) => row.map((cell) => cell.map((c) => c.runs.map(run).join("")).join(" ")).join("\\tab ") + "\\par\n").join("")
-      : `\\pard${{ center: "\\qc", right: "\\qr", justify: "\\qj" }[b.align] || ""}${/^h[1-6]$/.test(b.type) ? `\\b\\fs${[40, 32, 28, 26, 24, 22][b.type[1] - 1]} ` : " "}` +
-        `${b.type === "li" ? (b.list === "ol" ? "1.\\tab " : "\\bullet\\tab ") : ""}${b.runs.map(run).join("")}${/^h/.test(b.type) ? "\\b0\\fs22" : ""}\\par\n`;
-    const body = bs.map(para).join("");
-    return new Blob([`{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl${fonts.map((f, n) => `{\\f${n} ${f};}`).join("")}}{\\colortbl;${colors.map((c) =>
-      `\\red${parseInt(c.slice(0, 2), 16)}\\green${parseInt(c.slice(2, 4), 16)}\\blue${parseInt(c.slice(4, 6), 16)};`).join("")}}\\fs22\n${body}}`], { type: KINDS.rtf.type });
+    // A list is said twice: by its place in the table of lists, and as the text a program that has no lists shows.
+    const lists = listsOf(bs), kept = [...lists.keys()], counts = []; let listed = null;
+    const mark = (b) => {
+      if (b.type !== "li") { listed = null; return ""; }
+      if (listed !== b.id) { counts.length = 0; listed = b.id; }
+      const deep = b.level || 0; counts.length = deep + 1; counts[deep] = (counts[deep] || 0) + 1;
+      return `\\ls${kept.indexOf(b.id) + 1}\\ilvl${deep} {\\listtext\\tab ${b.list === "ol" ? `${counts[deep]}.` : "\\u8226?"}\\tab}`;
+    };
+    const level = (kind, i) => `{\\listlevel\\levelnfc${kind === "ol" ? [0, 4, 2][i % 3] : 23}\\leveljc0\\levelfollow0\\levelstartat1{\\leveltext${kind === "ol" ? `\\'02\\'0${i}.` : "\\'01\\u8226?"};}{\\levelnumbers${kind === "ol" ? "\\'01" : ""};}\\fi-360\\li${720 * (i + 1)}}`;
+    const listTable = () => kept.length ? `{\\*\\listtable${kept.map((id, n) => `{\\list\\listtemplateid${n + 1}\\listhybrid${Array.from({ length: 9 }, (_, i) => level(lists.get(id)[i] || lists.get(id).find(Boolean), i)).join("")}{\\listname ;}\\listid${n + 1}}`).join("\n")}}\n` +
+      `{\\*\\listoverridetable${kept.map((_, n) => `{\\listoverride\\listid${n + 1}\\listoverridecount0\\ls${n + 1}}`).join("")}}\n` : "";
+    const set = (b, inside) => {
+      const li = b.type === "li", inset = twips((li ? 36 * ((b.level || 0) + 1) : 0) + (b.indent || 0)), marked = mark(b);
+      return `\\pard\\plain${inside ? "\\intbl\\itap1" : ""}\\fs22${{ center: "\\qc", right: "\\qr", justify: "\\qj" }[b.align] || ""}${inset ? `\\li${inset}` : ""}${li ? "\\fi-360" : ""}` +
+        `${b.before !== undefined ? `\\sb${twips(b.before)}` : ""}${b.after !== undefined ? `\\sa${twips(b.after)}` : ""}${b.lineHeight ? `\\sl${Math.round(b.lineHeight * 240)}\\slmult1` : ""}` +
+        `${/^h[1-6]$/.test(b.type) ? `\\outlinelevel${b.type[1] - 1}` : ""}${b.type === "hr" ? "\\brdrb\\brdrs\\brdrw10" : ""} ${marked}${(b.runs || []).map(run).join("")}`;
+    };
+    const table = (b) => b.rows.map((row) => `\\itap1\\trowd\\trgaph108${row.map((_, n) => `\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10\\cellx${Math.round((9360 * (n + 1)) / row.length)}`).join("")}\n` +
+      `${row.map((cell) => `${(cell.length ? cell : [{ type: "p", runs: [] }]).map((x) => x.type === "table" ? set({ type: "p", runs: x.rows.flat(2).flatMap((y) => y.runs || []) }, true) : set(x, true)).join("\\par\n")}\\cell\n`).join("")}\\row\n`).join("");
+    const body = bs.map((b) => b.type === "table" ? table(b) : b.type === "pagebreak" ? "\\pard\\plain\\page\n" : `${set(b)}\\par\n`).join("");
+    return new Blob([`{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl${fonts.map((f, n) => `{\\f${n} ${f};}`).join("")}}{\\colortbl;${colors.map((c) =>
+      `\\red${parseInt(c.slice(0, 2), 16)}\\green${parseInt(c.slice(2, 4), 16)}\\blue${parseInt(c.slice(4, 6), 16)};`).join("")}}\n${listTable()}\\fs22\n${body}}`], { type: KINDS.rtf.type });
   }
   function htmlOf(bs) {
     const run = (r) => {
       if (r.br) return "<br>";
-      let t = esc(r.text); const css = [r.color && `color:#${r.color}`, r.size && `font-size:${r.size}pt`, r.font && `font-family:${esc(r.font)}`].filter(Boolean).join(";");
-      if (r.b) t = `<strong>${t}</strong>`; if (r.i) t = `<em>${t}</em>`; if (r.u) t = `<u>${t}</u>`; if (r.s) t = `<s>${t}</s>`;
+      if (r.img) return `<img src="${esc(r.img.currentSrc || r.img.src || "")}" alt="${esc(r.img.alt || "")}"${r.width ? ` style="width:${Math.round(r.width / 0.75)}px"` : ""}>`;
+      // Spaces kept side by side are shown side by side.
+      let t = esc(r.text).replace(/ {2}/g, " \u00a0");
+      const css = [r.color && `color:#${r.color}`, r.bg && `background-color:#${r.bg}`, r.size && !r.v && `font-size:${r.size}pt`, r.font && `font-family:${/^[\w-]+$/.test(r.font) ? r.font : `'${esc(r.font.replace(/'/g, ""))}'`}`].filter(Boolean).join(";");
+      if (r.b) t = `<strong>${t}</strong>`; if (r.i) t = `<em>${t}</em>`; if (r.u) t = `<u>${t}</u>`; if (r.s) t = `<s>${t}</s>`; if (r.v) t = `<${r.v}>${t}</${r.v}>`;
       if (css) t = `<span style="${css}">${t}</span>`; if (r.href) t = `<a href="${esc(r.href)}">${t}</a>`;
       return t;
     };
-    let html = "", open = null;
-    for (const b of bs) {
-      if (b.type !== "li" && open) { html += `</${open}>`; open = null; }
-      const align = b.align && b.align !== "left" ? ` style="text-align:${b.align}"` : "";
-      if (b.type === "li") { if (open !== b.list) { if (open) html += `</${open}>`; html += `<${b.list}>`; open = b.list; } html += `<li>${b.runs.map(run).join("")}</li>`; }
-      else if (b.type === "hr") html += "<hr>";
-      else if (b.type === "table") html += `<table border="1" cellspacing="0" cellpadding="4">${b.rows.map((row) => `<tr>${row.map((cell) => `<td>${htmlOf(cell)}</td>`).join("")}</tr>`).join("")}</table>`;
-      else html += `<${b.type}${align}>${b.runs.map(run).join("") || "<br>"}</${b.type}>`;
-    }
-    return html + (open ? `</${open}>` : "");
+    const styled = (b) => { const css = [b.align && b.align !== "left" && `text-align:${b.align}`, b.indent && `margin-left:${b.indent}pt`, b.before !== undefined && `margin-top:${b.before}pt`,
+      b.after !== undefined && `margin-bottom:${b.after}pt`, b.lineHeight && `line-height:${b.lineHeight}`].filter(Boolean).join(";"); return css ? ` style="${css}"` : ""; };
+    const bare = (c) => c.length === 1 && c[0].type === "p" && !styled(c[0]);
+    return inOrder(bs, (b) => b.type === "hr" ? "<hr>" : b.type === "pagebreak" ? '<div class="page-break" data-break="page" contenteditable="false"></div>'
+      : b.type === "table" ? `<table border="1" cellspacing="0" cellpadding="4">${b.rows.map((row) => `<tr>${row.map((c) => `<td>${bare(c) ? c[0].runs.map(run).join("") || "<br>" : htmlOf(c)}</td>`).join("")}</tr>`).join("")}</table>`
+        : `<${b.type}${styled(b)}>${b.runs.map(run).join("") || "<br>"}</${b.type}>`,
+    (items) => nested(items, { list: (b) => `<${b.list}>`, end: (b) => `</${b.list}>`, endItem: "</li>", item: (b) => (b ? `<li${styled(b)}>${b.runs.map(run).join("") || "<br>"}` : "<li>") }));
   }
   function md(bs) {
     const run = (r) => { if (r.br) return "  \n"; let t = r.text.replace(/([*_`#\\])/g, "\\$1"); if (!t.trim()) return t;
@@ -450,56 +590,169 @@
     return files;
   }
   const xml = (bytes) => new DOMParser().parseFromString(new TextDecoder().decode(bytes), "application/xml");
-  function fromDocx(doc) {
-    const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", at = (el, name) => el.getElementsByTagNameNS(W, name);
-    const val = (el, name) => { const x = at(el, name)[0]; return x ? (x.getAttributeNS(W, "val") ?? x.getAttribute("w:val") ?? "") : null; };
-    const para = (p) => {
-      const style = val(p, "pStyle") || "", jc = val(p, "jc"), heading = style.match(/^Heading(\d)/i), numbered = at(p, "numPr").length;
-      const runs = [...at(p, "r")].map((r) => {
-        const t = [...r.childNodes].map((c) => (c.localName === "t" ? c.textContent : c.localName === "br" ? "<br>" : c.localName === "tab" ? "\t" : "")).join("");
-        let h = t.split("<br>").map(esc).join("<br>");
-        const rp = at(r, "rPr")[0];
-        if (rp) { const on = (n) => at(rp, n).length && val(rp, n) !== "0" && val(rp, n) !== "false";
-          if (on("b")) h = `<strong>${h}</strong>`; if (on("i")) h = `<em>${h}</em>`; if (at(rp, "u").length && val(rp, "u") !== "none") h = `<u>${h}</u>`; if (on("strike")) h = `<s>${h}</s>`;
-          const color = val(rp, "color"); if (color && color !== "auto") h = `<span style="color:#${color}">${h}</span>`; }
-        return h;
-      }).join("");
-      const align = jc && jc !== "left" && jc !== "start" ? ` style="text-align:${jc === "both" ? "justify" : jc}"` : "";
-      return heading ? `<h${heading[1]}${align}>${runs}</h${heading[1]}>` : numbered ? `<li>${runs}</li>` : `<p${align}>${runs || "<br>"}</p>`;
+  const dataUrl = (bytes, name) => { let held = ""; for (let n = 0; n < bytes.length; n += 8192) held += String.fromCharCode(...bytes.subarray(n, n + 8192));
+    return `data:image/${/\.jpe?g$/i.test(name) ? "jpeg" : /\.gif$/i.test(name) ? "gif" : /\.bmp$/i.test(name) ? "bmp" : "png"};base64,${btoa(held)}`; };
+  // Each file is read as the same blocks a page is, and set as a page by the one writer of them (htmlOf).
+  function fromDocx(files) {
+    const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", at = (el, name) => (el ? [...el.getElementsByTagNameNS(W, name)] : []);
+    const attr = (el, name) => (el ? el.getAttributeNS(W, name) ?? el.getAttribute(`w:${name}`) : null), child = (el, name) => (el ? [...el.children].find((c) => c.localName === name) : null);
+    const val = (el, name) => { const x = child(el, name); return x ? attr(x, "val") ?? "" : null; }, part = (name) => (files[name] ? xml(files[name]) : null);
+    const targets = {}; for (const r of part("word/_rels/document.xml.rels")?.getElementsByTagName("Relationship") || []) targets[r.getAttribute("Id")] = r.getAttribute("Target");
+    const styles = {}; for (const st of at(part("word/styles.xml"), "style")) styles[attr(st, "styleId")] = st;
+    const numbering = part("word/numbering.xml"), abstract = {}, numbers = {};
+    for (const a of at(numbering, "abstractNum")) abstract[attr(a, "abstractNumId")] = Object.fromEntries(at(a, "lvl").map((l) => [attr(l, "ilvl"), val(l, "numFmt")]));
+    for (const n of at(numbering, "num")) numbers[attr(n, "numId")] = abstract[val(n, "abstractNumId")] || {};
+    const on = (rp, name) => { const said = val(rp, name); return said !== null && !/^(0|false|off|none)$/.test(said); };
+    const wordsOf = (rp) => {
+      if (!rp) return {};
+      const color = val(rp, "color"), fill = attr(child(rp, "shd"), "fill"), v = val(rp, "vertAlign"), size = val(rp, "sz"), marked = val(rp, "highlight");
+      return { b: on(rp, "b"), i: on(rp, "i"), u: on(rp, "u"), s: on(rp, "strike"), color: color && color !== "auto" ? color.toUpperCase() : "", size: size ? Number(size) / 2 : 0,
+        font: attr(child(rp, "rFonts"), "ascii") || "", bg: marked && NAMED[marked] ? NAMED[marked] : fill && fill !== "auto" ? fill.toUpperCase() : "", v: v === "superscript" ? "sup" : v === "subscript" ? "sub" : "" };
     };
-    const body = at(doc, "body")[0];
-    return [...(body ? body.children : [])].map((el) => el.localName === "p" ? para(el)
-      : el.localName === "tbl" ? `<table border="1">${[...at(el, "tr")].map((tr) => `<tr>${[...at(tr, "tc")].map((tc) => `<td>${[...at(tc, "p")].map(para).join("")}</td>`).join("")}</tr>`).join("")}</table>` : "")
-      .join("").replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
+    const runs = (el, href = "") => [...el.children].flatMap((c) => {
+      if (c.localName === "hyperlink") return runs(c, targets[c.getAttribute("r:id")] || (attr(c, "anchor") ? `#${attr(c, "anchor")}` : ""));
+      if (c.localName !== "r") return /^(ins|smartTag|sdt|sdtContent|fldSimple)$/.test(c.localName) ? runs(c, href) : [];
+      const style = { ...wordsOf(child(c, "rPr")), href };
+      return [...c.children].flatMap((x) => {
+        if (x.localName === "t") return [{ ...style, text: x.textContent }];
+        if (x.localName === "tab") return [{ ...style, text: "\t" }];
+        if (x.localName === "br" || x.localName === "cr") return attr(x, "type") === "page" ? [{ turned: true }] : [{ br: true, text: "" }];
+        const blip = x.localName === "drawing" ? [...x.getElementsByTagName("*")].find((e) => e.localName === "blip") : null, name = blip && targets[blip.getAttribute("r:embed")];
+        const bytes = name && (files[`word/${name}`] || files[name.replace(/^\//, "")]); if (!bytes) return [];
+        const extent = [...x.getElementsByTagName("*")].find((e) => e.localName === "extent");
+        return [{ img: { src: dataUrl(bytes, name) }, text: "", width: extent ? Number(extent.getAttribute("cx")) / 12700 : 0 }];
+      });
+    });
+    const para = (p) => {
+      const pp = child(p, "pPr"), id = val(pp, "pStyle") || "", style = styles[id], heading = (id.match(/^Heading(\d)$/i) || (val(style, "name") || "").match(/^heading (\d)$/i) || [])[1];
+      const num = child(pp, "numPr") || child(child(style, "pPr"), "numPr"), numId = num && val(num, "numId"), level = num ? Number(val(num, "ilvl") || 0) : 0;
+      const jc = val(pp, "jc"), ind = child(pp, "ind"), room = child(pp, "spacing"), points = (el, name) => (attr(el, name) !== null ? Number(attr(el, name)) / 20 : undefined);
+      const block = { type: heading ? `h${Math.min(6, heading)}` : "p", align: { both: "justify", start: "left", end: "right" }[jc] || jc || "left", before: points(room, "before"), after: points(room, "after"),
+        indent: points(ind, "left") ?? points(ind, "start") ?? 0, lineHeight: attr(room, "line") && (attr(room, "lineRule") || "auto") === "auto" ? Math.round((Number(attr(room, "line")) / 240) * 100) / 100 : 0, runs: runs(p) };
+      if (numId && numId !== "0" && !heading) Object.assign(block, { type: "li", list: /^(bullet|none)$/.test((numbers[numId] || {})[level] || "bullet") ? "ul" : "ol", level, id: numId, indent: Math.max(0, block.indent - 36 * (level + 1)) });
+      const turned = block.runs.some((r) => r.turned); block.runs = block.runs.filter((r) => !r.turned);
+      if (!block.runs.length && at(pp, "pBdr").length) return [{ type: "hr", runs: [] }];
+      return turned ? (block.runs.length ? [{ type: "pagebreak", runs: [] }, block] : [{ type: "pagebreak", runs: [] }]) : [block];
+    };
+    const inside = (el) => [...(el ? el.children : [])].flatMap((c) => c.localName === "p" ? para(c) : c.localName === "tbl" ? [{ type: "table", rows: [...c.children].filter((tr) => tr.localName === "tr")
+      .map((tr) => [...tr.children].filter((tc) => tc.localName === "tc").map(inside)) }] : /^(sdt|sdtContent)$/.test(c.localName) ? inside(c) : []);
+    return inside(at(part("word/document.xml"), "body")[0]);
   }
-  function fromOdt(doc) {
-    const T = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-    const inner = (el) => [...el.childNodes].map((c) => c.nodeType === 3 ? esc(c.textContent) : c.localName === "line-break" ? "<br>" : c.localName === "s" ? " " : inner(c)).join("");
-    return [...doc.getElementsByTagNameNS(T, "*")].filter((el) => el.localName === "p" || el.localName === "h")
-      .map((el) => el.localName === "h" ? `<h${el.getAttributeNS(T, "outline-level") || 1}>${inner(el)}</h${el.getAttributeNS(T, "outline-level") || 1}>` : `<p>${inner(el) || "<br>"}</p>`).join("");
+  function fromOdt(files) {
+    const doc = xml(files["content.xml"]), styles = new Map(), kinds = {}; let lists = 0;
+    for (const d of [files["styles.xml"] ? xml(files["styles.xml"]) : null, doc]) if (d) {
+      for (const st of d.getElementsByTagName("style:style")) styles.set(`${st.getAttribute("style:family")} ${st.getAttribute("style:name")}`, st);
+      for (const l of d.getElementsByTagName("text:list-style")) kinds[l.getAttribute("style:name")] = Object.fromEntries([...l.children].map((c) => [c.getAttribute("text:level"), /number$/.test(c.localName) ? "ol" : "ul"]));
+    }
+    const said = (family, name, of, key) => {
+      for (let n = 0, st = styles.get(`${family} ${name}`); st && n < 9; n++, st = styles.get(`${family} ${st.getAttribute("style:parent-style-name")}`)) {
+        const p = [...st.children].find((c) => c.localName === `${of}-properties`); if (p && p.hasAttribute(key)) return p.getAttribute(key);
+      }
+      return null;
+    };
+    const points = (length) => { const m = String(length || "").match(/^(-?[\d.]+)(pt|in|cm|mm|px|pc)$/); return m ? Math.round(Number(m[1]) * { pt: 1, in: 72, cm: 28.3465, mm: 2.83465, px: 0.75, pc: 12 }[m[2]] * 2) / 2 : undefined; };
+    const wordsOf = (family, name) => {
+      const p = (key) => said(family, name, "text", key), out = {}, hexed = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c.slice(1).toUpperCase() : ""), put = (key, value, how) => { if (value !== null) out[key] = how(value); };
+      put("b", p("fo:font-weight"), (x) => x === "bold" || Number(x) >= 600); put("i", p("fo:font-style"), (x) => x === "italic" || x === "oblique"); put("u", p("style:text-underline-style"), (x) => x !== "none");
+      put("s", p("style:text-line-through-style"), (x) => x !== "none"); put("color", p("fo:color"), hexed); put("bg", p("fo:background-color"), hexed); put("size", p("fo:font-size"), (x) => points(x) || 0);
+      put("font", p("fo:font-family") ?? p("style:font-name"), (x) => x.replace(/['"]/g, "")); put("v", p("style:text-position"), (x) => (/^(super|[1-9])/.test(x) ? "sup" : /^(sub|-)/.test(x) ? "sub" : ""));
+      return out;
+    };
+    const runs = (el, style) => [...el.childNodes].flatMap((c) => {
+      if (c.nodeType === 3) { const text = c.textContent.replace(/\s+/g, " "); return text ? [{ ...style, text }] : []; }
+      if (c.nodeName === "text:line-break") return [{ br: true, text: "" }];
+      if (c.nodeName === "text:s") return [{ ...style, text: " ".repeat(Number(c.getAttribute("text:c")) || 1) }];
+      if (c.nodeName === "text:tab") return [{ ...style, text: "\t" }];
+      if (c.nodeName === "text:a") return runs(c, { ...style, href: c.getAttribute("xlink:href") || "" });
+      if (c.nodeName === "text:span") return runs(c, { ...style, ...wordsOf("text", c.getAttribute("text:style-name")) });
+      if (/^(text:note|office:annotation)$/.test(c.nodeName)) return [];
+      if (c.nodeName === "draw:image") { const name = c.getAttribute("xlink:href") || "", bytes = files[name.replace(/^\.\//, "")];
+        return bytes ? [{ img: { src: dataUrl(bytes, name) }, text: "", width: points(c.parentElement.getAttribute("svg:width")) || 0 }] : []; }
+      return runs(c, style);
+    });
+    const para = (el, more = {}) => {
+      const name = el.getAttribute("text:style-name"), p = (key) => said("paragraph", name, "paragraph", key), heading = el.nodeName === "text:h", tall = p("fo:line-height");
+      const block = { type: heading ? `h${Math.min(6, Number(el.getAttribute("text:outline-level")) || 1)}` : "p", align: { end: "right", start: "left" }[p("fo:text-align")] || p("fo:text-align") || "left",
+        indent: points(p("fo:margin-left")) || 0, before: points(p("fo:margin-top")), after: points(p("fo:margin-bottom")), lineHeight: /%$/.test(tall || "") ? parseFloat(tall) / 100 : 0, runs: runs(el, heading ? {} : wordsOf("paragraph", name)), ...more };
+      const ruled = !block.runs.length && /solid/.test(p("fo:border-bottom") || ""), made = ruled ? { type: "hr", runs: [] } : block;
+      return p("fo:break-before") === "page" ? (block.runs.length || ruled ? [{ type: "pagebreak", runs: [] }, made] : [{ type: "pagebreak", runs: [] }]) : [made];
+    };
+    const inside = (el, list = null) => [...el.children].flatMap((c) => {
+      if (c.nodeName === "text:p" || c.nodeName === "text:h") return para(c, list ? { type: "li", list: (list.kinds || {})[list.level + 1] || "ul", level: list.level, id: list.id } : {});
+      if (c.nodeName === "text:list") return inside(c, { level: list ? list.level + 1 : 0, id: list ? list.id : ++lists, kinds: kinds[c.getAttribute("text:style-name")] || (list && list.kinds) });
+      if (c.nodeName === "table:table") return [{ type: "table", rows: [...c.getElementsByTagName("table:table-row")].map((tr) => [...tr.children].filter((td) => td.nodeName === "table:table-cell").map((td) => inside(td))) }];
+      return /^(text:(list-item|list-header|section)|office:text)$/.test(c.nodeName) ? inside(c, list) : [];
+    });
+    return inside(doc.getElementsByTagName("office:body")[0]);
   }
   function fromRtf(text) {
-    let out = "", depth = 0; const skip = [];
+    const colors = [], fonts = {}, out = [], stack = [], ansi = new TextDecoder("windows-1252");
+    let now = { uc: 1 }, set = {}, runs = [], cell = [], row = [], table = null, picture = null, asked = "", color = [0, 0, 0], leave = 0, bullet = "", numbered = null;
+    const listKinds = {}, listOf = {}; let levels = [], named = 0;
+    const say = (piece) => {
+      if (leave > 0) { leave--; return; }
+      if (now.dest === "fonts") fonts[now.f] = ((fonts[now.f] || "") + piece).replace(/;$/, "");
+      else if (now.dest === "colors") { if (piece === ";") { colors.push(color.map((n) => n.toString(16).padStart(2, "0")).join("").toUpperCase()); color = [0, 0, 0]; } }
+      else if (now.dest === "asked") asked += piece; else if (now.dest === "bullet") bullet += piece; else if (now.dest === "picture") picture.hex += piece.trim();
+      else if (!now.dest) {
+        const style = { b: !!now.b, i: !!now.i, u: !!now.u, s: !!now.s, color: colors[now.cf || 0] === "000000" ? "" : colors[now.cf || 0] || "", bg: now.bg ? colors[now.bg] || "" : "", size: (now.fs || 0) / 2, font: fonts[now.f] || "", v: now.v || "", href: now.href || "" };
+        const last = runs[runs.length - 1], key = JSON.stringify(style);
+        if (last && last.key === key) last.text += piece; else runs.push({ ...style, key, text: piece });
+      }
+    };
+    const end = () => {
+      const block = { type: set.outline !== undefined ? `h${set.outline + 1}` : "p", align: set.align || "left", indent: Math.max(0, (set.li || 0) / 20), before: set.sb === undefined ? undefined : set.sb / 20,
+        after: set.sa === undefined ? undefined : set.sa / 20, lineHeight: set.sl && set.slmult ? Math.round((set.sl / 240) * 100) / 100 : 0, runs };
+      const said = numbered && (listKinds[listOf[set.ls]] || [])[set.ilvl || 0];
+      const kind = set.kind || said || (numbered && bullet.trim() ? (/^[\s(]*[0-9a-z]+[.)]/i.test(bullet) ? "ol" : "ul") : "");
+      if (kind) { const level = set.ilvl ?? Math.max(0, Math.round((set.li || 0) / 720) - 1), before = out[out.length - 1];
+        Object.assign(block, { type: "li", list: kind, level, id: set.ls ?? (before && before.type === "li" ? before.id : out.length + 1), indent: Math.max(0, block.indent - 36 * (level + 1)) }); }
+      const ruled = set.ruled && !runs.length; runs = []; bullet = ""; numbered = null; set.kind = "";
+      return ruled ? { type: "hr", runs: [] } : block;
+    };
+    const place = (block) => { if (set.inside) cell.push(block); else { table = null; out.push(block); } };
+    const words = {
+      par: () => place(end()), line: () => runs.push({ br: true, text: "" }), tab: () => say("\t"), page: () => { if (runs.length) place(end()); out.push({ type: "pagebreak", runs: [] }); },
+      cell: () => { cell.push(end()); row.push(cell); cell = []; }, row: () => { if (!table) { table = { type: "table", rows: [] }; out.push(table); } table.rows.push(row); row = []; cell = []; },
+      pard: () => { set = {}; }, plain: () => { now = { uc: now.uc, dest: now.dest, href: now.href }; }, intbl: () => { set.inside = true; }, trowd: () => { row = []; cell = []; },
+      qc: () => { set.align = "center"; }, qr: () => { set.align = "right"; }, qj: () => { set.align = "justify"; }, ql: () => { set.align = "left"; }, brdrb: () => { set.ruled = true; }, outlinelevel: (n) => { if (n < 6) set.outline = n; },
+      li: (n) => { if (now.dest !== "lists") set.li = n; }, sb: (n) => { set.sb = n; }, sa: (n) => { set.sa = n; }, sl: (n) => { set.sl = Math.abs(n); }, slmult: (n) => { set.slmult = n; }, ls: (n) => { if (now.dest === "lists") listOf[n] = named; else { set.ls = n; numbered = true; } }, ilvl: (n) => { set.ilvl = n; },
+      b: (n) => { now.b = n !== 0; }, i: (n) => { now.i = n !== 0; }, ul: (n) => { now.u = n !== 0; }, ulnone: () => { now.u = false; }, strike: (n) => { now.s = n !== 0; }, super: () => { now.v = "sup"; }, sub: () => { now.v = "sub"; }, nosupersub: () => { now.v = ""; },
+      cf: (n) => { now.cf = n; }, cb: (n) => { now.bg = n; }, chcbpat: (n) => { now.bg = n; }, highlight: (n) => { now.bg = n; }, f: (n) => { now.f = n; }, fs: (n) => { now.fs = n; }, uc: (n) => { now.uc = n; },
+      red: (n) => { color[0] = n; }, green: (n) => { color[1] = n; }, blue: (n) => { color[2] = n; }, u: (n) => { say(String.fromCharCode(((n % 65536) + 65536) % 65536)); leave = now.uc; },
+      fonttbl: () => { now.dest = "fonts"; }, colortbl: () => { now.dest = "colors"; }, fldinst: () => { now.dest = "asked"; asked = ""; }, fldrslt: () => { now.dest = undefined; now.href = (asked.match(/HYPERLINK\s+"([^"]+)"/) || [])[1] || ""; },
+      pict: () => { now.dest = "picture"; picture = { hex: "", type: "" }; }, pngblip: () => { picture.type = "png"; }, jpegblip: () => { picture.type = "jpg"; }, picwgoal: (n) => { picture.width = n / 20; }, shppict: () => { now.dest = undefined; },
+      pntext: () => { now.dest = "bullet"; }, listtext: () => { now.dest = "bullet"; }, pn: () => { now.dest = "leave"; }, pnlvlblt: () => { set.kind = "ul"; }, pndec: () => { set.kind = "ol"; }, pnlcltr: () => { set.kind = "ol"; }, pnlcrm: () => { set.kind = "ol"; },
+      listtable: () => { now.dest = "lists"; }, listoverridetable: () => { now.dest = "lists"; }, list: () => { levels = []; }, levelnfc: (n) => { levels.push(n === 23 || n === 255 ? "ul" : "ol"); },
+      listid: (n) => { named = n; if (levels.length) listKinds[n] = levels; levels = []; },
+      bullet: () => say("•"), emdash: () => say("—"), endash: () => say("–"), lquote: () => say("‘"), rquote: () => say("’"), ldblquote: () => say("“"), rdblquote: () => say("”"),
+      ...Object.fromEntries(["stylesheet", "info", "header", "footer", "nonshppict", "generator", "leveltext", "levelnumbers", "listname", "pntxta", "pntxtb"].map((w) => [w, () => { now.dest = "leave"; }])),
+    };
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
-      if (ch === "{") { depth++; continue; }
-      if (ch === "}") { if (skip.length && skip[skip.length - 1] === depth) skip.pop(); depth--; continue; }
-      if (ch === "\\") {
-        const m = text.slice(i + 1).match(/^([a-z]+)(-?\d+)? ?|^([\\{}])|^'([0-9a-f]{2})/i);
-        if (!m) continue;
-        i += m[0].length;  // now on the last character the control took
-        if (m[3]) { if (!skip.length) out += m[3]; continue; }
-        if (m[4]) { if (!skip.length) out += String.fromCharCode(parseInt(m[4], 16)); continue; }
-        const word = m[1];
-        if (/^(fonttbl|colortbl|stylesheet|info|pict|header|footer)$/.test(word)) skip.push(depth);
-        else if (!skip.length && (word === "par" || word === "line")) out += "\n";
-        else if (!skip.length && word === "tab") out += "\t";
-        else if (!skip.length && word === "u") { out += String.fromCharCode(((Number(m[2]) % 65536) + 65536) % 65536); if (text[i + 1] === "?") i++; }
+      if (ch === "{") { stack.push(now); now = { ...now }; continue; }
+      if (ch === "}") {
+        const was = now; now = stack.pop() || now; leave = 0;
+        if (was.dest === "picture" && now.dest !== "picture" && picture && picture.type) { const bytes = Uint8Array.from(picture.hex.match(/../g) || [], (h) => parseInt(h, 16));
+          runs.push({ img: { src: dataUrl(bytes, `.${picture.type}`) }, text: "", width: picture.width || 0 }); picture = null; }
         continue;
       }
-      if (!skip.length && ch !== "\r" && ch !== "\n") out += ch;
+      if (ch !== "\\") { if (ch !== "\r" && ch !== "\n") say(ch); continue; }
+      const m = text.slice(i + 1, i + 60).match(/^([a-z]+)(-?\d+)? ?|^'([0-9a-f]{2})|^([\s\S])/i);
+      if (!m) continue;
+      i += m[0].length;
+      if (m[3]) say(ansi.decode(Uint8Array.of(parseInt(m[3], 16))));
+      else if (m[4]) { if (m[4] === "*") { const known = (text.slice(i + 1).match(/^\s*\\([a-z]+)/) || [])[1]; if (!/^(fldinst|shppict|pn|listtable|listoverridetable)$/.test(known)) now.dest = "leave"; }
+        else if (m[4] === "\n" || m[4] === "\r") words.par(); else if (m[4] === "~") say("\u00a0"); else if (m[4] === "_") say("‑"); else if (/[\\{}]/.test(m[4])) say(m[4]); }
+      else if (now.dest !== "leave" || /^pn(lvlblt|dec|lcltr|lcrm)$/.test(m[1])) { const does = Object.hasOwn(words, m[1]) ? words[m[1]] : null; if (does) does(m[2] === undefined ? undefined : Number(m[2])); }
     }
-    return fromText(out);
+    if (runs.length) place(end());
+    // The size most of the words are in is the document's own.
+    const all = (some) => some.flatMap((b) => (b.type === "table" ? b.rows.flat().flatMap(all) : b.runs)), much = {};
+    for (const r of all(out)) if (r.size) much[r.size] = (much[r.size] || 0) + r.text.length;
+    const usual = Number(Object.keys(much).sort((a, b) => much[b] - much[a])[0] || 0);
+    for (const r of all(out)) { delete r.key; if (r.size === usual) r.size = 0; }
+    return out;
   }
   const fromText = (text) => String(text).replace(/\r\n?/g, "\n").split(/\n{2,}|\n/).map((p) => `<p>${esc(p) || "<br>"}</p>`).join("");
   function fromMd(text) {
@@ -525,10 +778,10 @@
     const kind = kindOf(file.name);
     if (KINDS[kind] && KINDS[kind].writeOnly) throw new Error(`a ${KINDS[kind].label} file is written here, not opened`);
     const buffer = file.file ? await file.file.arrayBuffer() : file.dataUrl ? await (await fetch(file.dataUrl)).arrayBuffer() : new TextEncoder().encode(file.text || "").buffer;
-    if (kind === "docx") return fromDocx(xml((await unzip(buffer))["word/document.xml"]));
-    if (kind === "odt") return fromOdt(xml((await unzip(buffer))["content.xml"]));
+    if (kind === "docx") return clean(htmlOf(fromDocx(await unzip(buffer))));
+    if (kind === "odt") return clean(htmlOf(fromOdt(await unzip(buffer))));
     const text = file.text != null ? file.text : new TextDecoder().decode(buffer);
-    if (kind === "rtf") return fromRtf(text);
+    if (kind === "rtf") return clean(htmlOf(fromRtf(text)));
     if (kind === "html") return clean(text);
     if (kind === "md") return fromMd(text);
     return fromText(text);

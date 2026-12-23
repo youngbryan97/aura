@@ -93,7 +93,7 @@ async def test_a_docx_from_another_program_is_opened_back(tmp_path):
         rtf = await page.evaluate("""() => app.formats.read({name: 'x.rtf', text: '{\\\\rtf1\\\\ansi{\\\\fonttbl{\\\\f0 Arial;}}Hello \\\\b world\\\\b0\\\\par Next}'})""")
         await browser.close()
     assert "<h1>From elsewhere</h1>" in html and "<strong>bold</strong>" in html
-    assert "Hello world" in rtf and "Next" in rtf and "Arial" not in rtf
+    assert "Hello <strong>world</strong>" in rtf and "<p>Next</p>" in rtf
 
 
 def test_the_formats_a_program_saves_are_read_from_what_is_written():
