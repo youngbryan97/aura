@@ -189,6 +189,36 @@ def test_a_changed_condition_or_an_unconsumed_clause_blocks_inference(text):
     assert read_observation_prediction(text) is None
 
 
+def test_conflicting_measurements_cannot_be_regrouped_into_longer_cases():
+    from core.cognition.observation_prediction import (
+        predict_from_observations,
+        read_observation_prediction,
+    )
+    from core.learning.repeated_observations import infer_passages
+
+    text = (
+        "Input 8 gave 3. Input 8 gave 11. Input 4 gave -9. Input 4 gave -5. "
+        "Input 10 gave 7. Input 10 gave 17. Input -5 gave 2. Input -5 gave -3. "
+        "Input 2 gave 4. Input 2 gave how many?"
+    )
+    # Pairs seem to support 2 + 4 = 6 only if the first output becomes
+    # another input. The shortest repeated sentence forbids that reading.
+    for limit in (4, 20):
+        with pytest.raises(ValueError):
+            infer_passages(text, max_inputs=3, max_rows=limit)
+    assert read_observation_prediction(text) is None
+    assert predict_from_observations({"text": text})[3]["status"] == "unresolved"
+
+
+def test_shortest_frame_also_handles_even_numbers_of_consistent_cases():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    text = " ".join(f"Input {i} gave {2 * i}." for i in range(1, 10)) + " Input 10 gave how many?"
+    _, answer, _, proof = predict_from_observations({"text": text})
+    assert proof["reading"]["sentences_per_case"] == 1
+    assert proof["observations"] == 9 and answer == "20"
+
+
 REFERENCE = " ".join(
     f"When the supply is {a} and the trim is {b}, the margin is {a - b}."
     for a, b in ((8, 3), (4, 9), (10, 7), (5, 2), (2, 4), (3, -1))
@@ -204,6 +234,59 @@ def _sparse(rows):
 
 
 TRANSFER = REFERENCE + " " + _sparse(((3, 10, 7), (7, 3, -4)))
+
+
+def test_clause_reordering_does_not_let_identical_inputs_have_contradictory_outputs():
+    from core.cognition.observation_prediction import (
+        predict_from_observations,
+        read_observation_prediction,
+    )
+
+    source = (
+        "When the supply is 8 and the trim is 3, the margin is 5. "
+        "When the supply is 4 and the trim is 9, the margin is -5. "
+        "When the supply is 10 and the trim is 7, the margin is 3. "
+        "The margin is 4 when the trim is -1 and the supply is 3. "
+    )
+    question = "When the supply is 16 and the trim is 13, the margin is how many?"
+    proof = predict_from_observations({"text": source + question})[3]
+    assert proof["observations"] == 4 and proof["result"] == 3
+    conflict = (
+        "When the supply is 8 and the trim is 3, the margin is -5. "
+        "When the supply is 4 and the trim is 9, the margin is 5. "
+    )
+    text = source + conflict + question
+    assert read_observation_prediction(text) is None
+    rejected = predict_from_observations({"text": text})[3]
+    assert rejected["status"] == "unresolved" and "result" not in rejected
+
+
+@pytest.mark.parametrize("form", [
+    "When the trim is {0} and the gross is {1}, the net is {2}",
+    "The net is {2} when the trim is {0} and the gross is {1}",
+    "The trim is {0}. The gross is {1}. The net is {2}",
+])
+def test_partial_renaming_respects_shared_fields_and_outcome_roles(form):
+    from core.cognition.observation_prediction import predict_from_observations
+
+    def predict(frame):
+        text = REFERENCE + " " + _trials(frame, (16, 13, "how many"), ((3, 10, 7), (7, 3, -4)))
+        return predict_from_observations({"text": text})[3]
+
+    result = predict(form)
+    assert result["result"] == -3 and result["matching_orders"] == [[1, 0]]
+    for wrong in (form.replace("trim", "supply"), form.replace("trim", "margin"), form.replace("net", "supply")):
+        rejected = predict(wrong)
+        assert rejected["status"] == "unresolved" and "result" not in rejected
+
+
+def test_a_fixed_shared_input_cannot_be_reassigned_to_an_unrelated_varying_column():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    form = "When the supply is 9 and the trim is {0} and the gross is {1}, the net is {2}"
+    text = REFERENCE + " " + _trials(form, (16, 13, "how many"), ((3, 10, 7), (7, 3, -4)))
+    proof = predict_from_observations({"text": text})[3]
+    assert proof["status"] == "unresolved" and "result" not in proof
 
 
 def test_frozen_source_carries_over_to_two_renamed_cases_in_opposite_order():

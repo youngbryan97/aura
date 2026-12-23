@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from itertools import permutations
 from typing import Any, NamedTuple
 
@@ -225,6 +226,18 @@ class _RoleAlignment(NamedTuple):
     unique: bool
 
 
+def compatible_input_orders(
+    left_names: tuple[str, ...], right_names: tuple[str, ...],
+) -> Iterator[tuple[int, ...]]:
+    """Only unnamed correspondences are free. A shared field keeps its role."""
+    if len(left_names) != len(right_names):
+        raise ValueError("Input correspondence needs equally many fields.")
+    fixed = [(i, right_names.index(name)) for i, name in enumerate(left_names) if name in right_names]
+    for order in permutations(range(len(right_names))):
+        if all(order[i] == other for i, other in fixed):
+            yield order
+
+
 def _identify_roles(
     first: Program, second: Program, left_names: tuple[str, ...], right_names: tuple[str, ...],
     left_types: tuple[type, ...], right_types: tuple[type, ...], result_type: type,
@@ -236,13 +249,10 @@ def _identify_roles(
     have_polynomial = (first_poly is not None and second_poly is not None
                        and len(first_poly[1]) == len(second_poly[1]))
     terms = dict(first_poly[1]) if have_polynomial else {}
-    shared = set(left_names) & set(right_names)
     work = 0
     found = None
-    for order in permutations(range(len(right_names))):
-        if any(left_types[index] is not right_types[other] or (
-            left_names[index] != right_names[other] and (left_names[index] in shared or right_names[other] in shared)
-        ) for index, other in enumerate(order)):
+    for order in compatible_input_orders(left_names, right_names):
+        if any(left_types[index] is not right_types[other] for index, other in enumerate(order)):
             continue
         work += 1 + len(second.instructions) + len(terms) * len(order)
         if work > _MAX_ALIGNMENT_WORK:

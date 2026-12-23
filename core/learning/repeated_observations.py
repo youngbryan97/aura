@@ -71,40 +71,42 @@ def infer_passages(
             tokens.append("." if match[0] == "?" else match[0])
     if len(holes) != 1 or not any(token and token.isalpha() for token in tokens):
         raise ValueError("There must be one missing quantity in a passage.")
-    found = []
-    for cases in range(min_observations + 1, min(max_rows + 1, len(slots) // 2) + 1):
+    # Fix the shortest repeating sentence frame before looking at any values.
+    # Repeated or inconsistent measurements must never turn into extra
+    # independent variables by concatenating two cases into one.
+    for cases in range(min(len(slots), tokens.count(".")), min_observations, -1):
         width, remainder = divmod(len(tokens), cases)
         if remainder or len(slots) % cases or tokens[width - 1] != ".":
             continue
         frame = tokens[:width]
-        if frame * cases != tokens:
-            continue
-        columns = len(slots) // cases
-        target = holes[0] - (cases - 1) * columns
-        if not 0 <= target < columns:
-            continue
-        groups = [slots[start:start + columns] for start in range(0, len(slots), columns)]
-        known = groups[:-1]
-        variables = []
-        for index in range(columns):
-            if index == target:
-                continue
-            if len({int(row[index][0]) for row in known}) > 1:
-                variables.append(index)
-            elif int(groups[-1][index][0]) != int(known[0][index][0]):
-                break
-        else:
-            if not 1 <= len(variables) <= max_inputs:
-                continue
-            inputs = tuple(tuple(int(row[i][0]) for i in variables) for row in groups)
-            if len(set(inputs[:-1])) != len(known):
-                continue
-            found.append(PassageReading(
-                inputs=inputs, outputs=tuple(int(row[target][0]) for row in known),
-                spans=tuple(tuple((offset + item.start(), offset + item.end()) for item in row) for row in groups),
-                input_columns=tuple(variables), target_column=target,
-                sentences_per_case=frame.count("."),
-            ))
-    if len(found) != 1:
+        if frame * cases == tokens:
+            break
+    else:
         raise ValueError("The cases do not establish a unique alignment of all the quantities.")
-    return found[0]
+    if cases - 1 > max_rows:
+        raise ValueError("The number of observations exceeds the reading budget.")
+    columns = len(slots) // cases
+    target = holes[0] - (cases - 1) * columns
+    if not 0 <= target < columns:
+        raise ValueError("Only the final case may have a missing quantity.")
+    groups = [slots[start:start + columns] for start in range(0, len(slots), columns)]
+    known = groups[:-1]
+    variables = []
+    for index in range(columns):
+        if index == target:
+            continue
+        if len({int(row[index][0]) for row in known}) > 1:
+            variables.append(index)
+        elif int(groups[-1][index][0]) != int(known[0][index][0]):
+            raise ValueError("A fixed condition changed in the requested case.")
+    if not 1 <= len(variables) <= max_inputs:
+        raise ValueError("The repeated frame must have a bounded set of varying inputs.")
+    inputs = tuple(tuple(int(row[i][0]) for i in variables) for row in groups)
+    if len(set(inputs[:-1])) != len(known):
+        raise ValueError("The repeated frame contains duplicate input cases.")
+    return PassageReading(
+        inputs=inputs, outputs=tuple(int(row[target][0]) for row in known),
+        spans=tuple(tuple((offset + item.start(), offset + item.end()) for item in row) for row in groups),
+        input_columns=tuple(variables), target_column=target,
+        sentences_per_case=frame.count("."),
+    )

@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from itertools import permutations
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,6 +22,7 @@ from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 _TEXT_LIMIT = 4096
 _COMPOSITION_ROUNDS = 2
 _OUTCOME = re.compile(r"what\s+(?:is|was|will be|would be)\s+(?:the\s+)?(?P<label>.+)", re.IGNORECASE)
+_QUANTITY = re.compile(r"(?:the\s+)?(?P<label>.+?)\s+(?:is|are|was|were)\s+how\s+(?:many|much)", re.IGNORECASE)
 
 
 class ObservationPrediction(BaseModel):
@@ -76,36 +76,72 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
     return found[0]
 
 
+def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...], str]:
+    """Recover explicit field names from the first complete instance of the repeated frame."""
+    frame = ".".join(text.strip().split(".")[:passage.sentences_per_case])
+    if re.search(r"\b(?:when|if)\s+", frame, re.I):
+        condition, outcome = split_conditional(frame)
+        inputs = tuple(read_named_values(condition))
+        result, = read_named_values(outcome)
+        outcome_last = bool(re.match(r"(?:when|if)\s+", frame, re.I))
+        if passage.target_column != (len(inputs) if outcome_last else 0):
+            raise ValueError("The missing quantity must be the stated outcome.")
+        names = (*inputs, result) if outcome_last else (result, *inputs)
+    else:
+        # Preserve named measurements even when other sentences in the
+        # same passage describe unnamed quantities.
+        columns = []
+        for sentence in frame.split("."):
+            try:
+                columns.extend(read_named_values(sentence))
+            except ValueError:
+                for _ in re.finditer(r"[0-9]+", sentence):
+                    columns.append(f"column {len(columns) + 1}")
+        names = tuple(columns)
+    if len(set(names)) != len(names) or len(names) != len(passage.spans[0]):
+        raise ValueError("The new measurements must have distinct, unambiguous roles.")
+    if any(valid_label(name) and i != passage.target_column and i not in passage.input_columns
+           for i, name in enumerate(names)):
+        raise ValueError("A named input cannot be dropped as a fixed setting during transfer.")
+    return tuple(names[i] for i in passage.input_columns), names[passage.target_column]
+
+
 def _read_question(text: str) -> _Question:
-    from core.learning.active_procedure import _MAX_ROWS
-
-    if re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
-        reference = ""
-        try:
-            passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
-        except ValueError:
-            reference, passage = _paired_passages(text, _MAX_ROWS - 1)
-        observed = tuple(TaskInstance(row, output)
-                         for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
-        fields = tuple(f"column {i + 1}" for i in passage.input_columns)
-        return _Question("missing quantity", fields, observed, passage.inputs[-1], passage, reference)
-    return _named_question(text)
-
-
-def _named_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
     examples, separator, question = text.strip().rpartition(".")
     if not separator or not question.rstrip().endswith("?"):
         raise ValueError("The observations need a final question about a new case.")
+    # A known conditional schema remains one data set, even when clauses
+    # trade places. Only failure to identify that schema may start a search
+    # for two frames. Failed checks on named inputs must stay failures.
+    try:
+        fields, target, rows = read_observations(
+            examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
+        )
+    except ValueError:
+        if not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
+            raise
+        reference = ""
+        try:
+            passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        except ValueError:
+            reference, passage = _paired_passages(text, _MAX_ROWS - 1)
+            fields, target = _transfer_roles(text[len(reference):], passage)
+        else:
+            fields = tuple(f"column {i + 1}" for i in passage.input_columns)
+            target = "missing quantity"
+        observed = tuple(TaskInstance(row, output)
+                         for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
+        return _Question(target, fields, observed, passage.inputs[-1], passage, reference)
+
     condition, outcome = split_conditional(question.strip().removesuffix("?"))
-    outcome_question = _OUTCOME.fullmatch(outcome.strip())
+    outcome_question = _OUTCOME.fullmatch(outcome.strip()) or _QUANTITY.fullmatch(outcome.strip())
     if outcome_question is None:
         raise ValueError("The question must name the outcome it asks for.")
     label = " ".join(outcome_question["label"].casefold().split())
     if not valid_label(label):
         raise ValueError("The question must name a single outcome.")
-    fields, target, rows = read_observations(examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
     values = read_named_values(condition)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
@@ -228,6 +264,7 @@ def _transfer(
         _check_rows,
         _named_observations,
         _restore,
+        compatible_input_orders,
         reindex_inputs,
     )
     from core.learning.procedure_induction import ProcedureInducer
@@ -235,6 +272,8 @@ def _transfer(
 
     asked = "the prediction assuming a shared rule"
     examples = _named_observations(question.reference)
+    if question.target in examples["fields"] or examples["outcome"] in question.fields:
+        raise ValueError("A shared name cannot change between input and outcome.")
     artifact = _acquire(
         examples, canonical_request_hash({"statement": question.reference}),
         inducer=ProcedureInducer(max_depth=_COMPOSITION_ROUNDS, max_bank=1500, max_evaluations=120_000),
@@ -248,7 +287,7 @@ def _transfer(
     rivals = {}
     rival_orders = {}
     evaluated = 0
-    for order in permutations(range(frozen.n_inputs)):
+    for order in compatible_input_orders(tuple(examples["fields"]), question.fields):
         target = tuple(TaskInstance(tuple(row.inputs[i] for i in order), row.output)
                        for row in question.observations)
         inputs = tuple(question.inputs[i] for i in order)
