@@ -23,12 +23,11 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import sys
 from collections import Counter
 from typing import Any
 from urllib.parse import urlsplit
-
-from core.config import config
 
 __all__ = ["PageGateway", "PageRefused", "PageScript", "await_browser_call", "get_page_gateway", "page_script"]
 
@@ -36,6 +35,11 @@ _DECLARING = object()
 
 #: What an address may be: a web page, a file of hers, or a blank page.
 _SCHEMES = frozenset({"http", "https", "file", "about"})
+
+
+def _network_access_is_off() -> bool:
+    """The setting as ``core.config`` mirrors it into the environment, which her child processes inherit too."""
+    return os.environ.get("AURA_ALLOW_NETWORK_ACCESS", "1").strip().lower() in {"0", "false", "f", "no", "n", "off"}
 
 
 def _on_this_machine(address: str) -> bool:
@@ -113,7 +117,7 @@ class PageGateway:
         scheme = urlsplit(str(address)).scheme.lower()
         if scheme not in _SCHEMES:
             raise PageRefused(f"{source} asked her page to go to a {scheme or 'schemeless'}: address")
-        if scheme in {"http", "https"} and not _on_this_machine(str(address)) and not config.security.allow_network_access:
+        if scheme in {"http", "https"} and not _on_this_machine(str(address)) and _network_access_is_off():
             raise PageRefused(f"{source} asked her page to leave this machine, and network access is turned off")
         self._counts["go_to", source] += 1
         return page.goto(address, **options)

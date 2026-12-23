@@ -99,9 +99,7 @@ def test_any_other_address_is_refused(address):
     ("http://localhost:8000/", True), ("http://127.0.0.1:9000/a", True), ("http://[::1]:9000/", True),
     ("file:///tmp/a.html", True), ("about:blank", True)])
 def test_with_network_access_off_her_page_stays_on_this_machine(monkeypatch, address, goes):
-    from core.runtime import page_gateway
-
-    monkeypatch.setattr(page_gateway.config.security, "allow_network_access", False)
+    monkeypatch.setenv("AURA_ALLOW_NETWORK_ACCESS", "0")
     if goes:
         assert get_page_gateway().go_to(_Page(), address, source="test") == "went"
         return
