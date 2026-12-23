@@ -73,3 +73,26 @@ def test_clearance_and_center_distance_have_distinct_semantics(gap):
     assert direct["separation"] == "10"
     assert read_written_scale_comparison(text.replace(GAP, gap)) == direct
     assert read_written_scale_comparison(text.replace(GAP, gap.replace("cm", "s"))) is None
+
+
+@pytest.mark.parametrize("opening", ["", "Hey, ", "Well, uh — "])
+@pytest.mark.parametrize(("gap", "number"), [
+    ("4 cm", "4"), ("4—sorry, 5cm", "5"), ("4.2, I meant 5.3 cm", "5.3"),
+])
+def test_a_name_after_a_discourse_marker_and_a_corrected_length(opening, gap, number):
+    from core.language.formal_clauses import formal_clauses
+
+    text = opening + f"Right has radius 2 cm. Left has radius 1 cm. Centers are {gap} apart. Draw circles Right and Left to scale."
+    clauses = formal_clauses(text, limit=4, lengths=True)
+    assert text[slice(*clauses[0].span)] == "Right has radius 2 cm"
+    if number != "4":
+        (start, kept, end), = clauses[2].repairs
+        assert text[kept:end] == number and text[start] == "4"
+    given = read_written_scale_comparison(text)
+    assert given["names"] == ["Right", "Left"] and given["separation"] == number
+
+
+@pytest.mark.parametrize("replacement", ["5,000cm", "5.3.1cm", "5e2cm", "3 to 8cm", "5cm and delete it"])
+def test_a_correction_must_supply_one_complete_length(replacement):
+    text = f"Right has radius 2 cm. Left has radius 1 cm. Centers are 4—sorry, {replacement} apart. Draw circles Right and Left to scale."
+    assert not read_written_scale_comparison(text)

@@ -166,3 +166,24 @@ def test_an_unrelated_process_with_signed_results_and_reversed_order():
 ])
 def test_shortening_never_changes_what_a_measurement_means(query):
     assert read_observation_prediction(". ".join(CASES) + ". " + query) is None
+
+
+@pytest.mark.parametrize("predicate", [
+    "I never get", "I do not get", "I don’t get", "I might get", "I get at least", "I get at most",
+    "I get more than", "I get no more than", "I get fewer than", "I get roughly", "I get close to", "I get up to",
+])
+@pytest.mark.parametrize("short", [True, False])
+def test_repetition_and_ellipsis_cannot_make_a_bound_or_negation_into_an_equality(predicate, short):
+    rows = " ".join(f"With {n} trays, {predicate} {2*n} cups." for n in range(2, 6))
+    query = "6 trays. How many cups?" if short else f"With 6 trays, {predicate} how many cups?"
+    text = f"{rows} {query}"
+    assert read_observation_prediction(text) is None
+    assert predict_from_observations({"text": text})[3]["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("predicate", ["I get", "I get exactly", "the press turns out"])
+def test_exact_output_with_a_new_predicate_can_still_teach_a_short_question(predicate):
+    rows = " ".join(f"With {n} trays, {predicate} {2*n} cups." for n in range(2, 6))
+    given = {"text": rows + " 6 trays. How many cups?"}
+    result = predict_from_observations(given)
+    assert result[1] == "12" and passes_required_replay("prediction from observations", given, result)

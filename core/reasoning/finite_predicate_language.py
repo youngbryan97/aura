@@ -10,16 +10,9 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
+from core.language.quantity_relations import RELATIONS as _RELATIONS
 from core.language.source_wordings import Wording, wordings
 
-# Direction of truth immediately below, at, above the stated boundary.
-_RELATIONS = {
-    "at least": (">=", "011"), "no less than": (">=", "011"),
-    "at most": ("<=", "110"), "no more than": ("<=", "110"), "no greater than": ("<=", "110"),
-    "more than": (">", "001"), "greater than": (">", "001"), "above": (">", "001"), "over": (">", "001"),
-    "less than": ("<", "100"), "below": ("<", "100"), "under": ("<", "100"),
-    "exactly": ("==", "010"), "equal to": ("==", "010"),
-}
 _MULTIPLE = ("divisible by", "multiples of")
 _WORDS = frozenset(("how many count the of em them are is do we get from through thru to between and or not "
                     "but integers ints numbers in range inclusive including both endpoints among take consider "

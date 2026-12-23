@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from core.language.measured_speech import measured_speech
+from core.language.quantity_relations import require_point_observations
 from core.learning.prose_observations import valid_label
 from core.learning.repeated_observations import PassageReading
 
@@ -256,6 +257,7 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
     """Prove a one-to-one alignment of complete sentences with the inferred roles."""
     if len(text) > 4096 or text.count("?") != 1 or offset < 0:
         raise ValueError("The measurements need one question.")
+    require_point_observations(text)
     speech = measured_speech(text)
     text = speech.text
     if re.search(r"[0-9],[0-9]", text):

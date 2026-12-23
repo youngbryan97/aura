@@ -57,7 +57,7 @@ def read_named_scale(text: str) -> dict | None:
     """Use the request's order. Unnamed drawings need two explicit circles."""
     if len(text) > 1024 or "scale" not in text.lower():
         return None
-    clauses = formal_clauses(text, limit=4)
+    clauses = formal_clauses(text, limit=4, lengths=True)
     if len(clauses) != 4:
         return None
     request = distance = None

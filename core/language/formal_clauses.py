@@ -21,14 +21,11 @@ class Clause:
     repairs: tuple[tuple[int, int, int], ...]
 
 
-def formal_clauses(source: str, *, limit: int) -> tuple[Clause, ...]:
+def formal_clauses(source: str, *, limit: int, lengths: bool = False) -> tuple[Clause, ...]:
     """Keep source offsets across decimals, restarts and changed numbers."""
     try:
-        speech = measured_speech(source)
+        speech = measured_speech(source, punctuated_opening=True, lengths=lengths)
     except ValueError:
-        return ()
-    if speech.opening_end and not source[:speech.opening_end].rstrip().endswith((",", "–", "—")):
-        # An unpunctuated opener may instead be an operand or a name.
         return ()
     text = speech.text
     clauses = []

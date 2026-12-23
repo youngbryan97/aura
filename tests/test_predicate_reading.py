@@ -30,6 +30,9 @@ PARTIAL = "how many ints from 1 thru 24 are divisible by?"
     ("How many integers from 1 through 24 are not (divisible by 4 and divisible by 6)?", 22),
     ("Gimme the count of integers from 1 through 24 that are even.", 12),
     ("integers from 5 thru 22, how many of em are above 6, sorry, I meant 9?", 13),
+    ("How many integers from 0 through 8 are fewer than 4?", 4),
+    ("How many integers from 0 through 8 are no fewer than 4?", 5),
+    ("How many integers from 0 through 8 are up to 4?", 5),
     (SPOKEN, 6),
 ])
 def test_checked_whole_readings(said, answer):

@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.language.quantity_relations import require_point_observations
+
 # Whole words and signed integers only. Splitting a range, a code or a
 # decimal into observations would change what the person actually supplied.
 _TOKEN = re.compile(
@@ -65,6 +67,7 @@ def infer_passages(
         raise ValueError("The alignment requires at least two observed cases and a source offset.")
     if len(text) > 4096 or not text.rstrip().endswith("?") or text.count("?") != 1:
         raise ValueError("The repeated cases need one final question.")
+    require_point_observations(text)
     tokens = []
     cursor = 0
     slots = []

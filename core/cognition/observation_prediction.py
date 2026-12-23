@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.language.quantity_relations import require_point_observations
 from core.learning.measurement_roles import align_measurements, question_names_condition
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
@@ -122,6 +123,7 @@ def _aligned_question(passage: PassageReading) -> _Question:
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
+    require_point_observations(text)
     boundaries = observation_periods(text)
     if not boundaries:
         raise ValueError("The observations need a final question about a new case.")

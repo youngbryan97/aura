@@ -11,11 +11,20 @@ import re
 from dataclasses import dataclass
 
 _OPENING = re.compile(r"\s*(?:(?:okay|ok|hey|well|um|uh|so|right)\b[\s,–—]+){1,3}", re.I)
-_REPAIR = re.compile(
-    r"(?<!\S)(?P<old>[+−-]?[0-9]{1,10})\s*(?:—|–|,|\.{3})\s*"
-    r"(?:sorry,?\s+(?:I\s+meant\s+)?|I\s+mean[t]?\s+|make\s+that\s+)"
-    r"(?P<new>[+−-]?[0-9]{1,10})(?=\s|[?.,;]|$)", re.I,
-)
+
+
+def _repair(number: str, following: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<!\S)(?P<old>{number})[ \t]*(?:—|–|,|\.{{3}})[ \t]*"
+        r"(?:sorry,?[ \t]+(?:I[ \t]+meant[ \t]+)?|I[ \t]+mean[t]?[ \t]+|make[ \t]+that[ \t]+)"
+        rf"(?P<new>{number})(?={following}|$)", re.I,
+    )
+
+
+_REPAIR = _repair(r"[+−-]?[0-9]{1,10}", r"\s|[?.,;]")
+# Only a caller whose grammar consumes the entire unit may admit an
+# attached suffix. Never split a scientific exponent, range or digit group.
+_LENGTH_REPAIR = _repair(r"[0-9]{1,20}(?:\.[0-9]{1,20})?", r"\s|[?.,;]|[a-zµμ]{1,14}\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,15 +38,20 @@ class AccountedSpeech:
         return {"opening_end": self.opening_end, "repairs": [list(span) for span in self.repairs]}
 
 
-def measured_speech(text: str) -> AccountedSpeech:
+def measured_speech(text: str, *, punctuated_opening: bool = False, lengths: bool = False) -> AccountedSpeech:
     if not 0 < len(text) <= 4096:
         raise ValueError("This request exceeds the reading budget.")
     start = _OPENING.match(text)
     opening_end = start.end() if start else 0
+    if punctuated_opening and opening_end:
+        # Keep a possible identifier such as Right in “Hey, Right has …”.
+        separator = max(text.rfind(mark, 0, opening_end) for mark in ",–—")
+        opening_end = separator + 1
     chars = list(text.replace("−", "-"))
     chars[:opening_end] = " " * opening_end
     repairs = []
-    for correction in _REPAIR.finditer(text, opening_end):
+    pattern = _LENGTH_REPAIR if lengths else _REPAIR
+    for correction in pattern.finditer(text, opening_end):
         first, last = correction.span("old")
         replacement, end = correction.span("new")
         if len(repairs) >= 4 or text[end:end + 1] in {".", ","} and text[end + 1:end + 2].isdigit():
