@@ -60,7 +60,7 @@ from sqlite3 import Error as SQLiteError
 from typing import Any, NamedTuple
 
 from core.self.denial_scope import complement_names_something_else, denied_bounds
-from core.self.whose_figure import is_a_reading_of_hers
+from core.self.whose_figure import is_a_reading_of_hers, names_one_as_hers
 
 logger = logging.getLogger("Aura.Self.CapabilityLedger")
 
@@ -993,6 +993,8 @@ def _mentions_of_her_readings(reply: str, about_her: bool | None = None) -> list
         ),
         key=lambda item: (-len(item[0]), item[0]),
     )
+    if about_her is False and names_one_as_hers(text, (alias for alias, _metric, _value in candidates)):
+        about_her = None
     # FORWARD first, for every alias, and only then reverse.
     #
     # "Memory pressure 0.717 and cpu pressure 90%." — the reverse form for
@@ -1022,11 +1024,11 @@ def _mentions_of_her_readings(reply: str, about_her: bool | None = None) -> list
                 raw = match.group(1)
                 if raw is None:
                     continue
-                claimed_spans.append(span)
                 percent = match.group(2) == "%"
                 name = (span[0], span[0] + len(alias)) if forward_pass else (span[1] - len(alias), span[1])
                 if not is_a_reading_of_hers(text, metric, name, match.span(1), about_her=about_her):
                     continue
+                claimed_spans.append(span)
                 try:
                     claimed = float(raw)
                 except ValueError:

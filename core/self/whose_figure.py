@@ -11,15 +11,18 @@ or has a unit is no such reading, and neither is the energy of the photon.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from core.language import english_grammar
+from core.language.what_a_word_names import first_sense_is_a
 
-__all__ = ["is_a_reading_of_hers"]
+__all__ = ["is_a_reading_of_hers", "names_one_as_hers"]
 
 #: Readings whose names nothing but a machine has.
 _ONLY_A_MACHINE_HAS = frozenset({"cpu_pressure", "memory_pressure", "operational_health", "substrate_energy", "substrate_focus"})
 _MINE_OR_YOURS = (["1"], ["2"])
+_PERCENT = ("%", "percent")
 
 
 def _sentence_around(text: str, start: int, end: int) -> tuple[str, int]:
@@ -28,39 +31,57 @@ def _sentence_around(text: str, start: int, end: int) -> tuple[str, int]:
     return text[before:end + after.start() if after else len(text)], before
 
 
-def _counts_or_measures(figure: Any) -> bool:
-    """"5.2 J", "8 electrons", "30% of patients": the number belongs to a unit or to what it counts."""
-    if figure.dep_ == "nummod" and figure.head.i > figure.i and figure.head.lower_ not in ("percent", "%"):
+def names_one_as_hers(text: str, names: Iterable[str]) -> bool:
+    """"My fatigue reads 80%, valence 0.9": one reading is said to be hers, so the bare one beside it is hers too."""
+    either = "|".join(re.escape(name) for name in names)
+    return bool(either) and re.search(rf"\b(?:my|your)\s+(?:{either})\b", text, re.IGNORECASE) is not None
+
+
+def _counts_or_measures(figure: Any, named: list[Any]) -> bool:
+    """"5.2 J", "8 electrons", "30% of patients": the number belongs to a unit or to what it counts. "20% energy" is a figure
+    of what is ``named``."""
+    if figure.dep_ == "nummod" and figure.head.i > figure.i and figure.head.lower_ not in _PERCENT:
         return True
     last = figure
-    if last.i + 1 < len(last.doc) and last.nbor().lower_ in ("%", "percent"):
+    if last.i + 1 < len(last.doc) and last.nbor().lower_ in _PERCENT:
         last = last.nbor()
     if last.i + 1 >= len(last.doc):
         return False
     following = last.nbor()
+    if following in named:
+        return False
     if following.lower_ == "of":
         return True
     return following.pos_ in ("NOUN", "PROPN", "SYM", "X") and following.dep_ != "npadvmod" and not following.is_punct
 
 
-def _said_to_be_whose(name: Any, words: range) -> bool | None:
-    """True for "my energy" and "I'm at 0.3 energy", False for "the photon's energy", "kinetic energy" and "the energy of the
-    gas", None where nothing says."""
-    if name.dep_ in ("compound", "amod", "nmod") and name.head.i not in words:
+def _i_am_said_to_have(name: Any) -> bool:
+    """"I'm at 0.3 energy", "I have 20% energy left", "around 20% energy, I'd say": the nearest verb with somebody else to do it
+    is hers. "I get an energy of 0.5" tells of a thing worked out."""
+    if any(child.dep_ == "det" for child in name.children):
         return False
+    for verb in (above for above in name.ancestors if above.pos_ in ("VERB", "AUX")):
+        if (doer := next((child for child in verb.children if child.dep_ == "nsubj" and child != name), None)) is not None:
+            return doer.lower_ == "i"
+    return False
+
+
+def _said_to_be_whose(name: Any, words: range) -> bool | None:
+    """True for "my energy", "my energy level" and "I'm at 0.3 energy", False for "the photon's energy", "kinetic energy" and
+    "the energy of the gas", None where nothing says."""
+    if name.dep_ in ("compound", "amod", "nmod") and name.head.i not in words:
+        if not first_sense_is_a(name.head.lemma_.lower(), "attribute"):
+            return False
+        words, name = range(words.start, name.head.i + 1), name.head
     for child in name.children:
         if child.dep_ == "poss":
             return child.pos_ == "PRON" and child.morph.get("Person") in _MINE_OR_YOURS
     for child in name.children:
         if child.dep_ == "prep" and child.lower_ == "of":
             return any(one.pos_ == "PRON" and one.morph.get("Person") in _MINE_OR_YOURS for one in child.children)
-    if name.dep_ == "pobj":
-        verb = next((above for above in name.ancestors if above.pos_ in ("VERB", "AUX")), None)
-        if verb is not None and any(child.dep_ == "nsubj" and child.morph.get("Person") == ["1"] for child in verb.children):
-            return True
-    if any(child.i not in words and child.dep_ in ("compound", "amod") for child in name.children):
+    if any(child.i not in words and child.dep_ in ("compound", "amod") and child.lower_ not in _PERCENT for child in name.children):
         return False
-    return None
+    return True if _i_am_said_to_have(name) else None
 
 
 def is_a_reading_of_hers(
@@ -77,7 +98,7 @@ def is_a_reading_of_hers(
     number = next((word for word in document if at + word.idx <= figure[0] < at + word.idx + len(word)), None)
     if not named or number is None:
         return bare
-    if _counts_or_measures(number) and number.head not in named:
+    if _counts_or_measures(number, named) and number.head not in named:
         return False
     whose = _said_to_be_whose(named[-1], range(named[0].i, named[-1].i + 1))
     return bare if whose is None else whose
