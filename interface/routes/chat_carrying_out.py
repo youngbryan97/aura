@@ -254,6 +254,49 @@ async def read_named_work_record(said: str, *, session_id: str, keep_support: bo
     return NamedWorkRead(summary, complete=not (design_missing or checks_missing))
 
 
+async def _read_previous_work_finding(said: str, session_id: str) -> NamedWorkRead | None:
+    """Answer an outcome follow-up from the immediately preceding authenticated subject."""
+    from core.conversation.turn_evidence_custody import record_turn_work_status, record_turn_work_subjects, turn_work_status_summary
+    from core.understanding.inquiry_work_result import asks_for_retrieved_work, recorded_inquiry_result
+    from core.understanding.requests_of_her import CUT_SHORT, OPEN, UNMET, WORKING
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+
+    if not await asyncio.to_thread(asks_for_retrieved_work, said):
+        return None
+    previous = await _the_exchange_before(session_id, said)
+    if (not previous or not is_stamped_runtime_payload(previous)
+            or previous.get("session_id") != session_id or not (subject := previous.get("work_subject_id"))):
+        return None
+
+    def observed() -> tuple[Request, str, bool] | None:
+        request = get_requests_of_her().get(subject)
+        if (request is None or not request.his or request.removed_at or request.legacy_model_offer
+                or request.conversation != line_of(session_id) or request.effect != "found"):
+            return None
+        if finding := recorded_inquiry_result(request):
+            return request, *finding
+        if request.user_held:
+            return request, "The inquiry is paused. The Work record has no confirmed finding yet.", False
+        if request.waiting_for_admission:
+            return request, "The inquiry is waiting for runtime admission. There is no confirmed finding yet.", False
+        if request.stands in (OPEN, WORKING):
+            return request, "The inquiry is still open in Work. There is no confirmed finding yet.", False
+        if request.stands in (MET, PARTLY, UNMET, CUT_SHORT, SET_ASIDE):
+            return request, "The Work record has no verified inquiry result to read back.", False
+        return None
+
+    seen = await asyncio.to_thread(observed)
+    if seen is None:
+        return None
+    request, summary, complete = seen
+    record_turn_work_subjects((subject,), observed=True)
+    record_turn_work_status(subject, said, summary)
+    if not (summary := turn_work_status_summary(said)):
+        return None
+    _recorded(said, {"work_id": subject, "stand": request.stands, "result": summary}, request=request, read_only=True)
+    return NamedWorkRead(summary, complete)
+
+
 async def run_bound_work_read(said: str) -> JSONResponse | None:
     """Answer from the owner's retained Work before reading model activations."""
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -272,7 +315,9 @@ async def run_bound_work_read(said: str) -> JSONResponse | None:
 
     if not await asyncio.to_thread(asks_a_question):
         return None
-    answer = await read_named_work_record(said, session_id=scope.session_id, keep_support=True)
+    answer = await _read_previous_work_finding(said, scope.session_id)
+    if answer is None:
+        answer = await read_named_work_record(said, session_id=scope.session_id, keep_support=True)
     if not answer or len(subjects := turn_work_subjects()) != 1:
         return None
     status = answer.status

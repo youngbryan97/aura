@@ -516,8 +516,14 @@ async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
     budget = asyncio.timeout(max(0.0, until - monotonic_time()))
     try:
         async with budget:
+            source_request = request.retry_basis()
             source_read = await _registered_source_work(request)
             if source_read is not None:
+                from core.understanding.inquiry_work_result import INQUIRY_RESULT, result_identity
+
+                text = source_read.made.get("told")
+                if isinstance(text, str) and text and source_read.parts:
+                    source_read.made[INQUIRY_RESULT] = result_identity(source_request, text, source_read.parts)
                 return source_read
 
             ask = patiently(ask or _ask, tell)

@@ -225,9 +225,12 @@ async def carry_out(request: Request, carrier: Carrier, *, tell: Tell, ledger: R
         elif not request.parts or prior_complete:
             request.parts = [Part(_the_whole(request), UNMET, came.came_to)]
         if request.effect in {"found", "document_read"}:
+            from core.understanding.inquiry_work_result import INQUIRY_RESULT
+
             for field in ("told", "links"):
                 if prior_complete or field in came.made:
                     request.made.pop(field, None)
+            request.made.pop(INQUIRY_RESULT, None)
         request.made.update({key: value for key, value in came.made.items() if value})
         missing = request.missing()
         request.tries.append(Try(at=began, how=came.how, came_to=came.came_to, missing=[part.what for part in missing]))

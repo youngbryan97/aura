@@ -297,6 +297,15 @@ the integer value and rebuilds the receipt digest. It still fails proof
 replay and withholds the dependent write. The task and source-planning
 suite passed 185 tests.
 
+An outcome follow-up such as “What did you find?” now reads the Work
+subject from the immediately preceding authenticated exchange. The
+registered inquiry worker binds the actual delivered text and its
+verification parts to the original request. A follow-up preserves
+partial findings, reports an open inquiry without making a new
+promise, and withholds evidence from a changed request or another
+session. The Work and inquiry suite passed 169 tests. This follow-up
+still needs signed verification once the evaluation releases the host.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

@@ -534,6 +534,14 @@ async def test_work_composes_registered_sources_and_requires_checked_prerequisit
     assert ("Its prerequisite did not deliver" in result.made["told"]) is not local_runs
     assert {part.stands for part in result.parts} == ({"met"} if fulfilled else {"met", "unmet"})
 
+    from core.understanding.inquiry_work_result import recorded_inquiry_result
+    from core.understanding.requests_of_her import MET, PARTLY
+
+    request.made.update(result.made)
+    request.parts = result.parts
+    request.stands = MET if fulfilled else PARTLY
+    assert recorded_inquiry_result(request) == (result.made["told"], fulfilled)
+
 
 @pytest.mark.asyncio
 async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verified_entries(monkeypatch):

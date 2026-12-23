@@ -1012,3 +1012,68 @@ def test_work_catalogue_resolves_labels_before_loading_project_manifests(tmp_pat
     [project] = observe_work("", conversation=SESSION, ledger=ledger, bench=bench, project_id=unrelated[0].id).named
     assert project.request.id == unrelated[0].id and project.name == "Test project 0"
     assert seen == [unrelated[0].id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["ready", "working", "partial", "changed", "unrelated", "unstamped"])
+async def test_a_finding_followup_reads_only_its_authenticated_work_record(monkeypatch, tmp_path, state):
+    import json
+    from unittest.mock import AsyncMock
+
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.understanding.inquiry_work_result import INQUIRY_RESULT, result_identity
+    from core.understanding.requests_of_her import MET, WORKING
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes import chat_memory_state, chat_preflight
+
+    ledger = RequestsOfHer(tmp_path / "requests.json")
+    monkeypatch.setattr(chat_carrying_out, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(chat_carrying_out, "get_workbench", Workbench)
+    request = ledger.asked("Find one entry on the web about ‘archival paper’", effect="found", conversation=SESSION)
+    request.his = True
+    request.stands = WORKING if state == "working" else PARTLY if state == "partial" else MET
+    verified = "[Conservation guide](https://example.org/paper) — one witnessed entry."
+    if request.stands != WORKING:
+        request.parts = [Part("Conservation guide", "met", "https://example.org/paper")]
+        if state == "partial":
+            request.parts.append(Part("Remaining entries", "unmet", "Only one entry was verified."))
+        request.made.update(told=verified)
+        request.made[INQUIRY_RESULT] = result_identity(request.retry_basis(), verified, request.parts)
+    if state == "changed":
+        request.added.append("Keep only sources from the past week.")
+    other_session = "other-owner-session"
+    prior = {"session_id": other_session if state == "unrelated" else SESSION, "work_subject_id": request.id,
+             "user": request.said, "aura": "Queued in Work."}
+    if state != "unstamped":
+        prior = stamp_runtime_payload(prior)
+    history = AsyncMock(return_value=[prior])
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", history)
+    logged = AsyncMock()
+    monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
+    said = "What have you found?" if state == "ready" else "What did you find?"
+    with (
+        bind_shared_past_scope(SharedPastScope(SESSION, "local-owner", "owner")),
+        bind_turn_evidence_custody(session_id=SESSION, turn_id=f"work-result-{state}"),
+    ):
+        response = await chat_carrying_out.run_bound_work_read(said)
+
+    if state in {"unrelated", "unstamped"}:
+        assert response is None
+        logged.assert_not_awaited()
+        return
+    assert response is not None
+    result = json.loads(response.body)
+    assert result["live_turn_contract"]["model_generation_used"] is False
+    assert result["live_turn_contract"]["semantic_completion_satisfied"] is (state == "ready")
+    assert (verified in result["response"]) is (state in {"ready", "partial"})
+    assert ("still open" in result["response"]) is (state == "working")
+    assert logged.await_args.kwargs["exchange_metadata"] == {"work_subject_id": request.id}
+    assert history.await_args.kwargs["allow_cross_session"] is False
+
+
+@pytest.mark.parametrize("said", ["What did you find on Mars?", "What would you find?", "What did they find?",
+                                  "How did you find it?", "What did you find? Search again."])
+def test_a_work_outcome_question_leaves_other_operands_unbound(said):
+    from core.understanding.inquiry_work_result import asks_for_retrieved_work
+
+    assert not asks_for_retrieved_work(said)
