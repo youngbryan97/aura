@@ -10,6 +10,7 @@ from core.consciousness.executive_authority import (
 )
 from core.kernel.bridge import Phase
 from core.motivation.for_its_own_sake import note_doing, outlives_its_reward
+from core.motivation.what_she_made_of_it import met_or_set_back
 from core.runtime.background_policy import background_activity_allowed
 from core.runtime.errors import record_degradation
 from core.runtime.proposal_governance import propose_governed_initiative_to_state
@@ -193,6 +194,9 @@ class MotivationUpdatePhase(_ReadsTheDriveSignals, Phase):
         # replenishment is the broadcast's own priority, so a bare win moves
         # the budget barely.
         attended_credit = self._credit_attended_drive(mot, dt)
+
+        # What her appraisal of the last events served or set back; core/motivation/what_she_made_of_it.py.
+        met_or_set_back(mot.budgets)
 
         # Active dialogue should satisfy the social drive, not merely slow its drain.
         if conv_energy > 0.5:

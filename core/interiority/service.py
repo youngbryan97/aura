@@ -660,6 +660,9 @@ class InteriorityService:
                     result = penalise(budget, -goal.delta * _GOAL_TO_BUDGET_UNITS)
                 if inspect.isawaitable(result):
                     await result
+                from core.motivation.what_she_made_of_it import landed
+
+                landed(budget, goal.delta * _GOAL_TO_BUDGET_UNITS / 100.0)
                 moved += 1
             if unknown:
                 # A budget name that does not exist makes `satisfy` a no-op

@@ -26,7 +26,7 @@ from typing import Any
 
 logger = logging.getLogger("Aura.Affect.WhatSheMadeOfIt")
 
-__all__ = ["felt_into", "landed"]
+__all__ = ["felt_into", "landed", "reset_for_test"]
 
 #: What was accepted of each appraisal and not yet felt: its valence, and each feeling it named with its strength. As many
 #: as the service will hold back unapplied (core/interiority/service.py, _MAX_DEFERRED_APPLICATIONS); the oldest go first.
@@ -68,3 +68,8 @@ def felt_into(
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         logger.debug("what she made of the event did not reach her feelings: %s", exc)
         return 0
+
+
+def reset_for_test() -> None:
+    """Drop what an earlier test left waiting."""
+    _LANDED.clear()

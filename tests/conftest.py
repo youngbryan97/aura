@@ -1917,6 +1917,9 @@ _TEST_SCOPED_RESET_FUNCTIONS = (
     ("core.agency.consequence", "reset_for_test"),
     ("core.affect.what_winning_earned", "reset_for_test"),
     ("core.affect.what_it_was_worth", "reset_for_test"),
+    # What an appraisal left for the next affect or motivation phase: an answer nobody felt was felt by the next test.
+    ("core.affect.what_she_made_of_it", "reset_for_test"),
+    ("core.motivation.what_she_made_of_it", "reset_for_test"),
     ("core.soma.good_news", "reset_for_test"),
     ("core.brain.llm.thinking_reserve", "reset_for_test"),
     # What a turn worked out, kept under the turn it was for; outside a turn, every test shares one empty stamp.
