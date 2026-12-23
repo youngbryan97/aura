@@ -12,11 +12,15 @@ from collections.abc import Iterable, Sequence
 from email.parser import HeaderParser
 from fractions import Fraction
 
-from core.cognition.what_each_input_is import Held, _written_in
+from core.cognition.what_each_input_is import Held, _written_in, held_in
 from core.engineering.units import UnitMagnitude
+from core.language.english_grammar import parse
 from core.voice.duplex.spoken_form import two_digit_cardinal
 
-__all__ = ["an_amount", "apart", "exact_in", "named_values", "of_the_options"]
+__all__ = ["NEEDS_A_PLACE", "an_amount", "apart", "exact_in", "named_values", "of_the_options", "says_more_than_one_thing"]
+
+#: What has to have a place of its own in whatever is asked for. A number may be part of the words instead: "the 1969 landing".
+NEEDS_A_PLACE = frozenset({"web address", "email address", "file path", "quoted words", "data"})
 
 #: A number written against its unit: "30s".
 _WITH_ITS_UNIT = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)([^\W\d_]+)(?!\w)")
@@ -41,6 +45,14 @@ def exact_in(said: str, held: Sequence[Held]) -> tuple[Held, ...]:
         if all(apart(run.span(), one.at) for one in exact) and (measure := _in_its_unit(run[1], run[2])) is not None:
             exact.append(Held(run[1], "number", "number", "what was said", run.span(), measure=measure))
     return tuple(sorted(exact, key=lambda one: one.at))
+
+
+def says_more_than_one_thing(said: str) -> bool:
+    """Whether it has more than one clause that stands by itself, whatever it quotes. Not on the event loop."""
+    quoted = [one.at for one in exact_in(said, held_in(said)) if one.sort in NEEDS_A_PLACE]
+    verbs = [word for word in parse(said) or () if word.pos_ in ("VERB", "AUX") and all(
+        apart((word.idx, word.idx + len(word)), at) for at in quoted)]
+    return sum(word.dep_ == "ROOT" or (word.dep_ == "conj" and word.head.dep_ in ("ROOT", "conj")) for word in verbs) > 1
 
 
 def _data_in(said: str) -> Iterable[Held]:

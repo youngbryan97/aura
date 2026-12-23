@@ -11,12 +11,13 @@ something said to be in her reply.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from core.language import english_grammar
 from core.language.what_a_word_names import an_act_of, noun_senses_of_kind
 
-__all__ = ["is_writing_for_the_reply", "only_says_how_to_write_it"]
+__all__ = ["is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it"]
 
 _OBJECT = frozenset({"dobj", "obj"})
 
@@ -86,6 +87,20 @@ def _after_its_label(document: Any) -> Any:
     if len(document) > 2 and document[1].text == ":" and document[0].pos_ in ("NOUN", "PROPN"):
         return english_grammar.parse(document[2:].text)
     return document
+
+
+def is_writing_no_tool_was_told_of(words: str, still_asked: Sequence[str]) -> bool:
+    """Whether what a tool was heard in is writing for her reply: "add a postscript at the end of your response".
+
+    Only where the tool would have to ask what it is done to (``still_asked``), and nobody has said anything of the sort. The nouns
+    of its own question say what that would be: "a line in a file" does speak of a file. On 23 December 2026 the reader took 17 of
+    386 public prompts for something a tool does, 14 of them such writing, and she asked "Which file or folder?" and answered nothing.
+    """
+    said = english_grammar.parse(words) if still_asked else None
+    if said is None:
+        return False
+    wanted = {word.lemma_.lower() for question in still_asked for word in english_grammar.parse(question) or () if word.pos_ == "NOUN"}
+    return not wanted & {word.lemma_.lower() for word in said} and is_writing_for_the_reply(words)
 
 
 def is_writing_for_the_reply(clause: str) -> bool:

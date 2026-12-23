@@ -33,6 +33,7 @@ import numpy as np
 from core.cognition.said_without_its_name import only_described, stands_for_what_was_named_before
 from core.cognition.units_asked_about import number_role, unit_asked_in, unit_role
 from core.cognition.values_in_words import (
+    NEEDS_A_PLACE,
     _in_its_unit,
     an_amount,
     apart,
@@ -55,7 +56,7 @@ from core.cognition.what_each_input_is import (
 )
 from core.engineering.units import QuantityInput
 from core.language.english_grammar import parse
-from core.language.how_a_reply_is_to_be_written import is_writing_for_the_reply
+from core.language.how_a_reply_is_to_be_written import is_writing_no_tool_was_told_of
 from core.language.pointing_at_words import Pointed, point
 from core.language.what_she_is_asked_to_do import (
     asked_clause,
@@ -69,7 +70,7 @@ from core.runtime.what_is_wanted import Wanted, one_of_few, wants_of
 
 logger = logging.getLogger("Aura.Cognition.ReadingARequest")
 
-__all__ = ["ASKED", "WAITS", "Bars", "Part", "Read", "parts_of", "reading_of", "says_more_than_one_thing", "tools_that_say", "waits_for_nothing"]
+__all__ = ["ASKED", "WAITS", "Bars", "Part", "Read", "parts_of", "reading_of", "tools_that_say", "waits_for_nothing"]
 
 #: How a thing a tool does is put to the reader. It was taught with these words (tools/teach_her_to_point.py).
 ASKED = "Is this being asked for? "
@@ -172,8 +173,6 @@ class _Way:
         return {}, None
 
 
-#: What has to have a place of its own in whatever is asked for. A number may be part of the words instead: "the 1969 landing".
-_NEEDS_A_PLACE = frozenset({"web address", "email address", "file path", "quoted words", "data"})
 _NEVER = -1e6
 _NAMES = (ArgumentType.ENTITY_NAME, ArgumentType.APPLICATION)
 _ANY_WORDS = Held("some words", "words", "words", "what was said")
@@ -253,7 +252,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     With no answers yet, whether there is a place for each."""
     from scipy.optimize import linear_sum_assignment
 
-    ones = [one for one in exact if answers or one.sort in _NEEDS_A_PLACE]
+    ones = [one for one in exact if answers or one.sort in NEEDS_A_PLACE]
     names = [name for name in way.wanted.takes if name in way.asked_for and name not in occupied]
     if not ones:
         return {}
@@ -274,7 +273,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
                 continue
             if way.as_the_input(name, one) is not None:
                 worth[row, column] = answers[name].of(*one.at) if answers else 0.0
-        if not declared and one.sort not in _NEEDS_A_PLACE:
+        if not declared and one.sort not in NEEDS_A_PLACE:
             worth[row, len(names) + row] = 0.0
         elif among := [sure for name in wordy if answers for sure, start, end in [answers[name].best()]
                        if sure > 0.0 and start <= one.at[0] and one.at[1] <= end and end - start > one.at[1] - one.at[0] + 1]:
@@ -299,26 +298,11 @@ def parts_of(said: str, tools: Mapping[str, type], *, points: Points = point, ba
         return ()
     ways = _ways(tools)
     parts = _parts(said, ways, points, bars)
-    kept = tuple(Part(part.at, None) if part.read is not None and _is_for_her_reply(said, part, ways) else part for part in parts)
+    asks = {(way.tool, way.action, way.selector): way.asked_for for way in ways}
+    # New writing with nowhere named for it to go is for her reply, and no tool is asked for anything.
+    kept = tuple(Part(part.at, None) if (read := part.read) is not None and is_writing_no_tool_was_told_of(
+        said[slice(*part.at)], [asks[read.tool, read.action, read.selector].get(name, "") for name in read.open]) else part for part in parts)
     return kept if any(part.read is not None for part in kept) or any(part.read is None for part in parts) else ()
-
-
-def _is_for_her_reply(said: str, part: Part, ways: Sequence[_Way]) -> bool:
-    """Whether what a tool was heard in is writing for her reply: "add a postscript at the end of your response".
-
-    Only where the tool would have to ask what it is done to, and nobody has said anything of the sort. The nouns of its own
-    question say what that would be: "a line in a file" does speak of a file. On 23 December 2026 the reader took 17 of 386
-    public prompts for something a tool does, 14 of them such writing, and she asked "Which file or folder?" and answered nothing.
-    """
-    read, words = part.read, said[slice(*part.at)]
-    if read is None or not read.open:
-        return False
-    way = next((way for way in ways if (way.tool, way.action, way.selector) == (read.tool, read.action, read.selector)), None)
-    document = parse(words)
-    if way is None or document is None:
-        return False
-    wanted = {word.lemma_.lower() for name in read.open for word in parse(way.asked_for.get(name, "")) or () if word.pos_ == "NOUN"}
-    return not wanted & {word.lemma_.lower() for word in document} and is_writing_for_the_reply(words)
 
 
 def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[Part]:
@@ -534,14 +518,6 @@ def waits_for_nothing(said: str, *, points: Points = point) -> bool:
     put the way a condition is, and are none. Never so where there is no reader to ask."""
     read = points(said, [WAITS])
     return read is not None and read[0].best()[0] <= -_SURE_OF_NO_WAIT
-
-
-def says_more_than_one_thing(said: str) -> bool:
-    """Whether it has more than one clause that stands by itself, whatever it quotes. Not on the event loop."""
-    quoted = [one.at for one in exact_in(said, held_in(said)) if one.sort in _NEEDS_A_PLACE]
-    verbs = [word for word in parse(said) or () if word.pos_ in ("VERB", "AUX") and all(
-        apart((word.idx, word.idx + len(word)), at) for at in quoted)]
-    return sum(word.dep_ == "ROOT" or (word.dep_ == "conj" and word.head.dep_ in ("ROOT", "conj")) for word in verbs) > 1
 
 
 def _without_space(said: str, start: int, end: int) -> tuple[int, int]:

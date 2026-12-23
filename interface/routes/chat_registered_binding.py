@@ -599,7 +599,7 @@ async def _asked_in_any_words(said: str, named: Readings) -> tuple[Asked, ...]:
     """What the reader of ordinary requests makes of ``said``. One that an exact reading has settled is put to it only where it
     has more than one clause, since the exact reader does not notice what else was said."""
     from core.cognition.invoking_herself import discoverable_skills
-    from core.cognition.reading_a_request import says_more_than_one_thing
+    from core.cognition.values_in_words import says_more_than_one_thing
 
     settled = any(one.arguments is not None for one in each_by_itself(named))
     with share_registered_argument_schemas(), share_inquiry_sources(), share_held_observations():
