@@ -423,6 +423,39 @@ def _is_in_a_script_nobody_used(prose: str, asked: str) -> bool:
     return not any(counted and counted[0] for counted in named)
 
 
+#: What stands in brackets straight after a word: "hutong (胡同)", "**Tongyi Qianwen** (通义千问)".
+_BRACKET_AFTER_A_WORD_RE = re.compile(r"([^\W\d_][*_~\"'”’]*[ \t]*[(（])([^()（）\n]*)(?=[)）])")
+
+
+def _without_names_in_their_own_script(prose: str) -> str:
+    """The reply without the names it also gives in their own script, in brackets after the name in English.
+
+    LIVE 23 December 2026 a finished answer that named a Japanese person was thrown away whole, because it gave the name in
+    Japanese as well. Of 50,708 older texts of closed work 38 different ones hold such letters. Where the letters were
+    the name again, they stood in brackets after it and nothing else was mixed into them. Where a word had slipped, they
+    stood in the sentence itself: "the answer是 (B)", "$一.40", "血 volume".
+    """
+    def left(match: re.Match[str]) -> str:
+        parts = re.split(r"[,，;；、/]", match[2])
+        own = [part for part in parts if not (_CJK_INTRUSION_RE.search(part) and re.search(r"[A-Za-z]", part))]
+        return match[0] if len(own) < len(parts) else match[1] + _CJK_INTRUSION_RE.sub("", match[2])
+
+    return _BRACKET_AFTER_A_WORD_RE.sub(left, prose)
+
+
+def _speaks_of_languages(asked: str) -> bool:
+    """"Say hello in ten languages": languages as such, and no one thing with a name of its own, like a programming language."""
+    from core.language.what_a_word_names import name_one_thing, one_of_them, whole_names_ending_in
+
+    words = re.findall(r"[a-z]+", asked.lower())
+    for before, word in zip(["", *words], words, strict=False):
+        one = one_of_them(word) or word
+        # WordNet's other name for language as such. "Speech" and "words" share a sense with "language" and not with this.
+        if name_one_thing(one, "linguistic_communication") and f"{before} {one}" not in whole_names_ending_in(one):
+            return True
+    return False
+
+
 def _has_unexpected_cjk_intrusion(user_message: Any, reply_text: Any) -> bool:
     from .response_reliability import (
         names_any,
@@ -436,9 +469,9 @@ def _has_unexpected_cjk_intrusion(user_message: Any, reply_text: Any) -> bool:
     asked = str(user_message or "")
     if not _CJK_INTRUSION_RE.search(prose):
         return _is_in_a_script_nobody_used(prose, asked)
-    if _CJK_INTRUSION_RE.search(asked):
+    if _CJK_INTRUSION_RE.search(asked) or not _CJK_INTRUSION_RE.search(_without_names_in_their_own_script(prose)):
         return False
-    return not names_any(asked, _SCRIPT_SUBJECT_MARKERS)
+    return not names_any(asked, _SCRIPT_SUBJECT_MARKERS) and not _speaks_of_languages(asked)
 
 
 def _has_surface_nonsense_drift(user_message: Any, reply_text: Any) -> bool:

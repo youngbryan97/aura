@@ -71,3 +71,29 @@ def test_real_script_drift_in_prose_is_still_caught() -> None:
         "write a function to reverse a string",
         "The function reverses it 你好世界 completely.",
     )
+
+
+# 23 December 2026: a finished answer that gave a person's name in Japanese as well was thrown away whole, and the chat route
+# took the characters out of any other that got that far. The strays are from kept replies of closed work.
+@pytest.mark.parametrize(("asked", "reply"), [
+    ("Who led the party in 1898?", "It was **Sato Kenji** (佐藤健二), who led it for a year."),
+    ("What is a hutong?", "A hutong (胡同) is a narrow lane in Beijing."),
+    ("What is the Tao?", "The Tao (道, *dào*) means the way."),
+    ("Who voiced him?", "He was voiced by Sato Kenji （佐藤健二） in the original."),
+    ("What is the kanji for tree?", "The kanji for tree is 木 (ki)."),
+    ("Translate hello into ten languages.", "French: bonjour. Spanish: hola. Chinese: 你好. Italian: ciao."),
+])
+def test_a_name_in_its_own_script_reaches_the_person(asked: str, reply: str) -> None:
+    from interface.routes.chat_reply_assessment import _strip_unexpected_cjk_artifacts
+
+    assert not _has_unexpected_cjk_intrusion(asked, reply)
+    assert _strip_unexpected_cjk_artifacts(asked, reply) == reply
+
+
+@pytest.mark.parametrize("reply", [
+    "the answer是 (B)", "The answer 是 (B), as shown.", "The euro went from $1.36 to $一.40, which is a move up.",
+    'F has "heart rate" again and G has "血 volume" in it.', "The proof is complete (因为 it halts).", "It is (很 good) and it works.",
+    "It was Sato Kenji (佐藤健二), and the answer是 yes.",
+])
+def test_a_word_that_slipped_into_the_sentence_is_still_caught(reply: str) -> None:
+    assert _has_unexpected_cjk_intrusion("Compare the two programming languages and say which one is right.", reply)

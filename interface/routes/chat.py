@@ -5755,13 +5755,9 @@ def _has_unexpected_cjk(user_message: str, reply_text: Any) -> bool:
         )
     ):
         return False
-    return True
+    from core.conversation.response_surface_checks import _has_unexpected_cjk_intrusion
 
-
-
-
-
-
+    return _has_unexpected_cjk_intrusion(user_text, reply)
 
 
 #: An ellipsis is not an answer; it is the shape of one.
