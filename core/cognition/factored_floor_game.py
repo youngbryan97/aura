@@ -17,8 +17,10 @@ from core.cognition.floor_classes import (
     affine_extremizing_assignment,
     bound_integer_floor_program,
     classify_floor_program,
+    commutative_floor_key,
     floor_input_dependencies,
     integer_choices,
+    reorder_floor_inputs,
 )
 from core.cognition.floor_monotonicity import (
     monotone_extremizing_assignment,
@@ -31,7 +33,7 @@ from core.cognition.floor_symmetry import (
     payoff_representatives,
     proved_payoff_symmetries,
 )
-from core.cognition.integer_possibilities import IntegerProgressions
+from core.cognition.integer_possibilities import IntegerProgressions, _axis_work
 from core.cognition.the_floor_she_stands_on import (
     ENOUGH_STEPS,
     Code,
@@ -84,6 +86,7 @@ class FloorGameResult:
     payoff: OpenFloorProgram
     observed_prefix: tuple[int, ...] = ()
     symmetry_reused_rows: int = 0
+    component_reuses: int = 0
 
     def next_action(self, observed_prefix: Sequence[int]) -> tuple[str, int] | None:
         """Apply the proved policy after a sequence of actual legal choices."""
@@ -226,7 +229,7 @@ def solve_factored_floor_game(
     buckets: list[list[_Factor]] = [[] for _ in decisions]
     rules: dict[int, FloorDecisionRule] = {}
     independent_choices: dict[int, int] = {}
-    payoff_evaluations = abstract_factors = reduction_rows = symmetry_reused_rows = 0
+    payoff_evaluations = abstract_factors = reduction_rows = symmetry_reused_rows = component_reuses = 0
     table_entries = peak_table_entries = largest_separator = total = 0
 
     def reserve(entries: int) -> None:
@@ -443,68 +446,146 @@ def solve_factored_floor_game(
             components.setdefault(component(index), []).append(index)
         # A factor can move between decisions in its own component only.
         # Independent extrema add even when the corresponding turns interleave.
-        for index in itertools.chain.from_iterable(components.values()):
-            phase = f"reading payoffs for {names[index]}"
-            for term, needed, positions in scheduled.pop(index, ()):
-                result = materialize(term, needed, positions)
-                if result is not None:
-                    return result
-            decision = decisions[index]
-            phase = f"eliminating {decision.name}"
-            meter.step()
-            bucket = buckets[index]
-            if not bucket:
-                if index in rules:
-                    continue
-                reserve(1)
-                selected = independent_choices.get(index)
-                if selected is None:
-                    selected = next(iter(_ordered(domains[index])))
-                rules[index] = FloorDecisionRule(decision.name, (), MappingProxyType({(): selected}))
+        # Match inexpensive shapes first, so a unique component incurs no
+        # extra program transport or domain comparison.
+        def shape(indices: Sequence[int]) -> tuple:
+            return tuple((decisions[index].objective, sizes[index], len(scheduled.get(index, ()))) for index in indices)
+
+        shapes = Counter(shape(indices) for indices in components.values())
+        certified: dict[tuple, tuple[tuple[int, ...], int]] = {}
+
+        def literal_profile(indices: Sequence[int]) -> frozenset | None:
+            # A cheap necessary condition for the exact normalized identity:
+            # renamed free reads can change their indices, but node kinds and
+            # literal multiplicities cannot. Avoid transporting unlike terms.
+            profile: Counter[tuple[str, int | None]] = Counter()
+            terms = [term for index in indices for term, _, _ in scheduled.get(index, ())]
+            while terms:
+                meter.step()
+                term = terms.pop()
+                if term.value is not None and type(term.value) is not int:
+                    return None
+                literal = None if term.head == "the one it was given" else term.value
+                profile[term.head, literal] += 1
+                terms.extend(term.parts)
+            return frozenset(profile.items()) if profile else None
+
+        candidates = {}
+        for indices in components.values():
+            kind = shape(indices)
+            if shapes[kind] > 1 and (profile := literal_profile(indices)) is not None:
+                candidates[indices[0]] = (kind, profile)
+        repeated = Counter(candidates.values())
+
+        def component_identity(indices: Sequence[int]) -> tuple | None:
+            axes = tuple(reversed(indices))
+            variable_scope = tuple(names[index] for index in axes)
+            terms = [term for index in indices for term, _, _ in scheduled.get(index, ())]
+            if not terms:
+                return None
+            # Include fixed observations that the component actually reads
+            # in the normalized scope. Their identities can change; their
+            # exact values and relative positions must agree.
+            used = frozenset(name for term in terms for name in floor_input_dependencies(term, payoff.scope, meter))
+            held = tuple(name for name in payoff.scope if name in used and name in fixed)
+            scope = (*variable_scope, *held)
+            term_keys = []
+            for term in terms:
+                normalized = reorder_floor_inputs(OpenFloorProgram(term, payoff.scope), scope,
+                                                  meter=meter, omit_unused=True)
+                key = commutative_floor_key(normalized.code, meter=meter)
+                if key is None:
+                    return None
+                term_keys.append(key)
+            meter.step(sum(_axis_work(domains[index]) for index in axes) + len(held))
+            return (tuple((decisions[index].objective, domains[index]) for index in axes),
+                    tuple(fixed[name] for name in held), tuple(term_keys))
+
+        for indices in components.values():
+            phase = "checking an independent component"
+            candidate = candidates.get(indices[0])
+            key = component_identity(indices) if candidate is not None and repeated[candidate] > 1 else None
+            if key is not None and (known := certified.get(key)) is not None:
+                prior, value = known
+                names_here = {names[old]: names[new] for old, new in zip(prior, indices, strict=True)}
+                for old, new in zip(prior, indices, strict=True):
+                    rule = rules[old]
+                    meter.step(1 + len(rule.observes))
+                    reserve(len(rule.choices))
+                    rules[new] = FloorDecisionRule(names[new], tuple(names_here[name] for name in rule.observes), rule.choices)
+                    scheduled.pop(new, None)
+                total = meter.check_value(total + value)
+                component_reuses += 1
                 continue
-            earlier = tuple(sorted({position for factor in bucket for position in factor.positions if position != index}))
-            largest_separator = max(largest_separator, len(earlier))
-            count = math.prod(sizes[position] for position in earlier)
-            reserve(2 * count)
-            values = {}
-            picked = {}
-            choose = max if decision.objective == "max" else min
-            for row in rows(earlier):
-                assignment = dict(zip(earlier, row, strict=True))
-                options = _ordered(domains[index])
+            before = total
+            for index in indices:
+                phase = f"reading payoffs for {names[index]}"
+                for term, needed, positions in scheduled.pop(index, ()):
+                    result = materialize(term, needed, positions)
+                    if result is not None:
+                        return result
+                decision = decisions[index]
+                phase = f"eliminating {decision.name}"
+                meter.step()
+                bucket = buckets[index]
+                if not bucket:
+                    if index in rules:
+                        continue
+                    reserve(1)
+                    selected = independent_choices.get(index)
+                    if selected is None:
+                        selected = next(iter(_ordered(domains[index])))
+                    rules[index] = FloorDecisionRule(decision.name, (), MappingProxyType({(): selected}))
+                    continue
+                earlier = tuple(sorted({position for factor in bucket for position in factor.positions if position != index}))
+                largest_separator = max(largest_separator, len(earlier))
+                count = math.prod(sizes[position] for position in earlier)
+                reserve(2 * count)
+                values = {}
+                picked = {}
+                choose = max if decision.objective == "max" else min
+                for row in rows(earlier):
+                    assignment = dict(zip(earlier, row, strict=True))
+                    options = _ordered(domains[index])
 
-                def scored() -> Iterable[tuple[int, int]]:
-                    nonlocal reduction_rows
-                    for action in options:
-                        meter.step(len(bucket))
-                        assignment[index] = action
-                        amount = sum(factor.read(tuple(assignment[p] for p in factor.positions), meter=meter)
-                                     for factor in bucket)
-                        reduction_rows += 1
-                        yield meter.check_value(amount), action
+                    def scored() -> Iterable[tuple[int, int]]:
+                        nonlocal reduction_rows
+                        for action in options:
+                            meter.step(len(bucket))
+                            assignment[index] = action
+                            amount = sum(factor.read(tuple(assignment[p] for p in factor.positions), meter=meter)
+                                         for factor in bucket)
+                            reduction_rows += 1
+                            yield meter.check_value(amount), action
 
-                values[row], picked[row] = choose(scored(), key=lambda pair: pair[0])
-            for factor in bucket:
-                table_entries -= len(factor.values)
-                if factor.representatives is not None:
-                    symmetry_reused_rows += math.prod(sizes[position] for position in factor.positions) - len(factor.values)
-            bucket.clear()
-            store(_Factor(earlier, values))
-            observes = tuple(names[position] for position in earlier)
-            first = next(iter(picked.values()))
-            if all(value == first for value in picked.values()):
-                table_entries -= len(picked) - 1
-                observes, picked = (), {(): first}
-            rules[index] = FloorDecisionRule(decision.name, observes, MappingProxyType(picked))
-            del values, picked
+                    values[row], picked[row] = choose(scored(), key=lambda pair: pair[0])
+                for factor in bucket:
+                    table_entries -= len(factor.values)
+                    if factor.representatives is not None:
+                        symmetry_reused_rows += math.prod(sizes[position] for position in factor.positions) - len(factor.values)
+                bucket.clear()
+                store(_Factor(earlier, values))
+                observes = tuple(names[position] for position in earlier)
+                first = next(iter(picked.values()))
+                if all(value == first for value in picked.values()):
+                    table_entries -= len(picked) - 1
+                    observes, picked = (), {(): first}
+                rules[index] = FloorDecisionRule(decision.name, observes, MappingProxyType(picked))
+                del values, picked
+            value = total - before
+            if key is not None and value.bit_length() <= integer_bits:
+                # The solved component's immutable policy already belongs
+                # to the current proof. Keep only its local identity and value.
+                certified[key] = (tuple(indices), value)
 
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorGameResult(None, (), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
                                peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff, observed_prefix,
-                               symmetry_reused_rows)
+                               symmetry_reused_rows, component_reuses)
     policy = tuple(rules[index] for index in range(origin, len(decisions)))
     return FloorGameResult(total, policy, leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
-                           peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix, symmetry_reused_rows)
+                           peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix,
+                           symmetry_reused_rows, component_reuses)
 
 
 

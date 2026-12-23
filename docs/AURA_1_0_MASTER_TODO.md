@@ -247,6 +247,21 @@ generated laws across one to four measured dimensions agreed with
 the generating functions and independent checks of the certificates.
 The claim is conditional on the stated mathematical family and domain.
 
+The factored decision solver now reuses an independently eliminated
+component after checking its renamed expression, ordered objectives,
+exact choice domains and any fixed observations. Only components with
+the same normalized computation and no cross-component interactions
+share the proved value and immutable policy. On 75 interleaved or
+sequential two-decision components, the sequential replay covered
+4^75 continuations. Before reuse it needed 300 payoff evaluations,
+450 elimination rows and 8,249 metered steps. It now needs four
+payoff evaluations, six elimination rows and 4,216 metered steps,
+reusing 74 components and preserving the value 150. The 116 tests
+also checked different domains, different objectives, fixed
+observations, newly coupled factors and the registered Floor receipt.
+The reuse currently takes place within the same proof computation.
+Cross-run component retention and arbitrary interacting classes remain open.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

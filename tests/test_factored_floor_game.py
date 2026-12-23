@@ -18,11 +18,12 @@ def test_additive_rounds_are_discovered_from_the_payoff_term(interleaved):
     for offer, response in pairs:
         rewards.append(IF(SAME(V(offer), N(1)), MINUS(N(3), V(response)), V(response)))
     payoff = OpenFloorProgram.from_expression(reduce(PLUS, rewards), scope)
-    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=230, fuel=10_000)
+    solved = solve_factored_floor_game(decisions, payoff, max_table_entries=230, fuel=4_500)
     assert solved.unresolved is None and solved.value == 150
     assert solved.possible_sequences == 4**75
-    assert solved.payoff_evaluations == 300
-    assert solved.reduction_rows == 450
+    assert solved.payoff_evaluations == 4
+    assert solved.reduction_rows == 6
+    assert solved.component_reuses == 74 and solved.work < 4_500
     assert solved.largest_separator == 1
     assert solved.peak_table_entries <= 230
     play = {}
@@ -30,6 +31,62 @@ def test_additive_rounds_are_discovered_from_the_payoff_term(interleaved):
         assert set(rule.observes) <= play.keys()
         play[rule.variable] = rule.action(play)
     assert run(payoff.code, tuple(play[name] for name in reversed(scope))) == solved.value
+
+
+def test_component_reuse_is_bound_to_exact_domains_and_objectives():
+    names = ("first", "different_domain", "third", "different_owner")
+    domains = [range(3), range(1, 4), range(3), range(3)]
+    objectives = ["max", "max", "max", "min"]
+    decisions = [FloorDecision(name, objective, choices)
+                 for name, objective, choices in zip(names, objectives, domains, strict=True)]
+    payoff = OpenFloorProgram.from_expression(reduce(PLUS, [TIMES(V(name), V(name)) for name in names]), names)
+    result = solve_factored_floor_game(decisions, payoff)
+    assert result.unresolved is None and result.value == 4 + 9 + 4 + 0
+    assert result.component_reuses == 1
+    assert [rule.action({}) for rule in result.policy] == [2, 3, 2, 0]
+
+
+def test_component_reuse_preserves_the_values_of_fixed_observations():
+    anchors, axes = ("a", "b", "c"), ("u", "v", "w")
+    names = (*anchors, *axes)
+    decisions = [*(FloorDecision(name, "min", (1, 2)) for name in anchors),
+                 *(FloorDecision(name, "max", range(3)) for name in axes)]
+    payoff = OpenFloorProgram.from_expression(
+        reduce(PLUS, [TIMES(V(anchor), V(axis)) for anchor, axis in zip(anchors, axes, strict=True)]), names,
+    )
+    result = solve_factored_floor_game(decisions, payoff, observed_prefix=(1, 1, 2))
+    assert result.unresolved is None and result.value == 8
+    assert result.component_reuses == 1
+    assert result.next_action((1, 1, 2)) == ("u", 2)
+    assert result.next_action((1, 1, 2, 2, 2)) == ("w", 2)
+
+
+def test_same_component_cannot_be_reused_after_a_new_interaction():
+    names = ("p", "q", "r", "s")
+    decisions = [FloorDecision(name, "max" if index % 2 == 0 else "min", range(3))
+                 for index, name in enumerate(names)]
+    terms = [SAME(V("p"), V("q")), SAME(V("r"), V("s")), TIMES(V("q"), V("r"))]
+    payoff = OpenFloorProgram.from_expression(reduce(PLUS, terms), names)
+    actual = solve_factored_floor_game(decisions, payoff)
+    expected = max(min(max(min(run(payoff.code, (s, r, q, p)) for s in range(3)) for r in range(3))
+                       for q in range(3)) for p in range(3))
+    assert actual.unresolved is None and actual.value == expected
+    assert actual.component_reuses == 0
+
+
+def test_registered_floor_request_exposes_compounded_component_proof():
+    from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
+    from core.reasoning.quantified_integer_problem import read_quantified_integer_problem
+
+    said = "max a in [0, 3] min b in [0, 3] max c in [0, 3] min d in [0, 3]: a*b+c*d"
+    raw = read_quantified_integer_problem(said)
+    assert raw is not None
+    request = FloorProblemRequest.model_validate(raw)
+    receipt = solve_floor_problem(request)
+    assert floor_receipt_matches(receipt, request)
+    assert receipt["status"] == "proved" and receipt["value"] == 0
+    assert receipt["component_reuses"] == 1 and receipt["payoff_evaluations"] == 10
+    assert receipt["possible_sequences"] == str(4**4)
 
 
 def test_coupled_decisions_preserve_adversarial_order():

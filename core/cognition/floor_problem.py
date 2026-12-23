@@ -476,6 +476,7 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "possible_sequences_bits": solved.possible_sequences.bit_length(),
         "payoff_evaluations": solved.payoff_evaluations + (turn.evaluated if turn is not None else 0),
         "symmetry_reused_rows": solved.symmetry_reused_rows,
+        "component_reuses": solved.component_reuses,
         "abstract_factors": solved.abstract_factors,
         "reduction_rows": solved.reduction_rows,
         "largest_separator": solved.largest_separator,
