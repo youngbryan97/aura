@@ -382,13 +382,14 @@ class _BuildsAPlanWithoutTheModel:
         reading = read_search_request(goal[start:stop], grammar_only=True)
         return reading.query if reading.about_the_world else ""
 
-    def _observed_chain_producer(self, clause: str) -> tuple[dict[str, dict[str, Any]], str]:
+    def _observed_chain_producer(self, clause: str) -> tuple[dict[str, dict[str, Any]], str, str]:
         """Bind the producer from registered readers that expose attributable text."""
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
         from core.cognition.floor_source import floor_problem_from_message
         from core.cognition.invoking_herself import discoverable_skills, observe_read_arguments
         from core.cognition.native_problem import native_directive_input
         from core.language.search_request import read_search_request
+        from core.cognition.registered_inquiries import read_registered_inquiries
 
         candidates = {
             name for name, tool in self._tool_registry.items()
@@ -399,9 +400,20 @@ class _BuildsAPlanWithoutTheModel:
         }
         if FLOOR_TASK_TOOL in candidates and (native_directive_input(clause) is not None
                                               or floor_problem_from_message(clause) is not None):
-            return {FLOOR_TASK_TOOL: {"problem": clause}}, ""
+            return {FLOOR_TASK_TOOL: {"problem": clause}}, "", ""
+        catalog = discoverable_skills()
+        inquiries = read_registered_inquiries(clause, catalog, include_default_source=False)
+        if inquiries:
+            if len(inquiries) != 1:
+                return {}, "The request matches more than one registered source.", ""
+            name, _, source, arguments, gap = inquiries[0]
+            if arguments is None:
+                return {}, (gap if isinstance(gap, str) else gap.question), source
+            if name not in candidates:
+                return {}, "", source
+            return {name: arguments}, "", source
         reads, gaps = {}, set()
-        for name, registration in discoverable_skills().items():
+        for name, registration in catalog.items():
             tool = "read_file" if name == "file_operation" else name
             if tool not in candidates:
                 continue
@@ -419,7 +431,7 @@ class _BuildsAPlanWithoutTheModel:
             inquiry = read_search_request(clause, grammar_only=True)
             if inquiry.about_the_world and inquiry.explicit_web_source and inquiry.query:
                 reads["web_search"] = {"query": inquiry.query}
-        return reads, " ".join(sorted(gaps))
+        return reads, " ".join(sorted(gaps)), ""
 
     def _build_tool_chain_fallback_plan(
         self,
@@ -429,7 +441,8 @@ class _BuildsAPlanWithoutTheModel:
     ) -> TaskPlan | None:
         from core.cognition.native_problem import native_directive_input
         from core.agency.result_planning import CalculationContract, plan_result_pair
-        from core.cognition.operation_requests import OperationClauses, operation_clauses, result_consumer
+        from core.cognition.operation_requests import OperationClauses, operation_clauses, registered_operation_contract, result_consumer
+        from core.cognition.invoking_herself import discoverable_skills
         from core.runtime.structured_input import literal_sentence_segments
 
         from .autonomous_task_engine import (
@@ -446,7 +459,7 @@ class _BuildsAPlanWithoutTheModel:
         if clauses.denied:
             return None
         first, *later = clauses.parts
-        reads, source_gap = self._observed_chain_producer(first)
+        reads, source_gap, source = self._observed_chain_producer(first)
         if not (reads or source_gap):
             return None
 
@@ -468,12 +481,21 @@ class _BuildsAPlanWithoutTheModel:
             and set(parameter.name for parameter in self._required_callable_parameters(adapter)) == set(declaration.input_fields)
             and set(declaration.input_fields) <= getattr(adapter, "result_input_types", {}).keys()
         }
-        def source_step(index: int, reader: str, arguments: dict[str, Any], depends_on: list[str]) -> TaskStep:
+        def source_step(index: int, reader: str, arguments: dict[str, Any], depends_on: list[str],
+                        source: str, asked: str) -> TaskStep:
+            digest = ""
+            if source:
+                registration = discoverable_skills().get(reader)
+                digest = registered_operation_contract(reader, registration, arguments, goal, inquiry_source=source).digest
             return TaskStep(f"{plan_id}_s{index}", "Obtain the result from the requested source or computation.",
-                            reader, arguments, "response is non-empty", parallel_safe=True, depends_on=depends_on)
+                            reader, arguments, "response is non-empty", parallel_safe=True, depends_on=depends_on,
+                            bound_operation_digest=digest, inquiry_source=source, asked=asked)
 
         (producer, supplied), = reads.items()
-        steps = [source_step(0, producer, supplied, [])]
+        try:
+            steps = [source_step(0, producer, supplied, [], source, first)]
+        except (TypeError, ValueError):
+            return open_plan("The source contract could not be retained.")
         active = steps.copy()
         produced = steps.copy()
         # Internal calculations do not renumber results or ordering clauses.
@@ -498,11 +520,14 @@ class _BuildsAPlanWithoutTheModel:
                     if request is not None and request.predicate == operation.predicate
                 }
                 if not candidates:
-                    reads, gap = self._observed_chain_producer(clause)
+                    reads, gap, source = self._observed_chain_producer(clause)
                     if len(reads) != 1 or gap:
                         return None
                     (reader, arguments), = reads.items()
-                    step = source_step(index, reader, arguments, ordering)
+                    try:
+                        step = source_step(index, reader, arguments, ordering, source, clause)
+                    except (TypeError, ValueError):
+                        return open_plan("The source contract could not be retained.")
                     active.append(step)
                     produced.append(step)
                     requested_steps.append(step)
@@ -797,7 +822,7 @@ class _BuildsAPlanWithoutTheModel:
         return self._build_single_skill_fallback_plan(goal, plan_id, context)
 
     def _build_worked_out_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None,
-                               without: Collection[tuple[str, str]] = ()) -> TaskPlan | None:
+                               without: Collection[tuple[str, str]] = (), *, source_only: bool = False) -> TaskPlan | None:
         """The steps of an objective in any words (core/agency/steps_worked_out.py), or what is still open in them. With what
         came to nothing given as ``without``, they are the steps of doing it another way, and all of them only read."""
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
@@ -811,7 +836,7 @@ class _BuildsAPlanWithoutTheModel:
         registry = self._tool_registry
         catalog = skills_ready_to_be_asked_for()
         found = steps_worked_out(goal, catalog, solver=FLOOR_TASK_TOOL if FLOOR_TASK_TOOL in registry else "", local=registry.keys(),
-                                 without=without)
+                                 without=without, source_only=source_only)
         if found is None:
             return None
         admitted = dict(context or {})
@@ -826,14 +851,14 @@ class _BuildsAPlanWithoutTheModel:
         steps = []
         for index, step in enumerate(found.steps):
             digest, arguments = "", step.arguments
-            if step.tool in registry:
+            if step.tool in registry and not step.inquiry_source:
                 # The engine's own executor of that name runs it, and takes what it names.
                 adapter = registry[step.tool]
                 arguments = {name: value for name, value in arguments.items() if name in inspect.signature(adapter).parameters}
                 scope = getattr(adapter, "effect_scope", None)
             else:
                 try:
-                    contract = registered_operation_contract(step.tool, catalog[step.tool], arguments, goal)
+                    contract = registered_operation_contract(step.tool, catalog[step.tool], arguments, goal, inquiry_source=step.inquiry_source)
                 except (TypeError, ValueError):
                     return open_plan("The operation inputs could not be retained for execution.")
                 digest, scope = contract.digest, contract.effect_scope
@@ -845,7 +870,7 @@ class _BuildsAPlanWithoutTheModel:
                 depends_on=[f"{plan_id}_s{before}" for before in step.after], bound_operation_digest=digest,
                 result_bindings={name: ResultBinding(f"{plan_id}_s{giver}", given, step.put_in.get(name, ""))
                                  for name, (giver, given) in step.takes.items()},
-                asked=step.said,
+                asked=step.said, inquiry_source=step.inquiry_source,
             ))
         return TaskPlan(plan_id, goal, steps, "", context=admitted)
 

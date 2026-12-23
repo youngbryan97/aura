@@ -59,7 +59,7 @@ def _in_steps(said: str, catalog: Mapping[str, Any]) -> tuple[LookUp, ...]:
     found: list[LookUp] = []
     for index, step in enumerate(plan.steps):
         field = takes_it_in.get(step.tool)
-        if field is None or (step.arguments.keys() | step.takes.keys()) - {field}:
+        if step.inquiry_source or field is None or (step.arguments.keys() | step.takes.keys()) - {field}:
             return ()
         if any(before < 0 or before >= index for before in step.after):
             return ()

@@ -531,7 +531,7 @@ class RegisteredOperationContract:
 
 
 def registered_operation_contract(
-    name: str, registration: Any, arguments: dict[str, Any], goal: str,
+    name: str, registration: Any, arguments: dict[str, Any], goal: str, *, inquiry_source: str = "",
 ) -> RegisteredOperationContract:
     """Bind the invocation's effect scope to the same identity as its exact arguments."""
     from core.cognition.invoking_herself import registered_argument_schema, result_form_of
@@ -545,7 +545,21 @@ def registered_operation_contract(
     action = declared_action_name(target, arguments)
     output = result_form_of(registration)
     scope = action_effect_scope(target, action, effect_scope_of(name, registration), arguments=arguments)
+    source_fields = {}
+    if inquiry_source:
+        from core.cognition.registered_inquiries import inquiry_query_field
+        from core.skills.action_scope import within_scope
+
+        if (not within_scope(scope, "read_only") or not any(
+            query is not None and query[1] == inquiry_source
+            and isinstance(arguments.get(query[0]), str) and arguments[query[0]].strip()
+            for query in (inquiry_query_field(registration, annotation)
+                          for annotation in ("auraInquirySource", "auraOptionalInquirySource"))
+        )):
+            raise ValueError("The registered source does not own this inquiry")
+        source_fields["inquiry_source"] = inquiry_source
     digest = canonical_request_hash({
+        **source_fields,
         "name": name, "version": getattr(registration, "contract_version", "1"),
         "implementation": getattr(registration, "source_sha256", ""),
         "inputs": registered_argument_schema(registration), "outputs": output.model_json_schema() if output else None,

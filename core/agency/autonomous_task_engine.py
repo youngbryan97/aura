@@ -167,6 +167,7 @@ class TaskStep:
     observed_output_digest: str = ""
     observed_input_digests: dict[str, str] = field(default_factory=dict)
     bound_operation_digest: str = ""
+    inquiry_source: str = ""
     bound_transform_digest: str = ""
     #: The words of the request this step is for, where its planner read them there.
     asked: str = ""
@@ -198,7 +199,7 @@ class TaskStep:
                 "rollback_action": self.rollback_action,
                 "rollback_args": dict(self.rollback_args or {}),
                 "raw_result": self.raw_result,
-                "result_summary": str(self.result_summary or "")[:2400] or None,
+                "result_summary": (str(self.result_summary or "") if self.inquiry_source else str(self.result_summary or "")[:2400]) or None,
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
                 "read_only_at_dispatch": self.read_only_at_dispatch,
@@ -207,6 +208,7 @@ class TaskStep:
                 "observed_output_digest": self.observed_output_digest,
                 "observed_input_digests": self.observed_input_digests,
                 "bound_operation_digest": self.bound_operation_digest,
+                "inquiry_source": self.inquiry_source,
                 "bound_transform_digest": self.bound_transform_digest,
                 "asked": self.asked,
                 "came_to_nothing": self.came_to_nothing,
@@ -239,6 +241,7 @@ class TaskStep:
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
             observed_input_digests=dict(payload.get("observed_input_digests") or {}),
             bound_operation_digest=str(payload.get("bound_operation_digest") or ""),
+            inquiry_source=str(payload.get("inquiry_source") or ""),
             bound_transform_digest=str(payload.get("bound_transform_digest") or ""),
             asked=str(payload.get("asked") or ""),
             came_to_nothing=payload.get("came_to_nothing") is True,
@@ -617,7 +620,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         errors: list[str] = []
         for step in plan.steps:
             tool = getattr(self, "_tool_registry", {}).get(step.tool)
-            if tool is None or step.status != StepStatus.PENDING:
+            if tool is None or step.inquiry_source or step.status != StepStatus.PENDING:
                 continue
             missing = [
                 parameter.name for parameter in self._required_callable_parameters(tool)
@@ -834,6 +837,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         is_shadow: bool = False,
         origin: str | None = None,
         payload_context: dict[str, Any] | None = None,
+        registered: bool = False,
     ) -> Any:
         """Invoke a registered tool with capability enforcement and shadow mode support."""
         if tool_name in self.NON_EXECUTING_TOOLS:
@@ -849,7 +853,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     f"Capability Error: Tool '{tool_name}' is not authorized for this specific session."
                 )
 
-        tool_fn = self._tool_registry.get(tool_name)
+        tool_fn = None if registered else self._tool_registry.get(tool_name)
         if is_shadow:
             read_only = (
                 within_scope(getattr(tool_fn, "effect_scope", None), "read_only")
@@ -1423,6 +1427,10 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             return chain_plan
         if operation_plan := await asyncio.to_thread(self._build_bound_operation_plan, goal, plan_id, context):
             return operation_plan
+        if not _her_own_goal(context):
+            source_plan = await asyncio.to_thread(self._build_worked_out_plan, goal, plan_id, context, source_only=True)
+            if source_plan is not None:
+                return source_plan
         unplanned = await asyncio.to_thread(_not_planned, self, goal, plan_id, context, "no grounded executable plan was found")
         if unplanned.steps or _her_own_goal(context):
             return unplanned
@@ -1772,6 +1780,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     continue  # A typed input gap has no invocation or effect.
                 if step.tool in self.NON_EXECUTING_TOOLS:
                     raise ValueError("An advisory text step has no verified effect")
+                if step.inquiry_source and not step.bound_operation_digest:
+                    raise ValueError("A source-directed step lacks its registered operation contract")
                 if step.bound_operation_digest and step.status == StepStatus.PENDING:
                     scope = await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
                     can_continue = within_scope(scope, "read_only")
@@ -2075,19 +2085,19 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         from core.cognition.invoking_herself import discoverable_skills
         from core.cognition.operation_requests import registered_operation_contract
 
-        if step.tool in self._tool_registry:
+        if step.tool in self._tool_registry and not step.inquiry_source:
             raise ValueError("A local executor replaced the registered operation")
         registration = discoverable_skills().get(step.tool)
         try:
             # What an earlier step is to give was not there to be admitted. It is held to its own contract, and the rest
             # to what was admitted with the plan.
             admitted = {name: value for name, value in arguments.items() if name not in step.result_bindings}
-            contract = registered_operation_contract(step.tool, registration, admitted, plan.goal)
+            contract = registered_operation_contract(step.tool, registration, admitted, plan.goal, inquiry_source=step.inquiry_source)
             if contract.digest != step.bound_operation_digest:
                 raise ValueError("The registered operation or its admitted inputs changed")
             if step.result_bindings:
                 if len(admitted) != len(arguments):
-                    contract = registered_operation_contract(step.tool, registration, arguments, plan.goal)
+                    contract = registered_operation_contract(step.tool, registration, arguments, plan.goal, inquiry_source=step.inquiry_source)
                 if not within_scope(contract.effect_scope, "read_only"):
                     raise ValueError("What an earlier step gave can be read or looked up, and cannot be acted on")
         except TypeError as exc:
@@ -2106,6 +2116,20 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             resolved = self._resolve_step_args(step.args, plan, step, input_digests=current)
             if current != step.observed_input_digests:
                 raise ValueError(f"Step {step.step_id!r} depended on an earlier result that changed")
+        if step.inquiry_source:
+            from core.agency.task_inquiry import check_inquiry
+            from core.cognition.invoking_herself import discoverable_skills
+
+            self._verify_bound_operation(plan, step, resolved)
+            if not isinstance(result, Mapping):
+                raise ValueError("The retained inquiry lacks its source observations.")
+            try:
+                complete, summary = check_inquiry(discoverable_skills().get(step.tool), step.inquiry_source,
+                                                  resolved, result, step.bound_operation_digest)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("The retained source receipt could not be checked.") from exc
+            if not complete or summary != step.result_summary:
+                raise ValueError("The retained inquiry does not establish its reported result.")
         from core.cognition.floor_execution import FLOOR_TASK_TOOL
 
         problem = resolved.get("problem")
@@ -2223,6 +2247,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 # Issue ATE-001: asyncio.timeout() is 3.11+, use wait_for for compatibility
                 try:
                     resolved_args = self._resolve_step_args(step.args, plan, step, input_digests=step.observed_input_digests)
+                    if step.inquiry_source and not step.bound_operation_digest:
+                        raise ValueError("A source-directed step lacks its registered operation contract")
                     if step.bound_operation_digest:
                         scope = await asyncio.to_thread(self._verify_bound_operation, plan, step, resolved_args)
                         step.read_only_at_dispatch = within_scope(scope, "read_only")
@@ -2254,6 +2280,19 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 except ValueError as exc:
                     step.error = str(exc)
                     break
+                inquiry_registration = None
+                dispatch_context = plan.context
+                dispatch_options = {}
+                if step.inquiry_source:
+                    from core.agency.task_inquiry import inquiry_context
+                    from core.cognition.invoking_herself import discoverable_skills
+
+                    inquiry_registration = await asyncio.to_thread(lambda: discoverable_skills().get(step.tool))
+                    dispatch_context = dict(plan.context or {})
+                    dispatch_context.update(await asyncio.to_thread(
+                        inquiry_context, inquiry_registration, step.inquiry_source, resolved_args,
+                    ))
+                    dispatch_options["registered"] = True
                 may_have_applied = not plan.is_shadow and not step.read_only_at_dispatch
                 raw_result = await asyncio.wait_for(
                     self._invoke_tool(
@@ -2262,7 +2301,8 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                         plan.token_id,
                         plan.is_shadow,
                         origin=self._context_origin(plan.context),
-                        payload_context=plan.context,
+                        payload_context=dispatch_context,
+                        **dispatch_options,
                     ),
                     timeout=step_timeout,
                 )
@@ -2306,8 +2346,31 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                     steps_completed=len(plan.succeeded_steps),
                     steps_total=len(plan.steps),
                 )
-                step.came_to_nothing = step.read_only_at_dispatch is True and _came_to_nothing(raw_result)
-                verified = not requires_reconciliation and await self._verify_step(step, raw_result)
+                step.came_to_nothing = not step.inquiry_source and step.read_only_at_dispatch is True and _came_to_nothing(raw_result)
+                if step.inquiry_source and not requires_reconciliation and isinstance(raw_result, Mapping) and (
+                    raw_result.get("ok", raw_result.get("success")) is True
+                    and not tool_receipt_is_unconfirmed(raw_result)
+                    and tool_execution_outcome({**raw_result, "ok": raw_result.get("ok", raw_result.get("success"))}) == "ok"
+                ):
+                    from core.agency.task_inquiry import check_inquiry, retain_inquiry
+
+                    try:
+                        step.raw_result = await asyncio.to_thread(
+                            retain_inquiry, inquiry_registration, step.inquiry_source, resolved_args,
+                            raw_result, step.bound_operation_digest, max_bytes=self.MAX_BOUND_RESULT_BYTES,
+                        )
+                        verified, step.result_summary = await asyncio.to_thread(
+                            check_inquiry, inquiry_registration, step.inquiry_source, resolved_args,
+                            step.raw_result, step.bound_operation_digest,
+                        )
+                    except (KeyError, TypeError, ValueError) as exc:
+                        step.error = str(exc)
+                        break
+                    if not verified:
+                        step.error = step.result_summary.split("\n\n", 1)[0]
+                        break
+                else:
+                    verified = not step.inquiry_source and not requires_reconciliation and await self._verify_step(step, raw_result)
                 if verified and isinstance(raw_result, Mapping) and "computation_receipt" in raw_result:
                     verified = await asyncio.to_thread(
                         self._checked_computation_receipt, raw_result, resolved_args.get("problem"),
@@ -2320,12 +2383,21 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                             if len(encoded_receipt) > self.MAX_BOUND_RESULT_BYTES:
                                 raise ValueError("the computation receipt exceeds the retained result size limit")
                             step.raw_result = raw_result
+                        # The bound source determines the material delivered to a follower.
+                        port_result = raw_result
+                        if step.inquiry_source:
+                            from core.agency.task_inquiry import inquiry_port_result
+
+                            port_result = await asyncio.to_thread(
+                                inquiry_port_result, inquiry_registration, step.inquiry_source,
+                                resolved_args, raw_result, step.raw_result,
+                            )
                         # Off her event loop: who a search was after is read from its pages by her grammar and her reader.
-                        await asyncio.to_thread(self._capture_bound_outputs, step, plan, raw_result)
+                        await asyncio.to_thread(self._capture_bound_outputs, step, plan, port_result)
                     except (KeyError, TypeError, ValueError) as exc:
                         step.error = f"The step verified, but its required output could not be retained: {exc}"
                         # A reading without what the next step needs of it came to nothing, and another of hers may have it.
-                        step.came_to_nothing = step.read_only_at_dispatch is True
+                        step.came_to_nothing = not step.inquiry_source and step.read_only_at_dispatch is True
                         break
                     step.status = StepStatus.SUCCEEDED
                     step.verified = True
@@ -2820,8 +2892,24 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 if step.step_id not in consumed or step.result_bindings
                 or getattr(self._tool_registry.get(step.tool), "effect_scope", None) == "pure_compute"
             ]
-            detail = "\n".join(str(step.result_summary or step.raw_result)[:200] for step in delivered)
+            detail = "\n".join(str(step.result_summary or step.raw_result) if step.inquiry_source else str(step.result_summary or step.raw_result)[:200] for step in delivered)
             summary = f"{summary} {detail}"
+        for step in plan.steps:
+            if (step.inquiry_source and step.step_id not in verified and isinstance(step.raw_result, Mapping)
+                    and "inquiry_receipt" in step.raw_result):
+                try:
+                    from core.agency.task_inquiry import check_inquiry
+                    from core.cognition.invoking_herself import discoverable_skills
+
+                    await asyncio.to_thread(self._verify_bound_operation, plan, step, step.args)
+                    complete, observed = await asyncio.to_thread(
+                        check_inquiry, discoverable_skills().get(step.tool), step.inquiry_source, step.args,
+                        step.raw_result, step.bound_operation_digest,
+                    )
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not complete:
+                    summary = f"{summary} {observed}"
         if plan.status != "succeeded":
             reason = lost_dependency or next((step.error for step in plan.steps if step.error), None)
             summary = f"{summary} {reason or f'The goal ended with status {plan.status}.'}"

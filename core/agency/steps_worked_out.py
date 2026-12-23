@@ -65,6 +65,7 @@ class Given:
     after: tuple[int, ...] = ()
     #: The words a thing taken is put in, at {}: "when {} died".
     put_in: dict[str, str] = field(default_factory=dict)
+    inquiry_source: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,7 @@ class WorkedOut:
 
     steps: tuple[Given, ...] = ()
     still_open: str = ""
+    source_directed: bool = False
 
 
 class _Open(ValueError):
@@ -328,23 +330,25 @@ def _asked_about_them(step: Given, before: Sequence[Given], giver: int, whom: Se
 
 
 def steps_worked_out(said: str, catalog: Mapping[str, Any], *, solver: str = "", local: Collection[str] = (),
-                     without: Collection[tuple[str, str]] = ()) -> WorkedOut | None:
+                     without: Collection[tuple[str, str]] = (), source_only: bool = False) -> WorkedOut | None:
     """The steps ``said`` takes of the abilities in ``catalog``, with what each is given. ``solver`` is the tool a formal
     problem goes to, and ``local`` the tools that run in the engine itself, whose results pass on by ports of their own.
     ``without`` is what came to nothing: words of ``said``, and the ability that was used for them. None where nothing of hers
     is called for, or it cannot be read now. Not on her event loop."""
     from core.language.questions_in_full import in_full
 
-    return _worked_out(in_full(said), said, catalog, solver, local, without)
+    return _worked_out(in_full(said), said, catalog, solver, local, without, source_only=source_only)
 
 
 def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str, local: Collection[str],
-                without: Collection[tuple[str, str]]) -> WorkedOut | None:
+                without: Collection[tuple[str, str]], *, source_only: bool = False) -> WorkedOut | None:
     """The steps ``said`` takes, where ``spoken`` is the request as it was said, before its questions were put in full."""
     from core.cognition.floor_source import floor_problem_from_message
     from core.cognition.invoking_herself import _can_stay_within, _stays_within, share_registered_argument_schemas
+    from core.cognition.inquiry_sources import share_inquiry_sources
     from core.cognition.native_problem import native_directive_input
     from core.cognition.operation_requests import read_operations
+    from core.cognition.registered_inquiries import read_registered_inquiries
     from core.cognition.what_each_input_is import share_held_observations
     from core.cognition.working_out_how import worked_out
     from core.language.questions_in_full import in_full, points_back, whoever_it_was
@@ -360,23 +364,32 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
     if without:
         catalog = {name: one for name, one in catalog.items() if _can_stay_within(one, "read_only")}
     came_to_nothing = [{tool for used_for, tool in without if words in used_for or used_for in words} for words, _at, _after in parts]
-    with share_registered_argument_schemas(), share_held_observations():
+    with share_registered_argument_schemas(), share_held_observations(), share_inquiry_sources():
+        inquiries = [read_registered_inquiries(words, catalog, include_default_source=False) for words, _at, _after in parts]
+        if source_only and not any(inquiries):
+            return None
         exact = [read_operations(words, {name: one for name, one in catalog.items() if name not in out} if out else catalog)
                  for (words, _at, _after), out in zip(parts, came_to_nothing, strict=True)]
         formal = [bool(solver) and (native_directive_input(words) is not None or floor_problem_from_message(words) is not None)
                   for words, _at, _after in parts]
+        inquiries = [inquiry if not readings and not solved else []
+                     for inquiry, readings, solved in zip(inquiries, exact, formal, strict=True)]
+        source_directed = any(inquiries)
+        if source_only and not source_directed:
+            return None
         declared = [
             _declared_topic_reader(words, catalog)
-            if not readings and not solved and not omitted else None
-            for (words, _at, _after), readings, solved, omitted in zip(parts, exact, formal, came_to_nothing, strict=True)
+            if not readings and not solved and not omitted and not inquiry else None
+            for (words, _at, _after), readings, solved, omitted, inquiry in zip(parts, exact, formal, came_to_nothing, inquiries, strict=True)
         ]
-        settled = [len(readings) == 1 or solved or tool is not None
-                   for readings, solved, tool in zip(exact, formal, declared, strict=True)]
+        settled = [len(readings) == 1 or solved or tool is not None or bool(inquiry)
+                   for readings, solved, tool, inquiry in zip(exact, formal, declared, inquiries, strict=True)]
         left_out = {solver, *(tool for _used_for, tool in without)} if without else ()
         purposes = {name: str(getattr(one, "description", "") or "") for name, one in catalog.items() if name not in left_out}
         planned = [] if all(settled) else worked_out(said, purposes, called_for=CALLED_FOR, down_to=WHERE_IT_FITS)
         if planned is None or not (planned or any(settled)):
-            return None
+            return WorkedOut(still_open="The other parts of this source request could not be resolved.",
+                             source_directed=True) if source_directed else None
         sure = [one for one in planned if one.sure]
         # What a question still points back to. "It" can stand for nothing ("what time it is"), so as a question's subject it is
         # put in full only where nothing is sure of the question as it stands.
@@ -389,7 +402,7 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
         unread = [(at, end) for (_words, at, _after), end, words_back in zip(parts, ends, back, strict=True)
                   if any(words_back) and not any(at <= one.at < end for one in sure)]
         if not normalized and unread and (fuller := in_full(said, stands_for_something_in=unread)) != said:
-            return _worked_out(fuller, spoken, everything, solver, local, without)
+            return _worked_out(fuller, spoken, everything, solver, local, without, source_only=source_only)
         steps: list[Given] = []
         of_part: list[list[int]] = []
         try:
@@ -404,6 +417,15 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                         asks = reading.pending.question if reading.pending is not None else reading.gap
                         raise _Open(asks or f"What is needed for: {words}")
                     mine.append(Given(reading.name, words, reading.arguments))
+                elif inquiries[place]:
+                    if len(inquiries[place]) != 1:
+                        raise _Open(f"Which source should I use for: {words}")
+                    name, _registration, identity, arguments, gap = inquiries[place][0]
+                    if name in came_to_nothing[place]:
+                        raise _Open(f"The requested source came to nothing: {words}")
+                    if arguments is None:
+                        raise _Open((gap if isinstance(gap, str) else gap.question) or f"What is needed for: {words}")
+                    mine.append(Given(name, words, arguments, inquiry_source=identity))
                 elif (tool := declared[place]) is not None:
                     mine.append(_filled(tool, catalog[tool], words, steps, catalog, local))
                 else:
@@ -456,14 +478,14 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                             catalog[step.tool], step.arguments, "read_only",
                         ))
                     ):
-                        identity = (step.tool, step.arguments, step.takes, step.put_in, needs)
+                        identity = (step.tool, step.arguments, step.takes, step.put_in, needs, step.inquiry_source)
                         same = next((index for index, one in enumerate(steps) if (
-                            one.tool, one.arguments, one.takes, one.put_in, one.after,
+                            one.tool, one.arguments, one.takes, one.put_in, one.after, one.inquiry_source,
                         ) == identity), len(steps))
                     of_part[-1].append(same)
                     if same == len(steps):
                         steps.append(replace(step, after=needs))
         except _Open as why:
             logger.info("worked out %d of the steps of what was asked; one is still open", len(steps))
-            return WorkedOut(still_open=str(why))
-    return WorkedOut(tuple(steps))
+            return WorkedOut(still_open=str(why), source_directed=source_directed)
+    return WorkedOut(tuple(steps), source_directed=source_directed)

@@ -202,7 +202,22 @@ produces a pair of incompatible rules when that prediction is open.
 Their difference along the line to the query identifies a rational
 measurement that can distinguish them. Seventy-one focused prose
 and ingress tests passed, and 370 independently generated polynomial
-examples agreed with the original laws.
+examples agreed with the original laws. The [hosted Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/51298252022)
+also passed.
+
+Source-qualified planning now keeps the registered inquiry identity and
+exact requested settings through multi-step dispatch and recovery. The
+same evidence checker used by direct inquiries counts distinct observed
+documents, checks publication windows and collection membership, and
+retains the observations needed to replay the count. A partial result
+remains visible, while its dependent action stays withheld. Independent
+steps still run. A dependent file write receives only the documents
+that passed the source check. Tests exercised a real isolated local
+corpus, a stubbed web retrieval boundary, a serialized plan recovery
+and altered receipts. The final focused suite passed 137 tests, and
+the six source-chain checks passed, including the existing offline
+inquiry regression. Signed runtime replay remains open during the
+resident evaluation.
 
 ### Earlier continuation evidence
 

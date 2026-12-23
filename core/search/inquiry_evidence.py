@@ -48,7 +48,7 @@ def _web_address(value: Any) -> tuple[str, str] | None:
 
 def observed_inquiry_entries(
     result: Mapping[str, Any], identity: str, limit: int, collection: str = "", *, require_read_pages: bool = False,
-    publication_days: int = 0,
+    publication_days: int = 0, observed_at: datetime | None = None,
 ) -> list[InquiryEntry]:
     """Keep one entry per witnessed document within the requested source."""
     if limit <= 0 or result.get("offline_fallback") is True:
@@ -58,7 +58,7 @@ def observed_inquiry_entries(
     if not isinstance(rows, list):
         return []
     if publication_days and identity == "public_web":
-        now = datetime.now(UTC)
+        now = observed_at or datetime.now(UTC)
         rows = [row for row in rows if not row.get("publication_collection")
                 and publication_is_recent(row.get("publisher_date", ""), days=publication_days, now=now)]
         rows.sort(key=lambda row: datetime.fromisoformat(row["publisher_date"]), reverse=True)
