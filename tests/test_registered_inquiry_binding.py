@@ -661,3 +661,54 @@ def test_delivering_results_with_source_links_uses_the_registered_output_contrac
         )
         result, _ = bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, request, scope=scope)
         assert result is None
+
+
+@pytest.mark.asyncio
+async def test_inquiry_followup_repeats_the_delivered_observation_without_a_new_search(monkeypatch):
+    import json
+    from hashlib import sha256
+
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes import chat_inquiry_clarification as route, chat_memory_state, chat_preflight
+
+    answer = "From the web\n\n[Waterfowl survey](https://example.org/survey)"
+    digest = sha256(answer.encode()).hexdigest()
+    prior = stamp_runtime_payload({
+        "session_id": "inquiry-replay", "exchange_id": "earlier-exchange", "delivery_turn_id": "earlier-turn",
+        "aura": answer, "delivered_response_sha256": digest,
+        "inquiry_binding": {"capability": "web_search", "binding": {},
+                            "observation_delivery": {"status": "bound_inquiry_observed", "answer_sha256": digest}},
+    })
+    seen = []
+
+    async def read_history(**kwargs):
+        assert kwargs["session_id"] == "inquiry-replay" and kwargs["allow_cross_session"] is False
+        return [prior]
+
+    async def never_rerun(*args, **kwargs):
+        pytest.fail("A findings follow-up cannot dispatch another web search")
+
+    async def log(said, text, **kwargs):
+        seen.append((said, text, kwargs["exchange_metadata"]))
+
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", read_history)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    monkeypatch.setattr(route, "execute_bound_inquiry", never_rerun)
+    scope = SharedPastScope("inquiry-replay", "reader", "owner")
+    with bind_shared_past_scope(scope), bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(
+        session_id=scope.session_id, turn_id=turn.turn_id,
+    ):
+        response = await route.run_bound_inquiry("What did you find?", bound=[])
+        body = json.loads(response.body)
+        assert body["status"] == "bound_inquiry_delivery_replayed"
+        assert body["response"] == answer
+        assert any(row["kind"] == "inquiry_delivery_replayed" for row in turn.receipts())
+    assert seen == [("What did you find?", answer, {"inquiry_binding": prior["inquiry_binding"]})]
+
+    assert route._previous_inquiry_delivery(prior, "different-session") is None
+    assert route._previous_inquiry_delivery({**prior, "aura": "Different response"}, "inquiry-replay") is None
+    assert route._previous_inquiry_delivery({**prior, "delivery_turn_id": ""}, "inquiry-replay") is None
+    absent = {key: value for key, value in prior.items() if key != "inquiry_binding"}
+    assert route._previous_inquiry_delivery(absent, "inquiry-replay") is None

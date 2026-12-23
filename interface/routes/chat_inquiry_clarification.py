@@ -380,13 +380,33 @@ def _resolve_inquiry_topic(
     return (name, registration, source, arguments, "") if arguments is not None else None
 
 
+def _previous_inquiry_delivery(prior: Mapping[str, Any], session_id: str) -> tuple[str, dict[str, Any]] | None:
+    """Verify that this transcript received the exact output of a registered inquiry."""
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+
+    binding = prior.get("inquiry_binding")
+    answer = prior.get("aura")
+    if (not is_stamped_runtime_payload(prior) or prior.get("session_id") != session_id
+            or not isinstance(binding, dict) or not isinstance(binding.get("observation_delivery"), dict)
+            or not prior.get("delivery_turn_id") or not prior.get("exchange_id")
+            or not isinstance(answer, str) or not 0 < len(answer) <= 13_000):
+        return None
+    delivery = binding["observation_delivery"]
+    if delivery.get("status") not in {"bound_inquiry_observed", "bound_inquiry_partial"}:
+        return None
+    digest = sha256(answer.encode()).hexdigest()
+    if delivery.get("answer_sha256") != digest or prior.get("delivered_response_sha256") != digest:
+        return None
+    return answer, binding
+
+
 async def run_bound_inquiry(
     said: str, *, bound: list[InquiryReading] | None = None, remember: bool = False,
 ) -> JSONResponse | None:
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
-    from core.language.search_request import read_search_request
+    from core.language.search_request import asks_what_was_found, read_search_request
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
@@ -413,6 +433,26 @@ async def run_bound_inquiry(
 
     if bound is None:
         bound = await asyncio.to_thread(_bound_inquiries, said)
+    if not bound and await asyncio.to_thread(asks_what_was_found, said, grammar_only=True):
+        recent = await chat_memory_state._recent_completed_conversation_exchanges(
+            current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
+        )
+        if recent and (previous := _previous_inquiry_delivery(recent[-1], scope.session_id)) is not None:
+            text, saved = previous
+            status = saved["observation_delivery"]["status"]
+            turn.record_receipt("inquiry_delivery_replayed", {
+                "previous_exchange": recent[-1]["exchange_id"],
+                "previous_turn": recent[-1]["delivery_turn_id"],
+                "answer_sha256": saved["observation_delivery"]["answer_sha256"],
+            }, once=True)
+            record_response_path("bound_inquiry_delivery_replayed", model_generation=False)
+            await chat_preflight._log_exchange(
+                said, text, session_id=scope.session_id, record_experience=False,
+                exchange_metadata={"inquiry_binding": saved},
+            )
+            return observed_capability_response(
+                said, text, status="bound_inquiry_delivery_replayed", complete=status == "bound_inquiry_observed",
+            )
     reference_exchange = ""
     reference_span = None
     topic_needed = len(bound) == 1 and isinstance(bound[0][4], ReferencedInquiry)
@@ -471,7 +511,12 @@ async def run_bound_inquiry(
     record_response_path(output.status, model_generation=False)
     await chat_preflight._log_exchange(
         said, output.text, session_id=scope.session_id, record_experience=False,
-        exchange_metadata={"inquiry_binding": {"capability": name, "binding": snapshot}} if snapshot else None,
+        exchange_metadata={"inquiry_binding": {
+            "capability": name, "binding": snapshot,
+            "observation_delivery": {
+                "status": output.status, "answer_sha256": sha256(output.text.encode()).hexdigest(),
+            },
+        }} if snapshot else None,
     )
     return observed_capability_response(said, output.text, status=output.status, complete=output.complete)
 
