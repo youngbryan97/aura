@@ -204,6 +204,20 @@ def _memory_state_reply_satisfies_canonical_evidence(
     return False
 
 
+def _only_lacks_cue_words(user_message: str, reply_text: str) -> bool:
+    """Whether the reply says enough for each thing asked and lacks only the words that check looks for.
+
+    A comparison has to say "whereas" there, and an explanation "because". Of eight full answers written in plain words it
+    refused seven, and of the same eight with a part missing, seven. The last exit lets her answer stand against it alone.
+    Before that exit it cost a whole second answer: LIVE 23 December 2026 twenty-two minutes of thinking were thrown away
+    and done over. Where a part is missing by its meaning, another check says so.
+    """
+    from core.brain.llm.latent_cortex.output_quality import evaluate_facet_coverage
+
+    found = evaluate_facet_coverage(reply_text, user_message)
+    return bool(found["requested"]) and not found["said_too_little_for"] and not found["prompt_echo_detected"]
+
+
 def _reply_assessment_requires_repair_with_memory_evidence(
     assessment: Any,
     user_message: str,
@@ -248,7 +262,7 @@ def _reply_assessment_requires_repair_with_memory_evidence(
         try:
             from core.conversation.page_interaction import page_interaction_target
 
-            if page_interaction_target(user_message):
+            if page_interaction_target(user_message) or _only_lacks_cue_words(user_message, reply_text):
                 return False
         except _CHAT_RECOVERABLE_ERRORS as exc:
             record_degradation("chat", exc, severity="info", action="kept the facet repair on page work")

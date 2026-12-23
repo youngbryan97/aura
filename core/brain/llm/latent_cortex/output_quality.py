@@ -238,6 +238,7 @@ def evaluate_facet_coverage(text: Any, objective: Any) -> dict[str, Any]:
     satisfied: list[str] = []
     excerpts: dict[str, str] = {}
     unsupported_cues: list[str] = []
+    said_too_little_for: list[str] = []
     broad_hints = {
         "compare": re.compile(r"\b(?:compare|contrast|early|late|whereas|while)\b", re.I),
         "select": re.compile(r"\b(?:choose|recommend|prefer|stronger|best|winner)\b", re.I),
@@ -295,6 +296,7 @@ def evaluate_facet_coverage(text: Any, objective: Any) -> dict[str, Any]:
         }[name]
         if len(surface["analysis_tokens"]) < minimum_facet_words:
             matched = False
+            said_too_little_for.append(name)
         if matched:
             satisfied.append(name)
             match = _ANSWER_FACETS[name].search(analysis_text)
@@ -311,6 +313,7 @@ def evaluate_facet_coverage(text: Any, objective: Any) -> dict[str, Any]:
         "requested": requested,
         "satisfied": satisfied,
         "unsupported_cues": unsupported_cues,
+        "said_too_little_for": said_too_little_for,
         "excerpts": excerpts,
         "score": score,
         "prompt_echo_detected": bool(surface["prompt_echo_detected"]),
