@@ -598,6 +598,24 @@ def _terminal_word_is_a_unit(body: str, terminal_start: int) -> bool:
     return bool(_MEASUREMENT_LEAD_RE.search(body[:terminal_start]))
 
 
+#: From this many words on, text that ends without a full stop is prose that was cut, and no label or title.
+_WORDS_OF_PROSE = 12
+
+
+def ends_on_its_answer(reply_text: str) -> bool:
+    """"The answer is: Yes", "**Total:** 42", "So the letter is (B)", on a line of its own under the working: a short last line
+    that names a thing and says what it is, with no full stop, is where a worked answer ends. LIVE 23 December 2026: a right
+    answer was sent without its last line, since "Yes" was read as a sentence cut short."""
+    from .response_reliability import _INCOMPLETE_TAIL_WORDS
+
+    lines = [line for line in reply_text.splitlines() if line.strip()]
+    said = re.fullmatch(r"[^\n:]*?\w(?:\s+is\b\s*:?|\s*:)[\s*_`]*(?P<value>[^\s*_`].*?)[\s*_`]*", lines[-1].strip(" \t*_`")) if len(lines) > 1 else None
+    if said is None or len(lines[-1].split()) >= _WORDS_OF_PROSE or said["value"].endswith((",", ":", ";", "-", "—")):
+        return False
+    last = said["value"].split()[-1]
+    return not last.isalpha() or not last.islower() or last not in _INCOMPLETE_TAIL_WORDS
+
+
 def _has_truncated_tail(
     reply_text: Any,
     *,
@@ -808,7 +826,7 @@ def _has_truncated_tail(
         return False
     if ended_by_the_model:
         return False
-    return len(body) >= 80 and _word_count(body) >= 12
+    return len(body) >= 80 and _word_count(body) >= _WORDS_OF_PROSE
 
 
 def _is_code_response(text: str) -> bool:

@@ -10518,7 +10518,8 @@ async def test_desktop_cognitive_engine_required_simple_chat_uses_compact_live_m
     assert calls[0]["context"]["skip_runtime_payload"] is True
     assert calls[0]["context"]["allow_deep_handoff"] is False
     assert calls[0]["context"]["allow_cloud_fallback"] is False
-    assert calls[0]["kwargs"]["timeout_s"] == pytest.approx(58.0)
+    # What is left of the 60 seconds, less the two kept for delivery: on a loaded machine the preparation takes some of it.
+    assert 45.0 < calls[0]["kwargs"]["timeout_s"] <= 58.0
 
 
 @pytest.mark.asyncio

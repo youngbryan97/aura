@@ -5846,7 +5846,7 @@ _DANGLING_TAIL_WORDS = frozenset(
 )
 
 
-def complete_truncated_tail(text: Any) -> str:
+def complete_truncated_tail(text: Any, *, generation_stop_reason: Any = "") -> str:
     """Cut a reply that stopped mid-clause back to where it last made sense.
 
     A token budget runs out mid-sentence and the answer arrives ending on
@@ -5867,7 +5867,7 @@ def complete_truncated_tail(text: Any) -> str:
     # The same structural judge must govern admission and trimming. A footer
     # or an unpunctuated but complete response must not be discarded after
     # the reliability check already accepted it.
-    if not _has_truncated_tail(original):
+    if not _has_truncated_tail(original, generation_stop_reason=generation_stop_reason) or ends_on_its_answer(original):
         return original
 
     repaired = re.sub(r"(?:\.{3,}|…)+$", "", original).rstrip()
@@ -7984,4 +7984,5 @@ from .response_surface_checks import (  # noqa: E402,F401  (re-exported for call
     _only_says_she_is_there_and_will_answer,
     _shows_reckoning,
     _terminal_word_is_a_unit,
+    ends_on_its_answer,
 )

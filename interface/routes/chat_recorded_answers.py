@@ -527,7 +527,10 @@ async def _apply_recorded_answer(user_message: object, response: Any) -> Any:
         try:
             from core.conversation.response_reliability import complete_truncated_tail
 
-            _whole = complete_truncated_tail(corrected)
+            # How her model stopped is in the record: a reply it ended itself may close on "(A)" or "Yes".
+            _receipt = contract.get("live_mind_surface_control_receipt") if isinstance(contract, dict) else None
+            _stop = _receipt.get("generation_stop_reason") if isinstance(_receipt, dict) else ""
+            _whole = complete_truncated_tail(corrected, generation_stop_reason=_stop)
             if _whole.strip() and _whole != corrected:
                 logger.info("Trimmed a reply that stopped mid-clause.")
                 corrected = _whole

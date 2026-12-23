@@ -15,7 +15,7 @@ from core.conversation import request_coverage
 from core.conversation.a_piece_asked_for import said_beside_the_piece
 from core.conversation.asks_about_the_world_now import asks_about_the_world_now
 from core.conversation.grounded_claim_guard import verify_grounded_claims
-from core.conversation.response_reliability import _has_truncated_tail
+from core.conversation.response_reliability import _has_truncated_tail, complete_truncated_tail
 from core.conversation.said_in_a_loop import (
     asked_for_so_many_times,
     goes_round_in_a_loop,
@@ -150,3 +150,48 @@ def test_the_reader_of_what_was_left_out_is_not_asked_about_the_length(monkeypat
             "leave the kitchen.")
     assert request_coverage.unanswered_question_parts(said, analyze_prompt_shape(request)) == []
     assert asked and not any("90" in part for part in asked)
+
+
+WORKED = "Let me work through it.\n\n1. The first swap moves the ball to Ben.\n2. The second moves it to Cleo.\n\nSo Cleo has it."
+
+
+@pytest.mark.parametrize("last", ["The answer is: Yes", "The answer is: (A)", "the answer is (B)", "**Answer:** No", "The answer is: ] ) >",
+                                  "Total: -3.5", "So the letter is G", "Answer: H2O"])
+@pytest.mark.parametrize("stop", ["", "eos", "max_tokens"])
+def test_a_last_line_that_gives_the_answer_is_sent(last: str, stop: str) -> None:
+    assert complete_truncated_tail(f"{WORKED}\n\n{last}", generation_stop_reason=stop) == f"{WORKED}\n\n{last}"
+
+
+@pytest.mark.parametrize("last", ["(A)", "No", "apple bread cherry damson elder fig grape hazel iris jam kale lemon melon"])
+def test_a_bare_last_line_is_sent_where_her_model_ended_there(last: str) -> None:
+    assert complete_truncated_tail(f"{WORKED}\n\n{last}", generation_stop_reason="eos") == f"{WORKED}\n\n{last}"
+
+
+@pytest.mark.parametrize("cut", ["And", "3.", "- ", "**Next:**", "The main reason is that", "Then the account is moved to the",
+                                 "Summary: the first of the", "So what we need now is a"])
+@pytest.mark.parametrize("stop", ["", "eos", "max_tokens"])
+def test_a_last_line_that_stops_short_is_still_cut_back(cut: str, stop: str) -> None:
+    assert not complete_truncated_tail(f"{WORKED}\n\n{cut}", generation_stop_reason=stop).endswith(cut.strip())
+
+
+@pytest.mark.parametrize("said", [
+    "I'm running on 20% energy.", "I have 20% energy left.", "I'm down to 15% energy tonight.", "My energy level is 20%.",
+    "My fatigue reads 80%, valence 0.9.", "My fatigue is 0.8. Valence is 0.9.", "I am at 0.9 fatigue and 0.1 energy.",
+    "I'm sitting at 90% fatigue.",
+])
+def test_a_false_figure_of_hers_is_put_right_though_nobody_asked_about_her(monkeypatch: pytest.MonkeyPatch, said: str) -> None:
+    monkeypatch.setattr(capability_ledger, "measured_self_metrics", lambda: dict(READINGS))
+    mended, figures = capability_ledger.with_her_readings_in_place(said, about_her=False)
+    assert mended != said
+    assert len(figures) == sum(character.isdigit() and not (at and (said[at - 1].isdigit() or said[at - 1] == "."))
+                               for at, character in enumerate(said))
+
+
+@pytest.mark.parametrize("said", [
+    "The car is running on 20% energy.", "We lose 20% energy to heat.", "I get an energy of 0.5.", "I find the energy to be 0.5.",
+    "The car has 20% energy, I'd say.", "The energy level is 3.", "My energy bill rose 40%.", "I think the valence is 0.5.",
+    "Solar gives 40% energy savings.", "Your body gets 60% of its energy from fat.",
+])
+def test_a_figure_of_something_else_stays_as_she_wrote_it(monkeypatch: pytest.MonkeyPatch, said: str) -> None:
+    monkeypatch.setattr(capability_ledger, "measured_self_metrics", lambda: dict(READINGS))
+    assert capability_ledger.with_her_readings_in_place(said, about_her=False) == (said, [])
