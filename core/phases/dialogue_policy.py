@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import logging
 import re
-from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 
 from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import unanswered_question_parts
 from core.conversation.response_reliability import contains_prompt_artifact
+from core.conversation.said_in_a_loop import (
+    asked_for_so_many_times,
+    goes_round_in_a_loop,
+    without_the_extra_rounds,
+)
 from core.runtime.capability_turn import skill_result_is_current
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -280,11 +284,6 @@ def _sentences(text: str) -> list[str]:
     return [part for part in parts if part]
 
 
-def _sentence_key(sentence: str) -> str:
-    key = re.sub(r"[^a-z0-9']+", " ", str(sentence or "").lower()).strip()
-    return re.sub(r"\s+", " ", key)
-
-
 def _is_generic_question(sentence: str) -> bool:
     stripped = str(sentence or "").strip()
     if not stripped.endswith("?"):
@@ -332,39 +331,6 @@ def _contains_prompt_artifact(text: str, *, whole_reply: bool = True) -> bool:
 
 def _contains_unsupported_internal_jargon(text: str) -> bool:
     return any(pattern.search(text or "") for pattern in _UNSUPPORTED_INTERNAL_JARGON_PATTERNS)
-
-
-def _contains_intra_response_repetition(sentences: list[str]) -> bool:
-    keys = [_sentence_key(sentence) for sentence in sentences]
-    keys = [key for key in keys if key]
-    if not keys:
-        return False
-    counts = Counter(keys)
-    if any(count >= 3 for count in counts.values()):
-        return True
-
-    # Catch short mantra-like fragments that repeat with tiny variations.
-    short_keys = [key for key in keys if len(key.split()) <= 5]
-    return any(count >= 3 for count in Counter(short_keys).values())
-
-
-def _collapse_repeated_sentences(text: str) -> str:
-    sentences = _sentences(text)
-    if not sentences:
-        return str(text or "").strip()
-    keys = [_sentence_key(sentence) for sentence in sentences]
-    repeated = {key for key, count in Counter(keys).items() if key and count >= 3}
-    if not repeated:
-        return str(text or "").strip()
-    seen: set[str] = set()
-    kept: list[str] = []
-    for sentence, key in zip(sentences, keys, strict=True):
-        if key in repeated:
-            if key in seen:
-                continue
-            seen.add(key)
-        kept.append(sentence)
-    return " ".join(kept).strip()
 
 
 def _contains_live_aura_grounding(text: str) -> bool:
@@ -509,7 +475,7 @@ def validate_dialogue_response(
     if bool(getattr(contract, "is_user_facing", False)) or _requires_live_aura_voice(contract):
         if contains_corrupted_language(body):
             violations.append("corrupted_language")
-        if _contains_intra_response_repetition(sentences):
+        if goes_round_in_a_loop(body):
             violations.append("intra_response_repetition")
         if not detect_unsupported_embodiment_claim(body).ok:
             violations.append("unsupported_embodiment_claim")
@@ -584,11 +550,11 @@ def repair_dialogue_surface(text: str, contract: object | None) -> str:
             continue
         cleaned_lines.append(line)
     body = "\n".join(cleaned_lines).strip() or body
-    # What is removed is what is broken: a leaked prompt line above, a sentence said twice in a row here. Her own
+    # What is removed is what is broken: a leaked prompt line above, the extra rounds of a loop here. Her own
     # wording stays. This also stripped an opening ("Okay,", "Great question"), any sentence a word list called
     # generic, and a question she ended on; the first changed the first word her self-prediction is read on, and
     # all three edited what she said after she said it.
-    return _collapse_repeated_sentences(body)
+    return without_the_extra_rounds(body) if goes_round_in_a_loop(body) else body
 
 
 # REMOVED: _ground_live_voice_surface.
@@ -721,6 +687,9 @@ async def enforce_dialogue_contract(
         )
 
     validation = validate_dialogue_response(text, contract, state)
+    if "intra_response_repetition" in validation.violations and asked_for_so_many_times(question):
+        others = [one for one in validation.violations if one != "intra_response_repetition"]
+        validation = replace(validation, ok=not others, violations=others)
     if validation.ok:
         return text, replace(validation, selected_source="incumbent"), False
     if set(validation.violations) <= _ONLY_HER_WORDING:
