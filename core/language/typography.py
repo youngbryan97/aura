@@ -47,6 +47,9 @@ def quotation_spans(text: str, *, include_unclosed: bool = False) -> tuple[tuple
     """Balanced outer quotations as half-open offsets, including delimiters.
 
     Apostrophes inside words and escaped delimiters are not quote boundaries.
+    Nor is a mark straight after a number, unless it closes one: 12" is a length.
+    "Is a 6" pot big enough? Set a timer." read as one unfinished quotation from
+    the 6 on, and nobody was heard to ask for a timer (23 December 2026).
     Instruction readers use balanced spans. Evidence readers can exclude an
     unfinished quotation through the end of an observed document.
     """
@@ -70,7 +73,7 @@ def quotation_spans(text: str, *, include_unclosed: bool = False) -> tuple[tuple
             _, start = stack.pop()
             if not stack:
                 spans.append((start, index + 1))
-        elif char in pairs:
+        elif char in pairs and not (char == '"' and index > 0 and text[index - 1].isnumeric()):
             stack.append((pairs[char], index))
     if include_unclosed and stack:
         spans.append((stack[0][1], len(text)))
