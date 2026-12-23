@@ -91,7 +91,9 @@ HALVED = ("simpleqa", "mmlu_pro", "musr")
 #: never been asked.
 PLANNING = ("blocksworld", "mystery_blocksworld")
 ASKED_BEFORE = Path(__file__).with_name("g12_planning_asked_before.json")
-EARLIER = (*HALVED, *PLANNING)
+#: The same puzzles made new for a run (tools/new_planning_puzzles.py), so that nobody can have met them.
+NEW_PLANNING = tuple(f"{name}_new" for name in PLANNING)
+EARLIER = (*HALVED, *PLANNING, *NEW_PLANNING)
 
 
 def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
@@ -99,7 +101,7 @@ def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
     from tools import run_general_reasoning, run_knowledge_with_corpus
 
     loaders = {"simpleqa": run_knowledge_with_corpus.tasks, **run_general_reasoning.LOADERS,
-               **{name: partial(_planning, name) for name in PLANNING}}
+               **{name: partial(_planning, name) for name in PLANNING}, **{name: partial(_new, name) for name in NEW_PLANNING}}
     return [{**task, "benchmark": name, "half": part} for name in names for task in loaders[name](part)]
 
 
@@ -111,6 +113,12 @@ def _planning(name: str, part: str) -> list[dict[str, Any]]:
     proven_on = {row["problem"] for row in problems(name, "development")}
     return [task for task in planbench.tasks(name)
             if (task["id"] in before or task["request"] in proven_on) == (part == "development")]
+
+
+def _new(name: str, part: str) -> list[dict[str, Any]]:
+    from tools.new_planning_puzzles import kept
+
+    return kept(name.removesuffix("_new")) if part == "test" else []
 
 
 def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
@@ -127,6 +135,10 @@ def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
         from outside_bar.grade import grade as graded
 
         return {"right": graded(benchmark, reply, truth)[0]}
+    if benchmark in NEW_PLANNING:
+        from tools.new_planning_puzzles import right
+
+        return {"right": right(reply, truth)}
     if benchmark != "simpleqa":
         return {"right": correct(benchmark, reply, truth)}
     lines = [line.strip() for line in reply.splitlines() if line.strip()]
