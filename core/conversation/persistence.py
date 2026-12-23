@@ -384,7 +384,7 @@ class ConversationPersistence:
     def prior_statements(
         self, session_id: str, *, principal_id: str, principal_surface: str, before: float,
         limit: int, cue: str | None = None, desktop_host: str | None = None, earliest: bool = False,
-        exact: str | None = None,
+        exact: str | None = None, mentions: str | None = None,
     ) -> list[transcript_recall.PriorStatement]:
         """Read dated speech strictly within the admitted transcript."""
         from core.conversation.transcript_scope import desktop_transcript_host
@@ -395,6 +395,8 @@ class ConversationPersistence:
             raise ValueError("speech recall needs an authenticated transcript and a read cutoff")
         if desktop_host is not None and (surface != "owner" or desktop_transcript_host(sid) != desktop_host):
             raise ValueError("desktop continuity does not belong to this conversation")
+        if mentions is not None and (cue is not None or exact is not None or desktop_host is not None):
+            raise ValueError("a referenced name must be read directly from one conversation")
         with connecting(self._connect()) as con:
             where = self._transcript_filter(con, principal, surface, desktop_host)
             scope_args: tuple[str, ...] = ()
@@ -403,7 +405,7 @@ class ConversationPersistence:
                 scope_args = (sid,)
             return transcript_recall.read_statements(
                 con, scope_filter=where, scope_args=scope_args, before=before,
-                limit=_safe_limit(limit, 1), cue=cue, earliest=earliest, exact=exact,
+                limit=_safe_limit(limit, 1), cue=cue, earliest=earliest, exact=exact, mentions=mentions,
             )
 
     def _backfill_speech_page(self) -> bool:

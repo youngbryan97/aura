@@ -7,6 +7,7 @@ a request, supplies a tool argument, or establishes what happened outside chat.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from core.conversation.interlocutor_identity import is_relayed_message
@@ -100,19 +101,56 @@ def _parse(turn: PriorStatement) -> Link | None:
     return possibilities[0] if len(possibilities) == 1 else None
 
 
+def _explicit_name(cue: str) -> tuple[int, int] | None:
+    """Read the whole quoted object of a direct question about shared meaning."""
+    if not cue or len(cue) > 240 or is_relayed_message(cue):
+        return None
+    spans = quotation_spans(cue)
+    if len(spans) != 1:
+        return None
+    a, b = spans[0]
+    shape = cue[:a] + "□" + cue[b:]
+    name = cue[a + 1:b - 1]
+    if (1 <= len(name) <= 80 and " ".join(_WORD.findall(name)) == name
+            and re.fullmatch(r"\s*what (?:does □ mean|did (?:i|we) mean by □)\??\s*", shape, re.I)):
+        return a + 1, b - 1
+    return None
+
+
 def _mention_surface(cue: str) -> str:
     if is_relayed_message(cue) or _parse(PriorStatement("", "", 0, cue)) is not None:
         return ""
-    visible = speaker_framing(cue)
-    # Quoted names are also valid objects of an explicit question about
-    # their meaning. A quotation of somebody else's speech is not.
-    spans = quotation_spans(cue)
-    if len(spans) == 1:
-        a, b = spans[0]
-        shape = cue[:a] + "□" + cue[b:]
-        if re.fullmatch(r"\s*what (?:does □ mean|did (?:i|we) mean by □)\??\s*", shape, re.I):
-            return cue
-    return visible
+    return speaker_framing(cue)
+
+
+def recall_explicit_reference(
+    cue: str, lookup: Callable[[str], list[PriorStatement]], *, before: float, limit: int,
+) -> tuple[dict, ...] | None:
+    """Follow the named referent through complete, scoped passages.
+
+    None leaves the ordinary recent reader in charge. An empty result
+    suppresses older links when a withdrawal or a truncated read intervenes.
+    """
+    span = _explicit_name(cue)
+    if span is None:
+        return None
+    label = cue[slice(*span)].casefold()
+    seen = set()
+    rows: dict[str, PriorStatement] = {}
+    for _ in range(4):
+        seen.add(label)
+        matched = lookup(label)
+        if len(matched) >= limit:
+            return ()
+        rows.update((row.turn_id, row) for row in matched)
+        readings = borrowed_readings(cue, list(rows.values()), before=before)
+        if not readings or readings[0]["status"] != "candidate":
+            return readings
+        edge = readings[0]["links"][-1]
+        label = edge["meaning"].casefold()
+        if label in seen or edge["relation"] == "analogy":
+            return readings
+    return tuple({**reading, "status": "depth_limit"} for reading in readings)
 
 
 def borrowed_readings(cue: str, rows: list[PriorStatement], *, before: float) -> tuple[dict, ...]:
@@ -145,14 +183,19 @@ def borrowed_readings(cue: str, rows: list[PriorStatement], *, before: float) ->
         values.append(edge)
     if not links:
         return ()
-    visible = _mention_surface(cue)
     mentions = []
-    for name in links:
-        for hit in re.finditer(r"(?<![\w'’-])" + re.escape(name) + r"(?![\w'’-])", visible, re.I):
-            if cue[hit.start():hit.end()].casefold() == name:
-                mentions.append((hit.span(), name))
-                if len(mentions) > 8:
-                    return ()
+    if span := _explicit_name(cue):
+        name = cue[slice(*span)].casefold()
+        if name in links:
+            mentions.append((span, name))
+    else:
+        visible = _mention_surface(cue)
+        for name in links:
+            for hit in re.finditer(r"(?<![\w'’-])" + re.escape(name) + r"(?![\w'’-])", visible, re.I):
+                if cue[hit.start():hit.end()].casefold() == name:
+                    mentions.append((hit.span(), name))
+                    if len(mentions) > 8:
+                        return ()
     readings = []
     for (a, b), name in sorted(mentions):
         chain = []

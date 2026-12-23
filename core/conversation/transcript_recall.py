@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 
@@ -156,6 +157,7 @@ def _certified_prefix(rows: list[sqlite3.Row], limit: int, omitted_score: float)
 def read_statements(
     con: sqlite3.Connection, *, scope_filter: str, scope_args: tuple[str, ...],
     before: float, limit: int, cue: str | None, earliest: bool, exact: str | None = None,
+    mentions: str | None = None,
 ) -> list[PriorStatement]:
     """Apply custody and the read boundary before selecting any passages."""
     unreadable, blocked = in_a_time_not_to_be_read("t.created_at")
@@ -175,6 +177,23 @@ def read_statements(
                 "FROM turns t JOIN sessions s ON s.id = t.session_id "
                 f"WHERE {where} AND normalized_statement(t.content) = ? LIMIT ?",
                 (*args[:-1], wanted, limit),
+            ).fetchall()
+    elif mentions is not None:
+        phrase = " ".join(mentions.casefold().split())
+        if not 1 <= len(phrase) <= 80:
+            return []
+        target = re.compile(r"(?<![\w'’-])" + re.escape(phrase) + r"(?![\w'’-])")
+
+        def mentions_name(text: str) -> bool:
+            return bool(target.search(" ".join(text.casefold().split())))
+
+        con.create_function("mentions_name", 1, mentions_name, deterministic=True)
+        with sqlite_read_budget(con, QUERY_BUDGET_S):
+            rows = con.execute(
+                "SELECT t.id, t.session_id, t.created_at, substr(t.content, 1, 401) "
+                "FROM turns t JOIN sessions s ON s.id = t.session_id "
+                f"WHERE {where} AND mentions_name(substr(t.content, 1, 401)) "
+                "ORDER BY t.created_at DESC, t.rowid DESC LIMIT ?", args,
             ).fetchall()
     elif cue is None:
         direction = "ASC" if earliest else "DESC"

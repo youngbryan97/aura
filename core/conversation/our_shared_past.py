@@ -152,14 +152,26 @@ def _what_they_said(
         quote = json.dumps(content[:MOST_OF_A_TURN] + ("…" if len(content) > MOST_OF_A_TURN else ""), ensure_ascii=False)
         return f"[{at_utc} · turn {turn.turn_id}] {quote}" if cite else f"[{at_utc}] {quote}"
 
-    from core.conversation.borrowed_meaning import borrowed_readings
+    from core.conversation.borrowed_meaning import borrowed_readings, recall_explicit_reference
 
     # A shared desktop may span earlier sessions. Private vocabulary belongs
     # to this conversation alone. Never parse snippets from the search index.
-    links = borrowed_readings(
-        cue, [row for row in recent if row.session_id == scope.session_id and row.created_at >= now - SAID_WITHIN_S],
-        before=now,
-    )
+    limit = 40
+
+    def read_mentions(label: str) -> list[PriorStatement]:
+        return store.prior_statements(scope.session_id, before=now, limit=limit, mentions=label,
+                                      principal_id=scope.principal_id, principal_surface=scope.principal_surface)
+
+    try:
+        links = recall_explicit_reference(cue, read_mentions, before=now, limit=limit)
+    except (SQLiteReadBudgetExceeded, sqlite3.Error, OSError, RuntimeError) as exc:
+        record_degradation("our_shared_past.reference_read", exc, action="left the earlier reference unresolved")
+        links = ()
+    if links is None:
+        links = borrowed_readings(
+            cue, [row for row in recent if row.session_id == scope.session_id and row.created_at >= now - SAID_WITHIN_S],
+            before=now,
+        )
     passages = sorted(related, key=lambda turn: (turn.created_at, turn.turn_id))
     return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages], coverage, links
 

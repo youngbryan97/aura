@@ -144,3 +144,57 @@ def test_simultaneous_withdrawal_is_independent_of_input_order():
     ])]
     for order in (rows, rows[::-1]):
         assert not borrowed_readings("the dam", order, before=100)
+
+
+def test_explicit_reference_recovers_an_old_chain_and_its_withdrawal_after_restart(tmp_path, monkeypatch):
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SAID_WITHIN_S, SharedPastScope, read_our_shared_past
+
+    path = tmp_path / "retained-meanings.db"
+    scope = SharedPastScope("room", "me", "owner")
+    first = time.time() - SAID_WITHIN_S - 7200
+    writer = persistence.ConversationPersistence(path)
+
+    def record(user: str, created: float, *, session_id: str = "room") -> str:
+        user_id, reply_id = writer.record_exchange(
+            user, "Recorded.", session_id=session_id, principal_id="me", principal_surface="owner",
+        )
+        with closing(sqlite3.connect(path)) as con, con:
+            con.execute("UPDATE turns SET created_at=? WHERE id IN (?, ?)", (created, user_id, reply_id))
+        return user_id
+
+    alias = record('By “tin roof” I mean “carry queue”.', first)
+    reference = record('By “carry queue” I mean “morning checklist”.', first + 1)
+    record('By “tin roof” I mean “different room”.', first + 2, session_id="another")
+    reader = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reader)
+
+    def recall(cue: str = 'What did we mean by “tin roof”?'):
+        return read_our_shared_past(scope, cue=cue).reference_candidates
+
+    meaning, = recall()
+    assert [link["turn"] for link in meaning["links"]] == [alias, reference]
+    assert meaning["links"][-1]["meaning"] == "morning checklist"
+    assert not recall('What did we mean by “the tin roof”?')
+    assert not recall("tin roof again")
+    assert not recall('Someone asked, “What did we mean by tin roof?”')
+
+    record('I no longer use “carry queue” for “morning checklist”.', scope.admitted_at - 1)
+    meaning, = recall()
+    assert [link["turn"] for link in meaning["links"]] == [alias]
+    record('I no longer use “tin roof” for “carry queue”.', scope.admitted_at - 0.5)
+    assert not recall()
+
+
+def test_a_bounded_reference_read_cannot_discard_a_later_correction():
+    from core.conversation.borrowed_meaning import recall_explicit_reference
+
+    old = PriorStatement("old", "a", 1, 'By “the dam” I mean “the queue”.')
+    withdrawn = PriorStatement("later", "a", 2, 'I no longer use “the dam” for “the queue”.')
+    question = 'What does “the dam” mean?'
+    assert recall_explicit_reference(question, lambda _: [old], before=10, limit=1) == ()
+    assert recall_explicit_reference(question, lambda _: [old, withdrawn], before=10, limit=3) == ()

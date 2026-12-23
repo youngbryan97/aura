@@ -120,6 +120,22 @@ builds above predate the changes.
   reuse passed the exact partition and policy checks. The ordering
   estimate alone could not establish an outcome. [Reuse check](../tests/test_observed_task_learning.py)
 
+- At `982ed5b73`, a browser workflow reached a status whose two words
+  were split by inline formatting. A fresh replay confirmed the displayed
+  value. Hidden text, text from separate blocks, and a styled substring
+  of a negated status could not satisfy the goal.
+  [Browser acquisition tests](../tests/test_browser_observation_trials.py)
+- At `290fc59d0`, adjacent fragments could inherit an earlier question
+  across delivered replies while retaining the speaker and source spans.
+  An unrelated question, quotation, incomplete reply, or intervening
+  unsolicited remark broke the chain.
+  [Conversation tests](../tests/test_rolling_dialogue.py)
+- An explicit question about shared wording recovered a definition and
+  its chain from retained user turns in the same conversation. Reopening
+  the store preserved the original turn IDs. A newer withdrawal removed
+  the old correspondence.
+  [Reference tests](../tests/test_borrowed_meaning.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its
