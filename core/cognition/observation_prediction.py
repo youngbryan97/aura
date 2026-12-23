@@ -626,14 +626,42 @@ def potential_observation_followup(said: str) -> bool:
     """Limit history reads to questions with values or potential measurements."""
     if not 0 < len(said) <= _TEXT_LIMIT or not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
         return False
-    if said.rstrip().endswith("?"):
+    questions = said.count("?")
+    if questions == 1:
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+", said, re.I))
-    return said.rstrip().endswith(".") and bool(
+    return questions == 0 and said.rstrip().endswith(".") and bool(
         re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", said)) >= 3
     )
 
 
-def continue_observations(previous: str, said: str) -> str | None:
+def _same_source_rows(before: _Question, examples: str) -> bool:
+    """Read the old samples without their question and require the same role assignments."""
+    from core.learning.observed_procedure import _partitions
+
+    try:
+        source, _ = _source_examples(examples)
+        support, checks = _partitions(source)
+    except ValueError:
+        return False
+    fields, target = before.fields, before.target
+    if before.passage:
+        passage = before.passage
+        if len(passage.units) != len(passage.input_columns) + 1:
+            return False
+        fields = tuple(passage.units[i] for i in passage.input_columns)
+        target = passage.units[passage.target_column]
+    if len(set(fields)) != len(fields) or set(source["fields"]) != set(fields) or source["outcome"] != target:
+        return False
+    order = tuple(fields.index(field) for field in source["fields"])
+    rows = tuple(TaskInstance(tuple(row.inputs[i] for i in order), row.output) for row in before.observations)
+    # Python treats bool and int as equal. A re-reading must preserve the
+    # value types as well, so a proved predicate cannot become a count.
+    return rows == (*support, *checks) and all(
+        type(value) is int for row in rows for value in (*row.inputs, row.output)
+    )
+
+
+def continue_observations(previous: str, said: str, *, allow_new_frame: bool = True) -> str | None:
     """Rebind the next case to the earlier *supplied* data, never a prediction.
 
     For a bare observation, only a reply giving the requested distinguishing
@@ -650,7 +678,8 @@ def continue_observations(previous: str, said: str) -> str | None:
     else:
         end = observation_periods(previous)[-count] + 1
         examples, earlier_question = previous[:end], previous[end:]
-    if said.rstrip().endswith("?"):
+    asking = "?" in said
+    if asking:
         combined = examples + " " + said.strip()
     else:
         if type(before.inputs[0]) is bool or len(observation_periods(said)) != count:
@@ -659,15 +688,19 @@ def continue_observations(previous: str, said: str) -> str | None:
     if read_observation_prediction(combined) is None:
         return None
     after = _read_question(combined)
-    if not before.passage and after.reference == examples:
-        return combined
+    if after.reference and not before.reference:
+        return combined if (
+            asking and allow_new_frame and after.reference.strip() == examples.strip()
+            and _same_source_rows(before, examples)
+        ) else None
+    earlier_rows = after.observations if asking else after.observations[:-1]
     if (before.reference.strip() != after.reference.strip() or before.fields != after.fields or before.target != after.target
-            or before.observations != after.observations[:len(before.observations)]):
+            or before.observations != earlier_rows):
         return None
     if before.passage and (not after.passage or before.passage.target_column != after.passage.target_column
                            or before.passage.sentences_per_case != after.passage.sentences_per_case):
         return None
-    if not said.rstrip().endswith("?"):
+    if not asking:
         prior = predict_from_observations({"text": previous})[3]
         proposal = prior.get("proposed_observation")
         if (len(after.observations) != len(before.observations) + 1 or before.inputs != after.inputs

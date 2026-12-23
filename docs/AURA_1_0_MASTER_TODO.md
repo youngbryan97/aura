@@ -78,6 +78,13 @@ builds above predate the changes.
   declarations and uncertain observations even when a positional reader
   could fit their numbers. The checks also covered roles with unfamiliar names.
 
+- The owner chat route carried a checked measurement rule into an example
+  with differently named inputs. It solved the old case, the new case,
+  and a further query with generation disabled. It discarded the original
+  question from the examples and verified the source receipt against the
+  saved request and delivered reply. The checks reject changes to that
+  source and questions that silently add samples. [Transfer checks](../tests/test_measurement_transfer.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

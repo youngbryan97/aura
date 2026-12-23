@@ -204,6 +204,35 @@ async def run_scale_diagram(said: str) -> JSONResponse | None:
     return await _deliver_source_computation(said, output, "the NASA reference dimensions", scope.session_id)
 
 
+def _checked_observation_source(item: dict[str, Any]) -> bool:
+    """Tie admission of a new measurement frame to an earlier delivered native proof."""
+    from core.conversation.answer_provenance import AnswerProvenance
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    user, answer = item.get("user"), item.get("aura")
+    if not isinstance(user, str) or not isinstance(answer, str):
+        return False
+    request_digest = sha256(user.encode()).hexdigest()
+    reply_digest = sha256(answer.encode()).hexdigest()
+    provenance = AnswerProvenance.from_value(item.get("answer_provenance"))
+    if (provenance is None or provenance.response_path != "native_problem_checked" or provenance.model_native_inference
+            or provenance.session_id != item.get("session_id") or provenance.turn_id != item.get("delivery_turn_id")
+            or provenance.answer_sha256 != reply_digest or item.get("delivered_response_sha256") != reply_digest):
+        return False
+    for row in provenance.specialist_findings:
+        roots = row.get("evidence_roots", ())
+        if (row["producer"] != "native computation" or row["source_sha256"] != request_digest
+                or row.get("request_sha256") != request_digest or request_digest not in roots or len(roots) < 2):
+            continue
+        payload = {
+            "request_sha256": request_digest, "source_sha256": request_digest, "producer": row["producer"],
+            "observation": answer, "scope": row["scope"], "evidence_roots": roots,
+        }
+        if row["observation_sha256"] == canonical_request_hash(payload):
+            return True
+    return False
+
+
 def _continued_prediction(
     exchanges: list[dict[str, Any]], said: str, session: str,
 ) -> tuple[str, str] | None:
@@ -218,17 +247,21 @@ def _continued_prediction(
     # The nearest complete source anchors a contiguous series of questions.
     # An intervening turn cannot be skipped to find a more convenient answer.
     latest = []
+    seen = set()
     for item in reversed(exchanges):
         if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
-                or not item.get("exchange_id") or not isinstance(item.get("user"), str)):
+                or not isinstance(exchange_id := item.get("exchange_id"), str) or not exchange_id
+                or exchange_id in seen or not isinstance(item.get("user"), str)):
             return None
+        seen.add(exchange_id)
         text = item["user"]
-        latest.append((item["exchange_id"], text))
+        latest.append((exchange_id, text))
         if read_observation_prediction(text) is None:
             continue
         combined = text
+        checked = _checked_observation_source(item)
         for question in [*(content for _, content in reversed(latest[:-1])), said]:
-            combined = continue_observations(combined, question)
+            combined = continue_observations(combined, question, allow_new_frame=checked)
             if combined is None:
                 return None
         notation = read_native_request(combined)

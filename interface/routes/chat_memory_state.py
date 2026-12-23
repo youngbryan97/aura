@@ -1955,6 +1955,7 @@ def _load_durable_conversation_exchanges_sync(
     since: float | None = None,
     persistence: Any = _UNBOUND_TRANSCRIPT_STORE,
 ) -> list[dict[str, Any]]:
+    from core.conversation.our_shared_past import current_shared_past_scope
     from core.conversation.transcript_scope import desktop_transcript_host
     from core.runtime.work_somebody_asked_for import WORK_ORIGIN
 
@@ -1969,6 +1970,16 @@ def _load_durable_conversation_exchanges_sync(
     safe_session_id = str(session_id or "")[:64]
     fetch_limit = max(8, limit * 6)
     principal_id, principal_surface = _chat_memory_identity()
+    scope = current_shared_past_scope()
+    if scope is not None:
+        if (not scope.session_id or not principal_id or not principal_surface
+                or (safe_session_id and safe_session_id != scope.session_id)
+                or (desktop_host is not None and desktop_host != scope.desktop_host)):
+            return []
+        safe_session_id = scope.session_id
+        desktop_host = scope.desktop_host if allow_cross_session else None
+        allow_cross_session = desktop_host is not None
+        before = scope.admitted_at if before is None else min(before, scope.admitted_at)
     scope_kwargs = (
         {
             "principal_id": principal_id,

@@ -214,3 +214,57 @@ def test_changing_a_count_proof_or_its_original_words_breaks_replay():
     assert not passes_required_replay("count relations", {"text": words["text"].replace("3", "7")}, result)
     result[3]["bounds"]["upper"]["multipliers"][0][1] = "0"
     assert not passes_required_replay("count relations", words, result)
+
+
+@pytest.mark.asyncio
+async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_transcript(monkeypatch):
+    from copy import deepcopy
+    from hashlib import sha256
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_floor_analysis
+    from tests.test_measurement_transfer import NEW, QUERY as DESTINATION, SOURCE, SOURCE_QUESTION
+
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached generation")))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    original = chat_floor_analysis._continued_prediction
+    histories = []
+
+    def record_history(history, question, session):
+        histories.append(deepcopy(history))
+        return original(history, question, session)
+
+    monkeypatch.setattr(chat_floor_analysis, "_continued_prediction", record_history)
+    session_id = "measurement-" + uuid4().hex
+    first, second = NEW.removesuffix(".").split(". ")
+    for text, expected in (
+        (f"{SOURCE} {SOURCE_QUESTION}", "5"),
+        (f"{first}. {DESTINATION} {second}.", "-3"),
+        ("21 gains. 9 losses. How many points?", "12"),
+    ):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
+                                  client=SimpleNamespace(host="test"))
+        response = await chat.api_chat(chat.ChatRequest(message=text, session_id=session_id), request, None, None)
+        reply = json.loads(response.body)
+        assert reply["status"] == "native_problem_checked", (text, reply)
+        assert reply["live_turn_contract"]["model_generation_used"] is False
+        assert f"yielded {expected}." in reply["response"]
+
+    source, = histories[0]
+    assert chat_floor_analysis._checked_observation_source(source)
+    transfer = f"{NEW} {DESTINATION}"
+    assert original([source], transfer, session_id)
+    altered = deepcopy(source)
+    altered["aura"] = "The total was 99."
+    digest = sha256(altered["aura"].encode()).hexdigest()
+    altered["delivered_response_sha256"] = digest
+    altered["answer_provenance"]["answer_sha256"] = digest
+    assert original([altered], transfer, session_id) is None
+    assert original([source, {**source, "user": "21 gains. 9 losses. How many points?"}],
+                    transfer, session_id) is None
+    assert original([{**source, "user": source["user"].replace("8 arrivals", "88 arrivals")}],
+                    transfer, session_id) is None

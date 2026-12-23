@@ -158,3 +158,29 @@ def test_a_container_and_a_question_do_not_assert_possibilities_as_data():
     assert predict_from_observations({"text": text})[3]["result"] == 3
     text = REFERENCE + " When the supply is 16 and the trim is 13, what would be the margin?"
     assert predict_from_observations({"text": text})[3]["result"] == 3
+
+
+SOURCE_QUESTION = "How many changes does the log show with 7 arrivals and 2 departures?"
+
+
+@pytest.mark.parametrize("position", range(3))
+def test_a_checked_source_can_be_reused_without_its_old_prediction(position):
+    samples = [line + "." for line in NEW.removesuffix(".").split(". ")]
+    samples.insert(position, QUERY)
+    followup = " ".join(samples)
+    prior = f"{SOURCE} {SOURCE_QUESTION}"
+    assert continue_observations(prior, followup, allow_new_frame=False) is None
+    combined = continue_observations(prior, followup)
+    assert combined and SOURCE_QUESTION not in combined
+    result = predict_from_observations({"text": combined})
+    assert result[1] == "-3"
+    proof = result[3]
+    assert len(proof["observation_receipts"]) == 8
+    assert proof["reference_end"] == len(SOURCE)
+    assert passes_required_replay("prediction from observations", {"text": combined}, result)
+    next_query = "21 gains. 9 losses. How many points?"
+    again = continue_observations(combined, next_query)
+    assert again
+    result = predict_from_observations({"text": again})
+    assert result[1] == "12" and result[3]["source_artifact"] == proof["source_artifact"]
+    assert continue_observations(combined, "The gauge shows 1 points for 8 gains and 7 losses. " + next_query) is None
