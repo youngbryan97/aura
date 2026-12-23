@@ -111,14 +111,21 @@ class ObservedTaskProjection(BaseModel):
 
     def checked_task(
         self, *, memory: FiniteOutcomeMemory | None = None, fields: list[list[str]] | None = None,
+        allow_missing_fields: bool = False,
     ) -> tuple[ObservedTask, dict[str, str]]:
         task = ObservedTask.from_trace(self.trace, memory=memory)
-        observed = {row.observation for name, row in task.world.states.items()
-                    if row.terminal is None and name not in task._environment_resolvers}
+        observed = _observed_readings(task)
         if fields is not None:
             if self.feature_classes is not None:
                 raise ValueError("use either feature fields or individual observation classes")
-            return task, {reading: _project_fields(reading, fields) for reading in sorted(observed)}
+            labels = {}
+            for reading in sorted(observed):
+                try:
+                    labels[reading] = _project_fields(reading, fields)
+                except _MissingFeatureError:
+                    if not allow_missing_fields:
+                        raise
+            return task, labels
         if self.feature_classes is None or self.feature_classes.keys() != observed:
             raise ValueError("the projection must assign a class to each distinct nonterminal observation")
         return task, self.feature_classes
@@ -135,6 +142,15 @@ class ObservedTaskEvaluation(ObservedTaskProjection):
     discover_feature_fields: bool = False
     check_replay_policy: bool = False
     holdout: ObservedTaskProjection | None = None
+
+
+def _observed_readings(task: ObservedTask) -> set[str]:
+    return {row.observation for name, row in task.world.states.items()
+            if row.terminal is None and name not in task._environment_resolvers}
+
+
+class _MissingFeatureError(ValueError):
+    """The observation did not establish a value for a selected field."""
 
 
 def _structured_reading(reading: str) -> dict[str, Any]:
@@ -172,7 +188,11 @@ def _project_fields(reading: str, fields: list[list[str]]) -> str:
                 raise ValueError("feature fields must select scalar values")
             parts.append(value)
         return _label(parts)
-    except (ValueError, TypeError, KeyError, RecursionError) as exc:
+    except KeyError as exc:
+        raise _MissingFeatureError(
+            "the requested feature fields must select bounded scalars in every observed record"
+        ) from exc
+    except (ValueError, TypeError, RecursionError) as exc:
         raise ValueError("the requested feature fields must select bounded scalars in every observed record") from exc
 
 
@@ -272,8 +292,12 @@ def _holdout_evaluation(
     errors = []
     baseline_errors = []
     unsupported = set()
+    missing = 0
     for observation, group in sorted(readings):
-        label = labels[observation]
+        label = labels.get(observation)
+        if label is None:
+            missing += 1
+            continue
         estimate = fitted.get(label)
         if estimate is None:
             unsupported.add(label)
@@ -286,6 +310,7 @@ def _holdout_evaluation(
         "feature_projection_sha256": canonical_request_hash(labels),
         "observations": len(readings),
         "scored": len(errors),
+        "missing_feature_observations": missing,
         "unsupported_classes": sorted(unsupported),
         "mean_absolute_error": sum(errors) / len(errors) if errors else None,
         "baseline_mean_absolute_error": sum(baseline_errors) / len(baseline_errors) if baseline_errors else None,
@@ -309,7 +334,7 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         task, labels = spec.checked_task(memory=memory, fields=fields)
     held_task = held_labels = None
     if spec.holdout is not None:
-        held_task, held_labels = spec.holdout.checked_task(fields=fields)
+        held_task, held_labels = spec.holdout.checked_task(fields=fields, allow_missing_fields=True)
         if fields is None:
             repeated = bool(labels.keys() & held_labels.keys())
         else:
@@ -317,7 +342,7 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
             # and key order cannot turn a training record into a fresh reading.
             training_records = {json.dumps(_structured_reading(reading), sort_keys=True) for reading in labels}
             repeated = any(json.dumps(_structured_reading(reading), sort_keys=True) in training_records
-                           for reading in held_labels)
+                           for reading in _observed_readings(held_task))
         if repeated:
             raise ValueError("the holdout must use nonterminal readings absent from training")
     fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
@@ -370,6 +395,9 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
             detail += (f" Mean absolute error was {held['mean_absolute_error']:.4g}."
                        f" The training-mean baseline had error {held['baseline_mean_absolute_error']:.4g}"
                        " on the same observations.")
+        if missing := held.get("missing_feature_observations", 0):
+            unit = "observation" if missing == 1 else "observations"
+            detail += f" At least one chosen field was missing from {missing} held-out {unit}."
         if held["unsupported_classes"]:
             detail += " No training estimate covered " + ", ".join(map(json.dumps, held["unsupported_classes"])) + "."
     if (policy := receipt.get("replay_policy")) is not None:

@@ -11,9 +11,17 @@ from pathlib import Path
 import pytest
 
 from core.cognition.finite_state_abstraction import abstract_finite_world
-from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation, acquire_public_history
+from core.cognition.finite_trace_acquisition import (
+    PublicHistoryInstrument,
+    PublicObservation,
+    acquire_public_history,
+)
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
-from core.cognition.observed_task_learning import ObservedTask, fit_observed_task_evaluator, replay_observed_task
+from core.cognition.observed_task_learning import (
+    ObservedTask,
+    fit_observed_task_evaluator,
+    replay_observed_task,
+)
 
 
 class _Transaction:
@@ -649,3 +657,34 @@ def test_field_discovery_rejects_unique_identifiers_and_holdout_reformatting():
         evaluate_observed_task(ObservedTaskEvaluation.model_validate({
             "trace": trace, "feature_fields": [["constant"]], "holdout": {"trace": reformatted},
         }))
+
+
+def test_holdout_scores_known_fields_without_guessing_at_missing_readings():
+    from core.cognition.observed_task_learning import (
+        ObservedTaskEvaluation,
+        ObservedTaskProjection,
+        describe_observed_task_evaluation,
+        evaluate_observed_task,
+    )
+
+    training, holdout = _ambiguous_trial(), _ambiguous_trial()
+    for name, state in training.states.items():
+        observed = {"trial": "training", "point": name, "signal": None if name == "idle" else True}
+        training.states[name] = state.model_copy(update={"observation": json.dumps(observed)})
+        observed["trial"] = "holdout"
+        if name == "buffer":
+            del observed["signal"]
+        holdout.states[name] = state.model_copy(update={"observation": json.dumps(observed)})
+
+    result = evaluate_observed_task(ObservedTaskEvaluation(
+        trace=training, feature_fields=[["signal"]], holdout=ObservedTaskProjection(trace=holdout),
+    ))
+    assert result["estimates"]["[null]"]["samples"] == 1
+    scored = result["holdout"]
+    assert scored["missing_feature_observations"] == 1
+    assert scored["scored"] == scored["observations"] - 1
+    assert scored["unsupported_classes"] == []
+    assert "missing from 1 held-out observation" in describe_observed_task_evaluation(result)[2]
+
+    with pytest.raises(ValueError, match="select bounded scalars"):
+        evaluate_observed_task(ObservedTaskEvaluation(trace=holdout, feature_fields=[["signal"]]))
