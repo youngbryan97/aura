@@ -1923,7 +1923,7 @@ async def start_organism(runtime: SubjectRuntime, *, quiet: bool = False, hears:
     her in the run is read before she lives a turn of it (core/subject/what_is_said.py).
     """
     from core.subject.organism import bring_up
-    from core.subject.what_is_said import lines_people_say, read_in_advance
+    from core.subject.what_is_said import hear_in_advance, lines_people_say
 
     organism = await bring_up(quiet=quiet)
     # After the bring-up, because it registers the services again and its own
@@ -1958,7 +1958,7 @@ async def start_organism(runtime: SubjectRuntime, *, quiet: bool = False, hears:
     )
     runtime.organism = organism
     summary = organism.summary()
-    summary["hears"] = read_in_advance(lines_people_say(runtime)) if hears else None
+    summary["hears"] = await hear_in_advance(lines_people_say(runtime)) if hears else None
     if runtime.whole:
         summary["language"] = await bring_up_language(runtime)
     # And learn what the fork has to carry. A hundred and ten services are

@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import pickle
+import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import numpy as np
@@ -22,7 +24,7 @@ from core.kernel import turn_door
 from core.memory import embedding_runtime as vectors
 from core.subject.conditions import CONDITIONS
 from core.subject.declared_host import _DeclaredHost
-from core.subject.what_is_said import lines_people_say, read_in_advance
+from core.subject.what_is_said import CannotHearError, hear_in_advance, lines_people_say, read_in_advance
 
 
 def test_a_copy_of_her_with_its_own_state_has_the_reader_that_was_measured(tmp_path, monkeypatch) -> None:
@@ -95,6 +97,9 @@ def test_a_run_s_lines_are_read_once_and_held(monkeypatch) -> None:
         def __exit__(self, *_):
             return None
 
+        def warm_in_background(self):
+            return None
+
         def embed_queries_by_meaning(self, texts, *, task):
             asked.append(list(texts))
             return np.arange(len(texts) * 3, dtype=np.float32).reshape(len(texts), 3)
@@ -109,6 +114,32 @@ def test_a_run_s_lines_are_read_once_and_held(monkeypatch) -> None:
     held = vectors.her_query_vector(lines[0], turn.TASK)
     held[:] = -1.0
     assert vectors.her_query_vector(lines[0], turn.TASK)[0] != -1.0
+
+
+def test_a_run_that_starts_on_a_loop_waits_for_the_encoder_and_hears(monkeypatch) -> None:
+    """The real engine, with a slow load: it declines on a loop's thread, and answers nothing while it loads."""
+    from core.memory.vector_memory_engine import EmbeddingEngine
+
+    engine = EmbeddingEngine()
+
+    def load() -> None:
+        time.sleep(0.2)
+        engine._model, engine._initialized = object(), True
+
+    monkeypatch.setattr(engine, "_initialize", load)
+    monkeypatch.setattr(engine, "_encode_views_with_model", lambda model, texts, **_: [
+        (np.ones((1, engine.VECTOR_DIM), dtype=np.float32), np.ones(1, dtype=np.float32)) for _text in texts])
+    monkeypatch.setattr("core.memory.embedding_runtime.acquire_shared_embedding_engine", lambda owner: nullcontext(engine))
+    monkeypatch.setattr(vectors, "_HELD", {})
+    heard = asyncio.run(hear_in_advance(("My sister died this morning.", "What time is it?")))
+    assert heard["read"] == heard["lines"] == 2
+
+
+def test_a_run_that_cannot_hear_does_not_go_on(monkeypatch) -> None:
+    monkeypatch.setattr(vectors, "hold_query_vectors", lambda texts, task: 0)
+    monkeypatch.setattr(vectors, "_HELD", {})
+    with pytest.raises(CannotHearError, match="1 of 1"):
+        asyncio.run(hear_in_advance(("What time is it?",)))
 
 
 def test_a_moment_is_lived_again_on_the_machine_it_was_lived_on() -> None:

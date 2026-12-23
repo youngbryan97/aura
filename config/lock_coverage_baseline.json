@@ -1,7 +1,7 @@
 {
-  "raw_lock_calls": 635,
-  "files_with_raw_locks": 401,
-  "files_using_checked_locks": 411,
+  "raw_lock_calls": 634,
+  "files_with_raw_locks": 400,
+  "files_using_checked_locks": 414,
   "raw_by_file": {
     "core/actuators/actuator_registry.py": 3,
     "core/actuators/actuator_synthesis.py": 2,
@@ -100,7 +100,6 @@
     "core/cognitive/anomaly_detector.py": 1,
     "core/cognitive/autopoiesis.py": 1,
     "core/cognitive/homeostatic_rl.py": 2,
-    "core/cognitive/sentiment_tracker.py": 1,
     "core/cognitive/spiking_active_inference.py": 2,
     "core/cognitive/strange_loop.py": 2,
     "core/cognitive/topology_evolution.py": 1,

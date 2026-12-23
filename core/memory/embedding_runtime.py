@@ -361,10 +361,16 @@ def hold_query_vectors(texts: list[str], task: str) -> int:
 
     For a run whose lines are known before it starts: every arm then reads one
     line as the same numbers, and her encoder is loaded for a moment and not for the run.
+
+    It waits for the encoder, which answers nothing while it loads, so it is not
+    for a thread that anybody else is waiting on.
     """
     wanted = [t for t in dict.fromkeys(texts) if t.strip() and (task, t) not in _HELD]
     if wanted:
         with acquire_shared_embedding_engine("lines_known_before_the_run") as engine:
+            loading = engine.warm_in_background()
+            if loading is not None:
+                loading.join()
             vectors = engine.embed_queries_by_meaning(wanted, task=task)
         if vectors is not None:
             _HELD.update({(task, text): vector for text, vector in zip(wanted, vectors, strict=True)})

@@ -10,6 +10,7 @@ numbers, and no arm waits for a model.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from collections.abc import Iterable
@@ -20,7 +21,11 @@ from core.subject.conditions import CONDITIONS
 
 logger = logging.getLogger("Aura.Subject.WhatIsSaid")
 
-__all__ = ["lines_people_say", "read_in_advance"]
+__all__ = ["CannotHearError", "hear_in_advance", "lines_people_say", "read_in_advance"]
+
+
+class CannotHearError(RuntimeError):
+    """What people say in this run cannot be read, so the run is not one of her with people."""
 
 
 def lines_people_say(runtime: Any, *more: str) -> tuple[str, ...]:
@@ -53,3 +58,19 @@ def read_in_advance(lines: Iterable[str]) -> dict[str, Any]:
         logger.warning("%d of %d things said in this run could not be read; she will not know what they mean.",
                        len(set(wanted)) - read, len(set(wanted)))
     return {"lines": len(set(wanted)), "read": read, "digest": digest.hexdigest()}
+
+
+async def hear_in_advance(lines: Iterable[str]) -> dict[str, Any]:
+    """`read_in_advance` for a run that is starting on an event loop. Raises where any line went unread.
+
+    Her encoder does not load on a loop's own thread: it answers nothing and
+    loads beside it. Asked from there, as this was until 16:00 on 22 December
+    2026, a run read none of its lines, said so once in its log, and went on.
+    """
+    heard = await asyncio.to_thread(read_in_advance, tuple(lines))
+    if heard["read"] < heard["lines"]:
+        raise CannotHearError(
+            f"{heard['lines'] - heard['read']} of {heard['lines']} things said in this run could not be read: "
+            "her encoder is not here, or another process holds the model lane"
+        )
+    return heard
