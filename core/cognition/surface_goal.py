@@ -1,6 +1,7 @@
 """Typed observable surface conditions independent of an action policy."""
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -79,3 +80,78 @@ class AllSurfaceGoals(BaseModel):
 
 
 SurfaceGoal = Annotated[VisibleTextGoal | ControlStateGoal | AllSurfaceGoals, Field(discriminator="kind")]
+
+# This grammar reads an explicitly supplied goal field. These relations
+# describe the desired observation and carry no authority to operate a control.
+_JOIN = re.compile(r"\s*(?:[.;]|,?\s+and\s+)\s*", re.IGNORECASE)
+_PAGE_TEXT = re.compile(
+    r"(?:(?:the\s+)?(?:page|screen|window)\s+(?:(?:should|must)\s+)?"
+    r"(?:shows?|displays?)\s+|(?:show|display)\s+)(?P<text>@+)", re.IGNORECASE,
+)
+_CONTROL = re.compile(
+    r"(?:the\s+)?(?:(?P<role1>checkbox|radio(?:\s+button)?|option|button)\s+(?:labeled\s+|named\s+)?"
+    r"(?P<name1>@+)|(?P<name2>@+)\s+(?P<role2>checkbox|radio(?:\s+button)?|option|button))"
+    r"(?:\s+(?:under|in)\s+(?P<group>@+))?\s+"
+    r"(?:is|should\s+be|must\s+be)\s+(?P<negation>not\s+)?(?P<state>[a-z]+)", re.IGNORECASE,
+)
+_CONTROL_STATES = {
+    "checkbox": {"checked": True, "unchecked": False, "on": True, "off": False},
+    "radio": {"selected": True, "unselected": False, "checked": True, "unchecked": False},
+    "option": {"selected": True, "unselected": False},
+    "button": {"pressed": True, "unpressed": False},
+}
+
+
+def read_surface_goal(text: str) -> VisibleTextGoal | ControlStateGoal | AllSurfaceGoals:
+    """Bind every clause and literal before checking any visible surface."""
+    from core.language.typography import quotation_spans
+
+    if not 0 < len(text) <= 4096 or "@" in text:
+        raise ValueError("The surface goal needs a bounded description.")
+    quotes = quotation_spans(text)
+    if not quotes:
+        raise ValueError("Quote the exact visible text or control names.")
+    literal = {span: text[span[0] + 1:span[1] - 1] for span in quotes}
+    masked = list(text)
+    for start, end in quotes:
+        masked[start:end] = "@" * (end - start)
+    grammar = "".join(masked).rstrip().removesuffix(".")
+    # Split only outside literal spans. Preserve offsets into the supplied
+    # words so a conjunction in a label cannot be read as a new condition.
+    found = []
+    used = set()
+    start = 0
+    for stop in [*list(_JOIN.finditer(grammar)), None]:
+        end = stop.start() if stop else len(grammar)
+        phrase = grammar[start:end]
+        offset = start + len(phrase) - len(phrase.lstrip())
+        phrase = phrase.strip()
+
+        def take(match: re.Match[str], group: str) -> str:
+            left, right = match.span(group)
+            span = left + offset, right + offset
+            if span not in literal or span in used:
+                raise ValueError("A goal value needs one complete quoted span.")
+            used.add(span)
+            return literal[span]
+
+        if match := _PAGE_TEXT.fullmatch(phrase):
+            condition = VisibleTextGoal(kind="visible_text", text=take(match, "text"))
+        elif match := _CONTROL.fullmatch(phrase):
+            role = (match["role1"] or match["role2"]).lower().split()[0]
+            state = _CONTROL_STATES[role].get(match["state"].lower())
+            if state is None:
+                raise ValueError("That state cannot be read for the named type of control.")
+            condition = ControlStateGoal(
+                kind="control_state", role=role, name=take(match, "name1" if match["name1"] else "name2"),
+                context=(take(match, "group"),) if match["group"] else (),
+                state=not state if match["negation"] else state,
+            )
+        else:
+            raise ValueError("Each goal clause must specify visible text or one named control state.")
+        found.append(condition)
+        if stop is not None:
+            start = stop.end()
+    if set(literal) != used:
+        raise ValueError("The goal includes text with no bound role.")
+    return found[0] if len(found) == 1 else AllSurfaceGoals(kind="all", conditions=tuple(found))

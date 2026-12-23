@@ -5796,8 +5796,10 @@ async def test_sandbox_and_its_output_are_one_governed_chat_operation(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("goal_kind", ["storage", "visible_text", "all"])
+@pytest.mark.parametrize("goal_kind", ["storage", "visible_text", "all", "worded"])
 async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch, goal_kind):
+    from hashlib import sha256
+
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills.browser_workflow import BrowserSurfaceTrialSpec, BrowserTrialSpec, BrowserWorkflowSkill
@@ -5821,6 +5823,8 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
         goal = visible if goal_kind == "visible_text" else {"kind": "all", "conditions": [
             visible, {"kind": "control_state", "role": "option", "name": "Accessible", "context": ["Format"], "state": True},
         ]}
+        if goal_kind == "worded":
+            goal = 'The “Accessible” option in “Format” must be selected and the screen should show “Accessible format accepted”.'
         trial = json.dumps({"document": document, "surface_goal": goal,
                             "history_depth": 3})
         spec = BrowserSurfaceTrialSpec
@@ -5857,7 +5861,12 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
     assert receipt["trial"]["replay"]["reason"] == "goal_confirmed"
     assert len(receipt["trial"]["replay"]["actions"]) == 2
     if goal_kind != "storage":
-        assert receipt["trial"]["goal_observation"] == goal_kind
+        assert receipt["trial"]["goal_observation"] == ("all" if goal_kind == "worded" else goal_kind)
+        if goal_kind == "worded":
+            assert receipt["surface_goal_reading"] == {
+                "source_sha256": sha256(goal.encode()).hexdigest(),
+                "condition_sha256": receipt["trial"]["goal_sha256"],
+            }
         assert receipt["trial"]["goal_sha256"] == canonical_request_hash(
             BrowserSurfaceTrialSpec.model_validate_json(trial).surface_goal.model_dump(mode="json")
         )

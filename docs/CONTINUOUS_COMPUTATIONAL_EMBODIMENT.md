@@ -827,6 +827,14 @@ requested button state and checked it in a fresh context. Missing, hidden,
 or ambiguous label references left the trial open. A label change between
 observation and execution stopped the earlier action before the click.
 
+An offline workflow can also take a goal stated in words. The compiler
+binds quoted text and named control states to the same conditions used
+by typed goals. It keeps conjunction and negation and checks that each
+clause was read. The chat route replayed a two-action workflow for a
+goal requiring both a selected option and visible confirmation, with
+generation disabled. The receipt binds the supplied wording to the
+compiled conditions.
+
 A printer configuration trial reached its record in four actions after
 23 reset visits and 66 requested transitions. The replay confirmed one
 route while other branches remained open. The Chromium tests also cover

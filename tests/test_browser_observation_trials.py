@@ -606,3 +606,36 @@ def test_a_label_change_cancels_its_old_action_before_dispatch(tmp_path):
                 assert not await episode.matches_stored_goal()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("words", [
+    'The page should display “Saved or queued” and the checkbox named “Print and archive” in “Options” is not checked.',
+    'The “Print and archive” checkbox under “Options” must be unchecked; show “Saved or queued”.',
+])
+def test_worded_goals_preserve_literal_words_and_control_polarity(words):
+    from core.cognition.surface_goal import read_surface_goal
+
+    reading = read_surface_goal(words).model_dump(mode="json")
+    constraints = {item["kind"]: item for item in reading["conditions"]}
+    assert constraints["visible_text"]["text"] == "Saved or queued"
+    assert constraints["control_state"] == {
+        "kind": "control_state", "role": "checkbox", "name": "Print and archive",
+        "context": ["Options"], "state": False,
+    }
+
+
+@pytest.mark.parametrize("words", [
+    'If the page shows “Draft”, open it.',
+    'Show “Ready” or “Pending”.',
+    'Show “Ready” and send the report.',
+    'Show “Ready” and then display “Accepted”.',
+    'The “Format” option is pressed.',
+    'The “Print” checkbox is checked and the “Print” checkbox is not checked.',
+    'The “Print” checkbox is checked. Notes “maybe”.',
+    'Display “unfinished',
+])
+def test_goal_words_cannot_admit_actions_conflicts_or_partial_readings(words):
+    from core.cognition.surface_goal import read_surface_goal
+
+    with pytest.raises(ValueError):
+        read_surface_goal(words)

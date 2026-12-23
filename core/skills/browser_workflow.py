@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-from core.cognition.surface_goal import SurfaceGoal
+from core.cognition.surface_goal import SurfaceGoal, read_surface_goal
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -37,6 +38,11 @@ class BrowserTrialSpec(_BrowserTrialDocument):
 
 class BrowserSurfaceTrialSpec(_BrowserTrialDocument):
     surface_goal: SurfaceGoal
+
+    @field_validator("surface_goal", mode="before")
+    @classmethod
+    def read_goal_words(cls, value: Any) -> Any:
+        return read_surface_goal(value) if isinstance(value, str) else value
 
 
 _TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec)
@@ -84,7 +90,8 @@ class BrowserWorkflowSkill(BaseSkill):
         from playwright.async_api import Error as PlaywrightError
 
         params = BrowserWorkflowInput.model_validate(params)
-        spec = _TRIAL.validate_python(read_json_literal(params.trial))
+        supplied = read_json_literal(params.trial)
+        spec = _TRIAL.validate_python(supplied)
         if isinstance(spec, BrowserTrialSpec):
             goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}
             goal_identity = [spec.storage_key, spec.expected_value]
@@ -107,6 +114,11 @@ class BrowserWorkflowSkill(BaseSkill):
             return {"ok": False, "effect_verified": False, "error": f"Browser trial unavailable ({type(exc).__name__})."}
         trial_digest = canonical_request_hash(spec.model_dump(mode="json"))
         result = {"schema": "aura.browser_workflow_receipt.v1", "trial_sha256": trial_digest, "trial": receipt}
+        if isinstance(goal_words := supplied.get("surface_goal"), str):
+            result["surface_goal_reading"] = {
+                "source_sha256": sha256(goal_words.encode()).hexdigest(),
+                "condition_sha256": canonical_request_hash(goal_identity),
+            }
         result["receipt_sha256"] = canonical_request_hash(result)
         if receipt.get("receipt_sha256") != canonical_request_hash(
             {name: value for name, value in receipt.items() if name != "receipt_sha256"}
