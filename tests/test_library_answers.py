@@ -81,8 +81,16 @@ async def test_an_answer_she_is_not_sure_of_is_found_but_leaves_the_question_ope
 
 
 @pytest.mark.asyncio
-async def test_what_is_less_likely_than_not_is_not_passed_on(says):
-    says(Said("1779", "James Cook", DIED, DIED, 0.3))
+async def test_what_she_is_not_sure_of_is_passed_on_with_how_sure_she_is(says):
+    """At this sureness she was right for 108 of 207 practice questions, and her model was given none of it."""
+    says(Said("1779", "James Cook", DIED, DIED, 0.42))
+    (found,), reply = await _turn(ASKED)
+    assert found["observation"].startswith("1779") and "42% sure" in found["scope"] and reply == ""
+
+
+@pytest.mark.asyncio
+async def test_what_is_most_likely_wrong_is_not_passed_on(says):
+    says(Said("1779", "James Cook", DIED, DIED, 0.2))
     assert await _turn(ASKED) == ((), "")
 
 

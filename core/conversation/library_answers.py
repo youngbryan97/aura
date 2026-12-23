@@ -26,6 +26,9 @@ __all__ = ["keep_what_her_library_says", "prewarm_library_answers", "questions_f
 #: (chat_turn_evidence). A question takes about three seconds. At eight for the turn, the first question after a start was given up
 #: while the reader was still loading, and her model then took three and a half minutes over it (22 December 2026).
 WITHIN_S, MOST = 35.0, 4
+#: Less sure than this, an answer is not passed on. Between here and 0.5 her first answer was right for 108 of 207 practice questions,
+#: and below it for 123 of 864. Of 27 such questions it was right for 16, and her model for 5 with eighty paragraphs before it.
+WORTH_TELLING = 0.3
 #: The longest request it reads questions out of, in characters.
 _LONGEST = 4096
 
@@ -92,17 +95,19 @@ async def _keep(request: str, question: str) -> None:
     from core.knowledge.what_her_library_says import SURE, what_it_says, where_it_is_read
 
     found = await asyncio.to_thread(what_it_says, question)
-    if not found or found[0].sure < 0.5:
+    if not found or found[0].sure < WORTH_TELLING:
         return
     best = found[0]
     names_it = await asyncio.to_thread(_is_a_name_or_a_number, best, question=question)
+    settles = names_it and best.sure >= SURE
+    where = await asyncio.to_thread(where_it_is_read, best.title)
     source = question.rstrip(" .!?")
     start = request.find(source)
     record_supporting_reply_evidence(
         request, producer="her library", source=source, observed=_told(best) if names_it else _where_it_stands(best),
-        scope=await asyncio.to_thread(where_it_is_read, best.title),
+        scope=where if settles else f"{where}. The likeliest answer found, {best.sure:.0%} sure.",
         evidence_roots=(sha256(f"{best.title}\n{best.paragraph}".encode()).hexdigest(),),
-        completes_clause=names_it and best.sure >= SURE,
+        completes_clause=settles,
         source_span=(start, start + len(source)) if start >= 0 and request.count(source) == 1 else None,
     )
 
