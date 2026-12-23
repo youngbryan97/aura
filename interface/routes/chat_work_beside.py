@@ -31,7 +31,7 @@ from core.conversation.our_shared_past import (
 from core.runtime import work_somebody_asked_for
 from core.runtime.errors import record_degradation
 from core.runtime.wall_clock import monotonic_time
-from core.understanding.workbench import AT_THE_SCREEN, Work, get_workbench, working_on
+from core.understanding.workbench import AT_THE_SCREEN, PendingWorkResult, Work, get_workbench, working_on
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger("Aura.Chat")
@@ -91,6 +91,11 @@ def note_work_history_committed(session_id: str, principal: str, exchange_id: st
     event = _WORK_HISTORY_WAITERS.get((session_id, principal, exchange_id, work_id))
     if event is not None:
         event.set()
+    elif work_id.startswith("desktop:"):
+        get_task_tracker().create_task(
+            _deliver_after_late_history(session_id, principal, exchange_id, work_id),
+            name=f"desktop.late_result.{work_id}",
+        )
 
 
 def screen_is_occupied() -> bool:
@@ -327,9 +332,7 @@ async def _said(
 ) -> bool:
     """Keep a delayed result under the original acknowledged Work, even when the desk has moved on."""
     from core.conversation.said_unasked import prepare_desk_remark
-    from core.conversation.sitting import current_desk_conversation
-    from core.runtime.foreground_guard import foreground_activity_reason
-    from core.runtime.service_access import resolve_orchestrator
+    from core.understanding.carrying_out import _bench_kept
     from core.understanding.requests_of_her import WorkChatAnchor
     from interface.routes.chat_desktop_repair import _apply_aura_voice_shaping
     from interface.routes.chat_unasked import keep_work_result
@@ -342,7 +345,13 @@ async def _said(
         return False
     principal_digest = sha256(" ".join(scope.principal_id.split()).encode()).hexdigest()
     anchor = WorkChatAnchor(scope.session_id, principal_digest, scope.exchange_id)
-    remark_id = sha256(f"{work_id}:{scope.exchange_id}".encode()).hexdigest()[:32]
+    notice = PendingWorkResult(anchor, words, action_episode)
+    remark_id = notice.occurrence_id(work_id)
+    bench = await asyncio.to_thread(get_workbench)
+    work = bench.get(work_id)
+    if work is not None:
+        work.result_to_deliver = notice
+        await _bench_kept()
 
     async def keep() -> bool:
         return await keep_work_result(anchor, work_id, words, remark_id, action_episode=action_episode)
@@ -355,6 +364,7 @@ async def _said(
                 await asyncio.wait_for(event.wait(), timeout=WORK_HISTORY_WAIT_S)
                 retry_delays = (0.0, 0.75)
             except TimeoutError:
+                _WORK_HISTORY_WAITERS.pop(history_key, None)
                 logger.info("Work %s still lacks a durable chat exchange.", work_id)
         for pause in retry_delays:
             if pause:
@@ -364,18 +374,79 @@ async def _said(
         else:
             return False
 
+    if work is not None:
+        if work.result_to_deliver is not notice:
+            return True  # A concurrent history commit delivered this occurrence.
+        work.result_to_deliver = None
+        await _bench_kept()
+
+    await _publish_result(notice, work_id)
+    return True
+
+
+async def _publish_result(notice: PendingWorkResult, work_id: str) -> None:
+    from core.conversation.sitting import current_desk_conversation
+    from core.runtime.foreground_guard import foreground_activity_reason
+    from core.runtime.service_access import resolve_orchestrator
+
     began = monotonic_time()
     while foreground_activity_reason(include_quiet=False):  # noqa: ASYNC110 - the guard exposes a reading
         if monotonic_time() - began >= WAITS_FOR_THE_FLOOR_S:
-            return True
+            return
         await asyncio.sleep(0.5)
+    anchor = notice.anchor
     active = current_desk_conversation()
-    if active is None or active.session_id != scope.session_id or active.principal != scope.principal_id:
-        return True
+    if active is None or active.session_id != anchor.session_id or not anchor.belongs_to(active.principal):
+        return
     orchestrator = resolve_orchestrator()
     publish = getattr(orchestrator, "_publish_telemetry", None) if orchestrator else None
     if publish is not None:
-        publish({"type": "aura_message", "message": words, "conversation_id": scope.session_id,
-                 "metadata": {"transcript_remark_id": remark_id, "transcript_exchange_id": scope.exchange_id,
+        publish({"type": "aura_message", "message": notice.words, "conversation_id": anchor.session_id,
+                 "metadata": {"transcript_remark_id": notice.occurrence_id(work_id), "transcript_exchange_id": anchor.exchange_id,
                               "work_asked_for": work_id}})
-    return True
+
+
+async def _retain_saved_result(work: Work, notice: PendingWorkResult) -> bool:
+    from interface.routes.chat_unasked import keep_work_result
+
+    kept = await keep_work_result(
+        notice.anchor, work.id, notice.words, notice.occurrence_id(work.id), action_episode=notice.action_episode,
+    )
+    if kept and work.result_to_deliver is notice:
+        work.result_to_deliver = None
+        return True
+    return False
+
+
+async def _deliver_after_late_history(session_id: str, principal: str, exchange_id: str, work_id: str) -> None:
+    from core.understanding.carrying_out import _bench_kept
+
+    bench = await asyncio.to_thread(get_workbench)
+    work = bench.get(work_id)
+    if work is None or work.state != "done" or (notice := work.result_to_deliver) is None:
+        return
+    anchor = notice.anchor
+    if (anchor.session_id == session_id and anchor.exchange_id == exchange_id and anchor.belongs_to(principal)
+            and await _retain_saved_result(work, notice)):
+        await _bench_kept()
+        await _publish_result(notice, work.id)
+
+
+async def restore_desktop_work_results() -> None:
+    """Reattach finished results whose conversation write was interrupted."""
+    from core.understanding.carrying_out import _bench_kept
+
+    bench = await asyncio.to_thread(get_workbench)
+    cleared = False
+    for work in bench.all():
+        notice = work.result_to_deliver
+        if notice is None or work.state != "done":
+            continue
+        try:
+            if await _retain_saved_result(work, notice):
+                cleared = True
+        except _RECOVERABLE as exc:
+            record_degradation("chat.work_beside", exc, severity="warning",
+                               action="kept this notice pending and continued restoring other work")
+    if cleared:
+        await _bench_kept()

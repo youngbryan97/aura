@@ -53,9 +53,10 @@ async def restore_owner_work() -> None:
     from core.understanding.doing_what_he_said_yes_to import restore_held_act_outcomes
     from core.understanding.requests_of_her import MET, PARTLY, UNMET
     from interface.routes.chat_carrying_out import ask_them, tell_what_it_came_to
+    from interface.routes.chat_work_beside import restore_desktop_work_results
 
     ledger = await asyncio.to_thread(get_requests_of_her)
-    await asyncio.to_thread(get_workbench)
+    await restore_desktop_work_results()
     # A process can end between recording the outcome and writing the notice.
     # Reconciliation appends the same occurrence under its saved acknowledgement.
     for completed in ledger.all():

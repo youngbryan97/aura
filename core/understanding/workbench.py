@@ -14,12 +14,14 @@ import logging
 import threading
 import time
 from collections import OrderedDict, deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from core.runtime.a_word_in import spoken_to
 from core.runtime.lockdep import CheckedThreadSemaphore, checked_lock
+from core.understanding.requests_of_her import WorkChatAnchor
 
 logger = logging.getLogger("Aura.Understanding.Workbench")
 
@@ -59,6 +61,31 @@ class SavedProgramChecks:
                 **({"unchecked": self.unchecked} if self.unchecked else {})}
 
 
+@dataclass(frozen=True, slots=True)
+class PendingWorkResult:
+    """A finished result waiting to be appended to its owner exchange."""
+
+    anchor: WorkChatAnchor
+    words: str
+    action_episode: dict[str, Any] | None
+
+    def occurrence_id(self, work_id: str) -> str:
+        return sha256(f"{work_id}:{self.anchor.exchange_id}".encode()).hexdigest()[:32]
+
+    @classmethod
+    def from_record(cls, record: object) -> PendingWorkResult | None:
+        if not isinstance(record, dict) or not isinstance(record.get("anchor"), dict):
+            return None
+        anchor = record["anchor"]
+        session, digest, exchange = (anchor.get(name) for name in ("session_id", "principal_digest", "exchange_id"))
+        words, episode = record.get("words"), record.get("action_episode")
+        if (not all(isinstance(value, str) and 0 < len(value) <= 64 for value in (session, digest, exchange))
+                or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest)
+                or not isinstance(words, str) or not words.strip() or (episode is not None and not isinstance(episode, dict))):
+            return None
+        return cls(WorkChatAnchor(session, digest, exchange), words, episode)
+
+
 @dataclass
 class Work:
     id: str
@@ -84,6 +111,7 @@ class Work:
     #: Whether there is no step of its own to wait for when it is told to stop: a game is mostly the other side's turn,
     #: and what she learned of it is put away however it ends.
     ends_where_it_is: bool = False
+    result_to_deliver: PendingWorkResult | None = None
 
     def __post_init__(self) -> None:
         if self.state != "held":
@@ -280,7 +308,10 @@ def _retained_works(works: list[Work], limit: int) -> list[Work]:
     open_ids = {work.id for work in works if work.state in {"going", "held"}}
     closed = [work for work in works if work.id not in open_ids]
     remaining = max(0, limit - len(open_ids))
-    kept_ids = open_ids | {work.id for work in sorted(closed, key=lambda item: item.ended, reverse=True)[:remaining]}
+    # A result can finish before its conversation acknowledgement commits.
+    # Keep pending deliveries ahead of ordinary history within the same cap.
+    closed.sort(key=lambda item: (item.result_to_deliver is not None, item.ended), reverse=True)
+    kept_ids = open_ids | {work.id for work in closed[:remaining]}
     return [work for work in works if work.id in kept_ids]
 
 
@@ -304,7 +335,7 @@ class Workbench:
         self._lock, self._path = checked_lock("understanding.workbench"), path
         self._writer = CheckedThreadSemaphore("understanding.workbench.writer", value=1)
         self._works: OrderedDict[str, Work] = OrderedDict()
-        self._kept_at: dict[str, tuple[int, str, float]] = {}
+        self._kept_at: dict[str, tuple[int, str, float, bool]] = {}
 
     def keep(self) -> bool:
         """Write the works, where anything has happened in any of them since; whether it was written. Not on the event loop."""
@@ -318,12 +349,14 @@ class Workbench:
             rows = []
             for work in _retained_works(self.all(), KEPT_WORKS):
                 events = work._happened.copy()
+                notice = work.result_to_deliver
                 rows.append({
                     "id": work.id, "title": work.title, "kind": work.kind,
                     "state": work.state, "began": work.began, "ended": work.ended,
                     "n": events[-1]["n"] if events else 0, "happened": _for_keeping(list(events)),
+                    **({"result_to_deliver": asdict(notice)} if notice is not None else {}),
                 })
-            stands = {row["id"]: (row["n"], row["state"], row["ended"]) for row in rows}
+            stands = {row["id"]: (row["n"], row["state"], row["ended"], "result_to_deliver" in row) for row in rows}
             if stands == self._kept_at:
                 return False
             governed("ensure_directory", self._path.parent, source="understanding.workbench")
@@ -344,6 +377,8 @@ class Workbench:
                             began=float(row["began"]), ended=float(row.get("ended") or 0.0))
                 work._happened.extend(_restore_events(row.get("happened") or []))
                 work._n = max(int(row.get("n") or 0), work._happened[-1]["n"] if work._happened else 0)
+                if work.kind == AT_THE_SCREEN and work.state == "done":
+                    work.result_to_deliver = PendingWorkResult.from_record(row.get("result_to_deliver"))
                 if work.state == "going":
                     work.state, work.ended = "stopped", self._path.stat().st_mtime
                     work.happened("left off", why="she was closed")

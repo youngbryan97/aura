@@ -335,6 +335,20 @@ the dependent operation from dispatching. The composed planning and
 task runtime suites passed 216 tests. The preceding smoke run passed
 171 tests with one skip.
 
+The [surface goal replay](https://github.com/youngbryan97/aura/actions/runs/51309946862)
+and [outcome learning replay](https://github.com/youngbryan97/aura/actions/runs/51310458683)
+passed on hosted Ubuntu runners. These runs exercise repository checks
+on a second host. Independent replication by another team remains open.
+
+Delayed desktop results survive a restart while their original chat
+exchange is waiting for a durable write. A late acknowledgement can
+attach the result to that exchange without repeating the operation.
+The 105 local tests included two reopened copies of the Work record,
+concurrent acknowledgements, wrong identities and an unavailable
+history store. Recovery is bounded by the Workbench retention limit
+and requires a saved result and a matching acknowledgement. Signed
+replay remains open.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

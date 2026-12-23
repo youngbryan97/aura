@@ -323,6 +323,105 @@ async def test_detached_completion_stays_with_its_asking_exchange(case, monkeypa
         assert published == []
 
 
+@pytest.mark.parametrize("late_commit", [True, False])
+async def test_reopens_a_finished_screen_result_waiting_for_its_durable_exchange(tmp_path, monkeypatch, late_commit):
+    from core.container import ServiceContainer
+    from core.conversation.persistence import ConversationPersistence
+    from core.understanding import workbench
+    from core.understanding.workbench import AT_THE_SCREEN, Workbench
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(beside, "WORK_HISTORY_WAIT_S", 0.01)
+    session, exchange = "127.0.0.1:1234abcd:5678efab", "open-work-exchange"
+    scope = SharedPastScope(session, "owner:one", "owner", desktop_continuity=True, exchange_id=exchange)
+    work_id = "desktop:retained-report"
+    bench_file = tmp_path / "workbench.json"
+    bench = Workbench(bench_file)
+    work = bench.begin(work_id, "Compare reports", AT_THE_SCREEN)
+    work.happened("completion", words="Found three matching entries.", status="desktop_objective_completed")
+    work.finished("done")
+    monkeypatch.setattr(workbench, "_BENCH", bench)
+    store = ConversationPersistence(tmp_path / "chat.db")
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(
+        lambda name, default=None: store if name == "persistence" else default,
+    ))
+
+    assert not await SAY_COMPLETION("Found three matching entries.", scope, work_id)
+    original, retry = Workbench(bench_file), Workbench(bench_file)
+    for reopened in (original, retry):
+        reopened.load()
+        saved = reopened.get(work_id)
+        assert saved.result_to_deliver is not None
+        assert "result_to_deliver" not in saved.seen()
+    monkeypatch.setattr(workbench, "_BENCH", original)
+    await beside.restore_desktop_work_results()
+    notice = original.get(work_id).result_to_deliver
+    assert notice is not None
+    assert not store.has_work_result(session_id=session, exchange_id=exchange,
+                                     principal_digest=notice.anchor.principal_digest, work_id=work_id)
+
+    # The acknowledgment can commit after the screen worker has arrived
+    # at its result. Reopen the store as a later process would.
+    store.record_exchange(
+        "Compare reports.", "Working on it.", session_id=session, cid=exchange, principal_id=scope.principal_id,
+        principal_surface="owner", exchange_metadata={"work_subject_id": work_id},
+    )
+    store = ConversationPersistence(tmp_path / "chat.db")
+    if late_commit:
+        from unittest.mock import AsyncMock
+
+        publish = AsyncMock()
+        monkeypatch.setattr(beside, "_publish_result", publish)
+        await beside._deliver_after_late_history(session, "wrong", exchange, work_id)
+        await beside._deliver_after_late_history("other", scope.principal_id, exchange, work_id)
+        await beside._deliver_after_late_history(session, scope.principal_id, "other", work_id)
+        assert original.get(work_id).result_to_deliver is notice
+        for _ in range(2):
+            beside.note_work_history_committed(session, scope.principal_id, exchange, work_id)
+        await _until(lambda: publish.await_count)
+        publish.assert_awaited_once_with(notice, work_id)
+    else:
+        await beside.restore_desktop_work_results()
+    assert original.get(work_id).result_to_deliver is None
+    monkeypatch.setattr(workbench, "_BENCH", retry)
+    await beside.restore_desktop_work_results()
+    assert retry.get(work_id).result_to_deliver is None
+    assert store.has_work_result(session_id=session, exchange_id=exchange,
+                                 principal_digest=notice.anchor.principal_digest, work_id=work_id)
+    results = [row for row in store.get_session_history(session) if ":after:" in row["cid"]]
+    assert [row["content"] for row in results] == ["Found three matching entries."]
+    cleared = Workbench(bench_file)
+    cleared.load()
+    assert cleared.get(work_id).result_to_deliver is None
+
+
+async def test_unavailable_history_for_one_result_does_not_block_other_recovery(monkeypatch):
+    from core.understanding import workbench
+    from core.understanding.requests_of_her import WorkChatAnchor
+    from interface.routes import chat_unasked
+
+    bench = workbench.Workbench()
+    monkeypatch.setattr(workbench, "_BENCH", bench)
+    visited = []
+
+    async def write(anchor, work_id, *args, **kwargs):
+        visited.append(work_id)
+        if work_id == "desktop:first":
+            raise OSError("history unavailable")
+        return True
+
+    monkeypatch.setattr(chat_unasked, "keep_work_result", write)
+    for name in ("first", "second"):
+        work = bench.begin(f"desktop:{name}", "Compare reports", workbench.AT_THE_SCREEN)
+        work.finished("done")
+        anchor = WorkChatAnchor("conversation", "a" * 64, name)
+        work.result_to_deliver = workbench.PendingWorkResult(anchor, "The reports agree.", None)
+    await beside.restore_desktop_work_results()
+    assert visited == ["desktop:first", "desktop:second"]
+    assert bench.get("desktop:first").result_to_deliver is not None
+    assert bench.get("desktop:second").result_to_deliver is None
+
+
 async def test_work_that_fails_after_the_turn_is_told_of(told):
     ends = asyncio.Event()
 
