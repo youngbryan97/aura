@@ -367,16 +367,19 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                     after_it = parts[place + 1:place + 2]
                     further = ends[place + 1] if after_it and (after_it[0][0] not in spoken or whom[place + 1]) else end
                     for one in () if mine or again else sure:
-                        if at <= one.at < end and one.way not in taken:
+                        if at <= one.at < end:
                             mine.append(_filled(one.way, catalog[one.way], words, [*steps, *mine], catalog, local))
                     own = [one for one in planned if (again or not one.sure) and at <= one.at < end]
-                    for one in () if mine else [*own, *(one for one in planned if end <= one.at < further)]:
-                        if one.way not in taken:
-                            try:
-                                mine.append(_filled(one.way, catalog[one.way], words, steps, catalog, local))
-                                break
-                            except _Open:
-                                continue
+                    # Read a fresh clause's own arguments even when it calls for
+                    # a capability used earlier. An implicit carry from later
+                    # text still has to avoid inheriting an unrelated step.
+                    borrowed = [one for one in planned if end <= one.at < further and one.way not in taken]
+                    for one in () if mine else [*own, *borrowed]:
+                        try:
+                            mine.append(_filled(one.way, catalog[one.way], words, steps, catalog, local))
+                            break
+                        except _Open:
+                            continue
                     if mine and not all(back[place]):
                         raise _Open(f"What does this refer to: {words}")
                 if not mine and not (steps or sure or any(settled)):

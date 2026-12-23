@@ -333,3 +333,24 @@ def test_an_ordinary_plan_carries_the_single_compatible_observed_number(monkeypa
     measured.observed_outputs["count"] = 1
     with pytest.raises(ValueError, match="different result"):
         engine._resolve_step_args(interpreter.args, plan, interpreter)
+
+
+def test_a_second_clause_can_bind_the_same_ability_to_its_own_operand(monkeypatch):
+    from typing import Annotated
+
+    from core.runtime.argument_types import InquiryContent
+
+    class ReferenceQuery(BaseModel):
+        query: Annotated[str, InquiryContent(topic_particles=frozenset({("look", "up")}))]
+
+    class Reference:
+        input_model = ReferenceQuery
+
+    catalog = {"reference": skill("reference", "Look up facts in a reference.", Reference)}
+    first, second = "Look up the depth of the lake", "look up the height of the ridge"
+    planned(monkeypatch, ("reference", first), less_sure=[("reference", second)])
+    result = joined.steps_worked_out(f"{first} and {second}.", catalog)
+    assert result is not None and not result.still_open
+    assert [step.arguments for step in result.steps] == [
+        {"query": "the depth of the lake"}, {"query": "the height of the ridge"},
+    ]
