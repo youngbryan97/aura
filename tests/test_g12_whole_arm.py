@@ -112,13 +112,15 @@ def test_a_planning_problem_is_unseen_only_where_it_was_never_asked_and_any_plan
     """Two blocks to be swapped over. A longer plan than the benchmark's own is as right, and one that breaks a rule is wrong."""
     from outside_bar import planbench
 
-    problems = [{"id": f"blocksworld:{n}", "request": "...", "group": "blocksworld", "truth": {"domain": "blocksworld", "instance_id": n}} for n in range(4)]
+    problems = [{"id": f"blocksworld:{n}", "request": f"problem {n}", "group": "blocksworld", "truth": {"domain": "blocksworld", "instance_id": n}} for n in range(4)]
     monkeypatch.setattr(planbench, "tasks", lambda name: problems)
     kept = tmp_path / "before.json"
     kept.write_text('{"blocksworld": ["blocksworld:1", "blocksworld:3"]}', encoding="utf-8")
     monkeypatch.setattr(arm, "ASKED_BEFORE", kept)
-    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "test")] == ["blocksworld:0", "blocksworld:2"]
-    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "development")] == ["blocksworld:1", "blocksworld:3"]
+    # A procedure of hers was proven on the third, so it is no more new to her than the two she was asked.
+    monkeypatch.setattr("tools.induce_g09_procedures.problems", lambda kind, half: [{"problem": "problem 2"}])
+    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "test")] == ["blocksworld:0"]
+    assert [case["id"] for case in arm.earlier_requests(["blocksworld"], "development")] == ["blocksworld:1", "blocksworld:2", "blocksworld:3"]
     monkeypatch.setattr(planbench, "plan_reaches_goal", lambda plan, domain, number: ("stack", "a", "b") in {tuple(step) for step in plan})
     monkeypatch.setattr(planbench, "text_to_plan", lambda text, domain: [tuple(line.split()) for line in text.splitlines() if line.strip()])
     truth = problems[0]["truth"]

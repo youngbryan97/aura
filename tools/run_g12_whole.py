@@ -87,7 +87,8 @@ def every_request() -> list[dict[str, Any]]:
 #: What October measured, by the loaders October used. Each has a half that was set aside and never opened.
 HALVED = ("simpleqa", "mmlu_pro", "musr")
 #: PlanBench has no half set aside. Its practice half is every problem that was asked of her before, listed on 22 December 2026 from
-#: the saved rows of each run and the panel of outside_bar. The rest she has never been asked.
+#: the saved rows of each run and the panel of outside_bar, and every problem a procedure of hers was proven on. The rest she has
+#: never been asked.
 PLANNING = ("blocksworld", "mystery_blocksworld")
 ASKED_BEFORE = Path(__file__).with_name("g12_planning_asked_before.json")
 EARLIER = (*HALVED, *PLANNING)
@@ -104,9 +105,12 @@ def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
 
 def _planning(name: str, part: str) -> list[dict[str, Any]]:
     from outside_bar import planbench
+    from tools.induce_g09_procedures import problems
 
     before = set(json.loads(ASKED_BEFORE.read_text(encoding="utf-8"))[name])
-    return [task for task in planbench.tasks(name) if (task["id"] in before) == (part == "development")]
+    proven_on = {row["problem"] for row in problems(name, "development")}
+    return [task for task in planbench.tasks(name)
+            if (task["id"] in before or task["request"] in proven_on) == (part == "development")]
 
 
 def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
