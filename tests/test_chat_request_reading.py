@@ -322,6 +322,31 @@ async def test_two_acts_and_a_question_all_reach_the_reply(monkeypatch):
     assert all(text in reply for text in ("The notification was shown.", "The file was deleted.", "Salt and heat keep it."))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", [f"Delete the file and {WHY}", f"{WHY}. Delete the file"])
+async def test_what_a_tool_still_has_to_be_told_is_asked_beside_her_answer_to_the_rest(monkeypatch, said):
+    _registry(monkeypatch, *_catalog(FileOperationSkill).values())
+    _points_at(monkeypatch, pointing({FILE[1]["delete"].sentence: ("Delete the file", 8.0)}))
+    ran = _carrying_out(monkeypatch, [GONE])
+    with _turn("both"):
+        assert await chat_registered_binding.run_registered_binding(said) is None
+        assert question_after_bound_sources(said).rstrip(".") == WHY
+        reply, _ = source_findings_for_delivery(said, "Salt and heat keep it.")
+    assert not ran
+    assert FILE[2]["path"] in reply and "Salt and heat keep it." in reply
+
+
+@pytest.mark.asyncio
+async def test_where_something_else_could_be_done_the_missing_part_is_asked_for_first(monkeypatch):
+    _registry(monkeypatch, *_catalog(NotifyUserSkill, FileOperationSkill).values())
+    _points_at(monkeypatch, pointing({**SAYS, FILE[1]["delete"].sentence: ("delete the file", 8.0)}))
+    ran, said = _carrying_out(monkeypatch, [SHOWN, GONE]), f"{POPUP}, then delete the file, and {WHY}"
+    with _turn("held"):
+        response = json.loads((await chat_registered_binding.run_registered_binding(said)).body)
+        assert response["status"] == "operation_group_open" and not question_after_bound_sources(said)
+    assert not ran
+
+
 def test_a_pointer_says_how_much_better_than_silence_its_words_are():
     pointed = Pointed(((0, 3), (4, 8), (9, 12)), (0.0, 3.0, 1.0), (0.0, 1.0, 4.0), 2.0)
     assert pointed.best() == (5.0, 4, 12)

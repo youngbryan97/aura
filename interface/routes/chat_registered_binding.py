@@ -608,6 +608,25 @@ async def _asked_in_any_words(said: str, named: Readings) -> tuple[Asked, ...]:
         return await asyncio.to_thread(all_in_any_words, said, dict(discoverable_skills()))
 
 
+def _asked_beside_her_answer(said: str, place: tuple[int, int], reading: _OperationReading, question: tuple[int, int], ordinal: int) -> bool:
+    """Put what a tool still has to be told in her reply, beside her answer to the rest. False where it could not be put there.
+
+    "How far is the moon? And delete the file." asks two things, and nobody has said which file. Until 23 December 2026 the missing
+    file closed the turn, and the other question went unanswered. Nothing is carried out here, so nothing is left untold.
+    """
+    from core.conversation.supporting_evidence import record_source_reading_for_question, record_supporting_reply_evidence
+
+    asked = said[slice(*place)]
+    # Her answer is then to the question alone, as it is where the tool had all it needed.
+    record_source_reading_for_question(said, asked, question[0], question_end=question[1], ordinal=ordinal, status="arguments_open",
+                                       complete=True, text=f"Nothing was done. {reading.pending.question}")
+    return record_supporting_reply_evidence(
+        said, producer=reading.name, source=asked, observed=reading.pending.question, completes_clause=True, source_span=place,
+        scope="Nothing was done. It waits for this to be told.",
+        evidence_roots=(sha256(f"{reading.name}\n{reading.pending.operation}\n{reading.pending.question}".encode()).hexdigest(),),
+    )
+
+
 async def _serve_parts(said: str, asked: tuple[Asked, ...], named: Readings) -> tuple[bool, JSONResponse | None]:
     """Whether a request for several things was taken up, and the response where that closes the turn. What no tool is asked for is
     left to her reply, which is given what came of the rest."""
@@ -623,6 +642,9 @@ async def _serve_parts(said: str, asked: tuple[Asked, ...], named: Readings) -> 
     if any(question[0] < start < question[1] for start, _ in places):
         return False, None
     if missing := tuple(dict.fromkeys(one.pending.question for one in readings if one.pending is not None)):
+        if all(one.pending is not None for one in readings) and all(
+                [_asked_beside_her_answer(said, places[at], one, question, at + 1) for at, one in enumerate(readings)]):
+            return True, None
         return True, await _open_operation_group(said, " ".join(missing))
     if all(one.effect_scope for one in readings) and len(members) <= _MAX_GROUP_MEMBERS:
         return True, await _execute_operation_group(said, acts_in_turn(tuple(members)), question_at=question[0], question_end=question[1])
