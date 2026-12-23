@@ -12,12 +12,15 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from core.brain.llm.latent_cortex.output_quality import (
     OUTPUT_QUALITY_SCHEMA,
     evaluate_facet_coverage,
     evaluate_latent_output,
     request_facets,
 )
+from core.conversation.response_reliability import _instruction_coverage_reasons
 
 
 def test_compound_subjects_do_not_create_answer_obligations():
@@ -429,3 +432,34 @@ def test_facet_demands_exclude_quoted_and_fenced_material():
     assert request_facets(
         'Verify the claims in the note "Explain how this works." and compare their assumptions.'
     ) == ["compare", "verify"]
+
+
+
+@pytest.mark.parametrize("asked", [
+    "How many seats did the Farmers List win in the county council election of 1931?",
+    "How old was the bridge when it closed?",
+    "How often does the ferry to Test Valley run?",
+    "Who conducted the premiere of Compare and Contrast Suite in 1987?",
+])
+def test_a_question_of_fact_asks_for_one_thing(asked: str) -> None:
+    assert len(request_facets(asked)) < 2
+
+
+@pytest.mark.parametrize(("asked", "facets"), [
+    ("How does the pump work? List the steps.", {"explain", "enumerate"}),
+    ("List the parts, then explain why each is there.", {"explain", "enumerate"}),
+    ("Tell me how best to store apples and list three rules.", {"explain", "enumerate"}),
+    ("Compare the two bridges, choose the stronger one, and explain how to test it.", {"compare", "select", "explain", "verify"}),
+])
+def test_what_is_asked_for_is_still_read(asked: str, facets: set[str]) -> None:
+    assert set(request_facets(asked)) == facets
+
+
+def test_a_question_said_again_in_its_answer_is_no_fault() -> None:
+    asked = "How many seats did the Farmers List win in the county council election of 1931?"
+    reply = (
+        "I can't confirm how many seats the Farmers List did win in the county council election of 1931. The two pages I found are "
+        "about a different county, and neither gives a count for that year."
+    )
+    assert evaluate_facet_coverage(reply, asked)["prompt_echo_detected"] is True
+    assert "prompt_echo_contamination" not in _instruction_coverage_reasons(asked, reply)

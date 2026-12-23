@@ -13,6 +13,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from core.language import relational_request
+from core.language.what_a_word_names import degree_of, opposites
 
 OUTPUT_QUALITY_SCHEMA = "aura.latent_output_quality.v1"
 
@@ -105,6 +106,24 @@ _PROTOCOL_ARTIFACT_RE = re.compile(
 _FENCED_BLOCK_RE = re.compile(r"```.*?```", re.DOTALL)
 
 
+def _asks_how_much_of_it(text: str, how: re.Match[str]) -> bool:
+    """"How many votes", "how old", "how often": the answer is a quantity. A word that can be had in degrees has an opposite, and
+    it is not "best", which is itself a degree: "how best to store it" does ask for an explanation."""
+    follows = _WORD_RE.match(text, how.end() + 1)
+    word = follows.group().lower() if follows else ""
+    return bool(word and opposites(word) and not degree_of(word))
+
+
+def _is_in_a_name(text: str, cue: re.Match[str]) -> bool:
+    """"The Slovene Unified List": a capital that no sentence begins with, beside another such word. It asks for no list."""
+    if not cue.group()[:1].isupper() or cue.group().isupper():
+        return False
+    before = re.search(r"(?<![.!?:]\s)(?<!^)\b([A-Z][\w'-]*)\s+$", text[:cue.start()])
+    after = re.match(r"\s+(?:of\s+(?:the\s+)?)?[A-Z][\w'-]*", text[cue.end():])
+    begins = not text[:cue.start()].strip() or text[:cue.start()].rstrip().endswith((".", "!", "?", ":", "\n"))
+    return bool(before or after and not begins)
+
+
 def request_facets(objective: Any) -> list[str]:
     """Facets a request explicitly asks for (compare/select/verify/…).
 
@@ -127,13 +146,14 @@ def request_facets(objective: Any) -> list[str]:
 
     facets = [
         name for name, pattern in _REQUEST_FACETS.items()
-        if any(in_request(match) for match in pattern.finditer(text))
+        if any(in_request(match) and not _is_in_a_name(text, match) for match in pattern.finditer(text))
     ]
     # "How" normally requests an explanation, except when it introduces a
     # comparison ("How does that compare...?"). That form asks one question.
     comparison_spans = tuple(match.span() for match in _HOW_COMPARISON_RE.finditer(text) if in_request(match))
     how_requires_explanation = any(
         in_request(match) and not any(start <= match.start() < end for start, end in comparison_spans)
+        and not _asks_how_much_of_it(text, match)
         for match in _HOW_RE.finditer(text)
     )
     if how_requires_explanation and "explain" not in facets:

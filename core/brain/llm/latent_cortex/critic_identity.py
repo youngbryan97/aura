@@ -98,6 +98,8 @@ _ALLOWED_INTERNAL_IMPORTS = {
     # and loads nothing neural. From 14 to 20 December 2026 it was imported and not named here, so the critic was refused
     # and the task verifier attached on no turn.
     "core.conversation.request_coverage",
+    # Whether a word asks for a number is read from WordNet's own files: a dictionary, and nothing neural.
+    "core.language.what_a_word_names",
 }
 _FORBIDDEN_IMPORT_ROOTS = {
     "jax",
