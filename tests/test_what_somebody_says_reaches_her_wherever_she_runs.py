@@ -24,7 +24,12 @@ from core.kernel import turn_door
 from core.memory import embedding_runtime as vectors
 from core.subject.conditions import CONDITIONS
 from core.subject.declared_host import _DeclaredHost
-from core.subject.what_is_said import CannotHearError, hear_in_advance, lines_people_say, read_in_advance
+from core.subject.what_is_said import (
+    CannotHearError,
+    hear_in_advance,
+    lines_people_say,
+    read_in_advance,
+)
 
 
 def test_a_copy_of_her_with_its_own_state_has_the_reader_that_was_measured(tmp_path, monkeypatch) -> None:
@@ -110,7 +115,7 @@ def test_a_run_s_lines_are_read_once_and_held(monkeypatch) -> None:
     assert set(lines) >= {c.objective for c in CONDITIONS if c.origin == "user" and c.objective}
     first, again = read_in_advance(lines), read_in_advance(lines)
     assert first == again and first["read"] == first["lines"] == len(lines) + 1  # and the claim about her, on its own
-    assert len(asked) == 1 and "worn out today" in asked[0]
+    assert len(asked) == 1 and "I seem worn out today" in asked[0]
     held = vectors.her_query_vector(lines[0], turn.TASK)
     held[:] = -1.0
     assert vectors.her_query_vector(lines[0], turn.TASK)[0] != -1.0

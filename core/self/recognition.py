@@ -31,10 +31,11 @@ message that is about her, and she had no channel for that either.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
+
+from core.language.what_is_said_of_you import said_of_you
 
 __all__ = [
     "MIN_PAIRS",
@@ -56,14 +57,6 @@ MIN_PAIRS: int = 3
 #: sixty cycles as one distribution of its own error, and this is a comparison
 #: against that error.
 WINDOW: int = 60
-
-#: "you are tired", "you seem fine", "you sounded upset". The claim is the rest
-#: of the clause, which the sentiment model scores.
-_CLAIM = re.compile(
-    r"\byou(?:'re|\s+are|\s+were|\s+seem(?:ed)?|\s+sound(?:ed)?|\s+look(?:ed)?|"
-    r"\s+feel|\s+felt|\s+must\s+be|\s+get)\s+(?P<claim>[^.!?;,]{2,80})",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -93,10 +86,14 @@ class Recognition:
 
 
 def claims_about_her(text: str) -> tuple[str, ...]:
-    """What a message says she is feeling, in its own words; empty when it says nothing about her."""
-    match = _CLAIM.search(str(text or ""))
-    said = match.group("claim").strip() if match else ""
-    return (said,) if said else ()
+    """What a message says she is like, each as she would say it herself; empty when it says nothing about her.
+
+    "You sounded upset" is read as "I sounded upset", the form her reader of
+    feelings was taught on. Until 22 December 2026 this was a pattern of eight
+    verbs. It took "if you are tired we can stop" for a claim, and "you have
+    just become very sad" for none.
+    """
+    return tuple(one.as_theirs for one in said_of_you(str(text or "")))
 
 
 def claim_about_her(text: str, valence_of: Callable[[str], float | None]) -> float | None:

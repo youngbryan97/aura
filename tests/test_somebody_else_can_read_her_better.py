@@ -27,7 +27,7 @@ def test_a_claim_about_her_is_read_off_the_sentence() -> None:
         return 0.7
 
     assert claim_about_her("I had a dreadful day, but you seem really happy today", valence_of) == 0.7
-    assert read == ["really happy today"], "the claim is read on its own, without the rest of the message"
+    assert read == ["I seem really happy today"], "the claim is read on its own, as she would say it"
     assert claim_about_her("I am having a terrible week", valence_of) is None
     assert claim_about_her("", valence_of) is None
 

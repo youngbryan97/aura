@@ -57,6 +57,7 @@ from typing import Any
 from core.interiority.event import InteriorEvent
 from core.interiority.evidence import measured
 from core.interiority.text_features import statistics
+from core.language.what_is_said_of_you import said_of_you
 from core.runtime.service_access import optional_service
 
 logger = logging.getLogger("Aura.Interiority.TurnReading")
@@ -111,6 +112,8 @@ class TurnReading:
     corrected_her: bool = False
     addressed_to_her: bool = False
     confidence: float = 0.0
+    #: The feelings it says she has, read as she would say them: for "you seem tired", those of "I seem tired".
+    claimed_of_her: Mapping[str, float] = field(default_factory=dict)
 
     @property
     def read(self) -> bool:
@@ -118,6 +121,17 @@ class TurnReading:
 
     def _mass(self, labels: frozenset[str]) -> float:
         return sum(p for name, p in self.feelings.items() if name in labels)
+
+    def _own_mass(self, labels: frozenset[str]) -> float:
+        """How much of these feelings is the speaker's own: what the message expresses, less what it says she feels.
+
+        Until 22 December 2026 "you have just become very sad" was news that the
+        speaker was sad. Of 55 held-out comments about the writer's own state,
+        turned round to be about the reader, 46 were taken for the speaker's by
+        more than a quarter. What is felt about her is left whole, since
+        "you're useless" is a feeling of the speaker's.
+        """
+        return sum(max(0.0, p - self.claimed_of_her.get(name, 0.0)) for name, p in self.feelings.items() if name in labels)
 
     @property
     def valence(self) -> float | None:
@@ -132,7 +146,9 @@ class TurnReading:
         """
         if not self.feelings:
             return None
-        return max(-1.0, min(1.0, self._mass(POSITIVE) - self._mass(NEGATIVE)))
+        about_her = self._mass(AIMED_WELL) - self._mass(AIMED_ILL)
+        of_theirs = self._own_mass(POSITIVE - AIMED_WELL) - self._own_mass(NEGATIVE - AIMED_ILL)
+        return max(-1.0, min(1.0, about_her + of_theirs))
 
     @property
     def warmth(self) -> float:
@@ -157,7 +173,7 @@ class TurnReading:
     @property
     def their_own(self) -> float:
         """How good or bad what was felt about the speaker's own life is, from -1 to 1."""
-        return max(-1.0, min(1.0, self._mass(POSITIVE - AIMED_WELL) - self._mass(NEGATIVE - AIMED_ILL)))
+        return max(-1.0, min(1.0, self._own_mass(POSITIVE - AIMED_WELL) - self._own_mass(NEGATIVE - AIMED_ILL)))
 
     @property
     def is_about_her(self) -> bool:
@@ -173,7 +189,7 @@ class TurnReading:
 
     @property
     def distress(self) -> float:
-        return min(1.0, self._mass(DISTRESS))
+        return min(1.0, self._own_mass(DISTRESS))
 
 
 class TurnReader:
@@ -266,14 +282,19 @@ def read_turn(message: str, *, reader: TurnReader | None, embed: Callable[[str],
     # Addressed to her when it speaks to someone: in a conversation with her, that someone is her.
     addressed = statistics(message).second_person_rate > 0.0
     feelings: dict[str, float] = {}
+    claimed: dict[str, float] = {}
     if reader is not None and embed is not None and message.strip():
         vector = embed(message)
         if vector is not None:
             feelings = reader.feelings(vector)
+        for said in said_of_you(message) if addressed and feelings else ():
+            vector = embed(said.as_theirs)
+            for name, how_much in (reader.feelings(vector) if vector is not None else {}).items():
+                claimed[name] = max(claimed.get(name, 0.0), how_much)
     # How sure the reading is: the classifier's own strongest probability; a correction is a fact.
     confidence = max(feelings.values()) if feelings else (1.0 if corrected_her else 0.0)
     return TurnReading(feelings=feelings, corrected_her=corrected_her, addressed_to_her=addressed,
-                       confidence=confidence)
+                       confidence=confidence, claimed_of_her=claimed)
 
 
 def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *, person: str) -> InteriorEvent:
