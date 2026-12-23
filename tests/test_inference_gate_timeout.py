@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from core.brain.inference_gate import InferenceGate
 from core.utils.deadlines import get_deadline
 
@@ -51,6 +53,17 @@ def test_foreground_retry_schedule_only_retries_fast_failures() -> None:
         primary_attempt_elapsed=61.0,
         primary_timeout=150.0,
     ) == ()
+
+
+@pytest.mark.parametrize(("waits", "again"), [(None, ()), (60.0, ()), (2400.0, (2.0,))])
+def test_a_draft_that_failed_late_is_written_again_for_somebody_who_will_wait(waits, again) -> None:
+    from core.runtime import response_policy
+
+    try:
+        response_policy.the_asker_will_wait(waits)
+        assert InferenceGate._foreground_retry_schedule(primary_attempt_elapsed=61.0, primary_timeout=103.0) == again
+    finally:
+        response_policy.the_asker_will_wait(None)
 
 
 def test_exhausted_primary_owner_suppresses_downstream_model_retry() -> None:

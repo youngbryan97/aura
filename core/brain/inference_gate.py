@@ -91,6 +91,7 @@ from core.runtime.proof_policy import (
     proof_model_tier,  # noqa: F401  (read at call time by the lifted module)
     proof_run_active,
 )
+from core.runtime.response_policy import how_long_the_asker_waits
 from core.runtime.service_access import resolve_orchestrator
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.runtime.structured_input import (
@@ -7392,10 +7393,15 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
         primary_attempt_elapsed: float,
         primary_timeout: float,
     ) -> tuple[float, ...]:
-        """Return bounded retry delays for a failed foreground Cortex call."""
+        """Return bounded retry delays for a failed foreground Cortex call.
 
+        Where the asker said how long they will wait, a second try as long as the first has to fit in that. LIVE 23 December
+        2026: a draft that went round in circles was refused after 41 s, and the turn ended with no answer for somebody who had
+        said they would wait 40 minutes.
+        """
+        elapsed = max(0.0, float(primary_attempt_elapsed))
         retry_cutoff = min(45.0, max(0.0, float(primary_timeout)) * 0.4)
-        if max(0.0, float(primary_attempt_elapsed)) <= retry_cutoff:
+        if elapsed <= retry_cutoff or 2 * (elapsed + 2.0) <= (how_long_the_asker_waits() or 0.0):
             return (2.0,)
         return ()
 
@@ -9993,7 +9999,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                             # its own, outside the caller's budget.
                             retry_timeout = self._window_within(
                                 request_deadline,
-                                min(60.0, max(30.0, primary_timeout * 0.4)),
+                                primary_timeout if how_long_the_asker_waits() else min(60.0, max(30.0, primary_timeout * 0.4)),
                             )
                             retry_deadline = get_deadline(
                                 self._window_within(request_deadline, retry_timeout)
