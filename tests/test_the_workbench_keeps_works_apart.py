@@ -199,6 +199,42 @@ window.EventSource = class {
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+async def test_screen_work_shows_its_verified_disposition_and_result_once(page_text, engine):
+    api = pytest.importorskip("playwright.async_api")
+    async with api.async_playwright() as started:
+        try:
+            browser = await getattr(started, engine).launch(headless=True)
+        except api.Error as exc:
+            pytest.skip(f"no browser: {exc}")
+        page = await browser.new_page()
+        await page.goto(page_text.as_uri())
+        await page.wait_for_selector("[data-work=one]")
+        await page.evaluate("""() => {
+          const work = {id: 'screen', title: 'Collect reports', kind: 'at_the_screen', state: 'done',
+            progress: 'partly', now: {}, happened: [{n: 1, what: 'completion', progress: 'partly',
+            words: 'Found **three** reports. <img src=x> One was unreadable.'}]};
+          window.fetch = async (url) => ({ok: true, json: async () => url === '/api/work' ? {works:[work]} : work});
+          window.EventSource = class {
+            addEventListener(kind, handler) {
+              if (kind === 'seen') setTimeout(() => { for (let i = 0; i < 2; i++) handler({data: JSON.stringify(work)}); }, 0);
+            }
+            close() {}
+          };
+          const node = document.createElement('div');
+          node.id = 'second';
+          node.className = 'wb';
+          document.body.appendChild(node);
+          mountWorkbench(node, {});
+        }""")
+        pane = page.locator("#second")
+        await api.expect(pane.locator(".wb-state")).to_have_text("Partially complete")
+        await api.expect(pane.locator(".wb-outcome")).to_have_count(1)
+        await api.expect(pane.locator(".wb-outcome strong")).to_have_text("three")
+        await api.expect(pane.locator(".wb-outcome img")).to_have_count(0)
+        await browser.close()
+
+
 def test_catalogue_removal_unloads_the_last_project_preview(tmp_path):
     api = pytest.importorskip("playwright.async_api")
     source = (_STATIC / "workbench.js").read_text(encoding="utf-8")

@@ -41,7 +41,10 @@ def told(monkeypatch):
 
 
 async def _as_it_is(result):
-    return {"ok": True, "status": "desktop_objective_completed", "response": result, "result": {"ok": True}}
+    return {"ok": True, "status": "desktop_objective_completed", "response": result,
+            "result": {"ok": True, "steps_requested": 1, "steps_completed": 1,
+                       "receipts": [{"action": "read_screen_text", "ok": True, "effect_verified": True,
+                                     "effect_evidence": f"observed={result}", "result": {"text": result}}]}}
 
 
 async def _until(so, *, within_s=5.0):
@@ -491,6 +494,61 @@ async def test_work_that_raises_after_acknowledgement_reports_its_terminal_failu
     ends.set()
     await _until(lambda: told)
     assert told == ["Screen work ended without a confirmed result."]
+    assert beside.get_workbench().get(answer["result"]["work_id"]).seen()["progress"] == "unmet"
+
+
+@pytest.mark.parametrize(("condition", "expected"), [
+    ("present", "met"), ("optional step failed", "partly"), ("missing", "unmet"), ("no evidence", "unmet"),
+])
+async def test_screen_work_status_survives_reload_and_depends_on_step_readback(told, tmp_path, monkeypatch, condition, expected):
+    from core.understanding import workbench
+    from interface.routes.work import _listed
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    path = tmp_path / "bench.json"
+    bench = workbench.Workbench(path)
+    monkeypatch.setattr(workbench, "_BENCH", bench)
+    folder = tmp_path / "report"
+    start, verifying, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    episodes = []
+
+    async def operate():
+        await start.wait()
+        folder.mkdir()
+        return {"ok": True, "steps_requested": 1, "steps_completed": 1, "receipts": [
+            {"action": "create_folder", "ok": True, "effect_verified": True,
+             "effect_evidence": f"folder_path={folder}", "result": {"path": str(folder)}}]}
+
+    async def describe(result):
+        verifying.set()
+        await release.wait()
+        if condition == "optional step failed":
+            result["receipts"].append({"ok": False, "critical": False})
+            result["steps_requested"] += 1
+        if condition == "no evidence":
+            result.pop("receipts")
+        return {"ok": True, "status": "desktop_objective_completed", "response": "Folder created.", "result": result}
+
+    async def remember(executed):
+        episodes.append(executed["ok"])
+
+    sent = await beside.carried_out("Make the report folder.", operate, describe, came_to=remember, waits_s=0)
+    start.set()
+    work_id = sent["result"]["work_id"]
+    await asyncio.wait_for(verifying.wait(), timeout=3)
+    work = bench.get(work_id)
+    assert work.seen()["state"] == "going"
+    if condition == "missing":
+        folder.rmdir()
+    release.set()
+    await _until(lambda: told)
+    assert episodes == [expected != "unmet"]
+    assert ("Folder created." in told[0]) == (expected != "unmet")
+    assert _listed(work, None)["progress"] == expected
+    assert bench.keep()
+    restored = workbench.Workbench(path)
+    restored.load()
+    assert restored.get(work_id).seen(after=10**9)["progress"] == expected
 
 
 @pytest.mark.parametrize("verified", [True, False])

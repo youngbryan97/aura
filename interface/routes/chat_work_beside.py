@@ -144,7 +144,8 @@ async def carried_out(
                 return await at_the_screen()
         finally:
             work_somebody_asked_for.ended(work.id)
-            work.finished("stopped" if work.stopped else "done")
+            if work.stopped:
+                work.finished("stopped")
 
     task = get_task_tracker().create_task(goes(), name=f"desktop.work.{work.id}")
     going = _Going(asked, work, task, current_shared_past_scope())
@@ -162,7 +163,10 @@ async def carried_out(
         await _ended(going, at_once=True)
         raise
     if done:
-        return await what_it_came_to(task.result())
+        try:
+            return await what_it_came_to(task.result())
+        finally:
+            work.finished("stopped" if work.stopped or task.cancelled() else "done")
     _goes_on_beside(going, what_it_came_to, came_to)
     logger.info("Work %s goes on beside the conversation: %s", work.id, work.title)
     return {"ok": True, "status": UNDER_WAY, "response": " ".join(_said_at(going.work)),
@@ -180,8 +184,14 @@ def _goes_on_beside(going: _Going, what_it_came_to: Callable[[Any], Awaitable[di
         _WORK_HISTORY_WAITERS[history_key] = asyncio.Event()
     report = asyncio.get_running_loop().create_task(_tells_what_it_came_to(going, what_it_came_to, came_to),
                                                     context=contextvars.Context())
-    if history_key is not None:
-        report.add_done_callback(lambda _: _WORK_HISTORY_WAITERS.pop(history_key, None))
+
+    def settled(_: asyncio.Task) -> None:
+        if history_key is not None:
+            _WORK_HISTORY_WAITERS.pop(history_key, None)
+        if going.work.state in {"going", "held"}:
+            going.work.finished("stopped")
+
+    report.add_done_callback(settled)
     get_task_tracker().track(report, name=f"desktop.told.{going.work.id}")
 
 
@@ -195,8 +205,15 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
         return  # the turn that stopped it said so
     with bind_shared_past_scope(going.scope) if going.scope is not None else nullcontext():
         episode = None
+        progress = "unmet"
         try:
             executed = await what_it_came_to(going.task.result())
+            progress = await asyncio.to_thread(_screen_progress, executed)
+            if executed.get("ok") is True and progress == "unmet":
+                # A missing receipt or changed artifact invalidates the success
+                # account before it can become a remembered action.
+                executed = {"ok": False, "status": "desktop_task_effect_evidence_missing",
+                            "result": {"ok": False, "error": "The screen result could not be verified."}}
             if came_to is not None:
                 try:
                     episode = await came_to(executed)
@@ -211,8 +228,8 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
             episode = None
             words = "Screen work ended without a confirmed result."
         try:
-            if words:
-                going.work.happened("completion", words=words[:2000], status=executed.get("status"))
+            going.work.happened("completion", words=words[:2000], status=executed.get("status"), progress=progress)
+            going.work.finished("done")
             kept = await _said(words, going.scope, going.work.id, action_episode=episode) if words else False
         except _RECOVERABLE as exc:
             record_degradation("chat.work_beside", exc, severity="warning", action="what the work came to is in Work")
@@ -221,6 +238,16 @@ async def _tells_what_it_came_to(going: _Going, what_it_came_to: Callable[[Any],
     logger.info("Work %s ended (%s). %s", going.work.id, executed.get("status"),
                 "Result retained under its conversation." if kept else
                 "Result remains in Work." if words else "No result text was available.")
+
+
+def _screen_progress(executed: dict[str, Any]) -> str:
+    """A finished worker is not evidence that all the requested effects occurred."""
+    from interface.routes.chat_desktop_objective import _verified_desktop_task_result
+
+    result = executed.get("result")
+    if executed.get("ok") is not True or not isinstance(result, dict) or not _verified_desktop_task_result(result)[0]:
+        return "unmet"
+    return "met" if result["steps_completed"] == result["steps_requested"] else "partly"
 
 
 def _told_of(executed: dict[str, Any], episode: dict[str, Any] | None) -> str:

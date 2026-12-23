@@ -115,7 +115,7 @@
     return now + part('Finding out', finding) + ownPriorities(h.priorities || {}) + part('Reflections', thought) + part('What she did', did) + part('What she expects of each', kinds ? `<table class="wb-learned">${kinds}</table>${better}` : '');
   }
   const STATE = { going: 'Working', held: 'Held', done: 'Done', stopped: 'Stopped' };
-  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete', deferred: 'Deferred', asked: 'Waiting for your answer' };
+  const PROGRESS = { met: 'Verified', partly: 'Partially complete', unmet: 'Incomplete', unverified: 'Unverified', deferred: 'Deferred', asked: 'Waiting for your answer' };
   const stateOf = (w) => (w.state === 'done' && PROGRESS[w.progress]) || STATE[w.state] || w.state;
   // A work is named by what it makes once that has a name, and by what was asked until then.
   const nameOf = (w) => (w && (w.name || w.title)) || '';
@@ -285,6 +285,13 @@
       return `<li class="${state}">${icon(unchecked ? 'trouble' : state)}<span>${esc(r.name)}${unchecked ? ' · Unchecked' : ''}${detail}${trace}</span></li>`;
     };
     const TELLS = {
+      completion(h) {
+        const result = el('div', 'wb-her-view wb-outcome', '');
+        const label = PROGRESS[h.progress] || PROGRESS.unverified;
+        result.appendChild(el('div', 'wb-her-head', esc(label)));
+        if (h.words) result.appendChild(el('div', 'wb-says', prose(h.words)));
+        into().appendChild(result);
+      },
       step(h) { begun(h.title, h.at); },
       says(h) { const p = el('div', 'wb-says', prose(h.words)); if (/^Kept\b/.test(h.words)) p.classList.add('good'); into().appendChild(p); },
       said(h) { const p = el('div', 'wb-said'); p.textContent = h.words; log.appendChild(p); group = null; },

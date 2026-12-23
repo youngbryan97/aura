@@ -710,7 +710,7 @@ async def _what_a_desktop_objective_came_to(
         }
 
     if result.get("ok"):
-        verified, verification_reason = _verified_desktop_task_result(result)
+        verified, verification_reason = await asyncio.to_thread(_verified_desktop_task_result, result)
         if not verified:
             result = dict(result)
             result["ok"] = False
@@ -760,7 +760,7 @@ async def _what_a_desktop_objective_came_to(
     if result.get("played"):
         from core.conversation.action_episode import recorded_action_account
 
-        if result.get("steps_requested") == 1 and _verified_desktop_task_result(result)[0]:
+        if result.get("steps_requested") == 1 and result.get("ok") is True:
             _outcome, account = recorded_action_account(result)
             if account:
                 return {"ok": True, "status": "desktop_objective_completed",
@@ -858,7 +858,7 @@ async def _what_a_desktop_objective_came_to(
             step_note = f"Completed {completed}/{requested} governed desktop steps."
             # Whether the effects were actually proven, so a completed action is
             # never dropped for lack of a quotable deliverable.
-            verified_effects, _verification_reason = _verified_desktop_task_result(result)
+            verified_effects, _verification_reason = await asyncio.to_thread(_verified_desktop_task_result, result)
             if produced:
                 # A summary that only counts steps is machinery, and prepending
                 # it to a real deliverable puts internal vocabulary in front of

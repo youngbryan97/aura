@@ -297,8 +297,13 @@ class Work:
             now["a_second"] = round(now["tokens"] / max(0.1, time.time() - since), 1)
         events = self._happened.copy()
         saved = self.saved_checks(events)
+        progress = {}
+        if self.kind == AT_THE_SCREEN and self.state == "done":
+            # The status is still needed when the caller already saw the last event.
+            outcome = next((row.get("progress") for row in reversed(events) if row["what"] == "completion"), None)
+            progress["progress"] = outcome if outcome in ("met", "partly", "unmet") else "unverified"
         return {"id": self.id, "title": self.title, "kind": self.kind, "state": self.state, "began": self.began,
-                "ended": self.ended, "now": now, "stalled": self.stalled(),
+                "ended": self.ended, "now": now, "stalled": self.stalled(), **progress,
                 "saved_checks": saved.evidence() if saved is not None else None,
                 "happened": [row for row in events if row["n"] > after]}
 
