@@ -260,3 +260,34 @@ def test_visible_groups_bind_repeated_action_labels_in_an_unfamiliar_form(tmp_pa
             assert result["replay"]["reason"] == "goal_confirmed"
 
     asyncio.run(run())
+
+
+def test_radio_choices_are_observed_as_mutually_exclusive_controls(tmp_path: Path) -> None:
+    async def run() -> None:
+        markup = """
+        <fieldset><legend>Document distribution</legend>
+            <label><input type="radio" name="route" value="print" checked>Printed copy</label>
+            <label><input type="radio" name="route" value="accessible">Accessible copy</label>
+            <button onclick="preview()">Review</button>
+        </fieldset>
+        <script>
+        let route;
+        function preview() {
+            route = document.querySelector('input[name=route]:checked').value;
+            document.body.innerHTML = '<p>Review route</p><button onclick=save()>Confirm</button>';
+        }
+        function save() {
+            localStorage.setItem('distribution', route);
+            document.body.textContent = 'Selection saved';
+        }
+        </script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            result = await run_browser_observation_trial(
+                fresh, load, storage_key="distribution", expected_value="accessible", history_depth=4,
+            )
+            assert result["status"] == "verified", result["reason"]
+            assert len(result["replay"]["actions"]) == 3
+            assert result["replay"]["reason"] == "goal_confirmed"
+
+    asyncio.run(run())

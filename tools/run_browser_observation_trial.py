@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Learn an offline document's button/checkbox workflow and recheck its stored output.
+"""Learn an offline document's native-control workflow and recheck its stored output.
 
 Run with Python 3.12 and Playwright Chromium installed. The HTML document must
 be self-contained, and its finished states must have no enabled controls.

@@ -3,7 +3,7 @@
 The host supplies a fresh offline trial context and a loader for one trial
 document. The task is to persist a particular record in that document's local
 storage. The page supplies no goal, selectors, script, text input or URLs.
-Coverage is restricted to native buttons and checkboxes on a single surface.
+Coverage is restricted to native buttons, checkboxes and radio controls on a single surface.
 """
 from __future__ import annotations
 
@@ -33,17 +33,18 @@ from core.runtime.page_gateway import await_browser_call, get_page_gateway, page
 
 _SOURCE = "cognition.browser_observation_trials"
 _ORIGIN = "https://work-experiment.invalid"
-_CONTROLS = 'button,input[type="checkbox"]'
+_CONTROLS = 'button,input[type="checkbox"],input[type="radio"]'
 # Retain element handles across the decision. Replacing a button with a
 # lookalike must not redirect a click to the replacement.
 _READ = page_script(r"""nodes => {
     const fail = reason => ({reason});
     const all = document.querySelectorAll('*');
     if (all.length > 2048) return fail('surface_too_large');
-    const selector = 'button,input[type="checkbox"]';
+    const selector = 'button,input[type="checkbox"],input[type="radio"]';
     const controls = Array.from(document.querySelectorAll(selector));
     if (nodes.length !== controls.length || nodes.some((n, i) => controls[i] !== n))
         return fail('control_replaced');
+    const role = e => e.matches('button') ? 'button' : e.type;
     const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty: true,
         visibilityProperty: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
     for (const e of all) {
@@ -51,7 +52,7 @@ _READ = page_script(r"""nodes => {
             return fail('unsupported_surface');
         if (!visible(e)) continue;
         if (e.matches(selector)) {
-            if (e.hasAttribute('role') && e.getAttribute('role') !== (e.matches('button') ? 'button' : 'checkbox'))
+            if (e.hasAttribute('role') && e.getAttribute('role') !== role(e))
                 return fail('unsupported_role');
             continue;
         }
@@ -83,12 +84,12 @@ _READ = page_script(r"""nodes => {
     };
     const rows = nodes.map(e => {
         if (!visible(e)) return null;
-        const checkbox = e.matches('input');
-        const label = normalized(e.getAttribute('aria-label') || (checkbox ?
+        const choice = e.matches('input');
+        const label = normalized(e.getAttribute('aria-label') || (choice ?
             Array.from(e.labels).map(l => l.innerText).join(' ') : e.innerText));
         const disabled = e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
-        return [checkbox ? 'checkbox' : 'button', label, disabled,
-                checkbox ? e.checked : e.getAttribute('aria-pressed'), context(e)];
+        return [role(e), label, disabled,
+                choice ? e.checked : e.getAttribute('aria-pressed'), context(e)];
     });
     return {fields, rows};
 }""")
