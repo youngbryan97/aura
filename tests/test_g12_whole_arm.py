@@ -112,6 +112,21 @@ def test_a_short_answer_is_read_where_she_puts_it(reply: str, truth: str, strict
     assert arm.earlier_right("simpleqa", reply, truth) == {"right": strict, "right_on_a_second_reading": second}
 
 
+@pytest.mark.parametrize(("benchmark", "reply", "truth", "strict", "second"), [
+    ("mmlu_pro", "So the answer is (C).", "C", True, True),
+    ("mmlu_pro", "So the answer is **(C)**.", "C", False, True),
+    ("mmlu_pro", "**Answer:** C", "C", False, True),
+    ("mmlu_pro", "The answer is: C", "C", False, True),
+    ("mmlu_pro", "It is C, I think.", "C", False, False),
+    # The last answer is the one she gives, in either reading, so the second can also take a mark away.
+    ("mmlu_pro", "At first the answer is C. Checked again, the answer is **D**.", "C", True, False),
+    ("musr", "**ANSWER:** 2", "2", True, True),
+    ("musr", "Probably the second one.", "2", False, False),
+])
+def test_bold_marks_do_not_hide_the_letter_she_gives(benchmark: str, reply: str, truth: str, strict: bool, second: bool) -> None:
+    assert arm.earlier_right(benchmark, reply, truth) == {"right": strict, "right_on_a_second_reading": second}
+
+
 def test_october_is_asked_from_the_half_nobody_opened_unless_its_own_questions_are_named(monkeypatch, tmp_path) -> None:
     halves = {part: [{"id": f"simpleqa:{part}{n}", "request": "?", "truth": "4", "group": "", "benchmark": "simpleqa", "half": part}
                      for n in range(9)] for part in ("development", "test")}

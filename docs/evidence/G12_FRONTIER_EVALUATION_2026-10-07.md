@@ -282,6 +282,11 @@ October asked 139 different questions of MMLU-Pro and 40 of MuSR, from the half 
 marked as practice. 60 of MMLU-Pro and 40 of MuSR are asked from the half never opened, in the order given by the same hash. They are the
 headline for those two.
 
+Added on 23 December at 03:51, with neither of the two begun and no score of any benchmark worked out: their replies get a second
+reading as well. October's rule reads MMLU-Pro by the words "answer is (C)", which its request asks for, and it does not see the
+letter in "answer is **(C)**". The second reading takes bold marks out first and allows a colon. It can take a mark away as well as
+give one, since the last answer in the reply is the one that counts. Both are given, and October's is the headline.
+
 ### The order
 
 1. The whole of her, on what counts for the headlines, the quickest first: the planning puzzles, SimpleQA, IFBench, MATH-500, BBEH Mini,

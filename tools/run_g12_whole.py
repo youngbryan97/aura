@@ -129,7 +129,10 @@ def _new(name: str, part: str) -> list[dict[str, Any]]:
 
 
 def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
-    """Whether a reply is right, by October's rule and, for SimpleQA, by a second reading.
+    """Whether a reply is right, by October's rule and, for SimpleQA, MMLU-Pro and MuSR, by a second reading.
+
+    MMLU-Pro and MuSR ask for "the answer is (X)" and "ANSWER: (your answer here)" and are read by those words. Their second reading
+    takes the same words with bold marks in them, or with a colon after "is".
 
     October's rule for SimpleQA reads the last line, where her model alone put its answer. The whole of her can put the answer first
     and its source after it, so the first line is read as well. The lines between them are what she quotes, and are not read. The second
@@ -148,7 +151,9 @@ def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
 
         return {"right": right(reply, truth)}
     if benchmark != "simpleqa":
-        return {"right": correct(benchmark, reply, truth)}
+        strict = correct(benchmark, reply, truth)
+        plain = re.sub(r"\banswer is\s*:\s*", "answer is ", re.sub(r"[*`_]+", "", reply))
+        return {"right": strict, "right_on_a_second_reading": correct(benchmark, plain, truth)}
     lines = [line.strip() for line in reply.splitlines() if line.strip()]
     ends = list(dict.fromkeys((lines[0], lines[-1]))) if lines else []
     strict = any(grade(line, truth) == "correct" for line in ends)
