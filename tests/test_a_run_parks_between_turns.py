@@ -21,8 +21,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 _CHILD = r"""
-import sys, time
+import signal, sys, time
 from pathlib import Path
+# A shell starts a background job deaf to SIGINT, and its children inherit that.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 from core.subject.parking import offer_to_park, park_if_asked, note_turn
 out = Path(sys.argv[1])
 assert offer_to_park()
