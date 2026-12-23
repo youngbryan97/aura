@@ -239,6 +239,38 @@ def test_a_bare_question_can_use_the_last_delivered_question_in_its_own_conversa
     assert not conversation_readings(fragment)
 
 
+@pytest.mark.parametrize("interruption", ["none", "unrelated", "quoted", "partial", "remark"])
+def test_several_fragments_can_share_an_earlier_delivered_question(interruption):
+    import json
+
+    from core.conversation.fragment_readings import conversation_readings
+
+    earlier = "Are you a writer?"
+    intervening = "A painter?"
+    if interruption == "unrelated":
+        intervening = "Did you sleep?"
+    elif interruption == "quoted":
+        intervening = "He asked “A painter?”"
+    modifications = ({"said_after": [NOTE], "identified_dialogue": (("note", NOW - 4, NOTE),)}
+                     if interruption == "remark" else {})
+    rows = [_record(user=earlier),
+            _record(index=2, user=intervening, incomplete=interruption == "partial", **modifications)]
+    question = "A poet? A sculptor? Is it too hot? Too cold?"
+    with bind_shared_past_scope(SCOPE), _turn():
+        assert record_turn_transcript(rows)
+        readings = json.loads(conversation_readings(question))
+    links = readings["alternatives"]
+    assert links[-1]["possible_reading"] == "Is it too cold?"
+    if interruption == "none":
+        assert [link["possible_reading"] for link in links[:2]] == ["Are you a poet?", "Are you a sculptor?"]
+        assert [link["prior_exchange_distance"] for link in links[:2]] == [2, 2]
+        assert all(earlier[slice(*link["replaced"])] == "a writer" for link in links[:2])
+        assert [question[slice(*link["fragment"])] for link in links] == ["A poet?", "A sculptor?", "Too cold?"]
+        assert links[-1]["antecedent_source"] == "current_user_message"
+    else:
+        assert len(links) == 1
+
+
 @pytest.mark.parametrize("changes", [
     {"user": "Do you consider yourself to be a mind? Do you make rules?"},
     {"user": "Do you consider yourself to be a mind or a process?"},

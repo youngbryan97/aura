@@ -3246,6 +3246,7 @@ async def _run_cognitive_engine_chat_turn(
     )
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
     from core.conversation.fragment_readings import conversation_readings, may_be_a_question_fragment, may_have_fragments
+    from core.conversation.rolling_dialogue import MAX_PAIRS
 
     fragment_followup = not state_native_output_owner and may_be_a_question_fragment(visible)
     # Question classification controls current evidence, not access to the
@@ -3254,7 +3255,7 @@ async def _run_cognitive_engine_chat_turn(
     recent_context_limit = (
         VISIBLE_CONVERSATION_EXCHANGES
         if require_engine or recent_context_needed
-        else int(fragment_followup)
+        else MAX_PAIRS if fragment_followup else 0
     )
     if state_native_output_owner:
         recent_exchanges = []

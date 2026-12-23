@@ -127,53 +127,63 @@ def fragment_readings(text: str) -> tuple[Reading, ...]:
 
 
 def may_be_a_question_fragment(text: str) -> bool:
-    """Only short single questions can borrow the immediately preceding frame."""
-    return (
-        1 < len(text.strip()) <= 90 and text.rstrip().endswith("?")
-        and not re.search(r"[.!?\n]", text.strip()[:-1])
-    )
+    """A short opening question can borrow an uninterrupted earlier frame."""
+    return len(text) <= _LIMIT and bool(re.match(r"[^.!?\r\n]{1,89}\?", text.lstrip()))
 
 
-def _read_across_a_turn(text: str) -> str:
-    from core.conversation.rolling_dialogue import current_dialogue
+def _read_across_turns(text: str) -> list[dict[str, Any]]:
+    from core.conversation.rolling_dialogue import MAX_PAIRS, current_dialogue
 
     window = current_dialogue()
-    if window is None or len(window.messages) < 2 or not may_be_a_question_fragment(text):
-        return ""
-    (speaker, previous, _), (reply_speaker, _, _) = window.messages[-2:]
-    if (speaker, reply_speaker) != ("user", "assistant") or not (
-        len(previous) <= 240 and previous.endswith("?") and previous.count("?") == 1
-    ):
-        return ""
-    offset = len(previous) + 1
-    before = len(text) - len(text.lstrip())
-    span = (offset + before, offset + len(text.rstrip()))
-    links = [link for link in fragment_readings(previous + " " + text)
-             if link.antecedent == (0, len(previous)) and link.fragment == span]
-    if len(links) != 1:
-        return ""
-    link, = links
-    # In this record the antecedent and replaced span index the prior
-    # question. The fragment span indexes the current message.
-    return json.dumps({
-        "source": "current_user_message_and_previous_delivered_exchange",
-        "kind": "possible_fragment_readings",
-        "authority": "interpretation_only",
-        "alternatives": [{
-            **asdict(link),
-            "fragment": [before, len(text.rstrip())],
-        }],
-    }, ensure_ascii=False)
+    if window is None or not may_be_a_question_fragment(text):
+        return []
+    previous = []
+    for distance in range(1, min(MAX_PAIRS, len(window.messages) // 2) + 1):
+        opening = len(window.messages) - 2 * distance
+        (speaker, said, _), (reply_speaker, _, _) = window.messages[opening:opening + 2]
+        if ((speaker, reply_speaker) != ("user", "assistant") or opening + 1 in window.nonclosing_replies
+                or len(said) > 240 or not said.endswith("?") or said.count("?") != 1):
+            break
+        previous.insert(0, said)
+        prefix = " ".join(previous) + " "
+        anchor = (0, len(said))
+        links = [reading for reading in fragment_readings(prefix + text) if reading.antecedent == anchor]
+        # An intervening question must itself carry this frame. Never skip
+        # an unanswered, quoted or unrelated turn to mine an older topic.
+        start = len(said) + 1
+        intervals = {link.fragment for link in links}
+        for carried in previous[1:]:
+            if (start, start + len(carried)) not in intervals:
+                break
+            start += len(carried) + 1
+        else:
+            readings = []
+            for link in links:
+                if link.fragment[0] < len(prefix):
+                    continue
+                readings.append({
+                    **asdict(link),
+                    "fragment": tuple(bound - len(prefix) for bound in link.fragment),
+                    "antecedent_source": "previous_user_message",
+                    "prior_exchange_distance": distance,
+                })
+            if readings:
+                return readings
+    return []
 
 
 def conversation_readings(text: str) -> str:
     """Structured alternatives for the reply paths alone, bounded at whole records."""
-    readings = fragment_readings(text)
-    if not readings:
-        return _read_across_a_turn(text)
+    borrowed = _read_across_turns(text)
+    local = [asdict(item) for item in fragment_readings(text)]
+    if not borrowed and not local:
+        return ""
+    if borrowed:
+        for reading in local:
+            reading["antecedent_source"] = "current_user_message"
     return json.dumps({
-        "source": "current_user_message",
+        "source": "current_user_message_and_delivered_dialogue" if borrowed else "current_user_message",
         "kind": "possible_fragment_readings",
         "authority": "interpretation_only",
-        "alternatives": [asdict(item) for item in readings[:5]],
+        "alternatives": (borrowed + local)[:5],
     }, ensure_ascii=False)
