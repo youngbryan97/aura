@@ -60,6 +60,9 @@ RUNNER_WAITS = 2700
 MORE_TO_ASK = 4
 #: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
 NO_ANSWER_OF_HERS = frozenset({"failed", "failed_closed", "fallback", "startup_reply"})
+#: What her app sends where it has no answer and stops there: what it found on the way, or that a sum could not be done. Its own
+#: words are that the rest of the request is still open.
+ENDED_WITH_THE_REQUEST_OPEN = frozenset({"supporting_evidence_delivered", "supporting_computation_unresolved"})
 #: How a generation stops when something outside it stopped it.
 STOPPED_FROM_OUTSIDE = frozenset({"max_tokens", "length", "token_limit", "native_thinking_incomplete", "deadline_exceeded",
                                   "soft_cancelled", "sentinel_abort"})
@@ -246,6 +249,8 @@ def what_broke(payload: dict[str, Any]) -> str:
     sure = str(payload.get("response_confidence") or "").strip().lower()
     if sure in NO_ANSWER_OF_HERS:
         return f"no answer of hers: {payload.get('status') or sure}"
+    if payload.get("status") in ENDED_WITH_THE_REQUEST_OPEN:
+        return f"her app ended the turn with the request open: {payload['status']}"
     stops = _stops(record)
     if stops & STOPPED_FROM_OUTSIDE:
         return f"stopped from outside: {', '.join(sorted(stops & STOPPED_FROM_OUTSIDE))}"

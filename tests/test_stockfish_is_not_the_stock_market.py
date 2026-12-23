@@ -85,6 +85,9 @@ def test_on_her_encoder_his_question_is_not_about_now_and_the_news_is():
     "What was the final score of Super Bowl LVII?",
     "What was the price of bread in Paris in 1789?",
     "What is a stock?",
+    # A year with a comma after it, and a marker that is only the beginning of another word or another word's plural.
+    "As of 2019, who has been appointed the bishop of Leeds?", "As of March 3, 2021, who is the club's captain?",
+    "Which boy sells newspapers in the film?", "What does the doctor do that saves so many lives?",
 ])
 def test_what_was_settled_or_holds_of_a_kind_is_not_about_now(grammars_loaded, monkeypatch, asked):
     """LIVE 23 December 2026: with no page of today's found, "The web search returned no usable sources." was the whole reply."""
@@ -100,6 +103,7 @@ def test_what_was_settled_or_holds_of_a_kind_is_not_about_now(grammars_loaded, m
     "What is Apple's stock price?", "What's the score of the Lakers game?", "What is the price of gold?",
     "Who won the election yesterday?", "What was the score of the game last night?", "What were the scores of today's games?",
     "What is the current population of Rome, last counted in 2021?", "What's the release date of the new Zelda game?",
+    "What are the prices of oil and gas?", "Are the two stocks going up?", "Is the match live?", "What's in the news?",
 ])
 def test_what_changes_with_the_day_is_still_about_now(grammars_loaded, monkeypatch, asked):
     from core.conversation import asks_about_the_world_now as reading

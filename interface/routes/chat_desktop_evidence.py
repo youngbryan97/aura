@@ -1155,7 +1155,11 @@ def _about_the_world_now(user_message: str, seeks_the_world: bool) -> bool:
     from core.conversation.asks_about_the_world import is_about_her
     from core.intent.artifact_request import asks_for_an_artifact
     from core.language.asking_clauses import asking_clauses
-    from core.search.research_pipeline import _query_is_current, is_said_from_now
+    from core.search.research_pipeline import (
+        _CURRENTNESS_TERMS,
+        _query_is_current,
+        is_said_from_now,
+    )
 
     if not _query_is_current(user_message) or is_about_her(user_message) or asks_for_an_artifact(user_message):
         return False
@@ -1168,9 +1172,12 @@ def _about_the_world_now(user_message: str, seeks_the_world: bool) -> bool:
     from core.cognition.evidence_relevance import semantic_routing_ready
     from core.conversation.asks_about_the_world_now import (
         asks_about_the_world_now,
+        stands_as_a_word,
         told_of_a_settled_time,
     )
 
+    if not stands_as_a_word(user_message, _CURRENTNESS_TERMS):
+        return False
     if not is_said_from_now(user_message) and told_of_a_settled_time(user_message):
         return False
     if semantic_routing_ready():

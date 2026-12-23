@@ -42,6 +42,8 @@ def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     {"response_confidence": "fallback", "status": "cognitive_engine_fallback_ladder"},
     {"live_turn_contract": {"surface": [{"generation_stop_reason": "deadline_exceeded"}]}},
     {"live_turn_contract": {"foreground_model_generation_consumed": True}},
+    # LIVE 23 December 2026: a search of the web was empty. Her library's unsure passage was sent, and her model was never asked.
+    {"status": "supporting_evidence_delivered", "response_confidence": "observed"}, {"status": "supporting_computation_unresolved"},
 ])
 def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> None:
     assert arm.what_broke({**ANSWERED, **change})

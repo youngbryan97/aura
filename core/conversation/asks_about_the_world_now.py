@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from core.language import english_grammar
@@ -100,6 +100,22 @@ def asks_about_the_world_now(message: object) -> bool | None:
         return None
 
 
+def stands_as_a_word(message: object, markers: Iterable[str]) -> bool:
+    """Whether one of the markers is a word of it, in whatever form it is said, and not the beginning of another.
+
+    The marker for "news" was found in "newspapers" and the one for "live" in "people's lives" (23 December 2026, two
+    of 2,163 open practice questions), and both questions were taken to be about today. Without her parser yet, any
+    marker counts, as before.
+    """
+    text = str(message or "").strip()
+    document = english_grammar.parse(text) if text else None
+    if document is None:
+        return bool(text)
+    words = [word for word in document if not word.is_punct and not word.is_space]
+    said = [f" {' '.join(forms)} " for forms in ([word.lower_ for word in words], [word.lemma_.lower() for word in words])]
+    return any(f" {marker} " in form for marker in markers for form in said)
+
+
 def told_of_a_settled_time(message: object) -> bool:
     """Whether what is asked was settled before today, or holds of a thing whenever it is met.
 
@@ -113,7 +129,7 @@ def told_of_a_settled_time(message: object) -> bool:
     document = english_grammar.parse(text) if text else None
     if document is None:
         return False
-    years = [int(year) for year in re.findall(r"(?<![\d.,-])(1\d{3}|20\d{2})(?![\d,]|\.\d)", text)]
+    years = [int(year) for year in re.findall(r"(?<![\d.,-])(1\d{3}|20\d{2})(?!\d|[.,]\d)", text)]
     if years:
         return max(years) < time.localtime().tm_year
     told = [word for word in document if word.tag_ in ("VBD", "VBZ", "VBP", "MD")]
