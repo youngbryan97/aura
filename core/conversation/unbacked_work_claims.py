@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from core.conversation.on_page_calculation import checked_arithmetic_step, introduces_equation
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
@@ -35,6 +36,12 @@ class UnbackedWorkClaim:
 _FICTION = {"story", "scene", "monologue", "dialogue"}
 
 
+def _says_who_is_who(sentence: Any) -> bool:
+    """"You're the detective", "I'll be the thief": the parts in a role-play, with nothing asked and nothing done."""
+    return (sentence.root.lemma_ == "be" and not any(word.pos_ == "VERB" or word.text == "?" for word in sentence)
+            and any(word.dep_ == "nsubj" and word.morph.get("Person") in (["1"], ["2"]) for word in sentence.root.children))
+
+
 def requests_authored_dialogue(user_message: str) -> bool:
     """Only a direct request for one piece can lend a character the whole reply.
 
@@ -48,14 +55,25 @@ def requests_authored_dialogue(user_message: str) -> bool:
     from core.language.action_authority import action_source
     from core.language.english_grammar import parse
     from core.language.what_she_is_asked_to_do import (
-        denied_predicates, directed_predicates, named_direct_results, requested_predicates,
+        denied_predicates,
+        directed_predicates,
+        named_direct_results,
+        requested_predicates,
     )
 
     text = user_message.strip()
     document = parse(text)
-    if document is None or len(sentences := tuple(document.sents)) != 1:
+    if document is None or not (sentences := tuple(document.sents)):
         return False
     root = sentences[0].root
+    if len(sentences) > 1:
+        if not re.fullmatch(r"let['’]s\s+roleplay[.!]?", sentences[0].text.strip(), re.I) or not all(map(_says_who_is_who, sentences[1:])):
+            return False
+        text = sentences[0].text.strip()
+        document = parse(text)
+        if document is None:
+            return False
+        root = next(iter(document.sents)).root
     if not action_source(text).allows(root.idx, root.idx + len(root.text)) or denied_predicates(document):
         return False
     # Account for every predicate. A relative describing a character

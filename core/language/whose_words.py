@@ -254,9 +254,23 @@ def _puts_in_other_words(act: Any) -> bool:
     return bool(an_act_of(act.lemma_.lower(), rewrite=0, paraphrase=0)) and bool(_things(act))
 
 
+def _tells_a_tale(act: Any) -> bool:
+    """"Tell me a story", "make up a tale about a robot", "finish the story for me": what is said in it, somebody in the tale says.
+
+    One that is there already is no tale of hers to make up, unless she is to go on with it, and one about her own days is told as
+    herself: "the story of how you were made", "a story about your week"."""
+    name = act.lemma_.lower()
+    with_particle = next((f"{name} {child.lemma_.lower()}" for child in act.children if child.dep_ == "prt"), name)
+    goes_on = bool(an_act_of(name, most=0, **{"continue": 0, "finish": 0}))
+    if not goes_on and not an_act_of(with_particle, most=0, narrate=1, invent=1):
+        return False
+    return any(first_sense_is_a(one.lemma_.lower(), "narrative", "fiction") and (goes_on or _new(one))
+               and not any(word.pos_ == "PRON" and word.morph.get("Person") == ["2"] for word in one.subtree) for one in _things(act))
+
+
 def what_she_is_to_write(said: str) -> frozenset[str] | None:
-    """What the pieces of writing asked of her in ``said`` are called ("letter", "speech"), empty where one is asked for and
-    has no name; None where none is, or where her grammar cannot be asked."""
+    """What the pieces of writing asked of her in ``said`` are called ("letter", "speech"), told aloud or written, empty where one is
+    asked for and has no name; None where none is, or where her grammar cannot be asked."""
     # "Rewrite this email: send me the file": what comes after the colon is the email, and is asked of nobody.
     asking = re.split(r":\s|\n", said.strip(), maxsplit=1)[0]
     for words in dict.fromkeys((said.strip(), asking)):
@@ -265,7 +279,7 @@ def what_she_is_to_write(said: str) -> frozenset[str] | None:
             continue
         quoted = quotation_spans(words, include_unclosed=True)
         writing = [document[at] for at in sorted(_asked_of_her(document))
-                   if _asks_for_words(document[at], quoted) or _puts_in_other_words(document[at])]
+                   if _asks_for_words(document[at], quoted) or _puts_in_other_words(document[at]) or _tells_a_tale(document[at])]
         if writing:
             return frozenset(thing.lemma_.lower() for act in writing for thing in _things(act))
     return None

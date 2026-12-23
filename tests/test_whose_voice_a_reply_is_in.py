@@ -79,3 +79,25 @@ def test_work_she_announces_and_has_not_done_is_still_found(asked: str, reply: s
 ])
 def test_what_she_is_to_write_is_read_from_the_request(asked: str, called: set[str] | None) -> None:
     assert what_she_is_to_write(asked) == called
+
+
+_NIGHT = ("The motel sign buzzed all night. I counted the steps in the hall and lost my place at nine. I'll check the lock again, I told "
+          "myself. Somebody was breathing on the other side of the door. I will never sleep in that room again. Morning came late.")
+
+
+@pytest.mark.parametrize("asked", [
+    "Tell me a story.", "Can you tell me a scary story about the woods?", "Make up a story about a night clerk.", "Finish the story for me.",
+    "Continue the story: the door opened and nobody was there.", "Let's roleplay. You're the night clerk.",
+    "Let's roleplay. I'll be the guest, you're the clerk.",
+])
+def test_a_tale_that_is_told_keeps_what_somebody_in_it_says(asked: str) -> None:
+    """23 December 2026: a story she was asked to write kept these lines, and one she was asked to tell lost them."""
+    assert unbacked_work_claims(_NIGHT, user_message=asked) == ()
+
+
+@pytest.mark.parametrize("asked", [
+    "Tell me a story about your week.", "Tell me the story of how you were made.", "Finish the report.", "Tell me the news.",
+    "Let's roleplay. Email my boss.", "Let's roleplay. You're the detective. Send him the file.",
+])
+def test_her_own_days_and_real_work_are_told_as_herself(asked: str) -> None:
+    assert unbacked_work_claims("The day was long. I'll email your boss tonight. It rained.", user_message=asked)
