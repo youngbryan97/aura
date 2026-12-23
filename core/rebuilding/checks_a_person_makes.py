@@ -264,7 +264,10 @@ class _Doing:
         #: Between keys as text is typed: quick for a check, a person's pace where someone is watching.
         self.typing_ms = typing_ms
         self.downloads: list[tuple[str, str]] = []
-        self.to_give: tuple[str, str] | None = None
+        #: The same files as they are, to be opened again.
+        self.files: list[tuple[str, bytes]] = []
+        #: The file to pick when the program asks for one: the words of it, or a file as it is.
+        self.to_give: tuple[str, str | bytes] | None = None
         #: What dialogs and notices said while the steps were done. A dialog a
         #: person opened and then closed with its own button, and a notice that
         #: faded, were seen: "Save As opens" holds after Save is pressed in it.
@@ -276,8 +279,8 @@ class _Doing:
         """The file a person picks when the program asks for one: the one the check said to give."""
         if self.to_give is None:
             return
-        name, text = self.to_give
-        kind, data = await asyncio.to_thread(a_file_of_its_kind, name, text)
+        name, held = self.to_give
+        kind, data = ("application/octet-stream", held) if isinstance(held, bytes) else await asyncio.to_thread(a_file_of_its_kind, name, held)
         try:
             await chooser.set_files({"name": name, "mimeType": kind, "buffer": data})
         except Exception as why:  # noqa: BLE001 - a page closed before its chooser was answered asks for nothing now
@@ -287,6 +290,7 @@ class _Doing:
         try:
             path = await download.path()
             data = await asyncio.to_thread(Path(path).read_bytes) if path else b""
+            self.files.append((download.suggested_filename, data))
             text = _what_a_file_says(data)
         except Exception as why:  # noqa: BLE001 - a download that cannot be read is still a download
             text = f"(unreadable: {why})"

@@ -57,6 +57,8 @@ class Rebuilt:
     sources: list[str]
     seconds: float
     why_not: str = ""
+    #: What a file it saved held when it was opened again (core/rebuilding/what_saving_keeps.py).
+    in_a_file: str = ""
 
     def summary(self) -> str:
         if self.built is None or self.genome is None:
@@ -74,6 +76,8 @@ class Rebuilt:
             line += " Not working: " + _and([o.feature.name for o in missing]) + "."
         if self.built.unfinished:
             line += f" Still unfinished, measured: {'; '.join(self.built.unfinished[:6])}."
+        if self.in_a_file:
+            line += f" {self.in_a_file}"
         return line
 
 
@@ -242,8 +246,23 @@ async def _building(program: str, ask: Asker, folder: Path, record: list[Path], 
                            given={name: gift.part for name, gift in given.items()}, so_far=await asyncio.to_thread(so_far_in, folder, genome),
                            page=knows.page, known=known, libraries=libraries)
     await asyncio.to_thread(keep_the_record, folder, built)
+    in_a_file = await _in_a_file(folder, built, browser, tell)
     await asyncio.to_thread(_the_build_is, folder, program, asked, finished=True)
-    return Rebuilt(program or genome.name, genome, built, named, time.monotonic() - began)
+    return Rebuilt(program or genome.name, genome, built, named, time.monotonic() - began, in_a_file=in_a_file)
+
+
+async def _in_a_file(folder: Path, built: Built, browser: Any, tell: Teller | None) -> str:
+    """What was made in the program, saved and opened again: kept beside the build, and said. Nothing, for one that saves no file it can open."""
+    from dataclasses import asdict
+
+    from core.rebuilding.what_saving_keeps import what_saving_keeps
+
+    kept = await what_saving_keeps(built.path, built.holding, browser=browser)
+    said = kept.said()
+    if said:
+        await asyncio.to_thread(_governed, "write_text", folder / "what_a_file_keeps.json", json.dumps(asdict(kept), indent=1))
+        await _say(tell, said)
+    return said
 
 
 async def _what_is_known(program: str, sources: list[Any], genome: Genome, ask: Asker, folder: Path,

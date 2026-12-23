@@ -8625,6 +8625,38 @@
       "scope": "<module>.write_it_in"
     },
     {
+      "callee": "core.runtime.page_gateway.get_page_gateway().go_to",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/what_saving_keeps.py",
+      "scope": "<module>._Program.afresh"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/rebuilding/what_saving_keeps.py",
+      "scope": "<module>._Program.afresh"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 2,
+      "path": "core/rebuilding/what_saving_keeps.py",
+      "scope": "<module>._every_way"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 2,
+      "path": "core/rebuilding/what_saving_keeps.py",
+      "scope": "<module>._one"
+    },
+    {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
       "canonical_owner": false,
       "category": "page_gateway",
@@ -17562,6 +17594,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "9cff5d7a7485f11e22cd67237594880bb77ccd2f06f8c441508b1da26b6101f9",
+  "inventory_sha256": "2053149bd1373029fb858947b313390609087c2b879b940a32e94d7b6fbe4ee2",
   "schema_version": 1
 }

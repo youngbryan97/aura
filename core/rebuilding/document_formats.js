@@ -296,11 +296,14 @@
     return app.zip({
       mimetype: KINDS.odt.type,
       "META-INF/manifest.xml": '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
-        `<manifest:file-entry manifest:full-path="/" manifest:media-type="${KINDS.odt.type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>` +
+        `<manifest:file-entry manifest:full-path="/" manifest:media-type="${KINDS.odt.type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>` +
         pictures.map((pic, n) => `<manifest:file-entry manifest:full-path="Pictures/picture${n + 1}.${pic.ext}" manifest:media-type="${pic.type}"/>`).join("") + "</manifest:manifest>",
       ...Object.fromEntries(pictures.map((pic, n) => [`Pictures/picture${n + 1}.${pic.ext}`, pic.bytes])),
       "content.xml": `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS} office:version="1.2"><office:automatic-styles>${automatic}</office:automatic-styles>` +
         `<office:body><office:text>${body}</office:text></office:body></office:document-content>`,
+      "styles.xml": `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NS} office:version="1.2"><office:automatic-styles><style:page-layout style:name="Page"><style:page-layout-properties ` +
+        `fo:page-width="${paper().w}pt" fo:page-height="${paper().h}pt" style:print-orientation="${paper().w > paper().h ? "landscape" : "portrait"}" fo:margin="${paper().m}pt"/></style:page-layout></office:automatic-styles>` +
+        '<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="Page"/></office:master-styles></office:document-styles>',
     }, KINDS.odt.type);
   }
   function rtf(bs) {
@@ -341,7 +344,8 @@
       `${row.map((cell) => `${(cell.length ? cell : [{ type: "p", runs: [] }]).map((x) => x.type === "table" ? set({ type: "p", runs: x.rows.flat(2).flatMap((y) => y.runs || []) }, true) : set(x, true)).join("\\par\n")}\\cell\n`).join("")}\\row\n`).join("");
     const body = bs.map((b) => b.type === "table" ? table(b) : b.type === "pagebreak" ? "\\pard\\plain\\page\n" : `${set(b)}\\par\n`).join("");
     return new Blob([`{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{\\fonttbl${fonts.map((f, n) => `{\\f${n} ${f};}`).join("")}}{\\colortbl;${colors.map((c) =>
-      `\\red${parseInt(c.slice(0, 2), 16)}\\green${parseInt(c.slice(2, 4), 16)}\\blue${parseInt(c.slice(4, 6), 16)};`).join("")}}\n${listTable()}\\fs22\n${body}}`], { type: KINDS.rtf.type });
+      `\\red${parseInt(c.slice(0, 2), 16)}\\green${parseInt(c.slice(2, 4), 16)}\\blue${parseInt(c.slice(4, 6), 16)};`).join("")}}\n${listTable()}${["paperw", "paperh", "margl", "margr", "margt", "margb"].map((k) => `\\${k}${Math.round(20 * (k === "paperw" ? paper().w : k === "paperh" ? paper().h : paper().m))}`).join("")}` +
+      `${paper().w > paper().h ? "\\landscape" : ""}\\fs22\n${body}}`], { type: KINDS.rtf.type });
   }
   function htmlOf(bs) {
     const run = (r) => {
@@ -565,7 +569,7 @@
     if (kind === "odt") return odt(bs);
     if (kind === "rtf") return rtf(bs);
     if (kind === "pdf") return pdf(bs);
-    if (kind === "html") return new Blob([`<!doctype html><html><head><meta charset="utf-8"><title>${esc(app.name)}</title></head><body>${htmlOf(bs)}</body></html>`], { type: KINDS.html.type });
+    if (kind === "html") return new Blob([`<!doctype html><html><head><meta charset="utf-8"><title>${esc(app.name)}</title><style>@page { size: ${paper().w}pt ${paper().h}pt; margin: ${paper().m}pt; }</style></head><body>${htmlOf(bs)}</body></html>`], { type: KINDS.html.type });
     if (kind === "md") return new Blob([md(bs)], { type: KINDS.md.type });
     return new Blob([txt(bs)], { type: KINDS.txt.type });
   }
@@ -773,18 +777,29 @@
     doc.querySelectorAll("*").forEach((el) => [...el.attributes].forEach((a) => { if (/^on/i.test(a.name) || /^javascript:/i.test(a.value)) el.removeAttribute(a.name); }));
     return doc.body.innerHTML;
   }
+  // The page a file says it is written on, its width, height and margin in inches, or null where it says nothing of one.
+  function pageIn(kind, files, text) {
+    const inch = (said) => { const m = String(said || "").match(/^\s*([\d.]+)(pt|in|cm|mm|px|pc)?\s*$/); return m ? Number(m[1]) / { pt: 72, in: 1, cm: 2.54, mm: 25.4, px: 96, pc: 6 }[m[2] || "pt"] : 0; };
+    const twips = (n) => (n ? `${Number(n) / 20}pt` : "");
+    const first = (name, el) => { const all = files[name] ? xml(files[name]).getElementsByTagName(el) : []; return all[all.length - 1] || null; };
+    let w, h, m;
+    if (kind === "docx") { const size = first("word/document.xml", "w:pgSz"), room = first("word/document.xml", "w:pgMar"); [w, h, m] = [size?.getAttribute("w:w"), size?.getAttribute("w:h"), room?.getAttribute("w:left")].map(twips); }
+    else if (kind === "odt") { const said = first("styles.xml", "style:page-layout-properties"); [w, h, m] = ["fo:page-width", "fo:page-height"].map((k) => said?.getAttribute(k)).concat(said?.getAttribute("fo:margin-left") || said?.getAttribute("fo:margin")); }
+    else if (kind === "rtf") [w, h, m] = ["paperw", "paperh", "margl"].map((k) => twips((text.match(new RegExp(`\\\\${k}(\\d+)`)) || [])[1]));
+    else if (kind === "html") { const rule = (text.match(/@page\s*\{([^}]*)\}/) || [])[1] || ""; [, w, h] = rule.match(/size:\s*([\d.]+\w+)\s+([\d.]+\w+)/) || []; [, m] = rule.match(/margin:\s*([\d.]+\w+)/) || []; }
+    return inch(w) && inch(h) ? [inch(w), inch(h), inch(m) || 1].map((x) => Math.round(x * 100) / 100) : null;
+  }
   function kindOf(name) { const ext = String(name || "").toLowerCase().split(".").pop(); return ext === "htm" ? "html" : ext === "markdown" ? "md" : KINDS[ext] ? ext : "txt"; }
-  async function read(file) {
+  const read = async (file) => (await opened(file)).html;
+  async function opened(file) {
     const kind = kindOf(file.name);
     if (KINDS[kind] && KINDS[kind].writeOnly) throw new Error(`a ${KINDS[kind].label} file is written here, not opened`);
     const buffer = file.file ? await file.file.arrayBuffer() : file.dataUrl ? await (await fetch(file.dataUrl)).arrayBuffer() : new TextEncoder().encode(file.text || "").buffer;
-    if (kind === "docx") return clean(htmlOf(fromDocx(await unzip(buffer))));
-    if (kind === "odt") return clean(htmlOf(fromOdt(await unzip(buffer))));
-    const text = file.text != null ? file.text : new TextDecoder().decode(buffer);
-    if (kind === "rtf") return clean(htmlOf(fromRtf(text)));
-    if (kind === "html") return clean(text);
-    if (kind === "md") return fromMd(text);
-    return fromText(text);
+    const files = kind === "docx" || kind === "odt" ? await unzip(buffer) : null;
+    const text = files ? "" : file.text != null ? file.text : new TextDecoder().decode(buffer);
+    const html = kind === "docx" ? clean(htmlOf(fromDocx(files))) : kind === "odt" ? clean(htmlOf(fromOdt(files))) : kind === "rtf" ? clean(htmlOf(fromRtf(text)))
+      : kind === "html" ? clean(text) : kind === "md" ? fromMd(text) : fromText(text);
+    return { html, page: pageIn(kind, files, text) };
   }
   function save(kind = "docx", name) {
     const k = KINDS[kind] ? kind : "txt";
@@ -795,7 +810,9 @@
   async function open(accept = Object.values(KINDS).filter((k) => !k.writeOnly).map((k) => "." + k.ext).join(",")) {
     const file = await app.pickFile(accept);
     if (!file) return null;
-    documentElement().innerHTML = await read(file);
+    const { html, page } = await opened(file);
+    documentElement().innerHTML = html;
+    if (app.pageSetup && app.pageSetup.fit) { if (page) app.pageSetup.fit(...page); else app.pageSetup.own(); }
     app.name = file.name.replace(/\.[a-z0-9]+$/i, "");
     app.changed(); app.saved = true;
     return file.name;

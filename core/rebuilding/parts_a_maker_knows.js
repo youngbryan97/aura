@@ -13,7 +13,8 @@
 const PAPER = { Letter: [8.5, 11], A4: [8.27, 11.69], Legal: [8.5, 14] };
 const said = "__PAPER__";
 const usual = PAPER[said] ? said : (/^(en-US|en-CA|es-MX|es-US|fr-CA|en-PH)$/i.test(navigator.language || "") ? "Letter" : "A4");
-const setup = Object.assign({ paper: usual, orientation: "portrait", margin: 1 }, app.kept("page setup", {}) || {});
+const own = () => Object.assign({ paper: usual, orientation: "portrait", margin: 1, size: null }, app.kept("page setup", {}) || {});
+const setup = own();
 const css = app.make("style", { text: `
 .doc-desk { min-height: 100%; box-sizing: border-box; padding: 28px 24px 56px; background: #e9ebee; display: flex; justify-content: center; align-items: flex-start; }
 .doc-page { position: relative; box-sizing: border-box; flex: none; width: var(--page-w); min-height: var(--page-h); padding: var(--margin);
@@ -51,7 +52,7 @@ app.work.replaceChildren(desk);
 app.doc = doc;
 app.page = page;
 let zoom = 100, queued = false;
-const inches = () => { const [w, h] = PAPER[setup.paper] || PAPER.Letter; return setup.orientation === "landscape" ? [h, w] : [w, h]; };
+const inches = () => { const [w, h] = PAPER[setup.paper] || setup.size || PAPER.Letter; return setup.orientation === "landscape" ? [h, w] : [w, h]; };
 function layout() {
   const [w, h] = inches();
   page.dataset.paper = setup.paper;
@@ -79,7 +80,14 @@ function zoomTo(z) { zoom = Math.min(300, Math.max(50, Math.round(z / 10) * 10))
 doc.addEventListener("input", later);
 app.on("change", later);
 app.on("ready", () => { doc.focus({ preventScroll: true }); later(); });
-app.pageSetup = { get: () => ({ ...setup }), set(next) { Object.assign(setup, next); app.keep("page setup", setup); layout(); app.emit && app.emit("page setup"); }, inches };
+function laidOut(next) { Object.assign(setup, next); layout(); app.emit && app.emit("page setup"); }
+// The page a file was written on (width, height and margin in inches) is that document's: what the person set for their own stays as it was kept.
+function fit(w, h, margin) {
+  const orientation = w > h ? "landscape" : "portrait", size = [Math.min(w, h), Math.max(w, h)];
+  const paper = Object.keys(PAPER).find((k) => PAPER[k].every((x, i) => Math.abs(x - size[i]) < 0.04)) || "As in the file";
+  laidOut({ paper, orientation, margin, size });
+}
+app.pageSetup = { get: () => ({ ...setup }), set(next) { laidOut(next); app.keep("page setup", setup); }, inches, fit, own: () => laidOut(own()) };
 app.status({ label: "Page", value: () => `Page ${caretPage()} of ${page.dataset.pages || 1}` });
 app.status({ label: "Words", value: () => { const n = app.editing ? app.editing.words() : 0; return `${n} ${n === 1 ? "word" : "words"}`; } });
 app.status({ label: "Zoom", side: "right", value: () => `${zoom}%` });
@@ -587,6 +595,7 @@ const empty = () => {
   if (!s) return;
   s.innerHTML = "<p><br></p>";
   app.name = first;
+  if (app.pageSetup) app.pageSetup.own();
   E.focus();
   E.changed(true);
   app.saved = true;
@@ -640,11 +649,13 @@ app.command({ label: "Export as PDF", menu: "File", group: "File", icon: "PDF", 
 app.command({
   label: "Page setup", menu: "Layout", group: "Page", svg: "M4 1.5h6l3 3v10H4zM10 1.5v3h3M6 8h5M6 10.5h5", run: async () => {
     if (!app.pageSetup) { app.notify("This program has no pages to set up"); return; }
-    const now = app.pageSetup.get();
+    const now = app.pageSetup.get(), [wide, high] = app.pageSetup.inches();
+    // What the file has, where it is none of the usual ones, is a choice too, so that pressing OK changes nothing.
+    const or = (known, value, label) => (known.some(([v]) => v === value) ? known : [...known, [value, label]]);
     const got = await app.ask({ title: "Page setup", fields: [
-      { name: "paper", label: "Paper", kind: "select", options: [["Letter", "Letter (8.5 × 11 in)"], ["A4", "A4 (210 × 297 mm)"], ["Legal", "Legal (8.5 × 14 in)"]], value: now.paper },
+      { name: "paper", label: "Paper", kind: "select", options: or([["Letter", "Letter (8.5 × 11 in)"], ["A4", "A4 (210 × 297 mm)"], ["Legal", "Legal (8.5 × 14 in)"]], now.paper, `${now.paper} (${Math.min(wide, high).toFixed(1)} × ${Math.max(wide, high).toFixed(1)} in)`), value: now.paper },
       { name: "orientation", label: "Orientation", kind: "select", options: [["portrait", "Portrait"], ["landscape", "Landscape"]], value: now.orientation },
-      { name: "margin", label: "Margins", kind: "select", options: [["1", "Normal (1 in)"], ["0.75", "Moderate (0.75 in)"], ["0.5", "Narrow (0.5 in)"], ["1.5", "Wide (1.5 in)"]], value: String(now.margin) }] });
+      { name: "margin", label: "Margins", kind: "select", options: or([["1", "Normal (1 in)"], ["0.75", "Moderate (0.75 in)"], ["0.5", "Narrow (0.5 in)"], ["1.5", "Wide (1.5 in)"]], String(now.margin), `${now.margin} in`), value: String(now.margin) }] });
     if (got) app.pageSetup.set({ paper: got.paper, orientation: got.orientation, margin: Number(got.margin) });
   },
 });
