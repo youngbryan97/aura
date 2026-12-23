@@ -315,8 +315,11 @@ def get_fault_evidence_store(path: Path | str | None = None) -> FaultEvidenceSto
     """Process-wide evidence store; first caller binds the path."""
     global _store
     if _store is None:
+        # Found before the lock is held. Finding it loads her settings, and settings that report a fault as they
+        # load ask for this store again, so until 22 December 2026 a first fault about a missing model hung her.
+        where = path or default_evidence_path()
         with _store_lock:
             if _store is None:
-                _store = FaultEvidenceStore(path or default_evidence_path())
+                _store = FaultEvidenceStore(where)
                 atexit.register(_store.flush, force=True)
     return _store
