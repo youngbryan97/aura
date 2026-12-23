@@ -492,3 +492,47 @@ async def test_followup_needs_a_delivered_link_to_a_recent_observed_article(monk
         else:
             assert not calls
             assert not supporting_reading_status(followup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("asked", "decided_by", "ends"), [
+    ("Who won the election yesterday?", "", True),  # it hangs on a day, and memory cannot know it
+    ("Who runs Nintendo now, with sources?", "", True),
+    ("Who is the current CEO of Nintendo?", "", False),
+    ("What's the schedule for the Tour de France?", "learned", False),
+])
+async def test_an_empty_search_ends_the_turn_only_where_a_page_alone_could_answer(monkeypatch, asked, decided_by, ends):
+    from types import SimpleNamespace
+
+    from core.conversation import what_the_world_says as world
+    from core.conversation.supporting_evidence import (
+        ends_with_its_search,
+        public_search_gap,
+        source_findings_for_delivery,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory
+    from interface.routes import chat_desktop_evidence as route
+
+    async def nothing_found(*_args, **_kwargs):
+        return {"ok": True, "sources": []}
+
+    async def gather(message, *, search=None, progress, **_):
+        if search is not None:
+            await search(message)
+        return progress
+
+    monkeypatch.setattr("core.language.search_request.read_search_request", lambda *_: SimpleNamespace(
+        decided_by=decided_by, about_the_world=True, query=asked, explicit_web_source=False))
+    monkeypatch.setattr(route, "_about_the_world_now", lambda *_: True)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda *_: (False, "", None))
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", nothing_found)
+    monkeypatch.setattr("core.agency.look_ups_asked_for.look_ups_asked_for", lambda *_: ())
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="empty", turn_id=turn.turn_id):
+        await route._what_the_world_says_for_the_turn(asked, asked, session_id="empty")
+        assert (gap := public_search_gap(asked))
+        assert ends_with_its_search(asked) is ends
+        told, _ = source_findings_for_delivery(asked, "It is Ada Marlow.")
+        assert gap in told and "It is Ada Marlow." in told, "what the search did not find is told beside the answer"

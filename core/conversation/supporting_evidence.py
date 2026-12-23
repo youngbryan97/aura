@@ -396,7 +396,7 @@ def supporting_reply_dispositions(request: str) -> str:
 
 def record_public_search_disposition(
     request: str, query: str, *, status: Literal["failed", "empty", "unconfirmed", "read", "snippets_only", "collection_only"],
-    pages: tuple[tuple[str, str], ...] = (), renewed: bool = False,
+    pages: tuple[tuple[str, str], ...] = (), renewed: bool = False, only_a_page_answers: bool = False,
 ) -> None:
     """Keep a bounded search disposition with the question that owned it."""
     turn, custody = current_turn(), current_turn_evidence_custody()
@@ -406,15 +406,22 @@ def record_public_search_disposition(
             "query_sha256": sha256(query.encode()).hexdigest(),
             "status": status,
             **({"renewed": True} if renewed else {}),
+            **({"only_a_page_answers": True} if only_a_page_answers else {}),
             "observed_pages": [(sha256(url.encode()).hexdigest(), material) for url, material in pages],
         }, once=True)
 
 
-def has_renewed_public_search(request: str) -> bool:
-    """Require a bound retrieval receipt before reporting a renewed lookup."""
+def ends_with_its_search(request: str) -> bool:
+    """Whether what the search found, or that it found nothing, is all that can be told.
+
+    It is where the person asks for sources, and where the question hangs on a day ("who won yesterday?"): a reply written
+    from memory would be made up. For any other question a search is one way of several to an answer. LIVE 23 December
+    2026: one came back empty, her library was unsure, and the turn ended there without her model being asked.
+    """
     digest = sha256(request.encode()).hexdigest()
-    return any(item.get("request_sha256") == digest and item.get("renewed") is True
-               for item in _supporting_observations(_PUBLIC_SEARCH_KIND))
+    made = [item for item in _supporting_observations(_PUBLIC_SEARCH_KIND) if item.get("request_sha256") == digest]
+    return any(item.get("renewed") is True for item in made) or (
+        any(item.get("only_a_page_answers") is True for item in made) and bool(public_search_gap(request)))
 
 
 def public_search_readings(request: str) -> str:

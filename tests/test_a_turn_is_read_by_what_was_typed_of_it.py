@@ -324,7 +324,7 @@ async def test_a_search_without_an_article_delivers_the_observation_before_gener
 
     async def collect(question, effective, **_):
         assert question == message
-        record_public_search_disposition(question, "Any news today", status="snippets_only")
+        record_public_search_disposition(question, "Any news today", status="snippets_only", only_a_page_answers=True)
         return None, effective
 
     async def forbidden(*_args, **_kwargs):
@@ -372,3 +372,32 @@ async def test_scale_model_uses_the_dimensions_or_asks_for_them_before_any_effec
     else:
         assert payload["status"] == "scale_dimensions_needed"
         assert not plots and pair in payload["response"] and "center-to-center" in payload["response"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["empty", "failed", "snippets_only"])
+async def test_a_search_of_her_own_that_finds_nothing_leaves_the_question_to_be_answered(chat, monkeypatch, status):
+    """LIVE 23 December 2026: a search nobody asked for came back empty, and the turn ended on it with the question open."""
+    from chat_lane_support import patch_chat_lane
+
+    from core.conversation.supporting_evidence import record_public_search_disposition
+
+    message = "Who designed the Harbour Bridge in Elmwick?"
+    asked = []
+
+    async def collect(question, effective, **_):
+        record_public_search_disposition(question, "designer Harbour Bridge Elmwick", status=status)
+        return None, effective
+
+    async def written(*_args, **_kwargs):
+        asked.append(message)
+        return "Ada Marlow designed it."
+
+    patch_chat_lane(monkeypatch, "_collect_conversation_lane_status", lambda *_args, **_kwargs: {
+        "conversation_ready": True, "state": "ready", "desired_model": "Cortex", "foreground_endpoint": "Cortex"})
+    request = _sent(f"own-search-{status}")
+    request.scope["headers"].append((b"x-aura-require-cognitiveengine", b"true"))
+    monkeypatch.setattr(chat, "_what_the_world_says_for_the_turn", collect)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", written)
+    response = await chat.api_chat(chat.ChatRequest(message=message, session_id=f"own-search-{status}"), request, None, None)
+    assert asked, json.loads(response.body)

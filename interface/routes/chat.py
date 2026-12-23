@@ -9905,8 +9905,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
 
         if world_evidence_owns_urls:
             from core.conversation.supporting_evidence import (
-                has_renewed_public_search,
-                public_search_gap,
+                ends_with_its_search,
                 question_after_bound_sources,
             )
 
@@ -9915,9 +9914,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 evidence_question, effective_user_message, session_id=_chat_session_id,
                 named_url_evidence=named_url_evidence,
             )
-            if evidence_question == _semantic_user_message and (
-                public_search_gap(evidence_question) or has_renewed_public_search(evidence_question)
-            ):
+            if evidence_question == _semantic_user_message and ends_with_its_search(evidence_question):
                 recovered = await _chat_no_reply.recover_runtime_answer(
                     _original_user_message, lane=lane, failed_status="public_search_incomplete",
                     exchange_id=pending_exchange_id, session_id=_chat_session_id,

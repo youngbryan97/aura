@@ -1546,6 +1546,7 @@ async def _what_the_world_says_for_the_turn(
     if current and public_query and (continued_query or contracted or dispatched or search_failed):
         from core.conversation.supporting_evidence import record_public_search_disposition
 
+        only_a_page = asks_for_sources(user_message) or _has_public_time_anchor(public_query)
         observed = set(evidence.read)
         pages = tuple(
             (source.location, source.material_digest) for source in evidence.sources
@@ -1565,7 +1566,8 @@ async def _what_the_world_says_for_the_turn(
                 status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
             else:
                 status = "failed" if search_failed else "unconfirmed"
-            record_public_search_disposition(user_message, public_query, status=status, renewed=bool(continued_query))
+            record_public_search_disposition(user_message, public_query, status=status, renewed=bool(continued_query),
+                                             only_a_page_answers=only_a_page)
     tool_during = (receipt.latency_s.get("tool", 0.0) if receipt is not None else 0.0) - tool_before
     record_latency("retrieval", max(0.0, time.monotonic() - looking_began - tool_during))
     rendered = evidence.render()
