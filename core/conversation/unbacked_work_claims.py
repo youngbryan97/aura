@@ -225,6 +225,19 @@ def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tup
     return _labels_reckoning(opening) or introduces_equation(opening, draft[first:last])
 
 
+def _words_of(text: str) -> str:
+    return " " + " ".join(re.findall(r"\w+(?:'\w+)*", text.replace("\u2019", "'").lower())) + " "
+
+
+def _was_given_to_say(sentence: str, user_message: str) -> bool:
+    """Whether the request holds the sentence between quotation marks: "write 'I will water the ferns.' ten times". LIVE 23
+    December 2026 each of the ten was taken out as a promise, three tries running, and nothing was sent."""
+    from core.language.typography import quotation_spans
+
+    said = _words_of(re.sub(r"^\s*(?:\d{1,3}[.)]|[-*+])\s+", "", sentence))
+    return any(said in _words_of(user_message[start:end]) for start, end in quotation_spans(user_message))
+
+
 def _hers_beside_the_piece(
     draft: str, claims: list[UnbackedWorkClaim], sentences: list[int], user_message: str,
 ) -> list[UnbackedWorkClaim]:
@@ -232,6 +245,8 @@ def _hers_beside_the_piece(
 
     An opening or a closing that only announces is hers too, and a reply that is half announcements or more has no piece in it.
     """
+    claims = [claim for claim in claims
+              if claim.code != "unbacked_execution_promise" or not _was_given_to_say(claim.sentence, user_message)]
     promises = [claim for claim in claims if claim.code == "unbacked_execution_promise"]
     if not promises or 2 * len(promises) >= len(sentences):
         return claims

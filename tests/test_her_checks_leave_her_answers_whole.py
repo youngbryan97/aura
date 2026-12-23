@@ -22,6 +22,7 @@ from core.conversation.said_in_a_loop import (
     goes_round_in_a_loop,
     without_the_extra_rounds,
 )
+from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.language.how_a_reply_is_to_be_written import without_its_length
 from core.phases.dialogue_policy import repair_dialogue_surface, validate_dialogue_response
 from core.phases.response_contract import ResponseContract
@@ -214,3 +215,21 @@ def test_what_the_request_asked_to_hear_again_is_no_loop(request_text: str, repl
 ])
 def test_what_nobody_asked_to_hear_again_is_a_loop(request_text: str, reply: str) -> None:
     assert _phrase_loop_reason(request_text, reply)
+
+
+@pytest.mark.parametrize(("request_text", "reply"), [
+    ('Write the sentence "I will water the ferns." ten times, one to a line.', "\n".join(["I will water the ferns."] * 10)),
+    ("Write \u2018I\u2019ll water the ferns\u2019 three times, numbered.", "\n".join(f"{at}. I'll water the ferns." for at in (1, 2, 3))),
+    ('Tell me about ferns. End with the exact words "I will check back tomorrow."', "Ferns like shade.\n\nI will check back tomorrow."),
+])
+def test_words_she_was_given_to_say_are_no_promise(grammars_loaded, request_text: str, reply: str) -> None:
+    assert not unbacked_work_claims(reply, user_message=request_text)
+
+
+@pytest.mark.parametrize(("request_text", "reply"), [
+    ("Can you water the ferns?", "I will water the ferns."),
+    ('My sister said "the ferns are dry". Can you email her?', "I will email her now."),
+    ('Tell Tom "I will be late".', "I will tell Tom now."),
+])
+def test_a_promise_of_her_own_is_still_one(grammars_loaded, request_text: str, reply: str) -> None:
+    assert unbacked_work_claims(reply, user_message=request_text)
