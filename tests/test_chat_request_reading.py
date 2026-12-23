@@ -82,6 +82,35 @@ def test_an_operation_keeps_the_reach_its_tool_declares(monkeypatch):
     assert reading.effect_scope and reading.pending is None
 
 
+@pytest.mark.parametrize(("said", "topic", "place", "searched"), [
+    ("Which book by Ann Teller is found in the Holm Collection?", "", "the Holm Collection", False),
+    ("In what library are the papers of Edith Marrow kept?", "Edith Marrow", "", False),
+    ("Which of my collections has the recipe in it?", "the recipe", "my collections", True),
+    ("What do the kiln notes say about cone temperatures?", "cone temperatures", "the kiln notes", True),
+    ("Search the garden collection.", "", "the garden collection", True),
+])
+def test_a_question_of_fact_is_not_asked_back_as_a_search(monkeypatch, said, topic, place, searched):
+    monkeypatch.setattr(LocalReferenceSearchSkill, "inquiry_sources", staticmethod(lambda: (
+        SimpleNamespace(parameters=()), SimpleNamespace(parameters=(("collection", "Kiln Notes"),)))))
+    monkeypatch.setattr("core.cognition.inquiry_sources.InquirySource", SimpleNamespace)
+    answers = {LIBRARY[1][""].sentence: (said, 6.0)}
+    answers |= {LIBRARY[2][name]: (words, 5.0) for name, words in (("query", topic), ("collection", place)) if words}
+    assert (_read(monkeypatch, said, _catalog(LocalReferenceSearchSkill, scope="read_only"), answers) is not None) is searched
+
+
+@pytest.mark.parametrize(("said", "part", "skill", "scope", "form", "asked"), [
+    ("According to the Holm wiki, how many years did the siege last?", "According to the Holm wiki,", LocalReferenceSearchSkill,
+     "read_only", LIBRARY, False),
+    ("When was the group chat opened, getting single notifications?", "getting single notifications", NotifyUserSkill,
+     "state_mutation", NOTIFY, False),
+    ("Who won the final, and send a notification?", "send a notification", NotifyUserSkill, "state_mutation", NOTIFY, True),
+])
+def test_part_of_a_question_of_fact_is_no_job_for_a_tool(monkeypatch, said, part, skill, scope, form, asked):
+    _points_at(monkeypatch, pointing({next(iter(form[1].values())).sentence: (part, 6.0)}))
+    read = chat_request_reading.all_in_any_words(said, _catalog(skill, scope=scope))
+    assert read and any(one.readings is not None for one in read) is asked
+
+
 @pytest.mark.parametrize(("called", "collection"), [("my kiln notes", "Kiln Notes"), ("the boat papers", None)])
 def test_a_collection_is_one_she_has_or_is_asked_about(monkeypatch, called, collection):
     monkeypatch.setattr(LocalReferenceSearchSkill, "inquiry_sources", staticmethod(lambda: (

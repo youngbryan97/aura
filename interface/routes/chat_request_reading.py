@@ -46,14 +46,17 @@ def all_in_any_words(said: str, catalog: Mapping[str, Any]) -> tuple[Asked, ...]
         return ()
     offered = {name: one for name, one in catalog.items() if name not in NOT_OFFERED_TO_A_TURN and getattr(one, "enabled", True)}
     tools = tools_that_say(offered.items())
-    return tuple(Asked(part.at, None if part.read is None else _of_one(part.read, offered[part.read.tool], tools[part.read.tool]))
+    return tuple(Asked(part.at, None if part.read is None
+                       else _of_one(part.read, offered[part.read.tool], tools[part.read.tool], said, part.at))
                  for part in parts_of(said, tools))
 
 
-def _of_one(read: Read, registration: Any, form: type) -> Readings | None:
+def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int, int]) -> Readings | None:
     from core.cognition.invoking_herself import _validated_skill_arguments
 
     read = _of_what_there_is(read, registration)
+    if _asks_the_world(said, at, read, registration):
+        return None
     if read.open:
         asked: Mapping[str, str] = getattr(form, "asked_for", {})
         pending = PendingArguments(read.action or _object_operation(registration) or read.tool, read.arguments, frozenset(read.open),
@@ -61,6 +64,37 @@ def _of_one(read: Read, registration: Any, form: type) -> Readings | None:
         return _as_theirs(read, registration, None, pending)
     arguments, _ = _validated_skill_arguments(registration, given=read.arguments, inquiry="")
     return None if arguments is None else _as_theirs(read, registration, arguments, None)
+
+
+def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: Any) -> bool:
+    """Whether what was read as a job for a tool is part of a question that wants an answer and no tool.
+
+    "According to the Holm wiki, how many years did the siege last?" says what it wants to know. It speaks of nobody here, orders
+    nothing, and names no place she has, so there is nothing to ask back, no list of findings to give and nothing to do. Her answer
+    looks in her library as every answer does. "Which of my collections is it in?" speaks of somebody here, and "Who won, and save
+    it to notes.txt" orders something.
+
+    LIVE 23 December 2026: one of 300 questions of fact came back as "What is to be looked for? Which collection is it looked for
+    in?" and was never answered. Of 2,163 others, five were taken for a search or a notification."""
+    from core.cognition.inquiry_sources import registered_inquiry_sources
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import directed_predicates, question_operator
+    from core.skills.action_scope import resolve_skill_target
+    from core.skills.catalog_policy import effect_scope_of
+
+    sources = registered_inquiry_sources(resolve_skill_target(registration))
+    places = {name for source in sources for name, _ in source.parameters}
+    if not read.open and not (places and places.isdisjoint(read.given)):
+        return False
+    if not sources and effect_scope_of(read.tool, registration) in {"pure_compute", "read_only"}:
+        return False
+    grammar = parse(said)
+    if grammar is None:
+        return False
+    about = [one for one in grammar.sents if one.start_char < at[1] and at[0] < one.end_char and one.text.strip()]
+    ordered = [grammar[index].idx for index in directed_predicates(grammar)]
+    return (bool(about) and all(question_operator(one.text) for one in about) and not any(at[0] <= index < at[1] for index in ordered)
+            and not any({"1", "2"} & set(word.morph.get("Person")) for one in about for word in one if word.pos_ in {"PRON", "DET"}))
 
 
 def _of_what_there_is(read: Read, registration: Any) -> Read:
@@ -92,7 +126,11 @@ def _object_operation(registration: Any) -> str:
 
 
 def _as_theirs(read: Read, registration: Any, arguments: dict[str, Any] | None, pending: PendingArguments | None) -> Readings | None:
-    from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
+    from core.skills.action_scope import (
+        action_effect_scope,
+        declared_action_name,
+        resolve_skill_target,
+    )
     from core.skills.catalog_policy import effect_scope_of
 
     if read.tool == FileOperationSkill.name:
