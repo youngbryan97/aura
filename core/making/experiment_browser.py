@@ -44,7 +44,7 @@ async def trial_context(browser: Any, **options: Any) -> AsyncIterator[Any]:
 
 
 class ExperimentBrowser:
-    def __init__(self, browser: Any, root: Path) -> None:
+    def __init__(self, browser: Any, root: Path | None) -> None:
         self.browser, self.root = browser, root
 
     async def new_context(self, **options: Any) -> Any:
@@ -81,8 +81,48 @@ async def open_trial(browser: Any, page: Any, where: Path, *, source: str, timeo
             gateway.go_to(page, resolved.as_uri(), source=source, wait_until="load", timeout=timeout_ms),
             timeout=timeout_ms / 1_000,
         )
-    if resolved != absolute or not resolved.is_relative_to(browser.root):
+    if browser.root is None or resolved != absolute or not resolved.is_relative_to(browser.root):
         raise OSError("Trial document is outside the experiment workspace")
+    return await _serve_trial(page, {"path": where}, source=source, timeout_ms=timeout_ms)
+
+
+@asynccontextmanager
+async def open_experiment_browser(root: Path | None = None) -> AsyncIterator[ExperimentBrowser]:
+    """Start one sandboxed offline browser for an admitted experiment."""
+    from playwright.async_api import async_playwright
+
+    driver = async_playwright()
+    try:
+        started = await await_browser_call(driver.start(), timeout=TRIAL_BROWSER_IO_S)
+    except (TimeoutError, asyncio.CancelledError):
+        await close_trial_resource(lambda: driver.__aexit__(None, None, None), "browser driver")
+        raise
+    try:
+        browser = await await_browser_call(
+            started.chromium.launch(
+                headless=True, chromium_sandbox=True,
+                args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                      "--host-resolver-rules=MAP * ~NOTFOUND"],
+            ),
+            timeout=TRIAL_BROWSER_IO_S,
+        )
+        try:
+            yield ExperimentBrowser(browser, root)
+        finally:
+            await close_trial_resource(browser.close, "trial browser")
+    finally:
+        await close_trial_resource(started.stop, "browser driver")
+
+
+async def open_trial_document(browser: ExperimentBrowser, page: Any, document: str, *, source: str) -> Any:
+    """Serve a supplied document as bytes in an owned, offline trial context."""
+    if not isinstance(browser, ExperimentBrowser):
+        raise ValueError("A supplied document needs an isolated experiment browser.")
+    return await _serve_trial(page, {"body": document}, source=source, timeout_ms=4000)
+
+
+async def _serve_trial(page: Any, material: dict[str, Any], *, source: str, timeout_ms: int) -> Any:
+    gateway = get_page_gateway()
     address = f"https://work-experiment.invalid/{uuid4().hex}"
     served = False
 
@@ -92,7 +132,7 @@ async def open_trial(browser: Any, page: Any, where: Path, *, source: str, timeo
             await route.abort()
             return
         served = True
-        await route.fulfill(path=where, headers={"Content-Type": "text/html; charset=utf-8",
+        await route.fulfill(**material, headers={"Content-Type": "text/html; charset=utf-8",
                                                  "Content-Security-Policy": OFFLINE_CSP})
 
     await await_browser_call(page.route(address, serve), timeout=TRIAL_BROWSER_IO_S)

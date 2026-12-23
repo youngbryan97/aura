@@ -1,0 +1,102 @@
+"""Learn an explicitly supplied offline workflow through measured controls."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from core.cognition.structured_operation_arguments import read_json_literal
+from core.runtime.argument_types import ArgumentType, LocatedAction
+from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.skills.base_skill import BaseSkill
+
+
+class BrowserTrialSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    document: str = Field(min_length=1, max_length=30_000)
+    storage_key: str = Field(min_length=1, max_length=256)
+    expected_value: str = Field(max_length=4096)
+    history_depth: int = Field(default=4, ge=1, le=8)
+    observation_budget: int = Field(default=24, ge=1, le=64)
+    transition_budget: int = Field(default=64, ge=1, le=128)
+    close_inventory: bool = False
+
+    @field_validator("document")
+    @classmethod
+    def bounded_document(cls, value: str) -> str:
+        if "\x00" in value or len(value.encode("utf-8")) > 60_000:
+            raise ValueError("The supplied document exceeds the trial source bounds.")
+        return value
+
+
+class BrowserWorkflowInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    trial: Annotated[str, LocatedAction("learn", "in", "browser", "learn", ArgumentType.QUOTED_TEXT)] = Field(
+        ..., min_length=1, max_length=60_000,
+        description="JSON containing document, storage_key, expected_value and optional trial bounds.",
+    )
+
+    @field_validator("trial")
+    @classmethod
+    def complete_trial(cls, value: str) -> str:
+        BrowserTrialSpec.model_validate(read_json_literal(value))
+        return value
+
+
+class BrowserWorkflowSkill(BaseSkill):
+    name = "browser_workflow"
+    description = ("Learn the controls and state transitions of a supplied offline browser document. "
+                   "Explore its native controls, discover a route to an explicitly supplied storage goal "
+                   "and verify that route in a fresh isolated context.")
+    input_model = BrowserWorkflowInput
+    effect_scope = "sandboxed_compute"
+    timeout_seconds = 150.0
+    metabolic_cost = 2
+    result_schema = {
+        "type": "object",
+        "properties": {
+            "ok": {"type": "boolean"},
+            "effect_verified": {"type": "boolean"},
+            "receipt": {"type": "object"},
+        },
+        "required": ["ok", "effect_verified"],
+        "additionalProperties": True,
+    }
+
+    async def execute(self, params: BrowserWorkflowInput, context: dict[str, Any]) -> dict[str, Any]:
+        from core.cognition.browser_observation_trials import run_browser_observation_trial
+        from core.making.experiment_browser import open_experiment_browser, open_trial_document, trial_context
+        from playwright.async_api import Error as PlaywrightError
+
+        params = BrowserWorkflowInput.model_validate(params)
+        spec = BrowserTrialSpec.model_validate(read_json_literal(params.trial))
+        try:
+            async with open_experiment_browser() as browser:
+                async def load(page):
+                    return await open_trial_document(browser, page, spec.document, source="skills.browser_workflow")
+
+                receipt = await run_browser_observation_trial(
+                    lambda: trial_context(browser), load, storage_key=spec.storage_key,
+                    expected_value=spec.expected_value, history_depth=spec.history_depth,
+                    observation_budget=spec.observation_budget, transition_budget=spec.transition_budget,
+                    close_inventory=spec.close_inventory,
+                )
+        except (OSError, PlaywrightError, TimeoutError) as exc:
+            return {"ok": False, "effect_verified": False, "error": f"Browser trial unavailable ({type(exc).__name__})."}
+        trial_digest = canonical_request_hash(spec.model_dump(mode="json"))
+        result = {"schema": "aura.browser_workflow_receipt.v1", "trial_sha256": trial_digest, "trial": receipt}
+        result["receipt_sha256"] = canonical_request_hash(result)
+        if receipt.get("receipt_sha256") != canonical_request_hash(
+            {name: value for name, value in receipt.items() if name != "receipt_sha256"}
+        ) or receipt.get("goal_sha256") != canonical_request_hash([spec.storage_key, spec.expected_value]):
+            return {"ok": False, "effect_verified": False, "error": "The returned trial receipt failed custody checks."}
+        verified = receipt.get("status") == "verified" and receipt.get("replay", {}).get("reason") == "goal_confirmed"
+        if not verified:
+            return {"ok": False, "effect_verified": False, "receipt": result,
+                    "error": f"The trial remains open ({receipt.get('reason', 'unknown result')})."}
+        actions = receipt["replay"]["actions"]
+        return {"ok": True, "effect_verified": True, "receipt": result,
+                "message": f"Learned a {len(actions)}-action workflow and confirmed the requested stored record after replay in a fresh browser context. Receipt {result['receipt_sha256']}."}

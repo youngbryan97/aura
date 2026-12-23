@@ -52,6 +52,7 @@ SKILL_EFFECT_SCOPES: dict[str, str] = {
     # and spawns. "pure_compute" is the strongest no-effect claim there
     # is, and it was on the skill that builds a sandbox.
     "branching_futures": "sandboxed_compute",
+    "browser_workflow": "sandboxed_compute",
     "browser_action": "external_io",
     "build_app": "read_write_artifacts",
     "clock": "status",

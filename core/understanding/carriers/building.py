@@ -352,8 +352,13 @@ def _this(request: Request) -> Work:
 async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
     from playwright.async_api import async_playwright
 
-    from core.making.experiment_browser import ExperimentBrowser, TRIAL_BROWSER_IO_S, close_trial_resource
+    from core.making.experiment_browser import TRIAL_BROWSER_IO_S, close_trial_resource, open_experiment_browser
     from core.runtime.page_gateway import await_browser_call
+
+    if experiment is not None:
+        async with open_experiment_browser(experiment) as browser:
+            yield browser
+        return
 
     driver = async_playwright()
     try:
@@ -362,16 +367,12 @@ async def _a_browser(*, experiment: Path | None = None) -> AsyncIterator[Any]:
         await close_trial_resource(lambda: driver.__aexit__(None, None, None), "browser driver")
         raise
     try:
-        flags = [
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-        ] if experiment else []
         browser = await await_browser_call(
-            started.chromium.launch(headless=True, args=flags, chromium_sandbox=experiment is not None),
+            started.chromium.launch(headless=True, args=[], chromium_sandbox=False),
             timeout=TRIAL_BROWSER_IO_S,
         )
         try:
-            yield ExperimentBrowser(browser, experiment) if experiment is not None else browser
+            yield browser
         finally:
             await _closed(browser)
     finally:
