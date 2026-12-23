@@ -264,11 +264,28 @@ def _addressed(state: Any) -> bool:
 _RELIEVED_BY_REASSURANCE: tuple[str, ...] = ("fear", "sadness", "upset", "frustration", "loneliness", "longing")
 
 
+def _as_it_felt(name: str, felt: float | None) -> float:
+    """How much of one feeling comes with a percept that says how good or bad it was, from -1 to 1.
+
+    The affect tables say how much each feeling is a matter of good or bad.
+    That much of it comes only as far as the two agree, and the rest always
+    does. So a happy memory brings joy and next to no sadness, a sad one the
+    other way round, and either brings most of its nostalgia. Before this a
+    memory brought sadness and joy alike whatever it was a memory of.
+    """
+    if felt is None:
+        return 1.0
+    good, bad = _POSITIVE_AFFECT_WEIGHTS.get(name, 0.0), _NEGATIVE_AFFECT_WEIGHTS.get(name, 0.0)
+    matters = min(1.0, max(good, bad))
+    agrees = max(0.0, min(1.0, felt if good >= bad else -felt))
+    return 1.0 - matters + matters * agrees
+
+
 def feel_percept(emotions: dict, baselines: dict, percept: Any) -> float:
     """What one arriving percept does to her feelings, in place; returns the intensity it was felt at.
 
     The base impact of its kind at `PERCEPT_GAIN` on each feeling's headroom,
-    and a reassuring percept's relief. One rule for the two readers that need
+    by how it felt where the percept says so, and a reassuring percept's relief. One rule for the two readers that need
     it: the affect phase feels the percept for real, and recall, which runs
     before it in a turn, feels it on a copy so that what she remembers on
     meeting something is cued by what meeting it makes her feel
@@ -280,8 +297,10 @@ def feel_percept(emotions: dict, baselines: dict, percept: Any) -> float:
     intensity = float(percept.get("intensity", 0.5) or 0.0)
     if event_type == "neural_decode":
         intensity = min(intensity, 0.25)
+    felt = percept.get("feeling")
+    felt = float(felt) if isinstance(felt, (int, float)) and math.isfinite(felt) else None
     for emotion in PERCEPT_EMOTIONS.get(event_type, []):
-        bump_emotion(emotions, emotion, intensity * PERCEPT_GAIN)
+        bump_emotion(emotions, emotion, intensity * PERCEPT_GAIN * _as_it_felt(emotion, felt))
     if event_type in _REASSURANCE_PERCEPTS:
         relief = min(0.35, intensity * 0.25)
         for emotion in _RELIEVED_BY_REASSURANCE:
