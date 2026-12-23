@@ -101,3 +101,194 @@ sent.
   The BBEH answers in progress are dropped unread and decoded again later.
 * The commit, the model file, the requests, the decoding, the allowance and
   the width are unchanged.
+
+## Amendment, 23 December 2026, before the whole of her is asked anything for a score
+
+Saved so far, all by her model alone: every MATH-500 row (478 of 500 right), 48 of 460 BBEH Mini rows and 4 of 300 IFBench rows. They
+stand. Nothing below has been asked of the whole of her for a score. Where it was asked in practice, that is said.
+
+### Three arms
+
+* **A. Her model alone.** The protocol above, as amended on 21 December, at commit `558933417` with `--batch 8 --carry` on MLX
+  0.32.0, mlx_lm 0.31.3 and transformers 5.6.2. All 500 MATH-500, 460 BBEH Mini and 300 IFBench requests. What is left of it
+  takes turns with arm B, in the order given below, because both need the whole machine.
+* **B. The whole of her.** The same requests, word for word, sent to an isolated copy of her app through the route her window
+  uses (`tools/run_g12_whole.py`), one new conversation each, at commit `1afc2b476` unless a later one is named at the end of this page. Her reasoning, her solvers, her checks on a
+  draft and her delivery all take part. The copy holds her knowledge and what she has learned, and no conversation or
+  personal memory. She remembers what she is asked, so after 25 questions a new copy takes over that was never asked anything (after
+  100 for the planning puzzles). Each copy is asked first why the sky is blue, to load her model. Each row says how many of the
+  run's questions its copy had been asked before. She is never told whether an answer was right. Outside connections are blocked. She is told the asker will wait 2,400 seconds, which is the time arm A's
+  32,768 tokens take on this host.
+* **C. Answers with no model in them.** The requests of arm B that her own solvers settled with no generation, counted from
+  arm B's rows. Practice says to expect few on these three benchmarks: her solvers cannot yet read most of their questions as they are
+  written. The shuffled objects of BBEH Mini are the exception. It says to expect nearly all of the planning puzzles below, and some of SimpleQA.
+
+### If she changes while this runs
+
+She is still being built while these runs go on. Each benchmark is asked at one commit, from its first question to its last. A benchmark
+that has not begun may be asked at a later commit, where the change was settled on practice questions and passed the same checks. This
+page then names that commit, and what changed, before the first question is asked. No score has been worked out when that is decided.
+
+Other programs build and test on the same laptop meanwhile, and that can make her slower. How busy the machine is gets recorded every 15
+seconds, with the power it uses.
+
+### Which requests arm B answers
+
+A whole turn takes longer than a batched decode, so arm B answers 150 of the MATH-500 requests, all 300 of IFBench and 5 from each of
+BBEH Mini's 23 tasks. The order comes from a SHA-256 of `g12-whole-20261221`, the benchmark and the request's own id. A
+run carried on later takes the next ones in that order. Thirteen MATH-500 and thirteen BBEH Mini questions were asked of her in
+November and December by `outside_bar/`. The order draws four of each, and her score is given with them and without them. The other
+eighteen are asked after everything else, marked, and left out of her score. All twenty-six are set beside what she got on them then.
+
+### What is compared
+
+Arm B with arm A on the requests both answered, by an exact two-sided McNemar test, with the same graders. Each arm alone with a
+95% Wilson interval, beside the published systems, whose own protocols are stated above. Time and tokens are reported for both.
+
+### A reply that broke, and a wrong answer
+
+These runs measure what she can do. Where something broke, it is repaired and the request is asked again. Where she answered,
+the answer stands.
+
+* A reply broke where her app returned an error, sent nothing, sent another model's words in her place, or stopped her before
+  the allowance above was spent. `what_broke` in the runner reads this from the reply's own record. It is not told whether the
+  answer was right.
+* A request that spent its whole allowance and has no answer is wrong, in both arms.
+* A right answer in a reply that broke is asked again too.
+* Every broken row is kept, beside the commit that repaired it, and the number of them is reported.
+* Any repair made during arm B is made to the fault. Practice for it uses questions from outside the three benchmarks.
+
+### Every answer will be published
+
+When the scores are published, so is every answer behind them: the question's id, her reply, her model's reply where it was asked alone,
+the grade, the time, the commit, and every reply that broke. The wrong ones are included. The questions and their keys are not, because
+a published key can end up in what other models are trained on. This was decided before any question was asked for a score.
+
+### What was changed before this, and on what
+
+The faults found on 21 December were found on practice questions: MATH's training split, BIG-Bench Extra Hard outside Mini, and
+requests written for the purpose. None of the questions scored here was used for those repairs.
+
+One kind was used elsewhere. On 22 December a checker of bracket sequences was run on BBEH Mini's 20 questions of that kind
+(`bbeh_dyck_languages`), with their answers, while it was being built (`d7cc733d9`, `82bae7b98`). It agreed with 19. So those 20 are
+no longer unseen for arm B. Its BBEH Mini figure is given over the other 22 kinds as the headline, and over all 23 beside it.
+Arm A is her model alone, has none of this code, and is reported over the same 22 and 23.
+
+Two kinds of BBEH Mini were asked of her in October, in the G09 test (`G09_PROCEDURES_RESULT_1_2026-10-13.md`): the bracket
+sequences and the shuffled objects. She answered all 40 with procedures she had worked out from the other 180 questions of each
+kind. Arm B still has those procedures. They were not learned from Mini, and they are part of her. Each question here ends with a
+paragraph on how to give the answer. Where nothing in the whole request is new to the problems her procedure was proven on, its answer
+is sent with no model at all. Otherwise her model writes the reply. The figure without either kind is given as well.
+
+A fault found on 22 December bears on all of her earlier mathematics. Two of her own checks were cutting her finished replies. One took
+pieces of formulas for claims to have run a program. The other took "I'll write both equations:" for work she had only announced. All
+three practice answers in mathematics had lost lines, and one had lost its answer. Of the 25 wrong mathematics replies in the four
+earlier runs of twelve, 3 were empty and 17 had no boxed final answer. It is mended (`2e8b8783f`), measured on saved replies to training questions.
+
+Nine more were found in practice on 23 December, before any question was asked for a score, and are mended in the commit under test.
+Three of them, the sixth to the eighth, came from 30 prompts of IFEval, a public test of keeping to instructions that is not scored here. 20 of the 30 were kept
+on every instruction, and 3 of the other 10 had been lost to the sixth and the seventh.
+
+* A check for replies that have lost their grammar threw away worked traces of who holds what, because they are mostly names
+  (`0812cfc35`). It was measured on right answers her model gave in October to questions of BIG-Bench Hard: 8 of 27 of one kind before, none after.
+* What her own parts find was read back from a record that hides phone and card numbers, so a figure such as 416.125 or 1914-1918
+  reached the reply blanked out (`7b66fef93`).
+* Her procedures were not asked where another part of her had already answered one sentence of the request (`4eed0b689`).
+* A request her own parts had settled went to her model all the same where it was longer than 4,096 characters (`361d1fbad`).
+* A question that offers choices was taken for several questions, and right replies that named one choice were marked unfinished
+  (`8b6fd9f16`). It was measured on right answers her model gave in October, from the halves set aside for practice: 53 of 73 in MuSR
+  before and 4 after, 29 of 108 in MMLU-Pro before and 1 after.
+* "At the end of your response, add a postscript" was heard as a file to write. She asked which file and answered nothing
+  (`cac24928f`). Of the first 386 prompts of IFEval, 17 were taken for a tool's job. Now 4 of those 17 are, and 2 of the 155 others.
+* A finished answer in three points was laid out again by her last check, with no word added, and then withheld as not her own words
+  (`cac24928f`). The same commit reads how often a word is asked for, and whose length "keep each under 12 words" is.
+* One part of a request asked something of a tool without saying to what, and the whole turn stopped there with a question. Now the
+  question is asked beside her answer to the rest (`9bcf49c03`).
+* A question that defined something her exact solvers could not work out was answered "unresolved", and her model never saw it
+  (`1afc2b476`). Of the 7,500 training questions of MATH, which are not the ones scored here, those solvers took 50 and sent 38 back
+  that way. The same commit puts an answer of theirs in the box a request asks for. 24 of the 7,500 are now answered with no model.
+  All 24 are right, and all 24 are in the box.
+
+A tenth is not mended. She kept sentences of one practice question as facts about the person asking, and they came with every question
+after it. The clean copies above keep that from passing between most questions. Up to 24 earlier ones can still be in her memory.
+
+Another fault bears on how the two arms
+compare. Her app stopped every decode at 8,192 tokens whatever the turn had been given. In October her model alone went past
+that on 23 of its 40 BBEH Mini answers. The stop now follows the allowance (`99f2d5fe5`).
+
+### SimpleQA, asked again
+
+October's SimpleQA scores (9 of 200 for her model alone, then 58 and 68 with her library) came from the half of the questions set
+aside for practice. Since then she has been given a way to answer from her own library with no language model
+(`core/knowledge/what_her_library_says.py`). It was built on 22 December, and the way her answers are weighed changed twice that day.
+
+1. Each answer was judged by itself. Settled on October's 200. On 200 others, scored once: sure of 75, 64 right.
+2. The different answers share one certainty. The reason was a reading of 271 questions people had typed to a chat program, where 3 of
+   the 7 answers she would have given outright were wrong. On 200 more, scored once: sure of 33, 30 right.
+3. Nine signs are weighed, one of them from a second small reader that says whether a sentence answers a question. The reason was the
+   same reading again, where 3 of 4 were wrong. Settled on October's 200 and on 500 searches from Natural Questions (open), both
+   from halves meant for training or practice. On 200 more of SimpleQA, scored once: 95 right by October's rule (47.5%, 40.7 to 54.4),
+   105 by the second reading, and sure of 36 with 32 right. On 400 unread searches, scored once: sure of 9, 7 right. This is the way
+   that is run below.
+
+Two more changes were made after those scores, on questions already opened. An answer that is the title of its article can now be given
+(`45d7de5b6`). An answer she is between 30 and 80 per cent sure of is now passed to her model with that figure, where before she kept it
+to herself (`e972ac8bf`): over 1,400 practice questions, her first answer was right 108 times out of 207 when she was 30 to 50 per cent
+sure, and 123 out of 864 when she was less sure than that.
+
+After those scores were taken, one of the nine signs was made stricter (`a37249c49`): two answers now agree only where they say the same
+thing whole. The nine weights were fitted again for it on the same practice questions, gained nothing, and were left as they were.
+
+Her offline Wikipedia changed as well. The scores of October and of the three rules above were made on a copy of July 2026. The runs
+below use one of 1 December 2026, with the pages her own searches kept carried over.
+The two copies were compared on 600 questions already opened, on the code of that evening: of the 200 from SimpleQA, 92 were right by
+October's rule from July's copy and 94 from December's; of the 400 searches, 91 and 91.
+
+The other half of SimpleQA, 2,163 questions, has not been opened. Arm B answers 300 of them, in the order given by a SHA-256 of
+`g12-whole-20261221`, the benchmark and the question's own id. They are graded by October's rule, which is stricter about wording
+than OpenAI's own grader, and by a second reading that also takes a number written as a word, a span of years written short
+("1903–04" for "1903 to 1904", added on 22 December after a practice question), and a shorter form of the same name or date. Both are given, and October's is the headline. October's rule looks for the answer on the last line of a reply. She can now
+give the answer first and its source last, so the first line is read as well as the last. The lines between them, which are what she
+quotes, are not read. The answers she gives with no model at all are counted as arm C. The 200 questions of October are asked again
+beside them, and marked as practice.
+
+### The planning puzzles, asked again
+
+`outside_bar/` asked her the same twelve problems of PlanBench's Blocksworld, and twelve of its disguised twin, four times: twice on 19
+November, on 26 November and on 19 December. She got 9, 12, 11 and 4 of the first and 10, 11, 10 and 1 of the second.
+
+PlanBench sets no half aside. Every problem asked of her in any saved run is listed by number in
+`tools/g12_planning_asked_before.json`: 179 of 500 and 169 of 500. She also has a program for each puzzle, which she wrote in October
+and kept because it agreed with all 250 solved problems it was checked on. Those 250 are not new to her either. What is left is 74 of
+the first puzzle and 85 of the second, and the headline comes from those.
+
+From 14 December to 22 December those programs were silent in conversation. A new rule let one of their answers through only where a
+separate checker could reach it again, and for plans there is no such checker. On 22 December, in practice, her model spent 227 seconds
+on a problem her program solves in 0.2; asked again after the change, the whole reply took 1.9. The rule was replaced (`e65562dd6`): the program answers where nothing in the wording of the
+request is new to the problems it was proven on. While that was built, her programs were run by themselves, outside conversation, on 37
+of the 74 and 37 of the 85. Every plan was right, and nothing was changed because of an answer. The rule read the wording of 66 and 72
+of them. So 100 more of each are asked as well, made new on the day of the run by `tools/new_planning_puzzles.py` in PlanBench's
+own wording. The seed is the commit under test, which nobody can know before the code is settled. They are reported beside the headline.
+
+This explains the four runs of twelve. In the three November runs, 63 of the 72 replies were her program's plan, word for word, and all 63
+were right. The other nine were wrong. On 19 December none of the 24 replies was her program's, and five were right. The same problems
+are asked again, and marked as practice.
+
+A plan is right if it reaches the goal under the puzzle's own rules, whatever plan the benchmark has on file.
+
+### MMLU-Pro and MuSR, asked again
+
+October asked 139 different questions of MMLU-Pro and 40 of MuSR, from the half set aside for practice. The same are asked again and
+marked as practice. 60 of MMLU-Pro and 40 of MuSR are asked from the half never opened, in the order given by the same hash. They are the
+headline for those two.
+
+### The order
+
+1. The whole of her, on what counts for the headlines, the quickest first: the planning puzzles, SimpleQA, IFBench, MATH-500, BBEH Mini,
+   MuSR and MMLU-Pro.
+2. Her model alone, on IFBench and on the questions of BBEH Mini that the whole of her was asked.
+3. The whole of her, on the questions she was asked before.
+4. Her model alone, on the rest of BBEH Mini.
+
+No score is worked out until 1 and 2 have both ended. The numbers above were settled before the first question was asked. If some of
+3 or 4 is still open when the scores are published, it is asked later, and this page will say what it was.

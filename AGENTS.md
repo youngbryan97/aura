@@ -42,6 +42,23 @@ from an opened question must be reported as exposed-case development;
 it cannot qualify as unseen evaluation evidence. Aggregate progress is
 available in the campaign logs without opening individual cases.
 
+The runs of the whole of her and of her model alone began on 23 December and
+last until about 27 December. Bryan wants development to go on beside them.
+Code, tests and pushes are fine at any time. Memory is the limit: a second copy
+of her, or any other large model, does not fit beside the one that is running,
+and would take the whole machine down.
+
+R = `~/.aura/rlc-evidence/g12-whole-20261223`. While `R/RUNNING` is there:
+
+* To open the desktop app, a verified build or a large model, first make the
+  file `R/TURN_WANTED`. The runs change copies every one to three hours, and then
+  `R/YOUR_TURN` appears. Open it only after that. Close it within the hour and
+  delete `R/TURN_WANTED`. Nothing is lent while her model is run alone.
+* Keep big test runs to eight cores or fewer (`nice -n 15`), because the time she
+  takes is part of what is measured.
+* A benchmark that has not begun can still be asked at a newer commit. Put work
+  that would change her answers on main early, and say so in its commit message.
+
 ## Before you resume anything
 
 Another agent may have modified files under you, or already finished the
