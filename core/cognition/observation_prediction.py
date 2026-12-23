@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.learning.measurement_roles import align_measurements, question_names_condition
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     observation_periods,
@@ -114,7 +115,6 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
-    text = text.strip()
     boundaries = observation_periods(text)
     if not boundaries:
         raise ValueError("The observations need a final question about a new case.")
@@ -132,12 +132,20 @@ def _read_question(text: str) -> _Question:
     except ValueError:
         if re.search(r"[0-9][./][0-9]", text) or not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
             raise
+        if question_names_condition(text):
+            raise ValueError("The question asks for a condition rather than a measured outcome.")
         reference = ""
         try:
             passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
         except ValueError:
-            reference, passage = _paired_passages(text, _MAX_ROWS - 1)
-            fields, target = _transfer_roles(text[len(reference):], passage)
+            try:
+                passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+            except ValueError:
+                reference, passage = _paired_passages(text, _MAX_ROWS - 1)
+                fields, target = _transfer_roles(text[len(reference):], passage)
+            else:
+                fields = tuple(passage.roles[i] for i in passage.input_columns)
+                target = passage.roles[passage.target_column]
         else:
             fields = tuple(f"column {i + 1}" for i in passage.input_columns)
             target = "missing quantity"
@@ -462,7 +470,7 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
     try:
         text = ObservationPrediction.model_validate(given).text
         question = _read_question(text)
-        asked = f"the predicted {question.target}"
+        asked = "the requested quantity" if question.passage and question.passage.roles else f"the predicted {question.target}"
         source = canonical_request_hash({"statement": text})
         if question.passage is not None:
             evidence["reading"] = question.passage.evidence()
@@ -494,6 +502,16 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         evidence.update(status="proved", result=verified, witness=program.to_dict(),
                         observation_receipts=observation_checks, execution_sha256=execution)
         reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
+        if question.passage and question.passage.roles:
+            reading = (f"I read “{question.target}” as the missing measurement. "
+                       + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
+        if question.passage and question.passage.repairs:
+            changes = ", ".join(
+                f"{old} → {text[kept:end]}"
+                for begin, kept, end in question.passage.repairs
+                for old in re.findall(r"^[+−-]?[0-9]+", text[begin:kept])
+            )
+            reading = f"I used the correction {changes}. " + reading
         return asked, str(verified), (
             reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {verified}`. "
             f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(question.observations)} "

@@ -29,11 +29,16 @@ class PassageReading:
     input_columns: tuple[int, ...]
     target_column: int
     sentences_per_case: int
+    roles: tuple[str, ...] = ()
+    repairs: tuple[tuple[int, int, int], ...] = ()
+    opening_end: int = 0
 
     def evidence(self) -> dict:
         """Each pair is a half-open character interval in the original turn."""
         return {
-            "schema": "aura.repeated_observations.v1",
+            "schema": "aura.aligned_measurements.v1" if self.roles else "aura.repeated_observations.v1",
+            **({"roles": list(self.roles), "opening_end": self.opening_end,
+                "repairs": [list(span) for span in self.repairs]} if self.roles else {}),
             "sentences_per_case": self.sentences_per_case,
             "value_spans": [[list(span) for span in case] for case in self.spans],
             "input_columns": list(self.input_columns),

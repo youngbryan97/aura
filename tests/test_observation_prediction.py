@@ -11,6 +11,7 @@ from core.cognition.native_problem import native_directive_input, work_out_nativ
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
 from tests.test_count_relations import EMBEDDED
+from tests.test_measurement_roles import REQUEST as SPOKEN_MEASUREMENTS
 from tests.test_prose_observations import (
     BOOLEAN_QUERY,
     DEMONSTRATION,
@@ -29,7 +30,7 @@ QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("message", "answer"), (
     (QUERY, "33"), (BOOLEAN_QUERY, "true"), (THRESHOLD_QUERY, "true"),
-    (REPEATED, "72"), (TRANSFER, "-3"), (EMBEDDED, "60"),
+    (REPEATED, "72"), (SPOKEN_MEASUREMENTS, "72"), (TRANSFER, "-3"), (EMBEDDED, "60"),
     (RATIONAL_THRESHOLD, "true"), (RATIONAL_AFFINE, "19/6"), (RATIONAL_QUADRATIC, "3/8"),
     (RATIONAL_RECIPROCAL, "2/5"),
 ))

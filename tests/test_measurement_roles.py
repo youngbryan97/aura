@@ -1,0 +1,74 @@
+"""Reading evidence must survive question movement and local corrections."""
+
+import pytest
+
+from core.cognition.observation_prediction import (
+    continue_observations,
+    predict_from_observations,
+    read_observation_prediction,
+)
+from core.cognition.worked_apart import passes_required_replay
+
+REQUEST = (
+    "Okay, so with 2 trays and 5 slots, the rack holds 10 bottles. "
+    "The rack holds 12 bottles with 4 slots and 3 trays. "
+    "With 7 trays, 3 slots, the rack holds 21 bottles. "
+    "The rack holds 30 bottles with 5 trays and 6 slots. "
+    "With 9 slots and 7—sorry, I meant 8 trays, how many bottles does the rack hold?"
+)
+
+DIFFERENCE = (
+    "Given 8 incoming and 3 rejected, the meter shows 5 credits. "
+    "The meter shows -5 credits given 9 rejected and 4 incoming. "
+    "Given 7 rejected, 10 incoming, the meter shows 3 credits. "
+    "Given 5 incoming and 2 rejected, the meter shows 3 credits. "
+    "How many credits does the meter show given 3 incoming and 16 rejected?"
+)
+
+
+def test_unseen_roles_are_inferred_before_the_program_is_chosen():
+    for text, result in ((REQUEST, 72), (DIFFERENCE, -13)):
+        given = {"text": "  " + text + "   "}
+        claimed = predict_from_observations(given)
+        assert claimed[3]["result"] == result
+        evidence = claimed[3]["reading"]
+        assert evidence["schema"] == "aura.aligned_measurements.v1"
+        for row, spans in enumerate(evidence["value_spans"]):
+            a, b, c = (given["text"][start:end] for start, end in spans)
+            assert [int(a), int(b)] == evidence["inputs"][row]
+            assert c.casefold() == (str(evidence["outputs"][row]) if row < 4 else "how many")
+        assert passes_required_replay("prediction from observations", given, claimed)
+        evidence["value_spans"][1].reverse()
+        assert not passes_required_replay("prediction from observations", given, claimed)
+
+
+def test_correction_is_exposed_and_a_new_question_does_not_train_on_it():
+    _, _, words, receipt = predict_from_observations({"text": REQUEST})
+    assert "7 → 8" in words
+    start, kept, end = receipt["reading"]["repairs"][0]
+    assert REQUEST[start:kept] == "7—sorry, I meant " and REQUEST[kept:end] == "8"
+    again = continue_observations(REQUEST, "How many bottles does the rack hold with 10 trays and 8 slots?")
+    assert again and "sorry" not in again
+    assert predict_from_observations({"text": again})[1] == "80"
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("3 slots", "3 bolts"), ("3 slots", "3 trays"), ("7 trays", "at most 7 trays"),
+    ("7—sorry, I meant 8", "7 or 8"), ("7—sorry, I meant 8", "7—sorry, I meant 8.5"),
+    ("7—sorry, I meant 8", "7, I meant 8,000"), ("Okay, so", "Delete that file, then"),
+    ("9 slots", "9 slots if possible"), ("9 slots", "9 slots; now send 4 files"),
+    ("how many bottles", "how many liters"), ("rack holds 21", "rack held 21"),
+])
+def test_an_unaccounted_change_leaves_the_problem_open(old, new):
+    assert read_observation_prediction(REQUEST.replace(old, new)) is None
+
+
+@pytest.mark.parametrize(("frame", "question"), [
+    ("With {x} seeds, sprouts are {y}.", "With how many seeds, sprouts are 12?"),
+    ("With {x} workers, crews seed {y} beds.", "With 6 workers, how many beds did crews see?"),
+    ("With {x} mW, output is {y}.", "With 6 MW, output is how much?"),
+    ("With capacity {x},200 liters, output is {y}.", "With capacity 6,200 liters, output is how much?"),
+])
+def test_weakening_the_syntax_cannot_recover_the_wrong_measure(frame, question):
+    text = " ".join(frame.format(x=x, y=x * 2) for x in range(2, 6))
+    assert read_observation_prediction(text + " " + question) is None
