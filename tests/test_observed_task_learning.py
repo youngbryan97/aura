@@ -669,6 +669,7 @@ def test_projection_requires_support_and_checks_each_training_trace():
     from core.cognition.observed_task_learning import (
         ObservedTaskEvaluation,
         ObservedTaskProjection,
+        describe_observed_task_evaluation,
         evaluate_observed_task,
     )
 
@@ -703,6 +704,11 @@ def test_projection_requires_support_and_checks_each_training_trace():
     )
     result = evaluate_observed_task(request)
     assert result["feature_fields"] == [["signal"]]
+    _, _, summary = describe_observed_task_evaluation(result)
+    assert 'For "signal" = false, the mean outcome was -1 across 5 observations.' in summary
+    assert 'For "signal" = true, the mean outcome was 1 across 6 observations.' in summary
+    assert 'Training selected "signal"' in summary
+    assert "[[" not in summary
     assert len(set(result["training_certificates"])) == 2
     assert [fold["observations"] for fold in result["projection_discovery"]["leave_trace_out"]] == [5, 6]
     assert all(fold["mean_absolute_error"] == 0 < fold["baseline_mean_absolute_error"]

@@ -441,18 +441,28 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
 def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str, str]:
     """Render the checked estimate and its scope without depending on cache state."""
     estimates = []
+    paths = [
+        " → ".join(json.dumps(key, ensure_ascii=False) for key in field)
+        for field in receipt.get("feature_fields", ())
+    ]
     for name, row in receipt["estimates"].items():
-        quoted = json.dumps(name, ensure_ascii=False)
         if row is None:
-            estimates.append(f"{quoted} has no fitted estimate.")
-        else:
-            count = row["samples"]
-            observations = "observation" if count == 1 else "observations"
-            estimates.append(f"{quoted} has a mean outcome of {row['mean']:.4g} across {count} observed {observations}.")
+            # Unsupported requests can be arbitrary names, even when the
+            # supported classes come from a structured projection.
+            estimates.append(f"{json.dumps(name, ensure_ascii=False)} has no fitted estimate.")
+            continue
+        label = json.dumps(name, ensure_ascii=False)
+        if paths:
+            label = ", ".join(
+                f"{path} = {json.dumps(value, ensure_ascii=False)}"
+                for path, value in zip(paths, json.loads(name), strict=True)
+            )
+        count = row["samples"]
+        unit = "observation" if count == 1 else "observations"
+        estimates.append(f"For {label}, the mean outcome was {row['mean']:.4g} across {count} {unit}.")
     detail = " ".join(estimates)
     if (discovery := receipt.get("projection_discovery")) is not None:
-        fields = json.dumps(receipt["feature_fields"], ensure_ascii=False)
-        detail += f" Training selected {fields} from {discovery['candidate_projections']} candidate projections."
+        detail += f" Training selected {', '.join(paths)} from {discovery['candidate_projections']} candidate projections."
         if (folds := discovery.get("leave_trace_out")) is not None:
             mean = sum(fold["mean_absolute_error"] for fold in folds) / len(folds)
             control = sum(fold["baseline_mean_absolute_error"] for fold in folds) / len(folds)
@@ -486,7 +496,7 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
         else:
             detail += " The supplied model did not establish a winning policy using the available readings."
     return (
-        "fit an outcome evaluator from the observed trials",
+        "the observed trials",
         "empirical outcome estimates",
         f"{detail} The outcomes come from the rechecked transition model within the supplied scope.",
     )
