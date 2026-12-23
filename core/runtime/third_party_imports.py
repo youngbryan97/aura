@@ -15,6 +15,8 @@ remain independently scheduled under their existing model-lane owners.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from core.runtime.lockdep import LockRank, checked_lock
@@ -24,6 +26,14 @@ _THIRD_PARTY_IMPORT_LOCK = checked_lock(
     rank=LockRank.REGISTRY,
     reentrant=True,
 )
+
+
+@contextmanager
+def importing_alone() -> Iterator[None]:
+    """For ordinary ``from package import name`` lines. A lazy package does its importing when it is asked for the name, so the
+    fence has to be held until every name is in hand."""
+    with _THIRD_PARTY_IMPORT_LOCK:
+        yield
 
 
 def import_module_serialized(module_name: str) -> Any:
@@ -42,5 +52,6 @@ def import_attribute_serialized(module_name: str, attribute: str) -> Any:
     attr = str(attribute or "").strip()
     if not attr:
         raise ValueError("attribute must be non-empty")
-    module = import_module_serialized(module_name)
-    return getattr(module, attr)
+    # A lazy package does its importing when it is asked for the attribute, so that is done under the fence too.
+    with _THIRD_PARTY_IMPORT_LOCK:
+        return getattr(import_module_serialized(module_name), attr)

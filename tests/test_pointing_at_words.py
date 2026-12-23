@@ -25,8 +25,8 @@ def test_scores_match_all_ordered_subspans():
                 assert read.of(start, end) == exact
 
 
-@pytest.mark.parametrize(("architecture", "device"), [("deberta-v2", "cpu"), ("electra", "mps")])
-def test_reader_selects_the_device_before_moving_weights(monkeypatch, tmp_path, architecture, device):
+@pytest.mark.parametrize(("chip", "device"), [(True, "mps"), (False, "cpu")])
+def test_a_reader_goes_on_the_chip_where_there_is_one(monkeypatch, tmp_path, chip, device):
     import torch
     from transformers import AutoTokenizer
 
@@ -34,11 +34,9 @@ def test_reader_selects_the_device_before_moving_weights(monkeypatch, tmp_path, 
 
     moved = []
     tokenization = []
-    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: chip)
 
     class Weights:
-        config = SimpleNamespace(model_type=architecture)
-
         def eval(self):
             return self
 

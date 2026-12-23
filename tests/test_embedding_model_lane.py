@@ -90,7 +90,9 @@ def _install_fake_embedding_dependencies(
             _model_name: str,
             truncate_dim: int | None = None,
             local_files_only: bool = False,
+            model_kwargs: dict | None = None,
         ) -> None:
+            assert model_kwargs and set(model_kwargs) == {"dtype"}, "loaded in full (core/utils/weights_in_full.py)"
             assert truncate_dim == embedding_model.VECTOR_DIM, (
                 f"encoder must be pinned to {embedding_model.VECTOR_DIM} dims; "
                 f"got truncate_dim={truncate_dim!r}"
@@ -98,6 +100,9 @@ def _install_fake_embedding_dependencies(
             loading_preemptibility.append(
                 bool(controller.snapshot()["owners"][0]["preemptible"])
             )
+
+        def parameters(self):
+            return iter(())
 
         def encode(self, texts, **_kwargs):
             if self.block:
@@ -112,6 +117,7 @@ def _install_fake_embedding_dependencies(
     monkeypatch.setitem(sys.modules, "sentence_transformers", sentence_transformers)
 
     torch = ModuleType("torch")
+    torch.float32, torch.bfloat16 = "float32", "bfloat16"
     torch.backends = SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))
     monkeypatch.setitem(sys.modules, "torch", torch)
 

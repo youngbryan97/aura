@@ -16,6 +16,8 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.third_party_imports import importing_alone
+from core.utils.weights_in_full import in_full
 
 logger = logging.getLogger("Aura.Epistemics.Reads")
 
@@ -34,9 +36,10 @@ def _reader() -> tuple[Any, dict[str, int]] | None:
             return _LOADED["model"]
         found: tuple[Any, dict[str, int]] | None = None
         try:
-            from sentence_transformers import CrossEncoder
+            with importing_alone():
+                from sentence_transformers import CrossEncoder
 
-            model = CrossEncoder(READER, local_files_only=True)
+            model = CrossEncoder(READER, local_files_only=True, model_kwargs=in_full())
             names = getattr(getattr(model, "model", None), "config", None)
             labels = {str(name).lower(): int(index) for index, name in dict(getattr(names, "id2label", {}) or {}).items()}
             if {"entailment", "contradiction"} <= set(labels):

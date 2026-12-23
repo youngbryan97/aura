@@ -16,6 +16,8 @@ import logging
 from typing import Any
 
 from core.runtime.lockdep import checked_lock
+from core.runtime.third_party_imports import importing_alone
+from core.utils.weights_in_full import in_full
 
 logger = logging.getLogger("Aura.Perception.WhoIsInIt")
 
@@ -64,10 +66,11 @@ def _reader() -> Any | None:
                 logger.info("who is in what she watches waits for room in the model lane: %s", exc)
                 return None
         try:
-            from transformers import AutoModelForTokenClassification, AutoTokenizer, pipeline
+            with importing_alone():
+                from transformers import AutoModelForTokenClassification, AutoTokenizer, pipeline
 
             tokenizer = AutoTokenizer.from_pretrained(NER_MODEL, local_files_only=True)
-            model = AutoModelForTokenClassification.from_pretrained(NER_MODEL, local_files_only=True)
+            model = AutoModelForTokenClassification.from_pretrained(NER_MODEL, local_files_only=True, **in_full())
             _READER["pipeline"] = pipeline("token-classification", model=model, tokenizer=tokenizer,
                                            aggregation_strategy="first", device="cpu")
         except (ImportError, OSError, ValueError, RuntimeError) as exc:

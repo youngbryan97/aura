@@ -48,7 +48,9 @@ from typing import Any, Literal
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
-from core.utils.lengths_on_metal import padding_for, reader_device
+from core.runtime.third_party_imports import importing_alone
+from core.utils.lengths_on_metal import padding_for
+from core.utils.weights_in_full import in_full
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
@@ -238,18 +240,16 @@ def _reader() -> Callable[[str, str], str] | None:
             return _LOADED["read"]
         read = None
         try:
-            import torch
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+            with importing_alone():
+                import torch
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
             tokenizer = AutoTokenizer.from_pretrained(READER, local_files_only=True)
             # A premise too long for the model loses its beginning: her sentence, and the newest lines, come last.
             tokenizer.truncation_side = "left"
-            # The checkpoint ships half-precision weights. On CPU the
-            # DeBERTa attention path also produces float32 intermediates.
-            model = AutoModelForSequenceClassification.from_pretrained(
-                READER, local_files_only=True, dtype=torch.float32,
-            ).eval()
-            device = reader_device(model.config, mps_available=torch.backends.mps.is_available())
+            # Its file is in half precision (core/utils/weights_in_full.py).
+            model = AutoModelForSequenceClassification.from_pretrained(READER, local_files_only=True, **in_full()).eval()
+            device = "mps" if torch.backends.mps.is_available() else "cpu"
             model = model.to(device)
             labels = {index: str(name).lower() for index, name in model.config.id2label.items()}
             if {"entailment", "contradiction"} <= set(labels.values()):
@@ -295,7 +295,8 @@ def spelled_whole(word: str) -> bool | None:
         spell = _LOADED.get("spell")
         if spell is None and "spell" not in _LOADED:
             try:
-                from transformers import AutoTokenizer
+                with importing_alone():
+                    from transformers import AutoTokenizer
 
                 spell = AutoTokenizer.from_pretrained(READER, local_files_only=True).tokenize
             except Exception as exc:  # noqa: BLE001 - a reader with no spelling knows no word by it

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from core.language.pointing_at_words import KeptReader, put_on_the_chip, read_with
+from core.runtime.third_party_imports import importing_alone
 
 __all__ = ["BEGAN_AS", "how_well_each_answers"]
 
@@ -29,8 +30,9 @@ def how_well_each_answers(question: str, sentences: Sequence[str]) -> list[float
 
 
 def _loaded(where: Path) -> Any:
-    import torch
-    from transformers import AutoModelForSequenceClassification
+    with importing_alone():
+        import torch
+        from transformers import AutoModelForSequenceClassification
 
     model, rows_of = put_on_the_chip(AutoModelForSequenceClassification, where, _TOGETHER, truncation=True, max_length=_LONGEST)
 

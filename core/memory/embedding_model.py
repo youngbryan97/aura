@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.utils.lengths_on_metal import padding_for
+from core.utils.weights_in_full import held_at, in_full
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,9 @@ logger = logging.getLogger(__name__)
 #: because sentence-transformers special-cases its own org; a fully qualified
 #: id is what the model lane admits and what the manifest records.
 REPO_ID = "Qwen/Qwen3-Embedding-0.6B"
+
+#: The precision its file is in, and the one every vector she has kept was made at.
+WEIGHTS_AT = "bfloat16"
 
 #: Output width. Held at 384 deliberately — see module docstring.
 VECTOR_DIM = 384
@@ -396,10 +400,11 @@ def load_encoder(*, model_lane_lease: Any, device: str | None = None) -> Any:
         # whether the model had changed, and with no network it waited out
         # the hub's retries before using the copy already on disk. She is
         # local; a missing network is not a reason to wait.
-        model = sentence_transformer_cls(REPO_ID, truncate_dim=VECTOR_DIM, local_files_only=True)
+        model = sentence_transformer_cls(REPO_ID, truncate_dim=VECTOR_DIM, local_files_only=True, model_kwargs=in_full())
     except OSError:
         # Not on this machine yet: the one download there is.
-        model = sentence_transformer_cls(REPO_ID, truncate_dim=VECTOR_DIM)
+        model = sentence_transformer_cls(REPO_ID, truncate_dim=VECTOR_DIM, model_kwargs=in_full())
+    held_at(model, WEIGHTS_AT)
     assert_window_matches_model(model)
     if device:
         model = model.to(device)

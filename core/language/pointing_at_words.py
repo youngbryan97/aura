@@ -23,7 +23,9 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
-from core.utils.lengths_on_metal import padding_for, reader_device
+from core.runtime.third_party_imports import importing_alone
+from core.utils.lengths_on_metal import padding_for
+from core.utils.weights_in_full import in_full
 
 logger = logging.getLogger("Aura.Language.PointingAtWords")
 
@@ -165,11 +167,12 @@ def _there(where: str, without: str) -> bool:
 def put_on_the_chip(kind: Any, where: Path, together: int, **how: Any) -> tuple[Any, Callable[[Sequence[tuple[str, str]]], Any]]:
     """The model of ``kind`` kept at ``where``, and what makes its input out of pairs of texts, tokenized as ``how`` says. The last
     pair fills a batch up to ``together``, so that the chip compiles for few shapes."""
-    import torch
-    from transformers import AutoTokenizer
+    with importing_alone():
+        import torch
+        from transformers import AutoTokenizer
 
-    model = kind.from_pretrained(where, local_files_only=True, dtype=torch.float32).eval()
-    device = reader_device(model.config, mps_available=torch.backends.mps.is_available())
+    model = kind.from_pretrained(where, local_files_only=True, **in_full()).eval()
+    device = "mps" if torch.backends.mps.is_available() else "cpu"
     tokenizer = AutoTokenizer.from_pretrained(where, local_files_only=True)
 
     def rows_of(pairs: Sequence[tuple[str, str]]) -> Any:
@@ -181,7 +184,9 @@ def put_on_the_chip(kind: Any, where: Path, together: int, **how: Any) -> tuple[
 
 def _loaded(where: Path) -> Any:
     import torch
-    from transformers import AutoModelForQuestionAnswering
+
+    with importing_alone():
+        from transformers import AutoModelForQuestionAnswering
 
     model, rows_of = put_on_the_chip(AutoModelForQuestionAnswering, where, _ROWS, truncation="only_second", return_offsets_mapping=True)
 

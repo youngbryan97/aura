@@ -24,6 +24,8 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
+from core.runtime.third_party_imports import importing_alone
+from core.utils.weights_in_full import in_full
 
 #: The entailment model, by its Hugging Face name.
 READER = "cross-encoder/nli-deberta-v3-base"
@@ -39,9 +41,10 @@ def _reader() -> tuple[Any, dict[str, int]] | None:
             return _LOADED["model"]
         found: tuple[Any, dict[str, int]] | None = None
         try:
-            from sentence_transformers import CrossEncoder
+            with importing_alone():
+                from sentence_transformers import CrossEncoder
 
-            model = CrossEncoder(READER, local_files_only=True)
+            model = CrossEncoder(READER, local_files_only=True, model_kwargs=in_full())
             names = getattr(getattr(model, "config", None), "id2label", None) or getattr(
                 getattr(getattr(model, "model", None), "config", None), "id2label", {}
             )

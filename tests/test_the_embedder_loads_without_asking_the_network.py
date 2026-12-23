@@ -19,6 +19,9 @@ from core.memory import embedding_model
 class _Model:
     max_seq_length = embedding_model.MAX_INPUT_TOKENS
 
+    def parameters(self):
+        return iter(())
+
 
 def _patch(monkeypatch: pytest.MonkeyPatch, cached: bool) -> list[dict]:
     calls: list[dict] = []
