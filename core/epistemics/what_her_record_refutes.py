@@ -244,7 +244,11 @@ def _reader() -> Callable[[str, str], str] | None:
             tokenizer = AutoTokenizer.from_pretrained(READER, local_files_only=True)
             # A premise too long for the model loses its beginning: her sentence, and the newest lines, come last.
             tokenizer.truncation_side = "left"
-            model = AutoModelForSequenceClassification.from_pretrained(READER, local_files_only=True).eval()
+            # The checkpoint ships half-precision weights. On CPU the
+            # DeBERTa attention path also produces float32 intermediates.
+            model = AutoModelForSequenceClassification.from_pretrained(
+                READER, local_files_only=True, dtype=torch.float32,
+            ).eval()
             device = reader_device(model.config, mps_available=torch.backends.mps.is_available())
             model = model.to(device)
             labels = {index: str(name).lower() for index, name in model.config.id2label.items()}

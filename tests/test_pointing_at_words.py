@@ -56,5 +56,6 @@ def test_reader_selects_the_device_before_moving_weights(monkeypatch, tmp_path, 
     batch([("request", "text")])
     assert moved == [device]
     first, second, options = tokenization[0]
-    assert first == ["request", "request"] and second == ["text", "text"]
+    batch_size = 2 if device == "mps" else 1
+    assert first == ["request"] * batch_size and second == ["text"] * batch_size
     assert ("pad_to_multiple_of" in options) == (device == "mps")

@@ -173,7 +173,7 @@ def put_on_the_chip(kind: Any, where: Path, together: int, **how: Any) -> tuple[
     tokenizer = AutoTokenizer.from_pretrained(where, local_files_only=True)
 
     def rows_of(pairs: Sequence[tuple[str, str]]) -> Any:
-        rows = [*pairs, *pairs[-1:] * (-len(pairs) % together)]
+        rows = [*pairs, *pairs[-1:] * (-len(pairs) % together)] if device == "mps" else pairs
         return tokenizer([first for first, _ in rows], [second for _, second in rows], return_tensors="pt", padding=True, **padding_for(device), **how)
 
     return model.to(device), rows_of
