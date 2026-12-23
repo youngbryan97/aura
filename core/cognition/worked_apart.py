@@ -28,6 +28,7 @@ from typing import Any
 from core.cognition.boolean_expression import evaluate_boolean_expression
 from core.cognition.boolean_law import apply_boolean_law, derive_boolean_law
 from core.cognition.paired_delimiters import complete_delimiter_prefix
+from core.cognition.predicate_reading import solve_predicate_question
 
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
 
@@ -1833,6 +1834,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
+    "finite predicate reading": solve_predicate_question,
     "prediction from observations": _observation_prediction,
     "boolean expression": evaluate_boolean_expression,
     "boolean law": derive_boolean_law,
@@ -1869,7 +1871,6 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
     "observed_procedure": _observed_procedure,
-    "prediction from observations": _observation_prediction,
     "observed procedure comparison": _observed_procedure_comparison,
     "procedure observation": _procedure_observation,
     "finite state abstraction": _finite_state_abstraction,
@@ -1899,8 +1900,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "motion investigation": _motion_investigation,
     "finite abstraction transfer": _finite_abstraction_transfer,
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
-    "integer function plot": _integer_function_plot,
-    **_REPLAYABLE_ENGINES,
+    "integer function plot": _integer_function_plot, **_REPLAYABLE_ENGINES,
     "thermal equilibration": _thermal_equilibration,
     "numeric scale": _numeric_scale,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,

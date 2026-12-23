@@ -85,6 +85,7 @@ from core.cognition.observed_task_learning import ObservedTaskEvaluation
 from core.cognition.observation_prediction import ObservationPrediction, read_observation_prediction
 from core.cognition.paired_delimiters import PairedDelimiters, read_paired_delimiters
 from core.cognition.plot_integer_function import IntegerFunctionPlot
+from core.cognition.predicate_reading import PredicateQuestion, read_predicate_question
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.settled_from_the_words import (
@@ -647,6 +648,13 @@ async def boolean_law(concern: Concern) -> Worked | DeferredWork | None:
             "replays a previously checked law and evaluates independently supplied assignments")
 async def boolean_law_application(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("boolean law application", BooleanLawApplication, concern)
+
+
+@_exact_way("finite predicate reading", PredicateQuestion, "checking each reading of a finite count",
+            "compares the members selected by every admitted interpretation on the supplied interval",
+            read_surface=read_predicate_question)
+async def finite_predicate_reading(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite predicate reading", PredicateQuestion, concern)
 
 
 @_exact_way("count relations", CountProblem, "deriving counts from related quantities",

@@ -257,13 +257,15 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     reference = ""
     if notation is None and allow_named:
         from core.cognition.observation_prediction import potential_observation_followup
+        from core.cognition.predicate_reading import clarified_predicate, possible_clarification
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
-        if potential_observation_followup(said):
+        if possible_clarification(said) or potential_observation_followup(said):
             recent = await _recent_completed_conversation_exchanges(
                 current_user_message=said, session_id=scope.session_id, limit=4, allow_cross_session=False,
             )
-            continuation = await asyncio.to_thread(_continued_prediction, recent, said, scope.session_id)
+            carry = clarified_predicate if possible_clarification(said) else _continued_prediction
+            continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
             if continuation is not None:
                 notation, reference = continuation
     if notation is None:
