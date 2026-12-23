@@ -40,7 +40,7 @@ def nearby_calendar(day: date) -> str:
 
 # A whole, present-tense local attribution. No inferring a speaker's date
 # from a mention, an open question, a clock in another place or a conditional.
-_TIME = r"(?:\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?\s+on\s+)?"
+_TIME = r"(?P<clock>\d{1,2}:\d{2}(?:\s*[ap]\.?m\.?)?\s+on\s+)?"
 _LINK = r"(?:'s|\s+(?:is|was|will be|falls(?: on)?))\s+"
 _WHEN = r"today|tonight|tomorrow|yesterday"
 _EVENT = r"(?:christmas|xmas)(?: (?:day|eve))?|new year'?s (?:day|eve)"
@@ -55,7 +55,7 @@ _DATE = re.compile(
 )
 _DIRECT = re.compile(
     rf"(?:^|(?<=[.!?])[ \t])[ \t]*(?:(?P<when>it|{_WHEN})(?P<link>{_LINK})"
-    rf"(?:already |now )?{_TIME}(?P<name>[\w ,']{{3,52}})|"
+    rf"(?P<now>already |now )?{_TIME}(?P<name>[\w ,']{{3,52}})|"
     rf"(?P<reverse>{_EVENT}|{_DOW}){_LINK}(?P<relative>{_WHEN}))(?=[.!](?:\s|$)|$)",
     re.I | re.M,
 )
@@ -65,6 +65,17 @@ _OTHER_FRAME = re.compile(
     r"(?:story|scene|poem|dialogue|lyrics|script|novel)|"
     r"(?:date|time|day|today|tomorrow|yesterday)\b.{0,24}\b(?:in|over in|for)\s+\w+)", re.I,
 )
+
+
+# A day the request brings with it. "If today is Monday, what day is tomorrow?" is about that Monday.
+_NAMES_A_DAY = re.compile(
+    rf"\b(?:{_DOW}|{_EVENT}|(?:{_MON}) (?:the )?{_NUM}|(?:the )?{_NUM} (?:of )?(?:{_MON})|\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}/\d{{1,2}})\b", re.I)
+# One question about this clock: "What day is it?", "What's today's date?", "Is it Christmas Eve today?"
+_ASKS_ABOUT_NOW = re.compile(
+    rf"\s*(?:(?:hey|hi|so|and|ok(?:ay)?)[, ]+)?(?:what(?:'s| is)? (?:the |today's )?(?:day|date|time)(?: of the week)?(?: is it| is today| today| it is)?"
+    rf"|what(?:'s| is) today|is (?:it|today|tonight|tomorrow) (?:already )?(?:{_DATE.pattern.replace('?P<', '?P<_')}))"
+    r"(?: (?:today|tonight|tomorrow|now|right now|already))*\s*[?.!]*\s*", re.I)
+_ASKS_WHEN = re.compile(r"\b(?:when|(?:what|which)(?:'s| is| was)? (?:the )?(?:day|date|holiday|night|evening))\b", re.I)
 
 
 def _contradicts(name: str, day: date) -> bool:
@@ -88,13 +99,20 @@ def _contradicts(name: str, day: date) -> bool:
 def conflicts_with_local_calendar(reply: str, *, request: str = "", today: date | None = None) -> bool:
     if not re.search(r"\b(?:it['’]s|it is|today|tonight|tomorrow|yesterday)\b", reply, re.I):
         return False
-    if _OTHER_FRAME.search(request):
+    asked = request.replace("’", "'")
+    about_now = bool(_ASKS_ABOUT_NOW.fullmatch(asked))
+    if _OTHER_FRAME.search(asked) or (_NAMES_A_DAY.search(asked) and not about_now):
         return False
     visible = speaker_framing(reply).replace("’", "'").replace("*", "")
     base = today or local_day()
     for match in _DIRECT.finditer(visible):
         when = (match["relative"] or match["when"]).lower()
         if when == "it" and match["link"].strip().lower() not in {"is", "'s"}:
+            continue
+        # "It's Friday" answers for whatever was asked about: an appointment, an invoice, the second flight.
+        # It is this clock with the hour, with "already", after a question about now, or as a holiday nobody asked the day of.
+        unprompted = re.search(_EVENT, match["name"] or "", re.I) and not _ASKS_WHEN.search(asked)
+        if when == "it" and not (about_now or match["clock"] or match["now"] or unprompted):
             continue
         day = base + timedelta(days=_RELATIVE[when])
         if _contradicts(match["reverse"] or match["name"], day):

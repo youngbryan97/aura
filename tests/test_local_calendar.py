@@ -88,3 +88,24 @@ def test_clock_conflict_fails_worker_retry_salvage_and_cooperative_cancellation(
     assert not _terminal_contract_refusal(job, reply.replace("Christmas Eve", "Wednesday"))
     job["user_surface_validation_prompt"] = "Reply exactly: It's Christmas Eve."
     assert not _terminal_contract_refusal(job, "It's Christmas Eve.")
+
+
+@pytest.mark.parametrize(("asked", "answer"), [
+    ("If today is Monday, what day is tomorrow?", "Tomorrow is Tuesday."),
+    ("The day before yesterday was Thursday. What day is it today?", "Today is Saturday."),
+    ("What day of the week is Christmas 2027?", "It is Saturday."),
+    ("What day is Ana's appointment? She wrote: dentist Friday 9am.", "It's Friday."),
+    ("What's the date of the invoice?", "It is 4 March 2026."),
+    ("And the second flight?", "It's Friday."), ("Which night is the office party?", "It's Christmas Eve."),
+])
+def test_a_day_the_question_is_about_is_not_this_clock(asked, answer):
+    assert not conflicts_with_local_calendar(answer, request=asked, today=DAY)
+
+
+@pytest.mark.parametrize(("asked", "answer"), [
+    ("What day is it?", "It's Friday."), ("What’s today’s date?", "It’s December 24."),
+    ("Is it Christmas Eve today?", "Yes. It's Christmas Eve."), ("hey, what day is it today", "Today is Friday."),
+    ("Is tomorrow Friday?", "Yes. Tomorrow is Friday."), ("How are you?", "Tired. It's 3:29 on Christmas Eve."),
+])
+def test_a_question_about_now_is_still_held_to_this_clock(asked, answer):
+    assert conflicts_with_local_calendar(answer, request=asked, today=DAY)
