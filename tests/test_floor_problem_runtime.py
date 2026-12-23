@@ -806,6 +806,9 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
         (f"Solve {problem}", "exact minimax value is 5"),
         (f"Could you solve {problem}?", "exact minimax value is 5"),
         (f"Please, solve: {problem}", "exact minimax value is 5"),
+        ("What's the margin under optimal play? After seeing x, Jo picks an integer y from 0 through 1. "
+         "The margin is (x-y)^2. Mei chooses an integer x from 0 to 1 to maximize the margin. "
+         "Jo tries to minimize the margin.", "exact minimax value is 0"),
         ("Is n^5 - n divisible by 30 for all integers n?", "divisible by 30 for every integer assignment"),
     ]
     for question, expected in cases:
@@ -824,6 +827,8 @@ async def test_owner_chat_executes_an_exactly_bound_floor_instruction(monkeypatc
         answer = json.loads((await chat.api_chat(body, request, None, None)).body)
         assert answer["status"] == "floor_proved"
         assert expected in answer["response"]
+        if "Jo picks" in question:
+            assert answer["response"].index("Mei chooses") < answer["response"].index("Jo chooses")
 
 
 async def test_floor_admission_leaves_the_event_loop_and_skips_nonformal_turns(monkeypatch):

@@ -48,6 +48,10 @@ class FloorAnswer:
     receipt: dict[str, Any] | None = None
     complete: bool = False
 
+    @property
+    def deferred(self) -> bool:
+        return self.status == FLOOR_INPUT_DEFERRED or bool(self.receipt and self.receipt.get("resource_admission"))
+
 
 async def work_out_floor_problem(
     message: str, admitted: FloorTurnInput, *, task: str, origin: str, source_roots: frozenset[str] = frozenset(),
@@ -55,6 +59,14 @@ async def work_out_floor_problem(
     """Use the same checked computation for conversational and retained work."""
     if admitted.source_sha256 != hashlib.sha256(message.encode()).hexdigest():
         return None
+
+    # Bind the entire interpretation, including any clause order and
+    # corrections, even if a caller stripped all natural-language metadata.
+    try:
+        if await read_floor_input(message) != admitted:
+            return None
+    except FloorInputDeferred as exc:
+        return FloorAnswer(str(exc), FLOOR_INPUT_DEFERRED)
 
     from core.cognition.floor_problem import (
         FloorProblemRequest,

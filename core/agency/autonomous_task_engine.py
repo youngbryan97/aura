@@ -3054,7 +3054,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             if answer is None:
                 return {"ok": False, "error": "No proof was established for the admitted input"}
             receipt = answer.receipt or {}
-            if receipt.get("resource_admission"):
+            if answer.deferred:
                 return {"ok": False, "status": "deferred", "reason": answer.text}
             if not answer.complete:
                 return {"ok": False, "error": answer.text}

@@ -187,7 +187,7 @@ class GoalPlanner:
                 return StepActionResult(False, "The proof worker did not return a checked result.")
             self._emit(goal, "floor", result.text)
             if not result.complete or not result.receipt:
-                held = bool(result.receipt and result.receipt.get("resource_admission"))
+                held = result.deferred
                 return StepActionResult(False, result.text, deferred=held)
             proof = result.receipt["receipt_sha256"]
             return StepActionResult(

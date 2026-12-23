@@ -4,7 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from core.reasoning.observed_choices import ChoiceReading
 
 _SCHEMA = "aura.floor_problem.v1"
 _SOLVE_ACTION = "solve"
@@ -15,16 +18,18 @@ class FloorTurnInput:
     data: str
     source_sha256: str
     show_receipt: bool
+    choices: ChoiceReading | None = None
 
 
 def has_floor_problem_syntax(message: str) -> bool:
     """Check for a typed document or a formal binder before scheduling a read."""
     from core.reasoning.integer_divisibility import fixed_divisor_question, integer_divisibility_question
+    from core.reasoning.observed_choices import could_describe_choices
     from core.reasoning.quantified_integer_problem import quantified_integer_problem_start
 
     text = message.strip()
     return len(text) <= 96_000 and (
-        text.startswith("{") or quantified_integer_problem_start(text) is not None
+        text.startswith("{") or quantified_integer_problem_start(text) is not None or could_describe_choices(text)
         or integer_divisibility_question(text) is not None or fixed_divisor_question(text) is not None
     )
 
@@ -97,6 +102,7 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
     text = message.strip()
     if len(text) > 96_000:
         return None
+    choices = None
     is_document = text.startswith("{")
     if is_document:
         try:
@@ -112,8 +118,13 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
         start = quantified_integer_problem_start(text)
         if start is None:
             from core.reasoning.integer_divisibility import read_fixed_divisor_question, read_integer_divisibility
+            from core.reasoning.observed_choices import read_choices
 
-            row = read_integer_divisibility(text) or read_fixed_divisor_question(text)
+            choices = read_choices(message)
+            if choices is not None:
+                row = read_quantified_integer_problem(choices.notation())
+            else:
+                row = read_integer_divisibility(text) or read_fixed_divisor_question(text)
         else:
             row = read_quantified_integer_problem(text[start:])
             if row is not None and start:
@@ -123,4 +134,4 @@ def floor_problem_from_message(message: str) -> FloorTurnInput | None:
     if not isinstance(row, dict) or row.get("schema") != _SCHEMA:
         return None
     return FloorTurnInput(json.dumps(row, separators=(",", ":")), hashlib.sha256(message.encode()).hexdigest(),
-                          show_receipt=is_document)
+                          show_receipt=is_document, choices=choices)

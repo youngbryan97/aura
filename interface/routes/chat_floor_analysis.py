@@ -55,15 +55,18 @@ def _render_floor_answer(answer: FloorAnswer, admitted: FloorTurnInput) -> str:
     from core.conversation.turn_evidence_custody import record_turn_grounding
 
     receipt = answer.receipt
+    text = answer.text
+    if admitted.choices and answer.complete:
+        text += "\n\n" + admitted.choices.explain_order()
     if receipt is not None:
         record_turn_grounding(
             f"Floor {receipt['kind']} request finished with {answer.status} under receipt {receipt['receipt_sha256']}."
         )
         if answer.status in {"floor_proved", "floor_refuted"}:
-            record_solved_answer(f"Floor {receipt['kind']} proof", answer.text)
+            record_solved_answer(f"Floor {receipt['kind']} proof", text)
         if admitted.show_receipt and answer.status != "invalid_floor_request":
             return f"{answer.text}\n\n```json\n{json.dumps(receipt, sort_keys=True, indent=2)}\n```"
-    return answer.text
+    return text
 
 
 async def _work_observed_native_problem(
@@ -160,7 +163,7 @@ async def _work_observed_problem(
     return OperationOutput(
         _render_floor_answer(answer, admitted) if show_receipt else answer.text,
         answer.complete, status=answer.status,
-        computation_deferred=(answer.receipt or {}).get("resource_admission") is not None,
+        computation_deferred=answer.deferred,
         computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete and answer.receipt else (),
     )
 
