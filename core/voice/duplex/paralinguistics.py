@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from core.voice.duplex.timed_emphasis import Emphasis, TimedWord, locate_emphasis
+
 logger = logging.getLogger("Aura.Voice.Paralinguistics")
 
 # Human speech F0 essentially lives here. Searching wider invites
@@ -148,8 +150,7 @@ def analyze(signal: np.ndarray, sample_rate: int, *, word_count: int = 0) -> Voi
         hi = float(np.percentile(voiced, 90))
         if lo > 0:
             sig.f0_range_semitones = float(12.0 * np.log2(max(hi, 1e-6) / lo))
-        # Final contour decides question-vs-statement more reliably than
-        # punctuation the ASR guessed at.
+        # Measure the contour independently of the recognizer's punctuation.
         tail = voiced[-max(3, voiced.size // 5):]
         if tail.size >= 3 and tail[0] > 0:
             sig.final_slope_semitones = float(
@@ -284,28 +285,51 @@ class SpeakerBaseline:
 def stressed_words(
     signal: np.ndarray,
     sample_rate: int,
-    words: list[tuple[str, float, float]] | tuple[tuple[str, float, float], ...],
+    words: list[TimedWord] | tuple[TimedWord, ...],
 ) -> tuple[str, ...]:
-    """The words this utterance leaned on, measured against its own other words.
+    """Return the measured words for callers without a transcript."""
+    spans = _timings(signal, sample_rate, words)
+    return tuple(spans[i][0] for i in _stressed_indices(signal, sample_rate, spans))
 
-    Stress is how a speaker marks the word that carries the point: "I did not
-    say that" and "I did not say that" are different sentences. A word is
-    leaned on when its pitch peak, its loudness and its length per letter stand
+
+def _timings(
+    signal: np.ndarray, sample_rate: int, words: list[TimedWord] | tuple[TimedWord, ...]
+) -> list[TimedWord]:
+    """Require ordered intervals within the recording, allowing sample rounding."""
+    if signal.size == 0 or sample_rate <= 0:
+        return []
+    spans = []
+    previous = 0
+    for text, start, end in words:
+        if not str(text).strip():
+            continue
+        start, end = float(start), float(end)
+        if not 0 <= start < end <= (signal.size + 1) / sample_rate:
+            return []
+        a, b = round(start * sample_rate), min(signal.size, round(end * sample_rate))
+        if a < previous or b <= a:
+            return []
+        spans.append((str(text).strip(), start, end))
+        previous = b
+    return spans
+
+
+def _stressed_indices(
+    signal: np.ndarray, sample_rate: int, spans: list[TimedWord]
+) -> tuple[int, ...]:
+    """Measure each word against the other words in this utterance.
+
+    A word is prominent when its pitch peak, loudness and length per letter stand
     out from the rest of the same utterance, so the comparison is with this
     speaker at this moment rather than with anyone's norm. Each measure is a
     z-score across the utterance's words, a word's prominence is the mean of
-    the scores it has, and the words past the module's own notability line are
+    the scores it has, and the indices of words past the notability line are
     returned in the order they were said. Fewer than three words give nothing to
     compare against, and an utterance said evenly stresses nothing.
 
     `words` are (text, start, end) in seconds from the start of `signal`.
     """
-    spans = [
-        (str(text).strip(), float(start), float(end))
-        for text, start, end in words
-        if str(text).strip() and float(end) > float(start)
-    ]
-    if len(spans) < 3 or signal.size == 0 or sample_rate <= 0:
+    if len(spans) < 3:
         return ()
 
     f0 = estimate_f0(signal, sample_rate)
@@ -321,11 +345,11 @@ def stressed_words(
     for text, start, end in spans:
         letters = max(1, sum(ch.isalnum() for ch in text))
         lengths.append((end - start) / letters)
-        a = max(0, int(start * sample_rate))
-        b = min(signal.size, int(end * sample_rate))
+        a = round(start * sample_rate)
+        b = min(signal.size, round(end * sample_rate))
         chunk = signal[a:b].astype(np.float64)
         energies.append(float(np.sqrt(np.mean(np.square(chunk)))) if chunk.size else 0.0)
-        inside = f0[(centres >= start) & (centres <= end)] if f0.size else np.zeros(0)
+        inside = f0[(centres >= start) & (centres < end)] if f0.size else np.zeros(0)
         inside = inside[~np.isnan(inside)]
         if inside.size and median_f0 > 0:
             peaks.append(float(12.0 * np.log2(float(np.max(inside)) / median_f0)))
@@ -348,7 +372,7 @@ def stressed_words(
     scores = np.vstack([zscores(lengths), zscores(energies), zscores(peaks)])
     counted = (~np.isnan(scores)).sum(axis=0)
     prominence = np.where(counted > 0, np.nansum(scores, axis=0) / np.maximum(counted, 1), 0.0)
-    return tuple(text for (text, _, _), value in zip(spans, prominence, strict=True) if value >= _NOTABLE_Z)
+    return tuple(i for i, value in enumerate(prominence) if value >= _NOTABLE_Z and energies[i] > 0)
 
 
 @dataclass(slots=True)
@@ -364,17 +388,32 @@ class DeliveryReading:
     hesitant: bool = False
     #: The words they leaned on, from `stressed_words`, in the order said.
     stressed: tuple[str, ...] = ()
+    emphasis: tuple[Emphasis, ...] = ()
+    falling_final: bool = False
+
+    def hear_words(
+        self, signal: np.ndarray, sample_rate: int, transcript: str, words: tuple[TimedWord, ...]
+    ) -> None:
+        """Keep the audio interval and the exact occurrence together."""
+        spans = _timings(signal, sample_rate, words)
+        self.emphasis = locate_emphasis(transcript, spans, _stressed_indices(signal, sample_rate, spans))
+        self.stressed = tuple(item.text for item in self.emphasis)
 
     @property
     def notable(self) -> bool:
-        return bool(self.descriptors or self.stressed)
+        return bool(self.descriptors or self.stressed or self.rising_final or self.falling_final)
 
     def as_context(self) -> str:
         """A short observation for her mind, or "" when nothing stands out."""
         parts: list[str] = []
         if self.descriptors:
             parts.append(f"[you can hear that the user sounds {', '.join(self.descriptors)}]")
-        if self.stressed:
+        if self.rising_final or self.falling_final:
+            change = "rose" if self.rising_final else "fell"
+            parts.append(f"[pitch {change} at the end of the utterance]")
+        if self.emphasis:
+            parts.append("[audible emphasis on " + ", ".join(item.description() for item in self.emphasis) + "]")
+        elif self.stressed:
             parts.append(f"[you can hear them lean on: {', '.join(self.stressed)}]")
         return " ".join(parts)
 
@@ -394,6 +433,7 @@ def interpret(sig: VoiceSignature, baseline: SpeakerBaseline) -> DeliveryReading
     reading.rate_z = baseline.rate_z(sig)
     reading.pitch_z = baseline.f0_z(sig)
     reading.rising_final = sig.final_slope_semitones > 1.5
+    reading.falling_final = sig.final_slope_semitones < -1.5
 
     descriptors: list[str] = []
 

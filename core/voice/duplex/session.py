@@ -24,7 +24,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any
 
@@ -63,7 +63,6 @@ from core.voice.duplex.paralinguistics import (
     SpeakerBaseline,
     VoiceSignature,
     convergence_factors,
-    stressed_words,
 )
 from core.voice.duplex.paralinguistics import (
     analyze as analyze_delivery,
@@ -710,9 +709,7 @@ class DuplexVoiceSession:
             )
             # Admission decides whether this observation can update the baseline.
             self._delivery = interpret_delivery(signature, self._speaker_baseline)
-            # And the words they leaned on, read against the rest of what they
-            # said, now that recognition keeps when each word was said.
-            self._delivery.stressed = stressed_words(audio, CAPTURE_RATE, words)
+            self._delivery.hear_words(audio, CAPTURE_RATE, transcript, words)
             return signature
         except (ValueError, TypeError, FloatingPointError, ZeroDivisionError) as exc:
             record_degradation(
@@ -1079,6 +1076,7 @@ class DuplexVoiceSession:
             # because how near and how loudly something was said is evidence
             # about who it was said to.
             signature = self._read_delivery(audio, transcript, final.words)
+            delivery = self._delivery
 
             # Was that meant for her? On an open microphone this is the
             # question that decides whether she is present in the room or
@@ -1128,8 +1126,9 @@ class DuplexVoiceSession:
                 {
                     "transcript": transcript,
                     "reason": reason,
-                    "delivery": list(self._delivery.descriptors),
-                    "stressed": list(self._delivery.stressed),
+                    "delivery": list(delivery.descriptors),
+                    "stressed": list(delivery.stressed),
+                    "emphasis": [asdict(item) for item in delivery.emphasis],
                 },
             )
 
@@ -1144,7 +1143,7 @@ class DuplexVoiceSession:
             # compensated for it was why spoken answers were shallower than
             # the same question typed.
             turn = await self._mind.respond_streaming(
-                transcript, delivery_context=self._delivery.as_context()
+                transcript, delivery_context=delivery.as_context()
             )
             if turn is None:
                 await self._set_state(SessionState.LISTENING)
