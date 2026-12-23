@@ -20,6 +20,7 @@ from core.language.what_a_word_names import an_act_of, noun_senses_of_kind
 __all__ = ["is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it"]
 
 _OBJECT = frozenset({"dobj", "obj"})
+_OF_WHAT = ("about", "of", "on", "for", "regarding", "concerning")
 
 
 def _can_be_writing(noun: Any) -> bool:
@@ -52,11 +53,23 @@ def _there_already(noun: Any) -> bool:
     return any(child.dep_ == "poss" or child.morph.get("Definite") == ["Def"] for child in noun.children)
 
 
+def _objects_of(word: Any) -> list[Any]:
+    """What a word takes, and what its prepositions take: "symbols" in "separated by six symbols"."""
+    return [below for child in word.children for below in ((child,) if child.dep_ in _OBJECT else child.children)
+            if below.dep_ in _OBJECT or below.dep_ == "pobj"]
+
+
+def _says_what_it_looks_like(clause: Any) -> bool:
+    """"Separated by six asterisk symbols", "wrapped in double brackets": a participle with nothing under it but marks."""
+    marks = _objects_of(clause)
+    return clause.dep_ == "acl" and clause.tag_ == "VBN" and bool(marks) and all(map(_can_be_writing, marks))
+
+
 def _has_a_subject(noun: Any) -> bool:
     """"A paragraph about bees", "the history of tea": something hangs from it, or from the act, that the writing is to be
     about."""
-    return any(child.dep_ == "prep" and child.lemma_ in ("about", "of", "on", "for", "regarding", "concerning")
-               or child.dep_ in ("acl", "relcl", "poss") for child in noun.children) or any(
+    return any(child.dep_ == "prep" and child.lemma_ in _OF_WHAT
+               or child.dep_ in ("acl", "relcl", "poss") and not _says_what_it_looks_like(child) for child in noun.children) or any(
         child.dep_ == "prep" and child.lemma_ in ("about", "regarding", "concerning") for child in noun.head.children)
 
 
@@ -66,10 +79,34 @@ def _of_her_reply(act: Any) -> bool:
         child.dep_ == "poss" and child.morph.get("Person") == ["2"] for child in word.children) for word in act.subtree)
 
 
+def _says_only_in_what_way(act: Any) -> bool:
+    """"Explain in a simple style", "answer with lowercase letters", "the letter n appears twice": nothing is named to speak
+    of, only the manner, the marks or who it is told to."""
+    if any(child.dep_ in ("ccomp", "xcomp", "advcl", "dative") for child in act.children):
+        return False
+    subject = next((child for child in act.children if child.dep_ in ("nsubj", "nsubjpass")), None)
+    if subject is not None:
+        return _can_be_writing(subject) and not _has_a_subject(subject)
+    led = [(child.lemma_.lower(), below) for child in act.children if child.dep_ == "prep" for below in child.children if below.dep_ == "pobj"]
+    return bool(led) and bool(an_act_of(act.lemma_.lower(), say=0, answer=0, explain=0, write=0)) and all(
+        by not in _OF_WHAT and not any(child.dep_ in ("prep", "poss", "relcl") for child in told.children)
+        and (_is_somebody(told) if by == "to" else _can_be_writing(told) or _is_a_way(told)) for by, told in led)
+
+
+def _is_a_way(noun: Any) -> bool:
+    return any((counted := noun_senses_of_kind(noun.lemma_.lower(), kind)) is not None and counted[0] for kind in ("manner", "language"))
+
+
+def _is_somebody(noun: Any) -> bool:
+    return (counted := noun_senses_of_kind(noun.lemma_.lower(), "person")) is not None and bool(counted[0])
+
+
 def _names_nothing_to_speak_of(act: Any) -> bool:
     if any(child.dep_ == "neg" for child in act.children) or _of_her_reply(act):
         return True
-    things = [child for child in act.children if child.dep_ in _OBJECT]
+    things = [child for child in act.children if child.dep_ in _OBJECT and any(letter.isalnum() for letter in child.text)]
+    if not things and _says_only_in_what_way(act):
+        return True
     if any(map(_there_already, things)) or any(_is_a_name(word) for thing in things for word in (thing, *thing.conjuncts)):
         return False
     under = [clause for child in act.children for clause in (child, *child.children) if clause.dep_ == "ccomp"]

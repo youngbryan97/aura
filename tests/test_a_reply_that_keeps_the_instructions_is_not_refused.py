@@ -134,6 +134,17 @@ def test_a_count_of_answers_is_no_sum():
     ("summarize the report", False),
     ("tell me what I should pack", False),
     ("name two rivers in Spain", False),
+    # Read as something left unanswered in 13 of 541 published replies on 23 December 2026, wrongly each time.
+    ("Give exactly two different responses, separated by 6 asterisk symbols", True),
+    ("Explain in a simple style.", True),
+    ("Answer with lowercase letters.", True),
+    ("It must contain at least 8 placeholders represented by square brackets.", True),
+    ("Respond in Korean.", True),
+    ("Give two reasons backed by figures from the report", False),
+    ("Explain the tides.", False),
+    ("Explain with an example from chess.", False),
+    ("Write to the landlord about the leak.", False),
+    ("Name a tree found in Peru.", False),
 ])
 def test_a_clause_about_the_writing_names_nothing_to_speak_of(clause, only):
     assert only_says_how_to_write_it(clause) is only
