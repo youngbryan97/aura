@@ -113,13 +113,55 @@ def test_the_named_sandbox_owns_the_literal_program():
         CodeREPLSkill.name: registered(CodeREPLSkill, CodeREPLInput),
         SovereignTerminalSkill.name: registered(SovereignTerminalSkill, TerminalInput),
     }
-    for request in ("Run `print(137)` in the Python sandbox.", "Execute `print(137)` in your Python sandbox."):
+    for request, code in (
+        ("Run `print(137)` in the Python sandbox.", "print(137)"),
+        ("Execute `print(137)` in your Python sandbox.", "print(137)"),
+        ("Run print(137) in the Python sandbox.", "print(137)"),
+        ("Run print(137) in the Python sandbox and show its stdout.", "print(137)"),
+        ("Run `print(137)` in the Python sandbox and show me its stderr.", "print(137)"),
+        ('Could you execute print("Chairs in rows") in your Python sandbox?', 'print("Chairs in rows")'),
+    ):
         complete = [row for row in read_operations(request, catalog) if row.arguments is not None]
         assert len(complete) == 1
         assert complete[0].name == CodeREPLSkill.name
         assert complete[0].effect_scope == "sandboxed_compute"
-        assert complete[0].arguments["code"] == "print(137)"
-    for request in ("Do not run `print(137)` in the Python sandbox.",
-                    "Run `pwd` in the terminal."):
+        assert complete[0].arguments["code"] == code
+    for request in (
+        "Do not run `print(137)` in the Python sandbox.",
+        "Do not run print(137) in the Python sandbox.",
+        "Run print(137) in the Python sandbox tomorrow.",
+        "Run print(137) or print(29) in the Python sandbox.",
+        "Run print(137) in the sandbox and execute print(29) in the sandbox.",
+        "Run print(137) # note) in the Python sandbox.",
+        "Run print(137) in another Python sandbox.",
+        "Run print(137) in the Python sandbox and show its stdout to him.",
+        "Run print(137) in the Python sandbox and show its token.",
+        "Run print(137) in the Python sandbox and do not show its stdout.",
+        "Run print(137) in the Python sandbox or show its stdout.",
+        "Run print(137) in the Python sandbox and show their stdout.",
+        "Run `pwd` in the terminal.",
+    ):
         assert not any(row.arguments is not None and row.name == CodeREPLSkill.name
                        for row in read_operations(request, catalog))
+
+
+@pytest.mark.asyncio
+async def test_process_output_is_shown_only_after_complete_capture(monkeypatch):
+    from core.cognition.operation_requests import OperationReading
+    from core.skills.code_repl import CodeREPLSkill
+    from interface.routes import chat_capability_inventory
+    from interface.routes.chat_bound_operation import execute_bound_operation
+
+    observed = {"ok": True, "returncode": 0, "stdout": "137\n", "stderr": ""}
+    async def returned(*args, **kwargs):
+        return observed
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", returned)
+    reading = OperationReading(CodeREPLSkill.name, None, "execute", "sandboxed_compute", {"code": "print(137)"}, "")
+    result = await execute_bound_operation("Run print(137) in the Python sandbox and show its stdout.", reading)
+    assert result.complete and result.execution_complete
+    assert "stdout" in result.text and "137" in result.text
+
+    del observed["stdout"]
+    result = await execute_bound_operation("Show its stdout.", reading)
+    assert not result.complete and result.status == "operation_output_unavailable"

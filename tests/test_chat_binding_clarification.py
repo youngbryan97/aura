@@ -5716,3 +5716,31 @@ def test_a_literal_command_can_receive_a_budget_in_its_declared_medium():
         "Give `pwd` sixteen metres in the terminal.",
     ):
         assert read_located_action(TerminalInput, request) == (None, "", None)
+
+
+@pytest.mark.asyncio
+async def test_sandbox_and_its_output_are_one_governed_chat_operation(monkeypatch):
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.code_repl import CodeREPLSkill
+    from core.skills.sovereign_terminal import SovereignTerminalSkill
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+
+    _registry(monkeypatch, _registration(CodeREPLSkill, "sandboxed_compute"),
+              _registration(SovereignTerminalSkill, "environment_change"))
+    execute = AsyncMock(return_value={"ok": True, "returncode": 0, "stdout": "29\n", "stderr": ""})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    request = "Run print(29) in the Python sandbox and show its stdout."
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(request)
+    body = json.loads(response.body)
+    assert body["status"] == "bound_operation_observed", body
+    assert body["live_turn_contract"]["semantic_completion_satisfied"] is True
+    assert body["live_turn_contract"]["model_generation_used"] is False
+    assert "29" in body["response"] and "stdout" in body["response"]
+    assert execute.await_count == 1
+    assert execute.await_args.args[0] == CodeREPLSkill.name
+    assert execute.await_args.args[1]["code"] == "print(29)"
+    assert execute.await_args.kwargs["objective"] == request
+    assert execute.await_args.kwargs["extra_context"]["authorised_effect_scope"] == "sandboxed_compute"

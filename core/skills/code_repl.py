@@ -30,6 +30,7 @@ from core.config import config
 from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
+from core.runtime.tool_result_contracts import CAPTURED_OUTPUT_FIELDS
 from core.skills.base_skill import BaseSkill
 
 logger = logging.getLogger("Skills.CodeREPL")
@@ -610,9 +611,27 @@ _LONGEST_ACCEPTED_TIMEOUT_S = 120
 class CodeREPLInput(BaseModel):
     literal_artifact_medium: ClassVar[str] = "python"
 
+    @staticmethod
+    def accepts_delimited_operand(field: str, value: str) -> bool:
+        # Unquoted Python must carry its own boundaries. Verify a whole call
+        # with the syntax parser. The sandbox still owns execution.
+        if field != "code" or not value.endswith(")"):
+            return False
+        try:
+            expression = ast.parse(value, mode="eval").body
+        except (SyntaxError, ValueError, RecursionError):
+            return False
+        return (isinstance(expression, ast.Call) and expression.col_offset == 0
+                and expression.end_col_offset == len(value.encode("utf-8")))
+
     code: Annotated[
-        str, LocatedAction("run", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT),
-        LocatedAction("execute", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT),
+        str,
+        LocatedAction(
+            "run", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT, presented_fields=CAPTURED_OUTPUT_FIELDS,
+        ),
+        LocatedAction(
+            "execute", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT, presented_fields=CAPTURED_OUTPUT_FIELDS,
+        ),
     ] = Field(..., description="Python code to execute in the REPL.")
     session_id: str | None = Field(
         None,

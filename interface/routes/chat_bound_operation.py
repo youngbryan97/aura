@@ -227,11 +227,14 @@ async def execute_bound_operation(
         text = ("The file is open in the terminal view." if complete
                 else "The terminal view contains a partial preview of the file.")
     elif effect_scope == "sandboxed_compute" and operation == "execute":
-        from core.runtime.tool_result_contracts import captured_output_channels
+        from core.runtime.tool_result_contracts import (
+            CAPTURED_OUTPUT_FIELDS,
+            captured_output_channels,
+        )
 
         channels = captured_output_channels(result)
         if (type(result.get("returncode")) is not int or result["returncode"] != 0
-                or not channels or None in channels.values()):
+                or any(channels.get(channel) is None for channel in CAPTURED_OUTPUT_FIELDS)):
             return OperationOutput("The sandbox did not return complete output.", status="operation_output_unavailable")
         sections = [f"{channel}\n\n{literal_tool_output(value)}" for channel, value in channels.items() if value]
         text = "\n\n".join(sections) if sections else "The sandbox run returned no output."

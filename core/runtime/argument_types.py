@@ -324,8 +324,15 @@ class LocatedAction:
     result_format: str = ""
     unresolved_modifiers: tuple[str, ...] = ()
     delivery_medium: tuple[str, str] | None = None
+    # A capability that delivers checked fields with its normal response can
+    # also accept an explicit request to show one of those fields.
+    presented_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.presented_fields and (self.missing or any(
+            not field.isidentifier() or field != field.casefold() for field in self.presented_fields
+        )):
+            raise ValueError("result presentation requires named fields of a complete operation")
         if self.delivery_medium is not None and len(self.delivery_medium) != 2:
             raise ValueError("a delivery medium needs one grammatical relation and one channel")
         if any(not term.isalpha() or term != term.casefold()
@@ -355,7 +362,10 @@ class LocatedAction:
             raise ValueError("a located result format describes a complete action")
 
     def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
-        return {**handler(schema), "auraLocatedAction": self.operation}
+        return {
+            **handler(schema), "auraLocatedAction": self.operation,
+            **({"auraPresentedResultFields": list(self.presented_fields)} if self.presented_fields else {}),
+        }
 
 
 @dataclass(frozen=True, slots=True)

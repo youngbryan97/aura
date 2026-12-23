@@ -47,6 +47,9 @@ def _result_layers(result: object) -> Iterator[Mapping[str, Any]]:
         result = result.get("result")
 
 
+CAPTURED_OUTPUT_FIELDS = ("stdout", "stderr")
+
+
 def captured_output_channels(result: object) -> dict[str, str | None]:
     """Read complete process output, tracking unavailable values separately.
 
@@ -55,7 +58,7 @@ def captured_output_channels(result: object) -> dict[str, str | None]:
     """
     channels: dict[str, str | None] = {}
     for layer in _result_layers(result):
-        for channel in ("stdout", "stderr"):
+        for channel in CAPTURED_OUTPUT_FIELDS:
             if channel not in layer:
                 continue
             output = layer[channel]

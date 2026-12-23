@@ -1,7 +1,8 @@
 """Prove which typed operand a declared action refers to and where it applies."""
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Set
 from dataclasses import replace
 from typing import Any
 
@@ -24,7 +25,7 @@ from core.cognition.what_each_input_is import (
     what_each_input_is,
 )
 from core.language.english_grammar import LARGE, UNIVERSAL, proves_nominal_operand
-from core.language.what_she_is_asked_to_do import directed_predicates
+from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
 from core.runtime.argument_types import (
     ArgumentRole,
     ArgumentType,
@@ -662,8 +663,73 @@ def _read_budgeted_operation(
     return None, operation, replace(pending, observed=arguments)
 
 
+def _result_presentation(root: Any, requests: Set[int]) -> tuple[str, set[int]] | None:
+    """Read an in-chat request to show a field belonging to the same act."""
+    if root.i not in requests or len(requests) != 2 or denied_predicates(root.doc):
+        return None
+    (index,) = requests - {root.i}
+    show = root.doc[index]
+    if show.lemma_ != "show" or show.dep_ != "conj" or show.head != root or show.i < root.i:
+        return None
+    links = [word for word in root.children if word.dep_ == "cc" and word.lemma_ == "and"
+             and root.i < word.i < show.i]
+    objects = [word for word in show.children if word.dep_ in {"obj", "dobj"}]
+    if len(links) != 1 or len(objects) != 1:
+        return None
+    (noun,) = objects
+    modifiers = [word for word in noun.children if not word.is_punct]
+    if len(modifiers) != 1:
+        return None
+    (possessor,) = modifiers
+    if (possessor.dep_ != "poss" or "Neut" not in possessor.morph.get("Gender")
+            or "3" not in possessor.morph.get("Person") or "Sing" not in possessor.morph.get("Number")
+            or tuple(possessor.children)):
+        return None
+    covered = {show.i, noun.i, possessor.i, links[0].i}
+    covered.update(word.i for word in show.children if word.dep_ in {"dative", "iobj"}
+                   and word.pos_ == "PRON" and "1" in word.morph.get("Person")
+                   and "Sing" in word.morph.get("Number") and not tuple(word.children))
+    if any(word.i not in covered and not (word.is_space or word.is_punct) for word in show.subtree):
+        return None
+    return noun.lemma_.casefold(), covered
+
+
+def _read_delimited_operand(
+    form: Any, said: str, declarations: list[tuple[str, Any, LocatedAction]],
+) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
+    """Find one typed operand span and check the surrounding request as a whole."""
+    accepts = getattr(form, "accepts_delimited_operand", None)
+    if not callable(accepts) or not 0 < len(said) <= 4096 or "\n" in said or "`" in said:
+        return None, "", None
+
+    spans = set()
+    for field, _, action in declarations:
+        if action.operand_type is not ArgumentType.QUOTED_TEXT or action.locator_is_value:
+            continue
+        verbs = list(re.finditer(rf"\b{action.predicate}\s+", said, re.IGNORECASE))
+        locators = list(re.finditer(rf"\s+{action.preposition}\s+", said, re.IGNORECASE))
+        if len(verbs) * len(locators) > 16:
+            return None, "", None
+        for verb in verbs:
+            for locator in locators:
+                start, stop = verb.end(), locator.start()
+                if start < stop and accepts(field, said[start:stop]):
+                    spans.add((start, stop, field, action.operation))
+    if len(spans) != 1:
+        return None, "", None
+    start, stop, field, operation = spans.pop()
+    operand = said[start:stop]
+    # The wrapper is used only by the grammar. The dispatched value must
+    # still be identical to the caller's original operand.
+    args, bound, gap = read_located_action(form, f"{said[:start]}`{operand}`{said[stop:]}", _read_delimited=False)
+    if args is None or bound != operation or args.get(field) != operand:
+        return None, "", None
+    return args, bound, gap
+
+
 def read_located_action(
-    form: Any, said: str, *, _read_budget: bool = True, scheduled_reply_to: str = "",
+    form: Any, said: str, *, _read_budget: bool = True, _read_delimited: bool = True,
+    scheduled_reply_to: str = "",
 ) -> tuple[dict[str, Any] | None, str, PendingArguments | None]:
     """Keep the literal value and its locator on the same affirmative act."""
     scheduled = [(field, rule) for field, info in form.model_fields.items() for rule in _argument_metadata(info)
@@ -699,6 +765,8 @@ def read_located_action(
              if isinstance(rule, OwnedCollectionQuery)]
     if not declarations and not recent and not owned:
         return None, "", None
+    if _read_delimited and (typed := _read_delimited_operand(form, said, declarations))[1]:
+        return typed
     written = _written_in(said)
     plain, begins = _in_plain_words(said, written)
     document, ahead = _read_as_asked(plain)
@@ -714,20 +782,28 @@ def read_located_action(
             query = _recover_owned_collection_query(form, said, plain, document, ahead, written, begins, owned)
         if query is not None:
             return query
-    if len(sentences) != 1 or requested_predicates(document) != {root.i} or (
-        the_verbs_asked_of_her(document.text) != [root.lemma_]
-    ):
+    if len(sentences) != 1:
         return None, "", None
-    if _read_budget:
+    requests = requested_predicates(document)
+    verbs = the_verbs_asked_of_her(document.text)
+    presentation = None
+    if requests != {root.i} or verbs != [root.lemma_]:
+        if not any(rule.presented_fields for _, _, rule in declarations) or verbs != [root.lemma_, "show"]:
+            return None, "", None
+        presentation = _result_presentation(root, requests)
+        if presentation is None:
+            return None, "", None
+    if _read_budget and presentation is None:
         budgeted = _read_budgeted_operation(form, said, root, ahead, written, declarations)
         if budgeted[1]:
             return budgeted
-    if root.lemma_ == "use":
+    if root.lemma_ == "use" and presentation is None:
         return _instrumental_literal_action(form, said, root, ahead, written, declarations)
     observed = held_in(said)
     readings = []
     for field, info, contract in declarations:
-        if contract.predicate != root.lemma_:
+        if contract.predicate != root.lemma_ or (presentation is not None
+                                                  and presentation[0] not in contract.presented_fields):
             continue
         objects = [word for word in root.children if word.dep_ in {"obj", "dobj"}]
         if len(objects) != 1:
@@ -764,6 +840,8 @@ def read_located_action(
         elif index is None:
             continue
         covered = {root.i, object_.i, prep.i, noun.i}
+        if presentation is not None:
+            covered.update(presentation[1])
         if contract.unresolved_nominal:
             covered.update(_unresolved_type_modifiers(value, contract))
             covered.update(_caller_beneficiary_terms(root))
@@ -843,7 +921,7 @@ def read_located_action(
             readings.append((args, contract.operation, None))
     if len(readings) == 1:
         return readings[0]
-    if not readings:
+    if not readings and presentation is None:
         open_operand = _unresolved_located_literal(form, said, root, ahead, written, begins, declarations)
         if open_operand is not None:
             return None, open_operand.operation, open_operand
