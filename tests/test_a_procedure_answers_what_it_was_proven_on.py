@@ -5,7 +5,11 @@ a plan she had worked out rightly in 0.1 seconds was dropped and her model spent
 """
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
+
 import pytest
+from chat_lane_support import patch_chat_lane
 
 from core.learning.procedures_from_solved_examples import ProcedureBook, Signature
 from core.learning.what_a_proof_covers import Wording
@@ -152,6 +156,28 @@ async def test_what_is_said_after_a_problem_is_left_for_the_reply_with_the_answe
     assert not reply
     assert found[0]["observation"] == "5" and "no account of what is said after the problem" in found[0]["scope"]
     assert not found[0].get("clause_completed_by_specialist")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cards", [4, 1200])
+async def test_her_app_sends_the_proven_answer_however_long_the_problem_is(her_book, monkeypatch, cards):
+    """LIVE 23 December 2026: a problem of 11,213 characters was solved in 0.2 seconds and went to her model all the same."""
+    from interface import server as server_module
+
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("A problem she has proven reached the conversation model.")
+
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", forbidden)
+    patch_chat_lane(monkeypatch, "_answer_from_fallback_ladder", forbidden)
+    problem = _problem("green", " ".join(str(one) for one in range(cards, 0, -1)))
+    assert (len(problem) > 4096) is (cards > 1000)
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message=problem, session_id=f"proven-{cards}"),
+        SimpleNamespace(headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+                        client=SimpleNamespace(host="test")), None, None)
+    payload = json.loads(response.body)
+    assert payload["response"].split("\n")[0] == str(cards * (cards - 1) // 2)
+    assert payload["live_turn_contract"]["model_generation_used"] is False
 
 
 @pytest.mark.asyncio

@@ -2619,7 +2619,9 @@ async def _run_chat_preflight(
                 from core.conversation.supporting_evidence import complete_supported_reply
                 from interface.routes.chat_inquiry_clarification import _active_owner
 
-                if _active_owner(_original_user_message) and (answer := complete_supported_reply(_original_user_message)):
+                # However long the request is: the default length is for questions about what was meant.
+                whole = _active_owner(_original_user_message, max_chars=len(_original_user_message))
+                if whole and (answer := complete_supported_reply(_original_user_message)):
                     from core.conversation.answer_provenance import answer_provenance_from_turn
                     from core.verify.turn_receipt import record_response_path
                     from interface.routes.chat_http_shapes import observed_capability_response
