@@ -359,3 +359,46 @@ def test_extra_content_at_the_boundary_cannot_be_skipped(addition):
     from core.cognition.observation_prediction import read_observation_prediction
 
     assert read_observation_prediction(TRANSFER.replace(REFERENCE, REFERENCE + " " + addition)) is None
+
+
+def test_numeric_readings_can_learn_a_boolean_outcome_with_a_checked_scope():
+    from core.cognition.observation_prediction import (
+        predict_from_observations,
+        read_observation_prediction,
+    )
+
+    observations = (
+        "When the glass load is 2 and the buffer level is 9, the indicator is false. "
+        "The indicator is false when the buffer level is 1 and the glass load is 3. "
+        "When the glass load is 5 and the buffer level is 1, the indicator is true. "
+        "The indicator is true when the buffer level is 9 and the glass load is 6. "
+    )
+    question = observations + "What is the indicator when the glass load is 8 and the buffer level is 5?"
+    assert read_observation_prediction(question) == {"text": question}
+    _, _, method, result = predict_from_observations({"text": question})
+    assert "Assuming a single cutoff" in method
+    assert result["status"] == "proved" and result["result"] is True
+    assert result["thresholds"] == [{"field": "glass load", "sign": 1, "lower": 4, "upper": 5}]
+
+    uncertain = question.replace("glass load is 8", "glass load is 4")
+    _, _, method, result = predict_from_observations({"text": uncertain})
+    assert result["reason"] == "ambiguous" and "result" not in result
+    assert "glass load at least 4 gives true" in method and "glass load at least 5 gives false" in method
+    assert [row["prediction"] for row in result["witnesses"]] == [True, False]
+
+    contradicted = question.replace("glass load is 6", "glass load is 1")
+    _, _, _, result = predict_from_observations({"text": contradicted})
+    assert result["reason"] == "no_fit" and "result" not in result
+
+
+def test_thresholds_use_both_directions_and_keep_conflicting_input_roles_open():
+    from core.reasoning.observed_thresholds import predict_observed_threshold
+
+    rows = [((1, 9), True), ((2, 8), True), ((3, 7), False), ((4, 6), False)]
+    result = predict_observed_threshold(fields=("batch sizes", "spare trays"), rows=rows, inputs=(1, 6))
+    assert result["status"] == "unresolved"
+    assert result["reason"] == "ambiguous"
+    replay = {(w["field"], w["sign"], w["cutoff"], w["prediction"]) for w in result["witnesses"]}
+    assert replay == {("batch sizes", -1, -2, True), ("spare trays", 1, 8, False)}
+    assert predict_observed_threshold(fields=("batch sizes", "spare trays"),
+                                      rows=rows[:2], inputs=(1, 6))["reason"] == "missing_outcome"

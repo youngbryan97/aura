@@ -148,10 +148,11 @@ def _read_question(text: str) -> _Question:
     values = read_named_values(condition)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
-    kind = type(rows[0]["output"])
-    if (any(type(value) is not kind for value in values.values())
-            or any(type(row["output"]) is not kind or any(type(value) is not kind for value in row["inputs"]) for row in rows)):
-        raise ValueError("The observations and question must use one exact value type throughout.")
+    kinds = tuple(type(values[field]) for field in fields)
+    output_kind = type(rows[0]["output"])
+    if (len(set(kinds)) != 1 or (kinds[0] is bool and output_kind is int)
+            or any(type(row["output"]) is not output_kind or tuple(map(type, row["inputs"])) != kinds for row in rows)):
+        raise ValueError("The observations and question disagree on their input or outcome types.")
     observed = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
     if len({row.inputs for row in observed}) != len(observed):
         raise ValueError("Supply distinct observed cases so each observation is counted once.")
@@ -182,6 +183,37 @@ def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str,
     value = prediction["output"]
     evidence.update(status="proved", result=value)
     return asked, str(value).lower(), method, evidence
+
+
+def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
+    """Check every cutoff on each integer field and carry concrete rivals back."""
+    from core.reasoning.observed_thresholds import predict_observed_threshold
+
+    evidence = predict_observed_threshold(
+        fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
+        inputs=question.inputs,
+    )
+    evidence["source_sha256"] = source
+    scope = "Assuming a single cutoff on one measured quantity, with either direction allowed."
+    result = evidence.get("result")
+    reason = evidence["reason"]
+    if type(result) is bool:
+        method = f"{scope} Every cutoff that fits the {len(question.observations)} observations agrees."
+        return asked, str(result).lower(), method, evidence
+    if reason == "ambiguous":
+        alternatives = []
+        for rule in evidence["witnesses"]:
+            comparison = "at least" if rule["sign"] == 1 else "at most"
+            cutoff = rule["sign"] * rule["cutoff"]
+            result_word = str(rule["prediction"]).lower()
+            alternatives.append(f'{rule["field"]} {comparison} {cutoff} gives {result_word}')
+        method = (f"{scope} Both rules fit every observation. On the new inputs, "
+                  + " and ".join(alternatives) + ".")
+    elif reason == "no_fit":
+        method = f"{scope} No cutoff reproduces all the observations."
+    else:
+        method = f"{scope} A cutoff needs observations of both outcomes."
+    return asked, "an unresolved result", method, evidence
 
 
 def _calculation(program: Program, inputs: tuple[int, ...]) -> str:
@@ -371,6 +403,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             evidence["reading"] = question.passage.evidence()
         if type(question.inputs[0]) is bool:
             return _predict_boolean(question, asked, source)
+        if type(question.observations[0].output) is bool:
+            return _predict_threshold(question, asked, source)
         if question.reference:
             return _transfer(question, source, evidence)
         pool, viable = _candidates(question.observations, question.inputs)

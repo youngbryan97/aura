@@ -19,6 +19,7 @@ on:
       - core/cognition/what_a_small_world_comes_to.py
       - core/cognition/count_relations.py
       - core/reasoning/count_constraints.py
+      - core/reasoning/observed_thresholds.py
       - core/reasoning/linear_arithmetic.py
       - tests/test_count_relations.py
       - core/cognition/observation_prediction.py
