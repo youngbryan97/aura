@@ -155,10 +155,13 @@ def _passed_over(words: str, used: Sequence[tuple[int, int]], registration: Any,
 
 
 def _gives(name: str, registration: Any) -> frozenset[str]:
-    from core.cognition.invoking_herself import _the_class
+    from core.cognition.invoking_herself import _the_class, result_form_of
     from core.skills.what_each_gives import named_in_its_code, what_each_has_given
 
-    return named_in_its_code(_the_class(registration)) | frozenset(what_each_has_given().get(name) or ())
+    form = result_form_of(registration)
+    declared = frozenset(form.model_fields) if form is not None else frozenset()
+    declared -= {"ok", "success", "status", "verification"}
+    return declared | named_in_its_code(_the_class(registration)) | frozenset(what_each_has_given().get(name) or ())
 
 
 def _asked_of_it(info: Any, words: str) -> tuple[str, tuple[int, int]] | None:
@@ -184,6 +187,7 @@ def _asked_of_it(info: Any, words: str) -> tuple[str, tuple[int, int]] | None:
 def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], catalog: Mapping[str, Any],
             local: Collection[str]) -> Given:
     """A step chosen by the planner, with what it is to be given. Raises ``_Open`` with what is not settled."""
+    from core.agency.task_result_bindings import registered_result_input, registered_result_port
     from core.cognition.invoking_herself import (
         _can_stay_within,
         _stays_within,
@@ -214,8 +218,12 @@ def _filled(tool: str, registration: Any, words: str, before: Sequence[Given], c
                 given[name], at = asks
                 used.append(at)
                 continue
-            givers = [place for place, step in enumerate(before) if step.tool in catalog and not {tool, step.tool} & set(local)
-                      and name in _gives(step.tool, catalog[step.tool])]
+            accepted = registered_result_input(registration, name)
+            givers = [
+                place for place, step in enumerate(before) if step.tool in catalog and not {tool, step.tool} & set(local)
+                and name in _gives(step.tool, catalog[step.tool])
+                and registered_result_port(catalog[step.tool], name).annotation == accepted
+            ]
             if not givers:
                 raise _Open(f"{tool} needs {name.replace('_', ' ')}: {why}")
             if len(givers) != 1:

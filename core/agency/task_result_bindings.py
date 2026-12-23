@@ -172,6 +172,44 @@ def named_port(name: str) -> ResultPort:
     return ResultPort(NamedText, TheOneCalled(name), contract_version=f"named:{name}")
 
 
+def _registered_scalar(registration: Any, name: str, *, result: bool) -> Any:
+    from core.cognition.invoking_herself import form_of, result_form_of
+
+    if registration is None:
+        return None
+    form = result_form_of(registration) if result else form_of(registration)
+    field = form.model_fields.get(name) if form is not None else None
+    annotation = field.annotation if field is not None else None
+    return annotation if annotation in (bool, int, float) else None
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedScalar:
+    name: str
+    annotation: type
+
+    def __call__(self, result: Any) -> Any:
+        if not isinstance(result, Mapping) or result.get("ok", result.get("success")) is not True:
+            raise ValueError("the earlier step did not return a successful result")
+        value = result.get(self.name)
+        if type(value) is not self.annotation or result.get(f"{self.name}_truncated"):
+            raise ValueError("the declared output was unavailable or had the wrong type")
+        return value
+
+
+def registered_result_port(registration: Any, name: str) -> ResultPort:
+    """Capture a declared scalar exactly, preserving the named text path."""
+    annotation = _registered_scalar(registration, name, result=True)
+    if annotation is None:
+        return named_port(name)
+    return ResultPort(annotation, ObservedScalar(name, annotation), contract_version=f"declared-scalar:{name}")
+
+
+def registered_result_input(registration: Any, name: str) -> Any:
+    """Use an explicit scalar input type, or the existing named-text contract."""
+    return _registered_scalar(registration, name, result=False) or NamedText
+
+
 def port_among(ports: Mapping[str, ResultPort], name: str) -> ResultPort | None:
     """The port called ``name`` of those a local executor declares. One that gives what its sources say can also be asked who
     they say it was."""

@@ -28,10 +28,11 @@ from core.agency.task_result_bindings import (
     ResultTransform,
     checked_floor_source_text,
     local_corpus_source_text,
-    named_port,
     observed_file_text,
     output_digest,
     port_among,
+    registered_result_input,
+    registered_result_port,
     search_source_text,
 )
 from core.config import config
@@ -1983,17 +1984,31 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         self._verify_bound_transform(step, registry)
         checked: set[str] = set()
         visiting: set[str] = set()
+        catalog: Mapping[str, Any] | None = None
+
+        def registration_for(owner: TaskStep | None) -> Any:
+            nonlocal catalog
+            if owner is None or not owner.bound_operation_digest:
+                return None
+            if catalog is None:
+                from core.cognition.invoking_herself import discoverable_skills
+
+                catalog = discoverable_skills()
+            return catalog.get(owner.tool)
 
         def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
             source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
             producer = registry.get(source.tool) if source is not None else None
             port = (port_among(getattr(producer, "result_ports", {}), binding.output) if producer is not None or source is None
-                    else named_port(binding.output))
-            # Only a step admitted under its operation's contract can take one, since that is what holds it to reading.
-            accepts = (getattr(registry[owner.tool], "result_input_types", {}) if owner.tool in registry
-                       else dict.fromkeys(owner.result_bindings if owner.bound_operation_digest else (), NamedText))
+                    else registered_result_port(registration_for(source), binding.output))
+            if owner.tool in registry:
+                accepts = getattr(registry[owner.tool], "result_input_types", {}).get(field)
+            elif owner.bound_operation_digest:
+                accepts = registered_result_input(registration_for(owner), field)
+            else:
+                accepts = None
             if (source is None or source is owner or source.tool in self.NON_EXECUTING_TOOLS or not isinstance(port, ResultPort)
-                    or field not in accepts or accepts[field] != port.annotation):
+                    or accepts != port.annotation or (binding.put_in and port.annotation in (int, bool, float))):
                 raise ValueError(f"Step input {field!r} needs a compatible declared output from a dependency")
             return source, port
 
@@ -2124,8 +2139,16 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         if not uses:
             return
         declared = getattr(self._tool_registry[step.tool], "result_ports", {}) if step.tool in self._tool_registry else None
-        ports = {key: port for key in uses
-                 if (port := named_port(key) if declared is None else port_among(declared, key)) is not None}
+        registration = None
+        if declared is None and step.bound_operation_digest:
+            from core.cognition.invoking_herself import discoverable_skills
+
+            catalog = discoverable_skills()
+            registration = catalog.get(step.tool)
+        ports = {
+            key: port for key in uses
+            if (port := registered_result_port(registration, key) if declared is None else port_among(declared, key)) is not None
+        }
         values, contracts = {}, {}
         first_failure = None
         for key in sorted(uses):

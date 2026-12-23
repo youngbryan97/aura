@@ -283,3 +283,53 @@ async def test_the_engine_plans_it_only_where_nothing_else_of_hers_did(monkeypat
     kept = TaskPlan("p", goal, [TaskStep("p_s0", "x", "finder", {}, "done")], "")
     monkeypatch.setattr(engine, "_build_bound_operation_plan", lambda *_: kept)
     assert await engine._decompose_goal(goal, "p", {}) is kept
+
+
+def test_an_ordinary_plan_carries_the_single_compatible_observed_number(monkeypatch):
+    class VisitorCount(BaseModel):
+        count: int
+
+    class Counter:
+        input_model = Nothing
+        result_model = VisitorCount
+
+    class TextCount(BaseModel):
+        count: str
+
+    class Recorder:
+        input_model = Nothing
+        result_model = TextCount
+
+    class Interpreter:
+        input_model = VisitorCount
+
+    catalog = {
+        "recorder": skill("recorder", "Read a visitor count in the notes.", Recorder),
+        "counter": skill("counter", "Count the visitors.", Counter),
+        "interpreter": skill("interpreter", "Explain the count.", Interpreter),
+    }
+    engine = engine_with(monkeypatch, catalog)
+    goal = "Read a visitor count in the notes, count the visitors, and explain the count."
+    planned(monkeypatch, ("recorder", "Read a visitor count in the notes"),
+            ("counter", "count the visitors"), ("interpreter", "explain the count"))
+    monkeypatch.setattr("core.cognition.invoking_herself.skills_ready_to_be_asked_for", lambda: catalog)
+    plan = engine._build_worked_out_plan(goal, "measured", {})
+    assert plan is not None
+    _, measured, interpreter = plan.steps
+    assert interpreter.result_bindings == {"count": ResultBinding(measured.step_id, "count")}
+    with pytest.raises(ValueError, match="wrong type"):
+        engine._capture_bound_outputs(measured, plan, {"ok": True, "count": False})
+    with pytest.raises(ValueError, match="wrong type"):
+        engine._capture_bound_outputs(measured, plan, {"ok": True, "count": "0"})
+    engine._capture_bound_outputs(measured, plan, {"ok": True, "count": 0})
+    measured.status, measured.verified = StepStatus.SUCCEEDED, True
+    arguments = engine._resolve_step_args(interpreter.args, plan, interpreter)
+    assert type(arguments["count"]) is int and arguments["count"] == 0
+    assert engine._verify_bound_operation(plan, interpreter, arguments) == "read_only"
+    with monkeypatch.context() as changed:
+        changed.setattr(Counter, "result_model", TextCount)
+        with pytest.raises(ValueError, match="compatible declared output"):
+            engine._resolve_step_args(interpreter.args, plan, interpreter)
+    measured.observed_outputs["count"] = 1
+    with pytest.raises(ValueError, match="different result"):
+        engine._resolve_step_args(interpreter.args, plan, interpreter)
