@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -345,42 +344,45 @@ def test_native_dropdown_options_are_bound_to_observed_elements(tmp_path: Path) 
     asyncio.run(run())
 
 
-@pytest.mark.asyncio
-async def test_verified_browser_outcomes_are_reused_in_another_document_and_scoped_to_the_owner(tmp_path, monkeypatch):
+def test_verified_browser_outcomes_are_reused_in_another_document_and_scoped_to_the_owner(tmp_path, monkeypatch):
     from core.cognition import finite_outcome_memory
     from core.cognition.finite_trace_model import FiniteTraceSpec
     from core.cognition.observed_task_learning import ObservedTask
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
-    from core.skills.browser_workflow import BrowserWorkflowSkill
 
     monkeypatch.setattr(finite_outcome_memory, "state_root", lambda: tmp_path)
 
-    async def run(title, key, value):
+    async def observe(title, key, value):
         document = (
             f"<button onclick=\"localStorage.setItem('{key}','{value}');"
             f"document.body.textContent='{title} complete'\">{title}</button>"
             "<button onclick=\"document.body.textContent='Cancelled'\">Discard</button>"
         )
-        trial = json.dumps({"document": document, "storage_key": key, "expected_value": value,
-                            "history_depth": 2, "close_inventory": True})
-        reply = await BrowserWorkflowSkill().safe_execute({"trial": trial}, {})
-        assert reply["ok"] and reply["effect_verified"], reply
-        return reply["receipt"]["trial"]
+        memory = finite_outcome_memory.FiniteOutcomeMemory.for_conversation()
+        async with _host(tmp_path, document) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(
+                fresh, load, storage_key=key, expected_value=value, history_depth=2,
+                close_inventory=True, memory=memory,
+            )
+        assert receipt["status"] == "verified", receipt["reason"]
+        return receipt
 
-    with bind_shared_past_scope(SharedPastScope("first", "workflow-owner", "owner")):
-        first = await run("Archive report", "archive", "complete")
-    assert first["outcome_memory"] == {"retained": True, "reused_decisions": 0}
-    with bind_shared_past_scope(SharedPastScope("later", "workflow-owner", "owner")):
-        later = await run("Release shipment", "release", "ready")
-    assert later["outcome_memory"]["retained"] and later["outcome_memory"]["reused_decisions"] > 0
-    assert first["goal_sha256"] != later["goal_sha256"]
-    with bind_shared_past_scope(SharedPastScope("other", "other-owner", "owner")):
-        foreign = finite_outcome_memory.FiniteOutcomeMemory.for_conversation()
-        task = ObservedTask.from_trace(FiniteTraceSpec.model_validate(later["acquisition"]["trace"]),
-                                       memory=foreign, retain_outcomes=False)
-    assert foreign is not None and foreign.reused_decisions == 0 and not foreign.retained
-    assert task.certificate["status"] == "proved"
+    async def run():
+        with bind_shared_past_scope(SharedPastScope("first", "workflow-owner", "owner")):
+            first = await observe("Archive report", "archive", "complete")
+        assert first["outcome_memory"] == {"retained": True, "reused_decisions": 0}
+        with bind_shared_past_scope(SharedPastScope("later", "workflow-owner", "owner")):
+            later = await observe("Release shipment", "release", "ready")
+        assert later["outcome_memory"]["retained"] and later["outcome_memory"]["reused_decisions"] > 0
+        assert first["goal_sha256"] != later["goal_sha256"]
+        with bind_shared_past_scope(SharedPastScope("other", "other-owner", "owner")):
+            foreign = finite_outcome_memory.FiniteOutcomeMemory.for_conversation()
+            task = ObservedTask.from_trace(FiniteTraceSpec.model_validate(later["acquisition"]["trace"]),
+                                           memory=foreign, retain_outcomes=False)
+        assert foreign is not None and foreign.reused_decisions == 0 and not foreign.retained
+        assert task.certificate["status"] == "proved"
 
+    asyncio.run(run())
 
 def test_browser_policy_is_retained_only_after_independent_goal_confirmation(tmp_path):
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
