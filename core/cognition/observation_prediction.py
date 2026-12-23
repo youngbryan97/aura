@@ -141,7 +141,7 @@ def _read_question(text: str) -> _Question:
         if re.search(r"[0-9][./][0-9]", text) or not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
             raise
         if question_names_condition(text):
-            raise ValueError("The question asks for a condition rather than a measured outcome.")
+            raise ValueError("The question asks for a condition rather than a measured outcome.") from None
         reference = ""
         try:
             passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
@@ -512,6 +512,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if question.passage and question.passage.roles:
             reading = (f"I read “{question.target}” as the missing measurement. "
                        + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
+        if question.passage and question.passage.recovered_frame:
+            reading = "I assumed each unit kept its earlier meaning in the shorter question. " + reading
         if question.passage and question.passage.correspondences:
             pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
             reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading

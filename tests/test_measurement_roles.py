@@ -117,3 +117,52 @@ def test_a_follow_up_does_not_add_the_old_prediction_to_the_training_examples():
 ])
 def test_an_unused_or_ambiguous_correspondence_is_never_assumed(change):
     assert read_observation_prediction(QUESTION + " " + change + " " + ". ".join(CASES) + ".") is None
+
+
+@pytest.mark.parametrize("query", [
+    "9 slots. 8 trays. How many bottles?",
+    "8 trays and 9 slots, how many bottles?",
+    "9 slots. 7—sorry, I meant 8 trays. How many bottles?",
+    "With 8 trays and 9 slots. How many bottles?",
+])
+@pytest.mark.parametrize("index", [0, 1, 4])
+def test_short_question_recovers_roles_without_counting_input_fragments_as_cases(query, index):
+    statements = [case + "." for case in CASES]
+    statements.insert(index, query)
+    text = " ".join(statements)
+    given = read_observation_prediction(text)
+    assert given
+    claim = predict_from_observations(given)
+    assert claim[1] == "72"
+    assert claim[3]["observations"] == 4
+    evidence = claim[3]["reading"]
+    assert text[slice(*evidence["question_span"])] == query
+    assert [text[a:b].lower() for a, b in evidence["value_spans"][-1]] == ["8", "9", "how many"]
+    assert passes_required_replay("prediction from observations", given, claim)
+    assert evidence.pop("recovered_frame") == "unique_units_and_direction"
+    assert not passes_required_replay("prediction from observations", given, claim)
+
+
+def test_analogy_and_followup_both_keep_the_original_measurements():
+    original = ". ".join(CASES) + ". " + ANALOGY + " 9 seats. 8 buses. How many passengers?"
+    assert predict_from_observations({"text": original})[1] == "72"
+    again = continue_observations(original, "11 buses. 9 seats. How many passengers?")
+    assert again and "8 buses" not in again
+    assert predict_from_observations({"text": again})[1] == "99"
+
+
+def test_an_unrelated_process_with_signed_results_and_reversed_order():
+    short = DIFFERENCE.split("How many")[0] + "16 rejected. 3 incoming. How many credits?"
+    assert predict_from_observations({"text": short})[1] == "-13"
+
+
+@pytest.mark.parametrize("query", [
+    "8 trays. How many bottles?", "9 slots. 8 trays. With how many bottles?",
+    "8 trays. 9 slots. How many trays?", "8 trays. 9 trays. How many bottles?",
+    "8 trays. 9 slots. How many boxes?", "8 trays. 9 slots. Make how many bottles?",
+    "8 trays. 9 slots. How many bottles per hour?", "8 trays. Not 9 slots. How many bottles?",
+    "8 trays. 9 slots. Delete the record. How many bottles?", "8 trays. 9 slots or more. How many bottles?",
+    "8 trays. 9 slots. Think of coins as bottles. How many coins?",
+])
+def test_shortening_never_changes_what_a_measurement_means(query):
+    assert read_observation_prediction(". ".join(CASES) + ". " + query) is None

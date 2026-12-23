@@ -207,6 +207,51 @@ def _match_question(row: list[_Reading], roles: tuple[Role, ...], links: tuple) 
     return matched
 
 
+def _short_question(
+    text: str, sentences: list[re.Match[str]], roles: tuple[Role, ...], links: tuple,
+) -> tuple[list[_Reading], int]:
+    """Resolve omitted frames only by unique unit and direction in the measured cases.
+
+    E.g. '3 rolls. 5 cuts. How many pieces?' No reordering based on what a
+    program would predict. Each fragment consumes its entire source sentence.
+    """
+    units = [role.after for role in roles]
+    if not all(units) or len(set(units)) != len(units) or sum(not r.context for r in roles) != 1:
+        raise ValueError("Incomplete clauses need unique units and one reported outcome.")
+    aliases = {alias: name for alias, name, _, _ in links}
+    if any(alias in units or name not in units for alias, name in aliases.items()):
+        raise ValueError("Each alias must refer to exactly one unit.")
+    given = []
+    consumed = set()
+    boundary = sentences[-1].end()
+    for sentence in reversed(sentences):
+        if sentence.end() != boundary:
+            raise ValueError("The question fragments must be adjacent.")
+        start, stop = sentence.start(), sentence.end() - 1
+        boundary = start
+        # An explicit marker still has to match the observed condition.
+        marker = _CONTEXT.match(text, start + len(sentence[0]) - len(sentence[0].lstrip()))
+        row = _peers(text, marker.end() if marker else start, stop, marker[0].casefold() if marker else "")
+        for item in row:
+            source = item.role
+            name = aliases.get(source.after, source.after)
+            if name not in units:
+                raise ValueError("A fragment needs a complete observed unit.")
+            role = roles[units.index(name)]
+            if (item.value is None) != (not role.context):
+                raise ValueError("Only the observed outcome can be unknown.")
+            if source.context and source.context != role.context or source.before and source.before != role.before:
+                raise ValueError("The stated parts of the measurement must agree.")
+            if source.after in aliases:
+                consumed.add(source.after)
+            given.append(_Reading(role, item.span, item.value))
+        if len(given) >= len(roles):
+            break
+    if consumed != aliases.keys() or len(given) != len(roles) or {item.role for item in given} != set(roles):
+        raise ValueError("A fragment was unmatched or assigned twice.")
+    return given, boundary
+
+
 def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int = 0) -> PassageReading:
     """Prove a one-to-one alignment of complete sentences with the inferred roles."""
     if len(text) > 4096 or text.count("?") != 1 or offset < 0:
@@ -215,13 +260,39 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
     text = speech.text
     if re.search(r"[0-9],[0-9]", text):
         raise ValueError("A comma inside a number cannot separate two measurements.")
-    cases, links = _partition(text, max_rows, offset)
+    cases, links = _partition(text, max_rows + max_inputs, offset)
     query = cases[-1]
-    records = [_sentence(text, sentence) for sentence in cases]
-    roles = tuple(item.role for item in records[0])
+    # A leading fragment can precede the question mark. A statement
+    # after the question is necessarily an example. Use it as the frame
+    # only if the first statement is incomplete, preserving field order.
+    try:
+        first = _sentence(text, cases[0])
+    except ValueError:
+        if cases[-2].start() < query.end():
+            raise
+        first = []
+    following = next((case for case in cases[:-1] if case.start() >= query.end()), None)
+    if following is not None and len(later := _sentence(text, following)) > len(first):
+        first = later
+    roles = tuple(item.role for item in first)
     if not 2 <= len(roles) <= max_inputs + 1 or len(set(roles)) != len(roles):
         raise ValueError("Each field needs a distinct, bounded role.")
-    records[-1] = _match_question(records[-1], roles, links)
+    query_start = query.start()
+    recovered = False
+    try:
+        row = _match_question(_sentence(text, query), roles, links)
+        if len(row) != len(roles):
+            raise ValueError("The final sentence alone is incomplete.")
+    except ValueError:
+        # Only adjacent fragments immediately before the question can
+        # supply a missing condition. Never borrow an earlier example.
+        preceding = [s for s in cases[:-1] if s.end() <= query.start()]
+        row, query_start = _short_question(text, [*preceding, query], roles, links)
+        recovered = True
+    examples = [s for s in cases[:-1] if s.end() <= query_start or s.start() >= query.end()]
+    if not 4 <= len(examples) <= max_rows:
+        raise ValueError("The question cannot count as evidence for itself.")
+    records = [_sentence(text, sentence) for sentence in examples] + [row]
     aligned = []
     target = None
     for i, row in enumerate(records):
@@ -256,5 +327,6 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
         roles=tuple(role.name() for role in roles),
         repairs=tuple(tuple(offset + pos for pos in edit) for edit in speech.repairs),
         opening_end=offset + speech.opening_end, correspondences=links,
-        question_span=(offset + query.end() - len(query[0].lstrip()), offset + query.end()),
+        question_span=(offset + query.end() - len(text[query_start:query.end()].lstrip()), offset + query.end()),
+        recovered_frame=recovered,
     )

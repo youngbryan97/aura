@@ -34,6 +34,7 @@ class PassageReading:
     opening_end: int = 0
     question_span: tuple[int, int] | None = None
     correspondences: tuple[tuple[str, str, int, int], ...] = ()
+    recovered_frame: bool = False
 
     def evidence(self) -> dict:
         """Each pair is a half-open character interval in the original turn."""
@@ -41,6 +42,7 @@ class PassageReading:
             "schema": "aura.aligned_measurements.v1" if self.roles else "aura.repeated_observations.v1",
             **({"roles": list(self.roles), "opening_end": self.opening_end,
                 "repairs": [list(span) for span in self.repairs]} if self.roles else {}),
+            **({"recovered_frame": "unique_units_and_direction"} if self.recovered_frame else {}),
             **({"question_span": list(self.question_span)} if self.question_span else {}),
             **({"correspondences": [
                 {"question_role": alias, "observed_role": name, "span": [a, b]}
