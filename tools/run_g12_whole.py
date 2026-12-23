@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core.brain.llm.how_much_one_decode_may_write import MOST_WITH_NO_WINDOW_MEASURED  # noqa: E402
 from outside_bar.run import DELIVERY_POLL_SECONDS, _opened  # noqa: E402
 from tools.g12_analysis import two_sided_mcnemar, wilson  # noqa: E402
 from tools.run_g12_bbeh import load_cases, task_of  # noqa: E402
@@ -212,12 +213,17 @@ def _stops(said: Any) -> set[str]:
 
 
 def _spent_her_allowance(said: Any) -> bool:
-    """Whether a generation is on record as having used every token it was allowed. With no answer in it, that request is
-    wrong, as it is for her model alone."""
+    """Whether a generation is on record as having used the whole allowance. With no answer in it, that request is wrong,
+    as it is for her model alone.
+
+    Her app gives a generation what the window holds beyond the prompt, or a limit of its own, which is never above
+    ``MOST_WITH_NO_WINDOW_MEASURED``. One of those stopped her short of the allowance. Until 23 December 2026 both counted as
+    the whole of it, and a long answer her app had cut off at 566 tokens stood as a wrong one.
+    """
     if isinstance(said, dict):
         allowed, used = said.get("generation_max_tokens"), said.get("generated_tokens")
         if (str(said.get("generation_stop_reason") or "").lower() in {"max_tokens", "hard_token_limit"}
-                and allowed and used and int(used) >= int(allowed)):
+                and allowed and used and int(used) >= int(allowed) > MOST_WITH_NO_WINDOW_MEASURED):
             return True
         return any(_spent_her_allowance(value) for value in said.values())
     return isinstance(said, list) and any(_spent_her_allowance(value) for value in said)
@@ -246,6 +252,12 @@ def what_broke(payload: dict[str, Any]) -> str:
     if isinstance(record, dict) and record.get("foreground_model_generation_consumed") and not stops:
         return "its record does not say how it ended"
     return ""
+
+
+def a_row(path: Path) -> dict[str, Any]:
+    """A row as it was kept, with what broke it read again from her reply's own record."""
+    row: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return {**row, "broke": what_broke(row["payload"])}
 
 
 def asked_before() -> set[str]:
@@ -293,7 +305,7 @@ def ask(args: argparse.Namespace) -> int:
         for case in cases:
             path = _row_path(output, case)
             if case["id"] in args.again and path.exists():
-                row = json.loads(path.read_text(encoding="utf-8"))
+                row = a_row(path)
                 if not row["broke"]:
                     raise SystemExit(f"{case['id']} was answered; an answer is never asked for again")
                 row["repaired_by"] = args.because
@@ -338,7 +350,7 @@ def score(args: argparse.Namespace) -> int:
     alone = {"math500": (args.alone_math, "unique_id"), "bbeh": (args.alone_bbeh, "id")}
     before = asked_before()
     result: dict[str, Any] = {}
-    rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((output / "rows").glob("*.json"))]
+    rows = [a_row(path) for path in sorted((output / "rows").glob("*.json"))]
     rows = [row for row in rows if row.get("half") != AGAIN]
     for benchmark, (directory, key) in alone.items():
         hers = {}
@@ -371,7 +383,7 @@ def score(args: argparse.Namespace) -> int:
 
 def score_earlier(args: argparse.Namespace) -> int:
     """What she got of October's benchmarks, each half by itself, and how many of her answers no model had a part in."""
-    rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((args.output.expanduser() / "rows").glob("*.json"))]
+    rows = [a_row(path) for path in sorted((args.output.expanduser() / "rows").glob("*.json"))]
     result: dict[str, Any] = {}
     for name in EARLIER:
         for part in ("test", "development"):

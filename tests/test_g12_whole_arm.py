@@ -53,6 +53,9 @@ def test_a_request_that_spent_every_token_is_wrong_and_did_not_break(sent: dict[
     assert arm.what_broke({**ANSWERED, "live_turn_contract": spent, **sent}) == ""
     early = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 900, "generation_max_tokens": 31163}}
     assert arm.what_broke({**ANSWERED, "live_turn_contract": early, **sent}), "stopped with most of her allowance left"
+    # LIVE 23 December 2026: her app gave the end of a long answer 566 tokens, she used them, and the answer was withheld.
+    her_apps_own = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 566, "generation_max_tokens": 566}}
+    assert arm.what_broke({**ANSWERED, "live_turn_contract": her_apps_own, **sent}), "stopped by a limit of her app's own"
 
 
 def test_the_record_a_reply_carries_says_how_it_ended() -> None:
@@ -93,6 +96,12 @@ def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) ->
     kept = [json.loads(path.read_text()) for path in (tmp_path / "broken").glob("*.json")]
     assert [(row["id"], row["repaired_by"], bool(row["broke"])) for row in kept] == [("1", "def", True)]
     assert {json.loads(path.read_text())["broke"] for path in (tmp_path / "rows").glob("*.json")} == {""}
+
+
+def test_what_broke_is_read_from_the_reply_and_not_from_the_mark_it_was_given(tmp_path) -> None:
+    row = {"benchmark": "ifbench", "id": "1", "reply": "", "broke": "", "payload": {**ANSWERED, "response": ""}}
+    (tmp_path / "1.json").write_text(json.dumps(row))
+    assert arm.a_row(tmp_path / "1.json") == {**row, "broke": "nothing was sent"}
 
 
 @pytest.mark.parametrize(("reply", "truth", "strict", "second"), [
