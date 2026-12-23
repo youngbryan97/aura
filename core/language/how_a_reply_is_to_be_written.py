@@ -15,9 +15,13 @@ from collections.abc import Sequence
 from typing import Any
 
 from core.language import english_grammar
-from core.language.what_a_word_names import an_act_of, noun_senses_of_kind
+from core.language.what_a_word_names import (
+    an_act_of,
+    names_a_kind_of,
+    noun_senses_of_kind,
+)
 
-__all__ = ["is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it"]
+__all__ = ["is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it", "without_its_length"]
 
 _OBJECT = frozenset({"dobj", "obj"})
 _OF_WHAT = ("about", "of", "on", "for", "regarding", "concerning")
@@ -185,6 +189,24 @@ def _is_in_her_reply(place: Any) -> bool:
 
 #: The parts any writing has. With nothing said of whose they are, they are the reply's.
 _PARTS = frozenset({"end", "beginning", "start", "top", "bottom"})
+
+
+def without_its_length(clause: str) -> str:
+    """``clause`` without the words that say how long the writing is to be: "explain your choice in under 120 words" asks for the
+    choice to be explained. LIVE 23 December 2026 an answer that explained it was held to have left that out, for it spoke of
+    no words, and two more answers were written under it. As it is where her grammar cannot be asked."""
+    document = english_grammar.parse(clause) if clause.strip() else None
+    for word in document or ():
+        if word.dep_ in ("prep", "pcomp") and any(
+                one.dep_ == "pobj" and (_can_be_writing(one) or names_a_kind_of(one.lemma_.lower(), "string_of_words")) and not _there_already(one)
+                and any(part.dep_ == "nummod" for part in one.children) for one in word.children):
+            first = word.left_edge
+            while first.i and first.nbor(-1).pos_ == "ADP" and not list(first.nbor(-1).rights):
+                first = first.nbor(-1)
+            start, end = first.idx, word.right_edge.idx + len(word.right_edge)
+            kept = f"{clause[:start].rstrip()} {clause[end:].lstrip()}".strip()
+            return kept if any(part.pos_ in ("NOUN", "PROPN", "VERB") for part in document if not start <= part.idx < end) else clause
+    return clause
 
 
 def only_says_how_to_write_it(clause: str) -> bool:

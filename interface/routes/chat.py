@@ -4974,8 +4974,12 @@ def _takes_up_what_was_raised(user_message: str, reply_text: str) -> bool:
 
     The subjects are the terms the two texts dwell on, set against her own
     past exchanges (core/conation/what_she_wants.py). A reply about a story
-    nobody mentioned has subjects the message never used.
+    nobody mentioned has subjects the message never used. Early in her life
+    there is little to set them against, and then the words they share say it.
     """
+    words = _chat_conversation_repair._extract_topic_tokens(user_message)
+    if words and len(words & _chat_conversation_repair._extract_topic_tokens(reply_text)) >= min(2, len(words)):
+        return True
     try:
         from core.conation.what_she_wants import get_what_she_wants, terms_of
 
@@ -5006,11 +5010,6 @@ def _looks_like_unrequested_content_review(user_message: str, reply_text: str) -
         1 for marker in _CONTENT_OBJECT_MARKERS if re.search(rf"\b{re.escape(marker)}\b", reply)
     )
     if review_hits >= 1 and object_hits >= 2:
-        return True, "unrequested_content_review"
-    if (
-        reply.startswith(("the story is", "the premise", "this story", "this narrative"))
-        and object_hits >= 2
-    ):
         return True, "unrequested_content_review"
     return False, ""
 
@@ -11326,7 +11325,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         _final_reply = _check_the_grounded_claims(
             _final_reply=_final_reply,
             _live_turn_trace=_live_turn_trace,
-            _qualified_exact_delivery=_qualified_exact_delivery,
+            _qualified_exact_delivery=_qualified_exact_delivery, request=_semantic_user_message,
         )
 
         if not _qualified_exact_delivery:

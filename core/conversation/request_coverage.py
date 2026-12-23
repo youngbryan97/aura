@@ -28,7 +28,10 @@ from core.language.asking_clauses import (
     recounts_what_she_did,
     states_a_quantity,
 )
-from core.language.how_a_reply_is_to_be_written import only_says_how_to_write_it
+from core.language.how_a_reply_is_to_be_written import (
+    only_says_how_to_write_it,
+    without_its_length,
+)
 from core.language.word_forms import matching_word_forms
 
 if TYPE_CHECKING:
@@ -1385,7 +1388,8 @@ def unanswered_question_parts(
         # question — "Answer directly in two sentences: what did I just ask you
         # to do?" — has all of its distinctive words in the instruction, so
         # coverage was demanding the reply mention its own format.
-        wanted = coverage_tokens(without_reply_shape_prefix(segment))
+        asked = without_its_length(without_reply_shape_prefix(segment))
+        wanted = coverage_tokens(asked)
         if len(wanted) < _MIN_COVERAGE_TOKENS:
             # A one-word focus can carry a whole ask. With so little text,
             # absence of overlap alone is never grounds for retry. Require
@@ -1394,7 +1398,7 @@ def unanswered_question_parts(
                 wanted and not numbered_parts and str(segment).rstrip().endswith("?")
                 and not wanted.intersection(local_answered)
                 and not matching_word_forms(wanted, local_answered)
-                and left_out(str(segment), local_body) is True
+                and left_out(asked, local_body) is True
             ):
                 missed.append(str(segment))
             continue
@@ -1415,7 +1419,7 @@ def unanswered_question_parts(
             continue
         # A numbered part is told missing by its words. A question of a conversation is answered in other words more often
         # than in its own, so it is left out only where what the reply means leaves it out too.
-        if not (numbered_parts and index >= numbered_start) and left_out(str(segment), local_body) is False:
+        if not (numbered_parts and index >= numbered_start) and left_out(asked, local_body) is False:
             continue
         missed.append(str(segment))
     return missed

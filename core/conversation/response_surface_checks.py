@@ -630,7 +630,10 @@ def _has_truncated_tail(
         return False
     if dangling:
         return True
-    if len(body) < 24:
+    # A poem asked for with a comma at the end of every line ends on one too, and is whole when she ended it herself. A list
+    # says by its numbers whether its last line is finished, and is read further down.
+    if len(body) < 24 or (len(items) >= 3 and not body[-1].isalnum() and her_model_ended_it(generation_stop_reason)
+                          and all(line.rstrip().endswith(body[-1]) and not _LIST_LINE_RE.match(line) for line in items)):
         return False
     # What was cut off is at the end of it: a quotation left open in the last paragraph. One whose two marks are of two kinds,
     # or that was left open a page before, is in a reply that went on and ended.
