@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -5312,10 +5312,17 @@ def _a_run_came_back(receipts: Iterable[Any] | None) -> bool:
     return any(_is_executor_return(row) for row in receipts or ())
 
 
-_CHANNEL_QUOTE = re.compile(
-    r"^[ \t]*(?P<channel>stdout|stderr)[ \t]*[:=][ \t]*(?:`(?P<inline>[^`\r\n]+)`|(?P<plain>[^\r\n`]+))$",
-    re.IGNORECASE | re.MULTILINE,
-)
+def _labelled_output(text: str) -> Iterator[tuple[str, str]]:
+    """Each line that labels its words as what a process printed: the channel, and the words without their code marks."""
+    for line in text.splitlines():
+        label, mark, words = line.partition(min(":=", key=lambda sign: (line + sign).index(sign)))
+        channel, words = label.strip().casefold(), words.strip()
+        if not mark or channel not in {"stdout", "stderr"}:
+            continue
+        if len(words) > 2 and words[0] == words[-1] == "`":
+            words = words[1:-1].strip()
+        if words and "`" not in words:
+            yield channel, words
 
 
 def _captured_quote_matches(rows: Iterable[Any], channel: str, quote: str) -> bool:
@@ -5730,9 +5737,8 @@ def _has_unfounded_tool_execution_claim(
             if not _EXECUTION_CLAIM_HEDGE_RE.search(clause):
                 return True
 
-    for claim in _CHANNEL_QUOTE.finditer(str(reply_text or "")):
-        quote = (claim["inline"] or claim["plain"]).strip()
-        if quote and not _captured_quote_matches(rows, claim["channel"].casefold(), quote):
+    for channel, quote in _labelled_output(str(reply_text or "")):
+        if not _captured_quote_matches(rows, channel, quote):
             return True
 
     quoted = _quotes_a_result(raw)
