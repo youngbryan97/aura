@@ -16,7 +16,7 @@ from core.language.typography import quotation_spans
 from core.self.whose_figure import is_a_reading_of_hers
 
 if TYPE_CHECKING:
-    from core.ontogeny.state import FeatureComparison
+    from core.ontogeny.state import FeatureComparison, FeatureObservation
 
 _NUMBER = r"[+−-]?(?:[0-9]{1,6}(?:\.[0-9]{1,10})?|\.[0-9]{1,10})%?"
 _SAMPLES = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,12}|hundreds|thousands|millions)"
@@ -57,6 +57,50 @@ def _render(feature: FeatureComparison, percent: bool) -> str:
     return f"{left}, {relation} my earlier mean of {right} over {count:,} {noun}"
 
 
+def available_comparisons(reading: FeatureObservation | None, *, now: float) -> dict[str, FeatureComparison]:
+    """Validate the source once. Never combine readings from different updates."""
+    from core.ontogeny.lifetime import SETTLED_AFFECT_SCHEMA
+    from core.self.self_condition import SELF_CONDITION_FRESH_MAX_AGE_S
+
+    if (reading is None or reading.schema_id != SETTLED_AFFECT_SCHEMA.schema_id
+            or not 0 < reading.sampled_at or not 0 <= now - reading.sampled_at <= SELF_CONDITION_FRESH_MAX_AGE_S):
+        return {}
+    available = {}
+    for metric in SETTLED_AFFECT_SCHEMA.names:
+        rows = [row for row in reading.comparisons if row.name == metric]
+        if len(rows) != 1:
+            continue
+        row, = rows
+        if (type(row.earlier_samples) is int and row.earlier_samples > 0
+                and all(isinstance(v, (float, int)) and not isinstance(v, bool) and math.isfinite(v)
+                        for v in (row.observed, row.earlier_mean))):
+            available[metric] = row
+    return available
+
+
+def requested_affect_baselines(message: str) -> tuple[str, ...]:
+    from core.language.baseline_request import requested_baselines
+    from core.ontogeny.lifetime import SETTLED_AFFECT_SCHEMA
+
+    return requested_baselines(message, SETTLED_AFFECT_SCHEMA.names)
+
+
+def report_baselines(names: tuple[str, ...], reading: FeatureObservation | None, *, now: float) -> tuple[str, bool]:
+    """Render exactly the requested pairs and leave unavailable ones open."""
+    available = available_comparisons(reading, now=now)
+    lines = []
+    for metric in names:
+        row = available.get(metric)
+        if row is None:
+            lines.append(f"I have no fresh reading paired with an earlier mean for {metric}.")
+            continue
+        sentence = f"My {metric} is {_render(row, False)}."
+        if f"{row.observed:z.3f}" == f"{row.earlier_mean:z.3f}":
+            sentence += " They coincide to three decimal places."
+        lines.append(sentence)
+    return " ".join(lines), bool(names) and all(name in available for name in names)
+
+
 def comparison_spans(text: str) -> list[tuple[int, int]]:
     """A historical comparison is never an isolated drive reading."""
     if not _BASE.search(text):
@@ -77,17 +121,8 @@ def comparisons(text: str, *, about_her: bool | None) -> list[Comparison]:
     if not matches:
         return []
     from core.ontogeny.lifetime import SETTLED_AFFECT_SCHEMA, settled_affect_observation
-    from core.self.self_condition import SELF_CONDITION_FRESH_MAX_AGE_S
 
-    reading = settled_affect_observation()
-    available = {}
-    if (reading is not None and reading.schema_id == SETTLED_AFFECT_SCHEMA.schema_id
-            and 0 < reading.sampled_at and 0 <= time.time() - reading.sampled_at <= SELF_CONDITION_FRESH_MAX_AGE_S):
-        for metric in SETTLED_AFFECT_SCHEMA.names:
-            rows = [row for row in reading.comparisons if row.name == metric]
-            if len(rows) == 1 and rows[0].earlier_samples > 0 and all(
-                    math.isfinite(v) for v in (rows[0].observed, rows[0].earlier_mean)):
-                available[metric] = rows[0]
+    available = available_comparisons(settled_affect_observation(), now=time.time())
 
     protected = (*quotation_spans(text, include_unclosed=True),
                  *(m.span() for m in re.finditer(r"\x60{3}[\s\S]*?(?:\x60{3}|\Z)|\x60[^\x60\n]+\x60|^ *>.*$", text, re.M)))

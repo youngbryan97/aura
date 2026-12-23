@@ -311,6 +311,7 @@ _RUNTIME_GROUNDING_RESPONSE_PATHS = frozenset(
         "verified_action_episode",
         "measured_longitudinal_self_report",
         "measured_usual_condition",
+        "observed_comparison_gap",
         "measured_present_condition",
         "observed_previous_reply",
         "verified_named_work_record",

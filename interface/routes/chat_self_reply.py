@@ -315,21 +315,26 @@ def _build_self_condition_evidence(
     }
 
 
-def read_usual_condition(user_message: str) -> str:
-    """Read the admitted comparison from the completed affect phase."""
-    from datetime import UTC, datetime
-
+def read_usual_condition(user_message: str) -> tuple[str, str] | None:
+    """Read a named or whole comparison from one completed affect phase."""
     from core.language.condition_question import asks_for_usual_condition
+    from core.self.reading_comparison import report_baselines, requested_affect_baselines
+
+    names = requested_affect_baselines(user_message)
+    if not names and not asks_for_usual_condition(user_message):
+        return None
+    from core.brain.present_moment import settled_affect_observation
     from core.self.self_condition import render_settled_affect_baseline
 
-    if not asks_for_usual_condition(user_message):
-        return ""
-    from core.brain.present_moment import settled_affect_observation
-
-    history = render_settled_affect_baseline(
-        settled_affect_observation(), observed_at=datetime.now(UTC).timestamp(),
-    )
-    return history or "I don't have a recent reading I can compare with my usual state yet."
+    reading = settled_affect_observation()
+    if names:
+        text, complete = report_baselines(names, reading, now=time.time())
+    else:
+        text = render_settled_affect_baseline(reading, observed_at=time.time())
+        complete = bool(text)
+        if not text:
+            text = "I don't have a recent reading I can compare with my usual state yet."
+    return text, "measured_usual_condition" if complete else "observed_comparison_gap"
 
 
 def read_present_condition(user_message: str) -> str:

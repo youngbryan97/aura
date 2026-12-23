@@ -90,3 +90,53 @@ def test_a_drive_cannot_fill_in_for_missing_comparison_evidence(observation, mon
     assert edits == ["curiosity"]
     assert "0.12" not in revised and "above" not in revised and "0.35" not in revised
     assert "no current comparison" in revised
+
+
+@pytest.mark.parametrize(("message", "fields"), [
+    ("Is your engagement above its usual mean?", ("engagement",)),
+    ("Which reading is lower? Please compare your latest valence with your earlier average.", ("valence",)),
+    ("Could you compare your arousal and curiosity to their previous means?", ("arousal", "curiosity")),
+    ("Ok, how does your measured curiosity compare with its historical average? Give me both numbers.", ("curiosity",)),
+    ("Compare your curiosity to its mean. Is your arousal below its average?", ("curiosity", "arousal")),
+    ("Are your arousal and your valence above their baselines? Which is higher?", ()),
+    ("Is your curiosity above its average? Tell me how to change it.", ()),
+    ("She asked, ‘Is your curiosity above its average?’", ()),
+    ("Is my curiosity above its average?", ()),
+    ("Compare your curiosity to my average.", ()),
+    ("Is your curiosity higher than the average from Tuesday?", ()),
+    ("Is your substrate curiosity below its earlier mean?", ()),
+    ("Is your curiosity below its earlier mean? Just kidding.", ()),
+    ("Is your curiosity below its earlier mean? Why?", ()),
+    ("Is your curiosity below its mean? Is your patience above average?", ()),
+    ("Do not compare your curiosity to its mean.", ()),
+    ("Compare your curiosity and curiosity to their earlier means.", ()),
+    ("Give me the two readings and tell me which is higher.", ()),
+])
+def test_an_entire_request_must_be_bound_to_the_instrument(message, fields):
+    from core.language.baseline_request import requested_baselines
+
+    assert requested_baselines(message, lifetime.SETTLED_AFFECT_SCHEMA.names) == fields
+
+
+@pytest.mark.parametrize("count", [True, 0, 1.5, 1])
+def test_partial_coverage_and_rounding_do_not_suggest_a_direction(observation, count):
+    from core.self.reading_comparison import report_baselines
+
+    row = replace(observation.comparisons[0], earlier_samples=count, observed=0.3521, earlier_mean=0.3522)
+    entry = replace(observation, comparisons=(row, observation.comparisons[1]))
+    reply, complete = report_baselines(("valence", "curiosity"), entry, now=entry.sampled_at)
+    assert complete is (type(count) is int and count == 1)
+    assert reply.startswith("My valence is -0.110, above my earlier mean of -0.220 over 200 samples.")
+    if complete:
+        assert "0.352, compared with my earlier mean of 0.352 over 1 sample." in reply
+        assert "coincide to three decimal places" in reply
+    else:
+        assert "no fresh reading" in reply and "0.352" not in reply
+
+
+def test_the_exposed_difference_uses_the_displayed_operands(observation, monkeypatch):
+    row = replace(observation.comparisons[0], observed=0.3316, earlier_mean=0.3504)
+    monkeypatch.setattr(lifetime, "settled_affect_observation", lambda: replace(observation, comparisons=(row,)))
+    assert "curiosity +0.332, earlier mean +0.350 over 3,412 samples, difference -0.018" in (
+        lifetime.affect_history_grounding()
+    )

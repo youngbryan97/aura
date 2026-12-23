@@ -20202,7 +20202,8 @@ async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fresh", [True, False])
-async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypatch, fresh):
+@pytest.mark.parametrize("named", [False, True])
+async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypatch, fresh, named):
     import time
 
     from core.brain import present_moment
@@ -20234,7 +20235,10 @@ async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypat
 
     response = await server_module.api_chat(
         server_module.ChatRequest(
-            message="I'm ok... Do you feel any different from usual today?", session_id="usual-condition",
+            message=("How does your current measured curiosity compare with its earlier average? "
+                     "Please give the two readings and tell me which is higher." if named
+                     else "I'm ok... Do you feel any different from usual today?"),
+            session_id="usual-condition",
         ),
         SimpleNamespace(
             headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
@@ -20245,13 +20249,18 @@ async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypat
     )
     assert response.status_code == 200
     payload = json.loads(response.body)
-    assert payload["status"] == "measured_usual_condition"
-    if fresh:
+    assert payload["status"] == ("observed_comparison_gap" if not fresh else "measured_usual_condition")
+    if named:
+        assert payload["response"] == ("My curiosity is 0.800, above my earlier mean of 0.200 over 4 samples."
+                                       if fresh else "I have no fresh reading paired with an earlier mean for curiosity.")
+    elif fresh:
         assert "Curiosity was 0.80, compared with 0.20 from the average of 4 earlier readings." in payload["response"]
     else:
         assert payload["response"] == "I don't have a recent reading I can compare with my usual state yet."
     contract = payload["live_turn_contract"]
-    assert contract["answer_delivery_proven"] is True
+    assert contract["response_authority_proven"] is True
+    assert contract["semantic_completion_satisfied"] is fresh
+    assert contract["answer_delivery_proven"] is fresh
     assert contract["model_native_output"] is False
     assert contract["final_text_authorship"] == "settled_affect_baseline_serialization"
 

@@ -1551,10 +1551,10 @@ def render_settled_affect_baseline(
     reading: FeatureObservation | None, *, observed_at: float,
 ) -> str:
     """Serialize only fresh comparisons from the same durable feature schema."""
-    if reading is None or not 0 <= observed_at - reading.sampled_at <= SELF_CONDITION_FRESH_MAX_AGE_S:
-        return ""
+    from core.self.reading_comparison import available_comparisons
+
     dimensions = []
-    for feature in reading.comparisons:
+    for feature in available_comparisons(reading, now=observed_at).values():
         name = feature.name.replace("_", " ").capitalize()
         count = feature.earlier_samples
         samples = "one earlier reading" if count == 1 else f"the average of {count:,} earlier readings"

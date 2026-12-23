@@ -2469,9 +2469,8 @@ async def _read_native_chat_answer(
     from interface.routes.chat_self_reply import read_present_condition, read_usual_condition
 
     def read_condition() -> tuple[str, str]:
-        usual = read_usual_condition(message)
-        if usual:
-            return usual, "measured_usual_condition"
+        if usual := read_usual_condition(message):
+            return usual
         return read_present_condition(message), "measured_present_condition"
 
     try:

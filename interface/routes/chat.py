@@ -5308,6 +5308,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "settled_affect_baseline_serialization",
         "same_schema_affect_observations",
     ),
+    "observed_comparison_gap": (
+        "settled_affect_baseline_serialization",
+        "requested_affect_comparison_unavailable",
+    ),
     "measured_present_condition": (
         "self_condition_serialization",
         "observed_self_condition",
@@ -8987,7 +8991,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
             elif state_projection_authority is not None:
                 authority_kind, authority_reason = state_projection_authority
-                if proof_status == "observed_named_work_gap":
+                incomplete = proof_status in {"observed_named_work_gap", "observed_comparison_gap"}
+                if incomplete:
                     response_confidence = "scoped"
                 _live_turn_trace.update(
                     {
@@ -8999,7 +9004,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                         "live_mind_generation_required": False,
                         "semantic_completion_contract_expected": True,
                         "semantic_completion_receipt_present": True,
-                        "semantic_completion_satisfied": (proof_status != "observed_named_work_gap"
+                        "semantic_completion_satisfied": (not incomplete
                                                           and (not closed_floor_request
                                                                or proof_status in {"floor_proved", "floor_refuted"})),
                     }

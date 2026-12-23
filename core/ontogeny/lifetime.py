@@ -165,13 +165,15 @@ def affect_history_grounding(*, now: float | None = None) -> str:
         return ""
     terms = []
     for component in reading.comparisons:
-        difference = component.observed - component.earlier_mean
+        # Keep the difference consistent with both operands at the precision
+        # exposed to conversation. The stored observation keeps full precision.
+        difference = float(f"{component.observed:.3f}") - float(f"{component.earlier_mean:.3f}")
         spread = component.earlier_standard_deviation
         samples = component.earlier_samples
         sample_label = "sample" if samples == 1 else "samples"
         terms.append(
             f"{component.name} {component.observed:+.3f}, earlier mean {component.earlier_mean:+.3f} "
-            f"over {samples:,} {sample_label}, difference {difference:+.3f}"
+            f"over {samples:,} {sample_label}, difference {difference:+z.3f}"
             + (f", earlier standard deviation {spread:.3f}" if spread is not None else "")
         )
     if not terms:
