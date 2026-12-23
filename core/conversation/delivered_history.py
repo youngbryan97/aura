@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Any
 
 from core.conversation.history_reach import HistoryReach, measure_reach
@@ -15,7 +17,14 @@ from core.utils.injected_blocks import is_stamped_runtime_payload
 VISIBLE_CONVERSATION_EXCHANGES = 40
 
 
-def delivered_history_metadata(metadata: object, *, original_answer: bool) -> dict[str, Any]:
+def dialogue_binding(session: str, principal: str, surface: str, user: str, turn: str, digest: str) -> str:
+    """Detect mix-ups after the loader checks access, without exposing the principal in model context."""
+    return sha256(json.dumps([session, principal, surface, user, turn, digest]).encode()).hexdigest()
+
+
+def delivered_history_metadata(
+    metadata: object, *, original_answer: bool, reader: tuple[str, str, str, str],
+) -> dict[str, Any]:
     """Project the same evidence from an in-memory or durably stored exchange."""
     metadata = metadata if isinstance(metadata, dict) else {}
     action = metadata.get("action_episode")
@@ -38,6 +47,8 @@ def delivered_history_metadata(metadata: object, *, original_answer: bool) -> di
     digest = metadata.get("delivered_response_sha256")
     if original_answer and isinstance(turn, str) and turn and isinstance(digest, str) and len(digest) == 64:
         result.update(delivery_turn_id=turn, delivered_response_sha256=digest)
+        if all(reader):
+            result["dialogue_binding"] = dialogue_binding(*reader, turn, digest)
     return result
 
 
@@ -262,13 +273,17 @@ def reached_history_for_turn(
     on_unattested: Callable[[Any], None] | None = None,
 ) -> ReachedHistory:
     """Use the same attested history policy across user-facing reply paths."""
-    return reached_exchange_messages(
+    from core.conversation.rolling_dialogue import separate_last_remarks
+
+    reached = reached_exchange_messages(
         context.get("recent_completed_exchanges"),
         budget_chars=budget_chars,
         request="" if context.get("her_own_turn") else str(context.get("visible_user_message") or ""),
         max_pairs=max_pairs,
         on_unattested=on_unattested,
     )
+    reached.messages = separate_last_remarks(reached.messages)
+    return reached
 
 
 def messages_the_request_reaches(messages: Any, request: str) -> list[dict[str, str]]:

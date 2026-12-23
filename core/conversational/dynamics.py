@@ -198,20 +198,35 @@ class ConversationalDynamicsEngine:
         self._scoped = scoped
         # Each record holds a bounded rolling window. Bound their number too,
         # since callers may create arbitrary conversation identifiers.
-        self._conversations: dict[tuple[str, str, str], ConversationalDynamicsEngine] = {}
+        self._conversations: dict[tuple[str, str, str, object | None], ConversationalDynamicsEngine] = {}
 
     def _in_conversation(self) -> ConversationalDynamicsEngine:
         if self._scoped:
             return self
         identity = conversation_message_identity()
-        key = (identity["session_id"], identity.get("principal_id", ""), identity.get("principal_surface", ""))
-        if not any(key):
+        scope = (identity["session_id"], identity.get("principal_id", ""), identity.get("principal_surface", ""))
+        if not any(scope):
             return self
+        from core.conversation.rolling_dialogue import current_dialogue
+
+        window = current_dialogue()
+        if window is not None and window.identity != scope:
+            window = None
+        # Two simultaneous turns can have different delivery cutoffs. A
+        # callback in one must not replace the other turn's active thread.
+        key = (*scope, window.token if window else None)
         with _SCOPE_LOCK:
-            engine = self._conversations.pop(key, None)
-            if engine is None:
-                engine = ConversationalDynamicsEngine(scoped=True)
-            self._conversations[key] = engine
+            previous = self._conversations.pop(key, None)
+            if previous is not None:
+                self._conversations[key] = previous
+                return previous
+        # No phase, learning or memory write is repeated during recovery.
+        restored = ConversationalDynamicsEngine(scoped=True)
+        if window is not None:
+            for speaker, words, at in window.messages:
+                restored._advance(words, speaker, [], at)
+        with _SCOPE_LOCK:
+            engine = self._conversations.setdefault(key, restored)
             if len(self._conversations) > 128:
                 self._conversations.pop(next(iter(self._conversations)))
         return engine
@@ -232,10 +247,13 @@ class ConversationalDynamicsEngine:
         engine = self._in_conversation()
         if engine is not self:
             return engine.update(message, role, entries_in_current_conversation(working_memory))
+        return self._advance(message, role, working_memory, time.time())
+
+    def _advance(self, message: str, role: str, working_memory: list[dict], at: float) -> ConversationalDynamicsState:
         self._message_count += 1
 
         new_state = ConversationalDynamicsState()
-        new_state.computed_at = time.time()
+        new_state.computed_at = at
 
         # Carry over rolling state from previous
         new_state.topic_anchors = list(self._state.topic_anchors)
@@ -327,7 +345,7 @@ class ConversationalDynamicsEngine:
             # Topic shift — create new anchor
             anchor = TopicAnchor(
                 topic=topic,
-                timestamp=time.time(),
+                timestamp=state.computed_at,
                 message_index=self._message_count,
                 salience=intensity,
                 keywords=keywords
@@ -472,7 +490,9 @@ class ConversationalDynamicsEngine:
                      "to", "of", "in", "on", "at", "for", "with", "this", "that",
                      "my", "your", "we", "me", "do", "not", "what", "so", "be",
                      "was", "are", "just", "like", "up", "out", "if", "when", "have"}
-        words = re.findall(r'\b[a-z]{3,}\b', message.lower())
+        # Separate a speaker's stance from the subject of the clause.
+        clause = re.sub(r"^\s*(?:\w+ly,\s*)?(?:i\s+(?:feel like|think|believe)\s+)?", "", message.casefold())
+        words = re.findall(r'\b[a-z]{3,}\b', clause)
         return [w for w in words if w not in stopwords][:8]
 
     def _infer_topic(self, message: str, keywords: List[str]) -> str:
@@ -493,7 +513,7 @@ class ConversationalDynamicsEngine:
         ]
 
         for topic_name, signals in topic_signals:
-            if any(s in msg_lower for s in signals):
+            if any(re.search(r"\b" + re.escape(s) + r"\b", msg_lower) for s in signals):
                 return topic_name
 
         # Use first keyword as topic fallback

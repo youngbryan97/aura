@@ -263,11 +263,12 @@ def apply_repair_pursuit_to_history(
     result = [dict(message) for message in messages]
     if not active or not fingerprint:
         return result
-    for index in range(len(result) - 1, -1, -1):
+    last_user = max((index for index, message in enumerate(result)
+                     if str(message.get("role") or "").casefold() == "user"), default=-1)
+    for index in range(last_user + 1, len(result)):
         message = result[index]
-        if str(message.get("role") or "").casefold() != "assistant":
-            continue
-        if _fingerprint(message.get("content")) == fingerprint:
-            result.pop(index)
-        break
+        if str(message.get("role") or "").casefold() == "assistant":
+            if _fingerprint(message.get("content")) == fingerprint:
+                result.pop(index)
+            break
     return result

@@ -72,6 +72,11 @@ builds above predate the changes.
 - At `99baf83ce` a follow-up could repeat the delivered search excerpt
   without repeating a separate explanation. At `d0068d973` a partial
   search kept the whole turn incomplete even when the explanation passed.
+  At `1f6d1edac` the same result and shortfall survived a follow-up, and
+  a question on a different named subject could not reuse the old result.
+- At `ea7be75b7` the measurement reader rejected conflicting role
+  declarations and uncertain observations even when a positional reader
+  could fit their numbers. The checks also covered roles with unfamiliar names.
 
 ### December 22 continuation evidence
 

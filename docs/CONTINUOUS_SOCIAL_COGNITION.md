@@ -277,25 +277,21 @@ contribute. [Shared activity controls](../tests/test_being_with_somebody_is_not_
 
 ### Which message a person is answering
 
-On the desktop quick path the conversation and affect phases now read
-the incoming turn before the new answer enters working memory. Their
-history is filtered by the admitted conversation identity. The exchange
-recorder gets the current answer separately. Before generation it leaves
-the answer empty instead of borrowing one from a previous turn.
+On the desktop quick path the model reads the admitted conversation
+before drafting an answer. The conversation and affect phases observe
+the incoming turn before the new answer enters working memory. The
+exchange recorder receives the current answer separately.
 
-The [thinking loop test](../tests/test_a_reply_survives_its_bookkeeping.py)
-supplies a completed reply and checks both the previous utterance and the
-recorded exchange. The [history tests](../tests/test_a_typed_message_reaches_her_feelings.py)
-mix speakers, sessions and surfaces. This covers the order of observation
-and recording. It leaves open whether the observations change a reply
-during generation.
+The history reader can recover up to eight messages from consecutive
+delivered exchanges. It checks the participant, desktop transcript,
+delivery identity, and times. A later remark that fits the history
+budget reaches the model as a separate assistant turn. If the person
+rejects the earlier answer, Aura can withdraw that answer while keeping
+the remark. The dynamics engine reconstructs recent topics and questions
+from delivered messages without replaying past actions or learning.
 
-
-The conversational dynamics engine keeps separate rolling records for
-the admitted session, principal and surface. It retains its existing
-shared service identity for callers and snapshot recovery. Its bounded
-cache holds 128 recent conversations in memory. The
-[regression](../tests/test_conversational_dynamics_phase.py) switches
-between three different identities, returns to the original question,
-and checks the retained thread and guidance. Durable reconstruction of
-this rolling state across process restarts remains open.
+The [restart and remark tests](../tests/test_rolling_dialogue.py) reopen
+the conversation database with a new desktop session and exercise
+participant, surface, and host boundaries. They also exercise the desktop
+and fallback history readers. The effect on live replies remains to be
+measured.

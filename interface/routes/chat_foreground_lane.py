@@ -261,7 +261,9 @@ async def _fallback_conversation_messages(text: str) -> list[dict[str, str]]:
 
     from core.conversation.delivered_history import messages_the_request_reaches
 
-    return messages_the_request_reaches(await _the_turns_dialogue(text), text)
+    from core.conversation.rolling_dialogue import separate_last_remarks
+
+    return separate_last_remarks(messages_the_request_reaches(await _the_turns_dialogue(text), text))
 
 
 async def _the_turns_dialogue(text: str) -> list[dict[str, str]]:

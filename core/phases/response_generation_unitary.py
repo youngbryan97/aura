@@ -1634,7 +1634,9 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
             return state
 
         noted = str(state.response_modifiers.pop(FIXED_REPLY_KEY, "") or "")
-        entry = {"role": "assistant", "content": response_text, "timestamp": time.time()}
+        from core.conversation.session_scope import conversation_message_identity
+
+        entry = {"role": "assistant", "content": response_text, "timestamp": time.time(), **conversation_message_identity()}
         if fixed or response_text == noted:
             entry["fixed"] = True
         else:

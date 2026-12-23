@@ -1842,7 +1842,10 @@ async def _recent_completed_conversation_exchanges(
         aura_text = str(entry.get("aura") or "").strip()
         if not user_text and not aura_text:
             continue
-        metadata = delivered_history_metadata(entry.get("metadata"), original_answer=not entry.get("regenerated"))
+        metadata = delivered_history_metadata(
+            entry.get("metadata"), original_answer=not entry.get("regenerated"),
+            reader=(str(entry.get("session_id") or "")[:64], principal_id, principal_surface, user_text),
+        )
         words_after = _said_after(entry)
         remarks = [item for item in entry.get("said_after") or ()
                    if isinstance(item, dict) and item.get("origin") != WORK_ORIGIN and item.get("words")]
@@ -2213,7 +2216,10 @@ def _load_durable_conversation_exchanges_sync(
                     } if include_terminal_notices else {}),
                 }))
             continue
-        metadata = delivered_history_metadata(aura_row.get("metadata"), original_answer=aura_row.get("revision", 1) == 1)
+        metadata = delivered_history_metadata(
+            aura_row.get("metadata"), original_answer=aura_row.get("revision", 1) == 1,
+            reader=(str(state.get("session_id") or "")[:64], principal_id, principal_surface, str(user_row.get("content") or "").strip()),
+        )
         work_subject_id = metadata.get("work_subject_id")
         work_notices = [remark for remark in remarks if remark["from_work"]]
         dialogue = [remark for remark in remarks if not remark["from_work"]]

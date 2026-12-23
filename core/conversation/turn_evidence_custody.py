@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from core.conversation.delivered_history import delivered_exchange_messages
+from core.conversation.rolling_dialogue import DialogueWindow, admitted_dialogue
 from core.conversation.session_scope import (
     conversation_session_var,
     conversation_turn_var,
@@ -156,6 +157,7 @@ class TurnEvidenceCustody:
         self._world_evidence: list[str] = []
         self._world_sources: list[dict[str, str]] = []
         self._transcript: tuple[tuple[str, str], ...] | None = None
+        self._dialogue: DialogueWindow | None = None
         self._sensory_evidence: dict[str, dict[str, Any]] = {}
         self._generations: list[dict[str, Any]] = []
         self._context_budgets: dict[str, ContextBudgetUsage] = {}
@@ -488,6 +490,7 @@ class TurnEvidenceCustody:
 
         if not self.admits_current_execution():
             return False
+        dialogue = admitted_dialogue(exchanges, self.session_id, self.turn_id)
         snapshot = tuple(
             (message["role"], message["content"])
             for message in delivered_exchange_messages(exchanges)
@@ -497,7 +500,18 @@ class TurnEvidenceCustody:
                 return False
             if self._transcript is None:
                 self._transcript = snapshot
+                self._dialogue = dialogue
             return self._transcript == snapshot
+
+    def dialogue(self) -> DialogueWindow | None:
+        from core.conversation.our_shared_past import current_shared_past_scope
+
+        scope = current_shared_past_scope()
+        with self._lock:
+            if self._closed or not self._identity_matches() or self._dialogue is None or scope is None:
+                return None
+            identity = scope.session_id, scope.principal_id, scope.principal_surface
+            return self._dialogue if identity == self._dialogue.identity else None
 
     def transcript(self) -> tuple[dict[str, str], ...] | None:
         """None means unread; an empty tuple means an admitted empty history."""
@@ -664,6 +678,7 @@ class TurnEvidenceCustody:
             self._world_evidence.clear()
             self._world_sources.clear()
             self._transcript = None
+            self._dialogue = None
             self._sensory_evidence.clear()
             self._generations.clear()
             self._capability_availability.clear()

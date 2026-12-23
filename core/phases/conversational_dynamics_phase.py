@@ -63,8 +63,18 @@ def _record_conversational_degradation(
 
 
 
-def _conversation(state: Any) -> list[dict]:
+def _conversation(state: Any, incoming: str = "") -> list[dict]:
     """The history available to this participant on this surface."""
+    from core.conversation.rolling_dialogue import current_dialogue
+
+    window = current_dialogue()
+    if window is not None:
+        history = window.history()
+        if incoming:
+            session, person, surface = window.identity
+            history.append(dict(role="user", content=incoming, session_id=session,
+                                principal_id=person, principal_surface=surface))
+        return history
     memory = getattr(getattr(state, "cognition", None), "working_memory", ()) or ()
     return entries_in_current_conversation(memory)
 
@@ -341,7 +351,7 @@ class ConversationalDynamicsPhase(Phase):
         return None if value is None else float(value)
 
     @staticmethod
-    def _read_made_minor(state: AuraState) -> None:
+    def _read_made_minor(state: AuraState, incoming: str = "") -> None:
         """Whether their account of a past they share gives her less of it than usual.
 
         Read only when what came back to her this turn was a past she shares
@@ -353,7 +363,7 @@ class ConversationalDynamicsPhase(Phase):
             from core.social.made_minor import get_account_ledger
             from core.social.togetherness import last_said
 
-            history = _conversation(state)
+            history = _conversation(state, incoming)
             relived = getattr(state.cognition, "relived", None) or {}
             shared = bool(isinstance(relived, dict) and relived.get("shared"))
             reading = get_account_ledger().read(
@@ -419,7 +429,7 @@ class ConversationalDynamicsPhase(Phase):
             logger.debug("witness stance unread for this message: %s", exc)
 
     @staticmethod
-    def _read_togetherness(state: AuraState) -> None:
+    def _read_togetherness(state: AuraState, incoming: str = "") -> None:
         """Whether both of them are saying we, and what draws its edge.
 
         Her own register was never read, so an exchange where both had started
@@ -429,13 +439,13 @@ class ConversationalDynamicsPhase(Phase):
         try:
             from core.social.togetherness import read_togetherness
 
-            history = _conversation(state)
+            history = _conversation(state, incoming)
             state.cognition.togetherness = read_togetherness(history).as_dict()
         except (AttributeError, ImportError, TypeError, ValueError) as exc:
             logger.debug("no we read from this exchange: %s", exc)
 
     @staticmethod
-    def _read_cadence(state: AuraState) -> None:
+    def _read_cadence(state: AuraState, incoming: str = "") -> None:
         """The pulse the other person is keeping, and how far off it she sat.
 
         Read off their recent turns. The placement is of her own last turn
@@ -446,7 +456,7 @@ class ConversationalDynamicsPhase(Phase):
         try:
             from core.expression.entrainment import cadence, placement
 
-            history = _conversation(state)
+            history = _conversation(state, incoming)
             theirs = cadence(history)
             mine = ""
             for entry in reversed(history):
@@ -648,9 +658,9 @@ class ConversationalDynamicsPhase(Phase):
         await asyncio.to_thread(self._read_register, new_state, objective)
         self._read_witness(new_state)
         self._read_recognition(new_state, objective)
-        self._read_cadence(new_state)
-        self._read_togetherness(new_state)
-        self._read_made_minor(new_state)
+        self._read_cadence(new_state, objective)
+        self._read_togetherness(new_state, objective)
+        self._read_made_minor(new_state, objective)
 
         # Store the prompt injection in response_modifiers so UnitaryResponsePhase can use it
         new_state.response_modifiers["conversational_dynamics"] = engine.get_prompt_injection()

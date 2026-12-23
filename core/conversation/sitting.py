@@ -101,11 +101,11 @@ def when(value: Any) -> float | None:
         return None
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, OSError):
         pass  # not a failure: not a number, so it is read as an ISO time next
     try:
         return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return None  # not a failure: neither a number nor an ISO time is no time
 
 
