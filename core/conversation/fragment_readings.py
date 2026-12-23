@@ -126,11 +126,51 @@ def fragment_readings(text: str) -> tuple[Reading, ...]:
     return tuple(found)
 
 
+def may_be_a_question_fragment(text: str) -> bool:
+    """Only short single questions can borrow the immediately preceding frame."""
+    return (
+        1 < len(text.strip()) <= 90 and text.rstrip().endswith("?")
+        and not re.search(r"[.!?\n]", text.strip()[:-1])
+    )
+
+
+def _read_across_a_turn(text: str) -> str:
+    from core.conversation.rolling_dialogue import current_dialogue
+
+    window = current_dialogue()
+    if window is None or len(window.messages) < 2 or not may_be_a_question_fragment(text):
+        return ""
+    (speaker, previous, _), (reply_speaker, _, _) = window.messages[-2:]
+    if (speaker, reply_speaker) != ("user", "assistant") or not (
+        len(previous) <= 240 and previous.endswith("?") and previous.count("?") == 1
+    ):
+        return ""
+    offset = len(previous) + 1
+    before = len(text) - len(text.lstrip())
+    span = (offset + before, offset + len(text.rstrip()))
+    links = [link for link in fragment_readings(previous + " " + text)
+             if link.antecedent == (0, len(previous)) and link.fragment == span]
+    if len(links) != 1:
+        return ""
+    link, = links
+    # In this record the antecedent and replaced span index the prior
+    # question. The fragment span indexes the current message.
+    return json.dumps({
+        "source": "current_user_message_and_previous_delivered_exchange",
+        "kind": "possible_fragment_readings",
+        "authority": "interpretation_only",
+        "alternatives": [{
+            **asdict(link),
+            "fragment": [before, len(text.rstrip())],
+        }],
+    }, ensure_ascii=False)
+
+
 def conversation_readings(text: str) -> str:
     """Structured alternatives for the reply paths alone, bounded at whole records."""
     readings = fragment_readings(text)
     if not readings:
-        return ""
+        return _read_across_a_turn(text)
     return json.dumps({
         "source": "current_user_message",
         "kind": "possible_fragment_readings",

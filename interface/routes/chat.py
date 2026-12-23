@@ -3245,14 +3245,16 @@ async def _run_cognitive_engine_chat_turn(
         )
     )
     from core.conversation.delivered_history import VISIBLE_CONVERSATION_EXCHANGES
+    from core.conversation.fragment_readings import conversation_readings, may_be_a_question_fragment, may_have_fragments
 
+    fragment_followup = not state_native_output_owner and may_be_a_question_fragment(visible)
     # Question classification controls current evidence, not access to the
     # transcript. Read the same bounded history surface restored by the UI;
     # the inference owner allocates it against the serving context capacity.
     recent_context_limit = (
         VISIBLE_CONVERSATION_EXCHANGES
         if require_engine or recent_context_needed
-        else 0
+        else int(fragment_followup)
     )
     if state_native_output_owner:
         recent_exchanges = []
@@ -3311,9 +3313,8 @@ async def _run_cognitive_engine_chat_turn(
     # delivered exchanges. The wording and delivery checks read the same passages.
     # Local ellipsis belongs only to the reply. It cannot enter a transcript,
     # supply evidence of facts or become the request for an operation.
-    from core.conversation.fragment_readings import conversation_readings, may_have_fragments
     fragment_context = ""
-    if not state_native_output_owner and may_have_fragments(visible):
+    if not state_native_output_owner and (may_have_fragments(visible) or fragment_followup):
         try:
             fragment_context = await asyncio.to_thread(conversation_readings, visible)
         except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:

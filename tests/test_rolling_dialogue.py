@@ -213,3 +213,41 @@ async def test_fallback_and_repair_keep_the_remark_with_its_own_speaker_boundary
         })
         assert [row["content"] for row in repaired] == [WORDS, NOTE]
         assert _conversation(_draft(), "And what about next quarter?")[-1]["role"] == "user"
+
+
+def test_a_bare_question_can_use_the_last_delivered_question_in_its_own_conversation():
+    import json
+
+    from core.conversation.fragment_readings import conversation_readings
+
+    question = "Do you consider yourself to be a mind?"
+    fragment = "An individual?"
+    item = _record(user=question)
+    with bind_shared_past_scope(SCOPE), _turn():
+        record_turn_transcript([item])
+        reading = json.loads(conversation_readings(fragment))
+        assert reading["authority"] == "interpretation_only"
+        [link] = reading["alternatives"]
+        assert link["possible_reading"] == "Do you consider yourself to be an individual?"
+        assert question[slice(*link["replaced"])] == "a mind"
+        assert fragment[slice(*link["fragment"])] == fragment
+        assert not conversation_readings("Can you send the invoice?")
+        assert not conversation_readings("“An individual?”")
+        with bind_shared_past_scope(SharedPastScope("visit", "visitor-b", "paired_device")):
+            assert not conversation_readings(fragment)
+    assert not conversation_readings(fragment)
+
+
+@pytest.mark.parametrize("changes", [
+    {"user": "Do you consider yourself to be a mind? Do you make rules?"},
+    {"user": "Do you consider yourself to be a mind or a process?"},
+    {"user": "I heard someone say “Do you consider yourself to be a mind?”"},
+    {"said_after": [NOTE], "identified_dialogue": (("note", NOW - 4, NOTE),)},
+])
+def test_the_last_question_must_be_unambiguous_and_uninterrupted(changes):
+    from core.conversation.fragment_readings import conversation_readings
+
+    row = _record(**({"user": "Do you consider yourself to be a mind?"} | changes))
+    with bind_shared_past_scope(SCOPE), _turn():
+        record_turn_transcript([row])
+        assert not conversation_readings("An individual?")
