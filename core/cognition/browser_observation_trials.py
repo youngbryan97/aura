@@ -77,27 +77,47 @@ _READ = page_script(r"""nodes => {
     }
     if (fields.join(' ').length > 4096) return fail('surface_too_large');
     const normalized = text => (text || '').trim().replace(/\s+/g, ' ');
+    const ids = new Map();
+    for (const e of all) {
+        if (e.id) ids.set(e.id, ids.has(e.id) ? null : e);
+    }
+    let invalidReference = false;
+    const referencedName = element => {
+        if (!element.hasAttribute('aria-labelledby')) return null;
+        const names = normalized(element.getAttribute('aria-labelledby')).split(' ');
+        const targets = names.map(id => ids.get(id));
+        if (names.length > 8 || new Set(names).size !== names.length || targets.some(node =>
+            !node || node === element || !visible(node) || node.hasAttribute('aria-labelledby'))) {
+            invalidReference = true;
+            return '';
+        }
+        const terms = targets.map(node => labelText(node, true));
+        if (terms.some(text => !text)) invalidReference = true;
+        return normalized(terms.join(' '));
+    };
     const context = element => {
         const path = [];
         for (let group = element.parentElement; group && group !== document.body; group = group.parentElement) {
             if (!group.matches('fieldset,section,[role="group"],[role="region"]')) continue;
             const legend = group.matches('fieldset') && group.querySelector(':scope > legend');
-            const name = normalized(group.getAttribute('aria-label') || (legend && visible(legend) && legend.innerText));
+            const name = referencedName(group) ??
+                normalized(group.getAttribute('aria-label') || (legend && visible(legend) && legend.innerText));
             if (name) path.unshift(name);
         }
         return path;
     };
-    const labelText = label => {
+    const labelText = (label, insideControl = false) => {
         const words = [];
         const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
         while (walk.nextNode()) {
             const parent = walk.currentNode.parentElement;
-            if (visible(parent) && !parent.closest('input,select,button,script,style'))
+            if (visible(parent) && !parent.closest('input,select,script,style')
+                    && (insideControl || !parent.closest('button')))
                 words.push(walk.currentNode.textContent);
         }
         return normalized(words.join(' '));
     };
-    const controlName = e => normalized(e.getAttribute('aria-label') || (
+    const controlName = e => referencedName(e) ?? normalized(e.getAttribute('aria-label') || (
         e.matches('input,select') ? Array.from(e.labels).map(labelText).join(' ') : e.innerText));
     const disabled = e => e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
     const rows = nodes.map(e => {
@@ -108,14 +128,14 @@ _READ = page_script(r"""nodes => {
             const group = e.closest('optgroup');
             const path = [...context(select), controlName(select)];
             if (group) path.push(normalized(group.label));
-            return [role(e), normalized(e.label), disabled(select) || disabled(e),
+            return [role(e), referencedName(e) ?? normalized(e.label), disabled(select) || disabled(e),
                     e.selected, path, nodes.indexOf(select)];
         }
         if (!visible(e)) return null;
         return [role(e), controlName(e), disabled(e),
                 e.matches('input') ? e.checked : e.getAttribute('aria-pressed'), context(e)];
     });
-    return {fields, rows};
+    return invalidReference ? fail('unresolved_control_label') : {fields, rows};
 }""")
 
 

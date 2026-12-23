@@ -541,3 +541,68 @@ def test_surface_conjunction_rejects_conflicting_states_for_a_control():
     reviewed = ControlStateGoal(kind="control_state", role="checkbox", name="Reviewed", state=True)
     with pytest.raises(ValueError, match="opposing states"):
         AllSurfaceGoals(kind="all", conditions=(reviewed, reviewed.model_copy(update={"state": False})))
+
+
+def test_unfamiliar_controls_take_their_labels_from_visible_references(tmp_path):
+    from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal, VisibleTextGoal
+
+    document = """
+      <p id="area">Parcel review</p><p id="hold">Hold</p><p id="release">Release</p>
+      <section aria-labelledby="area">
+        <button aria-labelledby="hold operation" aria-pressed="false"
+                onclick="this.setAttribute('aria-pressed','true')">Next</button>
+        <button aria-labelledby="release operation" aria-label="Other" aria-pressed="false"
+                onclick="this.setAttribute('aria-pressed','true');
+                         document.getElementById('status').textContent='Released'">Next</button>
+      </section>
+      <p id="operation">parcel</p><p id="status">Awaiting review</p>
+    """
+    goal = AllSurfaceGoals(kind="all", conditions=(
+        VisibleTextGoal(kind="visible_text", text="Released"),
+        ControlStateGoal(kind="control_state", role="button", name="Release parcel",
+                         context=("Parcel review",), state=True),
+    ))
+
+    async def run():
+        async with _host(tmp_path, document) as (fresh, load, runs):
+            result = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=2)
+            assert result["status"] == "verified", result["reason"]
+            assert len(result["replay"]["actions"]) == 1
+            assert len({page.context for page in runs}) == len(runs)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("heading", [
+    '<span id="anchor" hidden>Hidden</span>',
+    '<span id="anchor">Left</span><span id="anchor">Right</span>',
+    '<span id="other">Missing reference</span>',
+])
+def test_an_unresolved_label_reference_cannot_supply_a_control(tmp_path, heading):
+    async def run():
+        document = f"""{heading}<button aria-labelledby="anchor" onclick="localStorage.setItem('out','1')">
+          A fallback label that names a different control
+        </button>"""
+        async with _host(tmp_path, document) as (fresh, load, _):
+            result = await run_browser_observation_trial(fresh, load, storage_key="out", expected_value="1")
+            assert result["status"] == "unresolved" and result["reason"] == "unresolved_control_label"
+
+    asyncio.run(run())
+
+
+def test_a_label_change_cancels_its_old_action_before_dispatch(tmp_path):
+    async def run():
+        document = """<button aria-labelledby="target" onclick="localStorage.setItem('out','1')">Choose</button>
+                      <p id="target">Copy</p>"""
+        async with _host(tmp_path, document) as (fresh, load, runs):
+            episode = _Episode(fresh, load, "out", "1")
+            async with episode.resources:
+                sample = await episode.reset()
+                action, = sample.reading.legal_actions
+                update = page_script("() => { document.getElementById('target').textContent = 'Archive'; }")
+                await get_page_gateway().read(runs[-1], update, source="test.browser_trial")
+                with pytest.raises(TraceReadStopped, match="stale_control"):
+                    await episode.attempt(action)
+                assert not await episode.matches_stored_goal()
+
+    asyncio.run(run())

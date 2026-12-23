@@ -820,6 +820,13 @@ controls, and replaced elements stop acquisition. A fresh replay checks
 each observation against the recorded route. Success requires the expected
 value in browser storage after the page closes.
 
+The browser reader can identify a control by labels that explicitly refer
+to visible text elsewhere on the page. Two buttons labeled “Next” in the
+markup led to different observed control names. The trial found the
+requested button state and checked it in a fresh context. Missing, hidden,
+or ambiguous label references left the trial open. A label change between
+observation and execution stopped the earlier action before the click.
+
 A printer configuration trial reached its record in four actions after
 23 reset visits and 66 requested transitions. The replay confirmed one
 route while other branches remained open. The Chromium tests also cover
