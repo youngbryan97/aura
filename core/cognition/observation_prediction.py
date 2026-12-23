@@ -248,6 +248,9 @@ def _predict_affine(question: _Question, asked: str, source: str) -> tuple[str, 
     if proof["reason"] == "ambiguous":
         left, right = proof["witnesses"]
         method = f"{scope} Two checked rules fit every observation and give {left['prediction']} and {right['prediction']} here."
+        probe = proof["proposed_observation"]
+        terms = ", ".join(f"{field} = {value}" for field, value in zip(probe["fields"], probe["inputs"], strict=True))
+        method += f" An observation with {terms} would distinguish these two rules."
     else:
         method = f"{scope} The observations are inconsistent with that family of rules."
     return asked, "an unresolved result", method, proof

@@ -62,7 +62,16 @@ def predict_observed_affine(
     if second == predicted or any(_dot(row, alternative) != outcome
                                   for row, outcome in zip(matrix, outcomes, strict=True)):
         raise ValueError("The alternative affine rule failed replay.")
+    # Every observed point has zero change along delta. The midpoint
+    # between one observation and the query therefore has a nonzero
+    # change of one half. It cannot coincide with any observed point.
+    probe = [(left + right) / 2 for left, right in zip(matrix[0], target, strict=True)]
+    probe_values = [_dot(probe, rule) for rule in (coefficients, alternative)]
+    if probe in matrix or probe == target or probe_values[0] == probe_values[1]:
+        raise ValueError("The discriminating measurement failed replay.")
     return {**proof, "reason": "ambiguous", "witnesses": [
         {"coefficients": list(map(str, coefficients)), "prediction": str(predicted)},
         {"coefficients": list(map(str, alternative)), "prediction": str(second)},
-    ]}
+    ], "proposed_observation": {
+        "fields": list(fields), "inputs": list(map(str, probe[1:])), "predictions": list(map(str, probe_values)),
+    }}

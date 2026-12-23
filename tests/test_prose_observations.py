@@ -517,3 +517,32 @@ def test_equivalent_integral_spellings_do_not_change_the_hypothesis_family():
     assert {k: v for k, v in proof.items() if k != "source_sha256"} == {
         k: v for k, v in original.items() if k != "source_sha256"
     }
+
+
+def test_an_affine_counterexample_selects_a_new_measurement_and_closes_the_prediction():
+    from fractions import Fraction
+    from core.cognition.observation_prediction import continue_observations, predict_from_observations
+
+    original = (
+        "When the feed rate is 0 and the delay is 0, the load is 3. "
+        "When the feed rate is 0.5 and the delay is 1, the load is 4. "
+        "When the feed rate is 1 and the delay is 2, the load is 5. "
+        "When the feed rate is 1.5 and the delay is 3, the load is 6. "
+        "When the feed rate is 5/2 and the delay is 4, what is the load?"
+    )
+    evidence = predict_from_observations({"text": original})[3]
+    assert evidence["reason"] == "ambiguous"
+    probe = evidence["proposed_observation"]
+    assert probe["fields"] == ["delay", "feed rate"]
+    delay, rate = map(Fraction, probe["inputs"])
+    assert (delay, rate) == (2, Fraction(5, 4))
+    assert len(set(probe["predictions"])) == 2
+    # A new measured value from the rule load = 2*feed rate + 3.
+    outcome = 2 * rate + 3
+    answer = f"When the feed rate is {rate} and the delay is {delay}, the load is {outcome}."
+    assert continue_observations(original, answer.replace("delay is 2", "delay is 1")) is None
+    combined = continue_observations(original, answer)
+    assert combined is not None
+    proof = predict_from_observations({"text": combined})[3]
+    assert proof["status"] == "proved" and proof["result"] == "8"
+    assert proof["observations"] == 5
