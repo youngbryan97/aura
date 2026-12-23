@@ -1,0 +1,42 @@
+"""Where a request says its answer goes: "put your final answer within \\boxed{}".
+
+A question that her own solvers settle is answered with no language model. Their answers were sent as the solver words them, and nothing
+read where the request wanted them. On 23 December 2026, of 7,500 practice questions in mathematics that end with those words, about 60
+were answered that way, and 5 of the answers were in the box.
+
+A command with nothing between its braces is a place left open. Where the whole request comes to one value, the place is for that value.
+"""
+from __future__ import annotations
+
+import re
+
+__all__ = ["in_its_place", "place_for_the_answer"]
+
+_LEFT_OPEN = re.compile(r"\\[A-Za-z]+\s*\{\s*\}")
+_AN_EQUATION = re.compile(r"(?<![<>!=])=(?!=)")
+
+
+def place_for_the_answer(request: str) -> str:
+    """The one place ``request`` leaves open, as it writes it; "" where it leaves none, or more than one."""
+    places = {re.sub(r"\s+", "", place) for place in _LEFT_OPEN.findall(request)}
+    return places.pop() if len(places) == 1 else ""
+
+
+def in_its_place(request: str, found: str) -> str | None:
+    """The value ``found`` tells of, in the place ``request`` leaves for it. "" where nothing has to be added: no place is left, or
+    ``found`` has it filled. None where it leaves one and ``found`` holds no single value to put there."""
+    place = place_for_the_answer(request)
+    if not place or place[:-1] in found.replace(place, ""):
+        return ""
+    value = _the_value(found)
+    return None if value is None else f"{place[:-1]}{value}}}"
+
+
+def _the_value(found: str) -> str | None:
+    """"120" is a value, and so is what "f(11) = 149." says f(11) is. A sentence is none, nor is a list of several."""
+    said = found.strip().removesuffix(".").strip()
+    if len(sides := _AN_EQUATION.split(said)) == 2:
+        said = sides[1].strip()
+    if (one := re.fullmatch(r"\[([^\[\],]+)\]", said)) is not None:
+        said = one[1].strip()
+    return said if said and re.search(r"[\s,;:=]", said) is None else None

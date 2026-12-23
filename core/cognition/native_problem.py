@@ -154,7 +154,9 @@ async def work_out_native_problem(
         words = "The statistical comparison failed replay. The choice remains unresolved."
     elif isinstance(result, Worked) and result.engine == backend:
         payload.update(asked=result.asked, answer=result.answer, method=result.how, worker_evidence=result.evidence)
-        words = f"{result.asked[:1].upper()}{result.asked[1:]} yielded {result.answer}. {result.how}"
+        # A word may start a sentence with a capital. "f(7)" may not: F is another name.
+        asked = result.asked[:1].upper() + result.asked[1:] if result.asked.partition(" ")[0].isalpha() else result.asked
+        words = f"{asked} yielded {result.answer}. {result.how}"
     receipt = {**payload, "receipt_sha256": canonical_request_hash(payload)}
     if activity_task:
         from core.cognition.invoking_herself import (

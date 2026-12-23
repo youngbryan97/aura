@@ -278,7 +278,9 @@ class _Placed(Protocol):
 
 def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
     """Whether ``parts`` answer everything ``request`` asks. A question joined to one of them is another, and "let f(x) = 2x" is
-    none where a part was worked out from it."""
+    none where a part was worked out from it. Where nothing was worked out, nothing it asks is answered."""
+    if not parts:
+        return False
     read = [part.span for part in parts]
     for given in {given for part in parts for given in getattr(part, "premises", ())}:
         at = request.find(given)

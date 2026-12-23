@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
@@ -12,6 +12,7 @@ from core.cognition.floor_execution import read_floor_input as read_floor_input
 from core.cognition.floor_execution import work_out_floor_problem as work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
 from core.cognition.floor_source import floor_problem_from_message as floor_problem_from_message
+from core.language.the_place_for_the_answer import in_its_place
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -119,7 +120,8 @@ async def _work_observed_native_problem(
     status = f"native_problem_{answer.receipt['status']}"
     return OperationOutput(answer.text, answer.complete, status=status,
                            computation_deferred=answer.receipt["status"] == "deferred",
-                           computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete else ())
+                           computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete else (),
+                           value=answer.receipt["answer"] if answer.complete else "")
 
 
 async def _work_observed_problem(
@@ -269,8 +271,10 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     result = await _work_observed_native_problem(
         notation, medium="operator", digest=sha256(said.encode()).hexdigest(), budget_s=6.0, reference=reference,
     )
-    if result is None:
+    if result is None or (placed := in_its_place(said, result.value)) is None:
         return None
+    if placed:
+        result = replace(result, text=f"{result.text}\n\n{placed}")
     return await _deliver_source_computation(said, result, "the supplied problem", scope.session_id)
 
 

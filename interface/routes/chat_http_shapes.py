@@ -45,6 +45,8 @@ class OperationOutput:
     computation_evidence: tuple[str, ...] = ()
     execution_complete: bool | None = None
     calculation_outputs: dict[str, Any] | None = None
+    #: What a solver came to, by itself: "17" where the text says "f(7) yielded 17."
+    value: str = ""
 
     @property
     def prerequisite_complete(self) -> bool:

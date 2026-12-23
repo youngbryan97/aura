@@ -238,6 +238,7 @@ def _literal_reply_parts(request: str) -> tuple[str, ...]:
 
 def complete_supported_reply(request: str) -> str:
     """Render a whole response only when checked findings answer every written clause."""
+    from core.language.the_place_for_the_answer import in_its_place
     from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
 
     findings = checked_specialist_observations()
@@ -271,11 +272,16 @@ def complete_supported_reply(request: str) -> str:
             break
     else:
         return ""
+    # An answer that cannot go where the request wants it is no whole reply. Her own words can still take the finding there.
+    placed = in_its_place(request, ordered[0][0] if len(ordered) == 1 else "")
+    if placed is None:
+        return ""
+    ends = [placed] if placed else []
     scopes = {scope for _, scope in ordered}
     if len(scopes) == 1:
         scope, = scopes
-        return "\n\n".join([*(answer for answer, _ in ordered), scope])
-    return "\n\n".join(f"{answer}\n\n{scope}" for answer, scope in ordered)
+        return "\n\n".join([*(answer for answer, _ in ordered), scope, *ends])
+    return "\n\n".join([*(f"{answer}\n\n{scope}" for answer, scope in ordered), *ends])
 
 
 def restore_checked_reply_visuals(request: str, reply: str) -> str:

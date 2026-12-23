@@ -195,6 +195,9 @@ def _means(pieces: Sequence[_Piece], said: Definitions) -> int | None:
         if read is None:
             return None
         cases, took = read
+        # "f(x) is defined by f(x) = 2x" says f(x) again before what it is. Read as it stands, f(x) would be defined by itself.
+        cases = [{**case, "then": again[1]} if (again := _divided(case["then"])) is not None and again[0] == what.strip() else case
+                 for case in cases]
         at += took
     if re.search(r"\d", re.sub(r"_\d+|<\w+>", "", what)) or not re.search("[A-Za-z]", what):
         if len(cases) > 1:
@@ -274,9 +277,13 @@ def value_text(value: Any) -> str:
 
 
 def worked_out(given: dict[str, Any]) -> list[str]:
-    """The value of each line ``given`` asks for. ``UnreadError`` where an example it gives does not come out as it says."""
+    """The value of each line ``given`` asks for. ``UnreadError`` where an example it gives does not come out as it says, and where
+    what it defines never comes to an end."""
     defined = Defined(given["definitions"])
-    for one, other in given["examples"]:
-        if defined.value(one) != defined.value(other):
-            raise UnreadError(f"the example {one!r} does not come out as it is given")
-    return [value_text(defined.value(_in_figures(written))) for written in given["asked"]]
+    try:
+        for one, other in given["examples"]:
+            if defined.value(one) != defined.value(other):
+                raise UnreadError(f"the example {one!r} does not come out as it is given")
+        return [value_text(defined.value(_in_figures(written))) for written in given["asked"]]
+    except RecursionError as why:
+        raise UnreadError("a definition goes round and round") from why
