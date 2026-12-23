@@ -144,6 +144,8 @@ class TurnEvidenceCustody:
         self._runtime_notices: set[str] = set()
         self._grounding: list[str] = []
         self._bound_source_text: dict[str, str] = {}
+        #: What each checked finding says, word for word. The turn's own record of it is written for the log, with figures hidden.
+        self._findings: dict[str, dict[str, Any]] = {}
         self._operational_self = ""
         self._exchange_appraisal: dict[str, Any] | None = None
         self._work_subjects: tuple[str, ...] = ()
@@ -406,6 +408,20 @@ class TurnEvidenceCustody:
         with self._lock:
             return "" if self._closed else self._bound_source_text.get(digest, "")
 
+    def keep_finding(self, digest: str, says: dict[str, Any]) -> None:
+        """Keep the exact words of a finding for this turn's reply, without logging them."""
+        if self.admits_current_execution():
+            with self._lock:
+                if not self._closed and len(self._findings) < 64:
+                    self._findings.setdefault(digest, dict(says))
+
+    def finding(self, digest: str) -> dict[str, Any]:
+        """The exact words of a finding, or nothing where they were not kept."""
+        if not self.admits_current_execution():
+            return {}
+        with self._lock:
+            return dict(self._findings.get(digest, {}))
+
     def why_its_sources_are_withheld(self) -> str:
         """Why a reader in this execution is given none of the sources kept for the turn, or "" when it is not."""
 
@@ -642,6 +658,7 @@ class TurnEvidenceCustody:
             self._runtime_notices.clear()
             self._grounding.clear()
             self._bound_source_text.clear()
+            self._findings.clear()
             self._operational_self = ""
             self._exchange_appraisal = None
             self._world_evidence.clear()

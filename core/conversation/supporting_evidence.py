@@ -17,12 +17,15 @@ from core.conversation.turn_evidence_custody import (
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.turn_outcome import current_turn
+from core.security.structural_redaction import CREDENTIAL_PATTERNS, redact_text
 
 _RECEIPT_KIND = "supporting_reply_evidence"
 _DISPOSITION_KIND = "supporting_computation_disposition"
 _SOURCE_READING_KIND = "source_reading_for_question"
 _PUBLIC_SEARCH_KIND = "public_search_disposition"
 _NATIVE_VISUAL_FORMATS = ("aura-plot", "aura-policy")
+#: The parts of a finding that are words for the reply. The rest are hashes, places and marks.
+_SAID = ("observation", "scope", "refuted_remainder_guarantee")
 
 
 def record_supporting_reply_evidence(
@@ -88,17 +91,27 @@ def _record_scoped_support(
             payload["refuted_remainder_guarantee"] = refuted_remainder
     if gap and evidence_roots:
         payload["gap"] = gap
-    turn.record_receipt(kind, {
-        **payload, "observation_sha256": canonical_request_hash(payload),
-    }, once=True)
+    digest = canonical_request_hash(payload)
+    turn.record_receipt(kind, {**payload, "observation_sha256": digest}, once=True)
+    # The receipt is kept for the log, so it hides what looks like a phone or card number. A person's answer can look like
+    # one: 416.125, 1914-1918 and 11100110011000101 all reached the reply as "[PHONE_REDACTED]" or "[CARD_REDACTED]".
+    custody.keep_finding(digest, {key: _without_keys(payload[key]) for key in _SAID if key in payload})
     return record_turn_grounding(f"{observed}\n{scope}" if scope else observed)
+
+
+def _without_keys(said: str | tuple[str, ...]) -> str | tuple[str, ...]:
+    """``said`` with any password, key or token taken out, and every other figure left as it is."""
+    if isinstance(said, tuple):
+        return tuple(redact_text(one, patterns=CREDENTIAL_PATTERNS)[0] for one in said)
+    return redact_text(said, patterns=CREDENTIAL_PATTERNS)[0]
 
 
 def _supporting_observations(kind: str = _RECEIPT_KIND) -> tuple[dict, ...]:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if turn is None or custody is None or turn.turn_id != custody.turn_id or not custody.admits_current_execution():
         return ()
-    return tuple(row["payload"] for row in turn.receipts() if row["kind"] == kind)
+    return tuple({**row["payload"], **custody.finding(str(row["payload"].get("observation_sha256") or ""))}
+                 for row in turn.receipts() if row["kind"] == kind)
 
 
 def checked_specialist_observations() -> tuple[dict, ...]:
