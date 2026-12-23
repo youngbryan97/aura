@@ -3638,7 +3638,7 @@ def is_status_check_turn(user_message: Any) -> bool:
     if "how are you" in text:
         # Avoid treating "how are you able to..." as a presence/status turn.
         return False
-    if not any(marker in text for marker in _STATUS_CHECK_MARKERS):
+    if not _contains_any_marker(text, _STATUS_CHECK_MARKERS):  # "dancing with Melissa" is no "with me"
         return False
     return not is_substantive_introspection_request(user_message)
 

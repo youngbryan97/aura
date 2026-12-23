@@ -223,7 +223,8 @@ def _said(message: object) -> str:
 
 def asks_for_sources(message: object) -> bool:
     """Whether the person asked where the answer comes from."""
-    return bool(_WANTS_SOURCES.search(_said(message)))
+    text = _said(message)
+    return bool(_WANTS_SOURCES.search(text)) and any(_WANTS_SOURCES.search(sentence) for sentence in _put_to_her(text))
 
 
 def _names(message: str) -> list[str]:
@@ -263,6 +264,33 @@ def _names(message: str) -> list[str]:
                     continue
             found.append(text)
     return found
+
+
+#: What sort of thing a name is, or a sketch of it: these say nothing about anybody unless the name stands with them.
+_SORT_OF_THING = re.compile(r"\b(?:company|organization|institution|person|background|rundown|overview)\b", re.IGNORECASE)
+
+
+def _put_to_her(text: str) -> list[str]:
+    """The sentences that ask her something; all of them while her grammar cannot be asked."""
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+
+    asking = the_sentences_that_ask_her(text)
+    return re.split(r"(?<=[.?!])\s+", text) if asking is None else asking
+
+
+def _asks_what_a_named_thing_is_to_the_world(text: str) -> bool:
+    """A question of fact with a name in it, and a relation such a name can stand in.
+
+    LIVE 23 December 2026: every one of 187 public puzzles that open "How would a typical person answer ..." and go on to tell a
+    story was sent to a search, for its "person" and for the names of the people in the story.
+    """
+    if not asks_about_a_named_thing(text):
+        return False
+    for sentence in _put_to_her(text):
+        for found in _ENTITY_RELATION.finditer(sentence):
+            if not _SORT_OF_THING.fullmatch(found[0]) or _names(sentence):
+                return True
+    return False
 
 
 def asks_about_a_named_thing(message: object) -> bool:
@@ -340,7 +368,7 @@ def wants_outside_evidence(message: object, *, learn: bool = True) -> bool:
         return _teach(text, False, learn=learn)
     # A recency adjective says when, not where. It reaches outside unless what
     # it modifies is something this runtime keeps its own record of.
-    if _RECENCY_ADJECTIVE.search(text):
+    if _RECENCY_ADJECTIVE.search(text) and any(_RECENCY_ADJECTIVE.search(sentence) for sentence in _put_to_her(text)):
         outside = not _HER_OWN_RECORDS.search(text)
         return _teach(text, outside, learn=learn)
     # The prewarmed local evidence router distinguishes a question about a
@@ -369,7 +397,7 @@ def wants_outside_evidence(message: object, *, learn: bool = True) -> bool:
     # No semantic measurement is available.  Keep a conservative structural
     # floor for entity-specific relations, but do not make capitalization or
     # an acronym sufficient by itself.
-    if asks_about_a_named_thing(text) and _ENTITY_RELATION.search(text):
+    if _asks_what_a_named_thing_is_to_the_world(text):
         return _teach(text, True, learn=learn)
     try:
         learned = _NEEDS_OUTSIDE.decide_without_waiting(text)

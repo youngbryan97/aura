@@ -815,6 +815,8 @@ def _missing_token_names_a_file(candidate: str, message: str) -> bool:
         return False
     if token.startswith(("/", "~/", "./")) or "/" in token or "\\" in token:
         return True
+    if re.fullmatch(r"\d+(?:\.\d+)+[A-Za-z]{0,3}", token):
+        return False  # "0.5", "38.00", "0.1cm": of 400 public maths problems 27 were told that no file of that name exists
     from core.language.named_paths import points_at_a_file
 
     if points_at_a_file(message):

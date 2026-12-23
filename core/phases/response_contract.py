@@ -879,6 +879,18 @@ _SEARCH_TRAILING_TRIGGER_CLAUSE_RE = re.compile(
 )
 
 
+def _is_asked_to_search(text: str) -> bool:
+    """Whether the words that send her to look stand in something put to her, and not only in something told.
+
+    LIVE 23 December 2026: "Tom also read that it can damage plants" stood in the story of 14 of 187 public puzzles, and each
+    was taken for an order to search. Words her grammar cannot read yet are taken as before.
+    """
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+
+    asking = the_sentences_that_ask_her(text)
+    return asking is None or any(_matches_any(sentence, _EXPLICIT_SEARCH_PATTERNS) for sentence in asking)
+
+
 def _strip_search_preamble(raw: str) -> str:
     """Return the request from its search trigger onward.
 
@@ -1218,7 +1230,7 @@ def build_response_contract(
     search_trigger_text = supplied_material.instruction_text if carries_supplied_material else text
     search_lower = normalize_memory_intent_text(search_trigger_text) if carries_supplied_material else lower
 
-    explicit_search = _matches_any(search_lower, _EXPLICIT_SEARCH_PATTERNS)
+    explicit_search = _matches_any(search_lower, _EXPLICIT_SEARCH_PATTERNS) and _is_asked_to_search(search_trigger_text)
     # Asking about the world, in the ordinary ways.
     #
     # LIVE, 2026-08-22: "what can you tell me about the company Hugging Face?
