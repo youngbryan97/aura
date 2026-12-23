@@ -24,8 +24,19 @@ from core.conversation.filesystem_check import (
 REPO = Path(__file__).resolve().parents[2]
 
 
-def test_the_window_lands_on_the_topic_not_the_intro() -> None:
-    read = requested_file_read("what does ARCHITECTURE.md say about layering?")
+@pytest.fixture
+def a_long_spec(tmp_path) -> Path:
+    """A long file that names its topic once, far past what is read at one time. These tests read ARCHITECTURE.md itself until a
+    rewrite of it left the word out."""
+    path = tmp_path / "HARBOUR_SPEC.md"
+    opening = "\n".join(f"Part {part} of the harbour is described here." for part in range(400))
+    path.write_text(f"{opening}\nSee tools/check_layering.py for more.\n{opening}\n", encoding="utf-8")
+    assert len(opening) > READ_CHAR_BUDGET
+    return path
+
+
+def test_the_window_lands_on_the_topic_not_the_intro(a_long_spec) -> None:
+    read = requested_file_read(f"what does {a_long_spec} say about layering?")
 
     assert read is not None and read.exists
     assert "layering" in read.text.lower()
@@ -94,8 +105,8 @@ def test_a_term_absent_from_the_file_falls_back_to_the_head() -> None:
 # excerpt containing the term, she wrote a description of a position the
 # document does not hold.
 
-def test_a_single_passing_mention_is_reported_as_barely_covered() -> None:
-    read = requested_file_read("what does ARCHITECTURE.md say about layering?")
+def test_a_single_passing_mention_is_reported_as_barely_covered(a_long_spec) -> None:
+    read = requested_file_read(f"what does {a_long_spec} say about layering?")
 
     assert read is not None
     assert read.topic == "layering"

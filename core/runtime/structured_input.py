@@ -886,6 +886,23 @@ def _question_segments(text: str) -> tuple[str, ...]:
     return (*prefix_asks, *inline_obligations, *suffix_asks)
 
 
+def _without_quoted_passages(text: str) -> str:
+    """The message without what it quotes at length: more than one sentence, and not questions alone.
+
+    LIVE 23 December 2026: '"Is Siri a stepsister of Mary? ... First premise: ..." Is the argument valid or invalid?' asks one
+    thing. The questions inside the quoted argument were held to be hers to answer, and 11 of 60 published answers to such
+    puzzles were sent back for leaving them out. '"Who wrote Emma?" and "Who wrote Persuasion?"' are still two things asked.
+    """
+    from core.language.typography import quotation_spans
+
+    own = text
+    for start, end in reversed(quotation_spans(text)):
+        said = [part.strip() for part in _ASK_SPLIT_RE.split(text[start + 1:end - 1]) if part and part.strip()]
+        if len(said) > 1 and any(not part.endswith("?") for part in said):
+            own = f"{own[:start]} {own[end:]}"
+    return own
+
+
 def literal_question_segments(text: str) -> tuple[str, ...]:
     """Return a decomposition only if the segments account for every source word."""
     segments = analyze_prompt_shape(text).question_segments
@@ -927,7 +944,8 @@ def analyze_prompt_shape(text: str) -> PromptShape:
     repeated_clause_parts = max(0, len(_REPEATED_CLAUSE_RE.findall(raw)) - 1)
     imperative_parts = len(_COORDINATED_DIRECTIVE_RE.findall(raw))
 
-    ask_segments = _question_segments(raw)
+    own_words = _without_quoted_passages(raw)
+    ask_segments = (_question_segments(own_words) if own_words != raw else ()) or _question_segments(raw)
 
     announced_parts = _parts_announced(raw)
 
