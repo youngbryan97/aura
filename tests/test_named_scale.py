@@ -1,0 +1,75 @@
+from itertools import permutations
+
+import pytest
+
+from core.cognition.scale_diagram import ScaleDiagram, checked_scale_comparison, read_written_scale_comparison
+from core.cognition.worked_apart import ENGINES, passes_required_replay
+
+ASK = "Could you draw Elm and Bay as circles to scale?"
+FIRST = "Elm is 90 mm across."
+SECOND = "Bay has a radius of 0.02 m."
+GAP = "Their centers are 10 cm apart."
+
+
+def test_fragment_order_does_not_change_the_graph_or_bind_radius_as_diameter():
+    for clauses in permutations((FIRST, SECOND, GAP, ASK)):
+        raw = read_written_scale_comparison(" ".join(clauses))
+        assert raw == {"names": ["Elm", "Bay"], "size_units": ["mm", "m"],
+                       "radii": ["45", "1/50"], "separation": "10", "unit": "cm"}
+        _, evidence = checked_scale_comparison(ScaleDiagram.model_validate(raw))
+        assert evidence["radii"] == ["9/2", "2"] and evidence["surface_gap"] == "7/2"
+        assert [item["label"] for item in evidence["plot"]["series"][:2]] == ["Elm", "Bay"]
+
+
+def test_repaired_numbers_are_the_only_ones_drawn_and_the_reply_must_replay():
+    raw = read_written_scale_comparison(
+        "Okay, circle North: radius 3, sorry 4 cm; circle South diameter 2/3 m. "
+        "Centre-to-centre distance: 1 m. Plot them to scale."
+    )
+    inputs = ScaleDiagram.model_validate(raw).model_dump(mode="json")
+    answer = ENGINES["scale diagram"](inputs)
+    assert answer[-1]["radii"] == ["1/25", "1/3"]
+    assert passes_required_replay("scale diagram", inputs, answer)
+    inputs["names"].reverse()
+    assert not passes_required_replay("scale diagram", inputs, answer)
+
+
+def test_matching_names_and_order_are_both_required():
+    text = "Disc Lynx has a radius of 4 cm. The diameter of Rhea is 30 mm. "
+    text += "Rhea and Lynx are 9 cm apart center to center. Show discs Lynx and Rhea to scale."
+    given = read_written_scale_comparison(text)
+    assert given["names"] == ["Lynx", "Rhea"]
+    assert given["radii"] == ["4", "15"]
+    assert read_written_scale_comparison(text.replace("Rhea and Lynx are", "Lynx and Ceres are")) is None
+
+
+@pytest.mark.parametrize(("slot", "other"), [
+    (FIRST, "Elm is about 90 mm across."), (SECOND, "Elm has a radius of 0.02 m."),
+    (FIRST, "Elm is 90 across."), (FIRST, "Maybe Elm is 9 mm across."),
+    (FIRST, "Elm is 5/0 m across."), (SECOND, "Is Bay 2 m across?"),
+    (ASK, "Don't show Elm and Bay as circles to scale."), (ASK, "Plot them to scale."),
+    (ASK, "Could you draw Elm and Oak as circles to scale?"),
+    (GAP, "They are 10 cm apart."), (GAP, "Their edges are 10 cm apart."),
+    (GAP, GAP + " And share it."), (GAP, GAP + " " + GAP),
+    (ASK, 'She asked “Could you draw Elm and Bay as circles to scale?”'),
+])
+def test_no_unsupported_inference_or_silently_dropped_work(slot, other):
+    text = " ".join([ASK, GAP, FIRST, SECOND]).replace(slot, other)
+    assert not read_written_scale_comparison(text)
+
+
+@pytest.mark.parametrize("gap", ["1 cm", "17 s", "2 mm", "5/0 m"])
+def test_invalid_or_incompatible_geometry_cannot_claim_a_picture(gap):
+    text = " ".join([ASK, GAP, FIRST, SECOND]).replace("10 cm", gap)
+    inputs = ScaleDiagram.model_validate(read_written_scale_comparison(text)).model_dump(mode="json")
+    _, _, reply, evidence = ENGINES["scale diagram"](inputs)
+    assert evidence == {"status": "unresolved"} and "aura-plot" not in reply
+
+
+@pytest.mark.parametrize("gap", ["The edge-to-edge gap is 3.5 cm.", "Surface to surface gap: 7/2 cm."])
+def test_clearance_and_center_distance_have_distinct_semantics(gap):
+    text = " ".join([ASK, GAP, FIRST, SECOND])
+    direct = read_written_scale_comparison(text)
+    assert direct["separation"] == "10"
+    assert read_written_scale_comparison(text.replace(GAP, gap)) == direct
+    assert read_written_scale_comparison(text.replace(GAP, gap.replace("cm", "s"))) is None

@@ -279,14 +279,18 @@ async def test_scale_diagram_and_followup_are_delivered_in_the_requested_convers
 
 
 @pytest.mark.asyncio
-async def test_an_unfamiliar_scale_diagram_is_produced_by_native_chat(chat, monkeypatch):
+@pytest.mark.parametrize("message", [
+    "Draw two circles to scale with radii 9/2 and 2 cm, with centers 10 cm apart.",
+    "Their centers are 10 cm apart. Bay has a radius of 0.02 m. "
+    "Could you draw Elm and Bay as circles to scale? Elm is 90 mm across.",
+])
+async def test_an_unfamiliar_scale_diagram_is_produced_by_native_chat(chat, monkeypatch, message):
     from core.conversation.request_coverage import markdown_fences
 
     async def forbidden(*args, **kwargs):
         pytest.fail("The supplied geometry was routed to a model.")
 
     monkeypatch.setattr(chat, "_run_cognitive_engine_chat_turn", forbidden)
-    message = "Draw two circles to scale with radii 9/2 and 2 cm, with centers 10 cm apart."
     response = await chat.api_chat(
         chat.ChatRequest(message=message, session_id="geometry"), _sent("geometry"), None, None,
     )

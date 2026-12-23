@@ -10,7 +10,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.engineering.units import LENGTH, rational_unit_scale
+from core.cognition.scale_reading import length_scale, read_named_scale
 
 _MAGNITUDE = r"[0-9]+(?:[./][0-9]+)?"
 type _ScaleNumber = Annotated[str, Field(min_length=1, max_length=64, pattern=f"^{_MAGNITUDE}$")]
@@ -52,7 +52,7 @@ def read_written_scale_comparison(said: str) -> dict | None:
         return None
     match = _WRITTEN_COMPARISON.fullmatch(" ".join(said.split()))
     if match is None:
-        return None
+        return read_named_scale(said)
     first_unit = match["first_unit"] or match["second_unit"]
     given = {
         match["measure"].lower(): [match["first"], match["second"]],
@@ -63,28 +63,15 @@ def read_written_scale_comparison(said: str) -> dict | None:
     return given
 
 
-def _length_scale(unit: str) -> Fraction:
-    # Expand written plurals only. Removing the 's' from a symbol like ms
-    # would turn a time measurement into a length.
-    if unit == "inches":
-        unit = "inch"
-    elif len(unit) >= 5 and unit.endswith("s"):
-        unit = unit[:-1]
-    scale, dimension = rational_unit_scale(unit)
-    if dimension != LENGTH:
-        raise ValueError(f"Expected a length, received {unit!r}.")
-    return scale
-
-
 def checked_scale_comparison(spec: ScaleDiagram) -> tuple[str, dict]:
     """Compute the gap and diameter ratio exactly, then serialize the diagram."""
     sizes = spec.radii if spec.radii is not None else spec.diameters
     assert sizes is not None  # Guaranteed by one_measure.
     units = spec.size_units or [spec.unit, spec.unit]
-    divisor = _length_scale(spec.unit) * (2 if spec.diameters is not None else 1)
+    divisor = length_scale(spec.unit) * (2 if spec.diameters is not None else 1)
     try:
         first, second = (
-            Fraction(size) * _length_scale(unit) / divisor
+            Fraction(size) * length_scale(unit) / divisor
             for size, unit in zip(sizes, units, strict=True)
         )
         separation = Fraction(spec.separation)
