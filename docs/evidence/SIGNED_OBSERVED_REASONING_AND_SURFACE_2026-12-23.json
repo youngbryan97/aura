@@ -1,0 +1,122 @@
+{
+  "runtime_commit": "68e675445b7758fe1c6814634379230760989a23",
+  "source_verified": true,
+  "source_current": true,
+  "certification_ready": true,
+  "conversation_ready": true,
+  "cases": {
+    "affine": {
+      "request_sha256": "1bbd0809af8d215d03ecc799e791b08fcbe465b408b1c289facf40b810fbc2da",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted total yielded 19/6. Assuming a constant plus a weighted sum of the measured quantities. Every fitting rule in this family gives 19/6. The exact combination of the observations verifies that value.",
+      "response_sha256": "0e8bb5120c55c555ca0c1a93c844eee781787e4dad175abad9a923b87983a9c0",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "threshold": {
+      "request_sha256": "3ddadccdf9bbcb078ea4ab2bcf71ce44cead37b5e129ffae48c02304ce14c1f7",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted signal yielded true. Assuming a single cutoff on one measured quantity, with either direction allowed. Every cutoff that fits the 4 observations agrees.",
+      "response_sha256": "dbb4408c60744cb00ab44d6dcf14e3532d5fa9ba15a7dcb7e09fea5ee3b0c11b",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "quadratic": {
+      "request_sha256": "057b1034a948f7086baa4b550aa129bc25099d64ee12c68138bcff1920b053f1",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted reading yielded 3/8. Lower-degree polynomial rules failed the observations. Assuming a polynomial of degree at most 2. Every fitting rule in this family gives 3/8. The exact combination of the observations verifies that value.",
+      "response_sha256": "48ae059144c587e0351749fa5a5a418f9ccc6d98f8cef3e77140ab3af3b32d61",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "quotient": {
+      "request_sha256": "6631eae69f8d8e4b0a530017657d8db2b6920e569394e72e4ded2bcca0622469",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted output yielded 2/5. Polynomial rules through degree 3 failed the observations. Assuming a ratio of two affine expressions defined at every observed point and the requested point. Every fitting rule in this family gives 2/5. The exact combination of the observations verifies that value.",
+      "response_sha256": "147c172c06b68bb88b19a733b449703c44fb2cd8be5cb184643c767330fecbe3",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "ambiguous": {
+      "request_sha256": "98148d451d98d9d7938776d6995a70c3ed8adf46dbf21364b59b6592b2ebac4e",
+      "delivery_terminal": true,
+      "route": "native_problem_unresolved",
+      "response": "The predicted load yielded an unresolved result. Assuming a constant plus a weighted sum of the measured quantities. Two checked rules fit every observation and give 7 and 8 here. An observation with delay = 2, feed rate = 5/4 would distinguish these two rules.",
+      "response_sha256": "62eb2a65ec507ac6e67265b259aca1817d0afd06ca9ca7519e3d3094db118b9f",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "measurement": {
+      "request_sha256": "8cb872b60a04e2d751e08081b00746958f4ca12182abb916869288b209c3ae2d",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted load yielded 8. Assuming a constant plus a weighted sum of the measured quantities. Every fitting rule in this family gives 8. The exact combination of the observations verifies that value.",
+      "response_sha256": "06593b450f8bd7a6d7c50638f56339be8494ee0bab95b9d39593e3eca5475647",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "browser-storage": {
+      "request_sha256": "3bae5b4eb735fed59bf0cbf30ebd9b597c03ff72ee514f98bee14733f8a55a82",
+      "delivery_terminal": true,
+      "route": "bound_operation_observed",
+      "response": "Learned a 1-action workflow and confirmed the requested stored record after replay in a fresh browser context. Saved the verified outcome classes for future tasks. Receipt 65a5db73cc417e2c9c297895f10602ae684b5218ed4365c67bca2e298d08e981.",
+      "response_sha256": "e817c00140460ae2c80ec404d1f8adddcf4f387897ea920cd10d1e36626d642b",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "browser-surface": {
+      "request_sha256": "8adaa3b3278360b2b87fddb28311b91af3b51889feb348c82ff08df49af05317",
+      "delivery_terminal": true,
+      "route": "bound_operation_observed",
+      "response": "Learned a 1-action workflow and confirmed the requested visible surface state after replay in a fresh browser context. Reused 1 checked decision classes from earlier tasks. Saved the verified outcome classes for future tasks. Receipt 584ca7771bfebba81d51f39c7d71e5605735e2ea4150430f3dcb6d98d7b22672.",
+      "response_sha256": "19a0facbabdde7b6f569febe68562fbbc9695fb8f119062e40387f77429bfa6e",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "component-reuse": {
+      "request_sha256": "8bb59c935c3a42b0a81e54e89cee81281a08f20cbde32cd52d20d088a85bf63c",
+      "delivery_terminal": true,
+      "route": "floor_proved",
+      "response": "The exact minimax value is 0. The policy chooses 0 for a at the supplied position.",
+      "response_sha256": "d07e248718661b027f93312c139db3577f0200856363b67a86773f9572cc4703",
+      "model_generation_used": null,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "multiple-source": {
+      "request_sha256": "f02888f91b3af69c9e3c523cc3b7ab91358f3eb3ff9e3fa81404d7b62aac7910",
+      "delivery_terminal": true,
+      "route": "work_admitted",
+      "response": "I’ve queued this in Work. You can follow its progress and see the outcome there.",
+      "response_sha256": "8bcb8f1711b1a748bcd5868528cec23ebbb17e0ccbbafd3a615d562d7ac51f53",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false,
+      "original_session_http": 200,
+      "other_session_http": 404,
+      "work_outcome": "unverified; Work was still processing at shutdown",
+      "observed_work_route": "generic research with a model-read wait"
+    }
+  },
+  "scope": "The expressions, instrument and prompts are repository-authored. The same-session measurement resolves the previously open prediction. The fresh surface trial reuses a class from the storage trial. The quantified request verifies its surfaced value. Its reuse counter is exercised by the offline structured receipt check. The two-source turn verified durable admission only. The signed instance was closed for scored evaluations."
+}

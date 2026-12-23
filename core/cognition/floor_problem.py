@@ -39,7 +39,7 @@ from core.cognition.integer_possibilities import (
 )
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
-from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, OutOfFuel, V, _Meter, build, written_down
+from core.cognition.the_floor_she_stands_on import HOW_MANY_PARTS, Code, FloorResourceLimit, OutOfFuel, V, _Meter, build, written_down
 
 _MAX_BITS = 4096
 _ACTIONS = 128
@@ -107,6 +107,21 @@ class FloorGameProblem(_Request):
     decisions: list[FloorMove] = Field(min_length=1, max_length=48)
     payoff: FloorTerm
     observed_prefix: list[int] = Field(default_factory=list, max_length=48)
+
+
+class FloorGameGroup(_Request):
+    name: _Name
+    copies: int = Field(ge=1, lt=1 << _MAX_BITS)
+    game: FloorGameProblem | FloorCompoundGameProblem
+
+
+class FloorCompoundGameProblem(_Request):
+    """A sum of independent games, with disjoint local state per copy."""
+    kind: Literal["compound_minimax"]
+    groups: list[FloorGameGroup] = Field(min_length=1, max_length=48)
+
+
+FloorGameGroup.model_rebuild()
 
 
 class FloorRegimeProblem(_Request):
@@ -286,7 +301,7 @@ class FloorLatticeTilesProblem(LatticeTilesSpec):
 class FloorProblemRequest(_Request):
     schema_id: Literal["aura.floor_problem.v1"] = Field(alias="schema")
     problem: Annotated[
-        FloorGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
+        FloorGameProblem | FloorCompoundGameProblem | FloorRegimeProblem | FloorTransitionProblem | FloorObservationProblem | FloorSymmetryProblem
         | FloorTransportProblem | FloorPositionIndexProblem | FloorDivisibilityProblem | FloorFixedDivisorProblem
         | FloorLatticePathProblem | FloorLatticeTilesProblem | FloorDistinctPlacementProblem | FloorPreimageProblem
         | FloorInteractionsProblem,
@@ -407,7 +422,8 @@ def _population(count: int) -> str | None:
     return str(count) if count.bit_length() < 12_000 else None
 
 
-def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler) -> dict[str, Any]:
+def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler,
+             *, include_population_factors: bool = False) -> dict[str, Any]:
     moves = []
     inferred = {}
     work = 0
@@ -457,7 +473,7 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
                 image = offset - choice
                 if image != choice:
                     reflected_action = name, image
-    return {
+    answer = {
         "status": "proved" if solved.unresolved is None or turn_proved else "unresolved",
         "reason": None if turn_proved else solved.unresolved,
         "value": turn.value if turn_proved else solved.value,
@@ -481,6 +497,108 @@ def _minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: 
         "reduction_rows": solved.reduction_rows,
         "largest_separator": solved.largest_separator,
         "peak_table_entries": solved.peak_table_entries,
+    }
+    if include_population_factors:
+        counts = Counter(choices_size(move.choices) for move in solved.decisions)
+        answer["population_factors"] = [
+            {"base": str(base), "exponent": copies} for base, copies in sorted(counts.items()) if base > 1
+        ]
+    return answer
+
+
+def _compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGameProblem,
+                      compiler: _Compiler) -> dict[str, Any]:
+    """Prove independent repeated games by contracting each distinct local policy once.
+
+    Independence is part of the admitted construction: each copy has its
+    own choices and its own payoff, and the total payoff is their sum. Local
+    policies remain optimal under any interleaving that preserves local order.
+    The receipt keeps exact population factors even when their product is
+    larger than the materialized-integer reporting budget.
+    """
+    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    pending: list[tuple[tuple[str, ...], int, FloorGameGroup]] = []
+    groups, value_terms = [], []
+    factors: Counter[int] = Counter()
+    checked: dict[str, tuple[dict[str, Any], int]] = {}
+    reused = 0
+    path: tuple[str, ...] = ()
+
+    def append_children(parent: FloorCompoundGameProblem, prefix: tuple[str, ...], copies: int) -> None:
+        names = [group.name for group in parent.groups]
+        if len(set(names)) != len(names):
+            raise ValueError("Compound group names must be distinct within each parent.")
+        meter.step(len(names))
+        pending.extend((prefix, copies, group) for group in reversed(parent.groups))
+
+    def unresolved(reason: str, component: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return {
+            "status": "unresolved", "reason": reason, "work": meter.used,
+            "groups": groups, "blocked_group": list(path),
+            **({"blocked_component": component} if component is not None else {}),
+        }
+
+    try:
+        append_children(problem, (), 1)
+        while pending:
+            prefix, parent_copies, group = pending.pop()
+            path = (*prefix, group.name)
+            meter.step()
+            copies = meter.check_value(parent_copies * group.copies)
+            if isinstance(group.game, FloorCompoundGameProblem):
+                append_children(group.game, path, copies)
+                continue
+            key = _digest(group.game.model_dump(mode="json"))
+            if key in checked:
+                proof, budget = checked[key]
+                reused += 1
+            else:
+                budget = request.fuel - meter.used
+                if budget <= 0:
+                    raise OutOfFuel("the compound computation exhausted its proof budget")
+                component = request.model_copy(update={"problem": group.game, "fuel": budget})
+                local = _minimax(component, group.game, compiler, include_population_factors=True)
+                meter.step(local["work"])
+                proof = seal_floor_result(component, local)
+                if proof["status"] != "proved" or proof["proof_scope"] != "full_policy":
+                    return unresolved("A local component still lacks a complete policy proof.", proof)
+                checked[key] = (proof, budget)
+            meter.step(len(proof["population_factors"]) + 1)
+            for factor in proof["population_factors"]:
+                factors[int(factor["base"])] += copies * factor["exponent"]
+            value_terms.append({"copies": str(copies), "value": str(proof["value"])})
+            groups.append({
+                "path": list(path), "copies": str(copies), "value_per_copy": proof["value"],
+                "optimal_next_action": proof["next_action"], "proof_fuel": budget,
+                "request_sha256": proof["request_sha256"], "receipt_sha256": proof["receipt_sha256"],
+                "possible_sequences_bits_per_copy": proof["possible_sequences_bits"],
+            })
+    except (FloorResourceLimit, OutOfFuel) as exc:
+        return unresolved(str(exc))
+
+    # Exact factorization is already a population proof. Materialize only
+    # when the bit bound guarantees the ordinary receipt can carry it.
+    lower = 1 + sum(exponent * (base.bit_length() - 1) for base, exponent in factors.items())
+    upper = 1 + sum(exponent * ((base - 1).bit_length())
+                    for base, exponent in factors.items())
+    population = None
+    bits = lower if lower == upper else None
+    if upper <= 12_000:
+        population = 1
+        for base, exponent in factors.items():
+            population *= base ** exponent
+        bits = population.bit_length()
+    value = sum(int(term["copies"]) * int(term["value"]) for term in value_terms)
+    return {
+        "status": "proved", "proof_scope": "independent_additive_product",
+        "value": value if value.bit_length() <= _MAX_BITS else None,
+        "value_terms": value_terms, "groups": groups, "unique_components": len(checked),
+        "component_proofs_reused": reused, "work": meter.used,
+        "possible_sequences": _population(population) if population is not None else None,
+        "possible_sequences_bits": str(bits) if bits is not None else None,
+        "possible_sequences_bit_bounds": [str(lower), str(upper)],
+        "possible_sequences_factors": [{"base": str(base), "exponent": str(exponent)}
+                                       for base, exponent in sorted(factors.items())],
     }
 
 
@@ -2092,6 +2210,8 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
     problem = request.problem
     if isinstance(problem, FloorGameProblem):
         answer = _minimax(request, problem, compiler)
+    elif isinstance(problem, FloorCompoundGameProblem):
+        answer = _compound_minimax(request, problem, compiler)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem, compiler)
     elif isinstance(problem, FloorPreimageProblem):

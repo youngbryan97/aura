@@ -8,6 +8,7 @@ from copy import deepcopy
 
 import pytest
 
+from core.cognition.floor_classes import OpenFloorProgram
 from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.cognition.floor_problem import FloorProblemRequest, floor_receipt_matches, solve_floor_problem
 from core.cognition.floor_procedure import (
@@ -16,7 +17,7 @@ from core.cognition.floor_procedure import (
 from core.cognition.procedure import Backend, ProcedureRegistry
 from core.cognition.procedure_execution import execute_procedure
 from core.cognition.the_floor_she_stands_on import (
-    BELOW, IF, LEFTOVER, MINUS, N, PLUS, SAME, TIMES, V, build, read_back, run, written_down,
+    BELOW, IF, LEFTOVER, MINUS, N, OVER, PLUS, SAME, TIMES, V, build, read_back, run, written_down,
 )
 from core.runtime.evidence_ancestry import MODEL_ROOT
 from interface.routes.chat_floor_analysis import floor_problem_from_message, read_explicit_floor_problem
@@ -1332,3 +1333,69 @@ def test_floor_worker_plans_and_executes_a_request_bound_check(monkeypatch):
     with pytest.raises(ValueError, match="does not match the admitted request"):
         analyze_observed_floor_problem(other, registry, roots=roots)
     assert floor.FLOOR_CHECKED not in observed[-1].execution.resulting_state
+
+
+def test_recursively_compounded_floor_proof_keeps_an_exact_product():
+    component = {
+        "kind": "minimax",
+        "decisions": [
+            {"variable": "supplier", "objective": "max", "choices": [0, 1]},
+            {"variable": "usage", "objective": "min", "choices": [0, 1]},
+        ],
+        "payoff": written_down(OpenFloorProgram.from_expression(
+            IF(SAME(V("supplier"), N(1)), MINUS(N(3), V("usage")), V("usage")),
+            ("supplier", "usage"),
+        ).code),
+    }
+    outer_count = 10**18
+    group = {"name": "allocation", "copies": 4, "game": component}
+    spec = {
+        "schema": "aura.floor_problem.v1",
+        "fuel": 600,
+        "space": 12,
+        "problem": {"kind": "compound_minimax", "groups": [
+            {"name": "batch", "copies": outer_count, "game": {"kind": "compound_minimax", "groups": [group]}},
+            {"name": "reserve", "copies": 3, "game": component},
+        ]},
+    }
+    request = FloorProblemRequest.model_validate(spec)
+    receipt = analyze_observed_floor_problem(request, ProcedureRegistry(), roots=frozenset({"test-observation"}))
+    assert floor_receipt_matches(receipt, request)
+    assert receipt["status"] == "proved" and receipt["proof_scope"] == "independent_additive_product"
+    count = 4 * outer_count + 3
+    assert receipt["value"] == 2 * count
+    assert receipt["unique_components"] == receipt["component_proofs_reused"] == 1
+    assert receipt["possible_sequences"] is None
+    assert receipt["possible_sequences_factors"] == [{"base": "2", "exponent": str(2 * count)}]
+    assert receipt["possible_sequences_bits"] == str(2 * count + 1)
+    first, second = receipt["groups"]
+    assert first["path"] == ["batch", "allocation"] and second["path"] == ["reserve"]
+    assert first["receipt_sha256"] == second["receipt_sha256"]
+    assert first["optimal_next_action"] == ("supplier", 1)
+    assert receipt["work"] < 600
+
+    spec["problem"]["groups"][0]["copies"] = 2
+    request = FloorProblemRequest.model_validate(spec)
+    receipt = solve_floor_problem(request)
+    assert receipt["value"] == 22
+    assert receipt["possible_sequences"] == str(4**11)
+
+    changed = deepcopy(spec)
+    changed["problem"]["groups"][1]["name"] = "batch"
+    with pytest.raises(ValueError, match="distinct"):
+        solve_floor_problem(FloorProblemRequest.model_validate(changed))
+
+
+def test_compound_proof_withholds_the_total_if_a_component_is_undefined():
+    component = {
+        "kind": "minimax",
+        "decisions": [{"variable": "a", "objective": "max", "choices": [0, 1]}],
+        "payoff": written_down(build(OVER(N(1), V("a")), ("a",))),
+    }
+    request = FloorProblemRequest.model_validate({
+        "schema": "aura.floor_problem.v1",
+        "problem": {"kind": "compound_minimax", "groups": [{"name": "broken", "copies": 2, "game": component}]},
+    })
+    receipt = solve_floor_problem(request)
+    assert receipt["status"] == "unresolved" and "value" not in receipt
+    assert receipt["blocked_group"] == ["broken"] and receipt["groups"] == []

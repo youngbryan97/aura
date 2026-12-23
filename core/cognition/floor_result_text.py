@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.cognition.floor_problem import (
+    FloorCompoundGameProblem,
     FloorDivisibilityProblem,
     FloorFixedDivisorProblem,
     FloorGameProblem,
@@ -80,6 +81,24 @@ def floor_result_text(
     subproofs = dict(outcome.subproofs)
     if isinstance(request.problem, FloorGameProblem) and status == "proved":
         summary = _summarize_game_result(request.problem, receipt)
+    elif isinstance(request.problem, FloorCompoundGameProblem) and status == "proved":
+        value = receipt["value"]
+        count_proved = receipt["unique_components"]
+        proof_label = "component policy" if count_proved == 1 else "component policies"
+        scope = f"I proved {count_proved} distinct {proof_label} and composed the independent additive payoffs."
+        if value is None:
+            summary = f"{scope} The exact value is retained as a sum of products in the receipt."
+        else:
+            summary = f"{scope} The exact compound minimax value is {value}."
+        count = receipt["possible_sequences"]
+        if count is not None and len(count) <= 160:
+            summary += f" The product contains {count} possible complete choice sequences."
+        else:
+            factors = " × ".join(f"{factor['base']}^{factor['exponent']}" for factor in receipt["possible_sequences_factors"])
+            if len(factors) <= 160:
+                summary += f" The exact number of possible choice sequences is {factors}."
+            else:
+                summary += " The exact product of sequence counts is in the receipt."
     elif isinstance(request.problem, FloorDivisibilityProblem) and status in {"proved", "refuted"}:
         summary = _summarize_divisibility(request.problem, receipt)
     elif isinstance(request.problem, FloorFixedDivisorProblem) and status == "proved":

@@ -262,6 +262,25 @@ observations, newly coupled factors and the registered Floor receipt.
 The reuse currently takes place within the same proof computation.
 Cross-run component retention and arbitrary interacting classes remain open.
 
+A nested additive compound request can specify disjoint copies of several
+checked decision problems. The worker proves each distinct local policy
+once, multiplies nested copy counts and retains exact population factors.
+The procedure replay proved a case containing 4 × 10^18 + 3 copies,
+with the exact continuation count retained as a power of two. A local
+undefined payoff withheld the compound value. The focused Floor suites
+passed 118 tests. This checks a composition whose independence follows
+from its declared construction.
+
+Signed build 68e675445 passed readiness and certification. Native chat
+answered four exact observation questions and resolved an open prediction
+after the requested measurement. Fresh browser contexts confirmed the
+storage and visible goals, reusing one outcome class across the two.
+The signed quantified request returned its exact value. All ten delivery
+records returned HTTP 200 in their original session and HTTP 404 elsewhere.
+The two-source Work request reached generic research and its completion
+was still open when the test instance closed for scored evaluations.
+[Signed evidence](evidence/SIGNED_OBSERVED_REASONING_AND_SURFACE_2026-12-23.json)
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
