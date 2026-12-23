@@ -263,7 +263,10 @@ def directed_predicates(document: Any) -> frozenset[int]:
 
 
 def named_direct_results(said: str, actions: Collection[str], *, only_one_act: bool = False) -> frozenset[str]:
-    """Read the noun objects of specified acts, with their coordinated alternatives."""
+    """Read the noun objects of specified acts, with their coordinated alternatives.
+
+    "Make me an app" has the form of "make me a captain", and the parser reads both that way: what is made is then the clause's own
+    noun, and who it is for is that noun's subject. In both of them the noun is what the act brings about."""
     document = _parse(said) if said.strip() else None
     if document is None or denied_predicates(document):
         return frozenset()
@@ -278,7 +281,7 @@ def named_direct_results(said: str, actions: Collection[str], *, only_one_act: b
     return frozenset(
         noun.lemma_
         for index in acts if (verb := document[index]).lemma_ in actions and not is_quoted(verb)
-        for result in verb.children if result.dep_ in {"obj", "dobj", "oprd", "attr"} and result.pos_ == "NOUN"
+        for result in verb.children if result.dep_ in {"obj", "dobj", "oprd", "attr", "ccomp"} and result.pos_ == "NOUN"
         for noun in (result, *result.conjuncts) if not is_quoted(noun)
     )
 

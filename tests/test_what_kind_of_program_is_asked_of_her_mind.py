@@ -42,6 +42,17 @@ def test_a_directly_named_artifact_type_wins_over_other_readings(nothing_kept, m
     assert asyncio.run(which_kind.which_kind("Build an app or a game.")).chosen is None
 
 
+@pytest.mark.parametrize("asked, named", [
+    ("Make me an app for my dinner party", {"app"}), ("Can you make me a website for my band?", {"site"}),
+    ("I want you to make me a game about foxes", {"game"}), ("Make my sister an app for her plants", {"app"}),
+    ("Make him a captain", set()), ("Make sure it is a good app", set()), ("Make me a list of apps", set()),
+    ("Don't make me an app", set()), ("My friend made me an app", set()), ("He said to make him an app", set())])
+def test_who_it_is_for_does_not_hide_what_is_to_be_made(asked, named):
+    """22 December 2026: "Make me an app" named no kind and "Make an app" did, because the first has the form of "make me a captain"."""
+    assert which_kind.requested_program_types(asked) == named
+    assert which_kind.requested_program_types(asked, whole_request=True) == named
+
+
 @pytest.mark.parametrize("kinds", [("app", "tool"), (), (None,)])
 def test_where_more_than_one_follows_or_none_does_she_chooses_none(nothing_kept, monkeypatch, kinds):
     _read_as(monkeypatch, *kinds)
