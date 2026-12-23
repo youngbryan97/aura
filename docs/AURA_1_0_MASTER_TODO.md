@@ -111,6 +111,33 @@ with 32 exact stages and 10 typed open stages. Each external effect
 was intercepted. The same regression passed at `ab7507fc6`, with no
 wrong dispatches or missing generation receipts.
 
+The signed desktop at `d87a5b77e` returned captured sandbox output and an
+observed search result linking to the NASA Science News index. The same-chat
+follow-up went through generation on that build. `dd135fb11` adds replay
+from the exact delivered response, bound to the original conversation and
+turn. Offline checks cover stale, altered, and foreign deliveries. Signed
+replay of this follow-up remains open. The signed health snapshot reported
+the memory vault ready. Conversation readiness still blocked certification
+before the next resident evaluation acquired the model lane.
+
+The unquoted Python request and its request to show output now reach one
+sandbox operation in the chat integration test. The response displays the
+captured output. A missing channel leaves delivery incomplete. The reader
+uses the same mechanism for registered operands with a syntax boundary
+and complete operations that declare fields they return to the caller.
+
+Prose observations now support integer measurements with Boolean outcomes
+when all cutoffs on individual fields agree or the checked examples rule
+the family out. When two fitting cutoffs disagree, the reader can ask for
+a separating measurement and bind the user's answer to that case.
+The source-matched [Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/51222545269)
+covered the first threshold checkpoint and the count proofs. The count
+solver now combines witnesses from disjoint parameter constraints and
+checks the joint assignment against every original equation.
+A separate [Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/51222949744)
+checked the learning checkpoint that preserves coverage when a held-out
+reading lacks a selected field. Those trials used repository-authored tasks.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

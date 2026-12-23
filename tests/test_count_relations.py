@@ -178,3 +178,20 @@ def test_incompatible_residues_cannot_supply_a_count_witness():
             CountEquation({"crates": 8, "units": -1}, 3),
             CountEquation({"stores": 1}, 8),
         ], "stores")
+
+
+def test_disjoint_parameter_witnesses_compose_and_replay_together():
+    eqs = [
+        CountEquation({"blue pallets": 257, "blue units": -1}, 6),
+        CountEquation({"blue racks": 269, "blue units": -1}, 6),
+        CountEquation({"red racks": 503, "red units": -1}, 8),
+        CountEquation({"red trays": 499, "red units": -1}, 8),
+        CountEquation({"stores": 1, "blue pallets": -257, "blue units": 1,
+                       "red racks": -503, "red units": 1}, -6),
+    ]
+    checked = prove_count(eqs, "stores")
+    assert checked["result"] == 8
+    assert checked["assignment"]["blue units"] == 69_127
+    assert checked["assignment"]["red units"] == 250_989
+    for eq in eqs:
+        assert sum(checked["assignment"][name] * weight for name, weight in eq.terms.items()) == eq.total

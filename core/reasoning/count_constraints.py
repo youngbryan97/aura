@@ -86,19 +86,36 @@ def _whole_parameter(rows: Sequence[list[Fraction]], column: int, size: int) -> 
 def _find_assignment(basic: Mapping[str, list[Fraction]], names: list[str]) -> dict[str, Fraction]:
     """Find a nonnegative integer witness without changing the proof."""
     size = len(names)
-    free = [name for name in names if name not in basic]
+    free = {column: name for column, name in enumerate(names) if name not in basic}
     model = {name: basic[name][size] if name in basic else Fraction(0) for name in names}
-    if all(value.denominator == 1 and value >= 0 for value in model.values()):
-        return model
-    if len(free) == 1:
-        (name,) = free
-        column = names.index(name)
-        parameter = _whole_parameter(tuple(basic.values()), column, size)
-        if parameter is not None:
-            return {name: Fraction(parameter), **{
-                pivot: row[size] - row[column] * parameter for pivot, row in basic.items()
-            }}
-    raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+    adjustable = {}
+    coupled = set()
+    needed = set()
+    for name, row in basic.items():
+        columns = [column for column in free if row[column]]
+        invalid = model[name].denominator != 1 or model[name] < 0
+        if len(columns) == 1:
+            (column,) = columns
+            adjustable.setdefault(column, {})[name] = row
+            if invalid:
+                needed.add(column)
+        else:
+            coupled.update(columns)
+            if invalid:
+                raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+
+    # Each such parameter owns all the rows it affects. Solving those
+    # disjoint intervals cannot invalidate another parameter's witness.
+    if needed & coupled:
+        raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+    for column in sorted(needed):
+        affected = adjustable[column]
+        parameter = _whole_parameter(tuple(affected.values()), column, size)
+        if parameter is None:
+            raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+        model[free[column]] = Fraction(parameter)
+        model.update({name: row[size] - row[column] * parameter for name, row in affected.items()})
+    return model
 
 
 def prove_count(equations: Sequence[CountEquation], target: str) -> dict:
