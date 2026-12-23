@@ -51,6 +51,7 @@ class OpenThread:
     message_index: int
     urgency: float           # How much does ignoring this matter? 0.0–1.0
     age_turns: int = 0       # How many turns old
+    waiting_for_completion: bool = False
 
 
 @dataclass
@@ -196,6 +197,8 @@ class ConversationalDynamicsEngine:
         self._state = ConversationalDynamicsState()
         self._message_count = 0
         self._scoped = scoped
+        self._last_user_index = 0
+        self._recovered_history = False
         # Each record holds a bounded rolling window. Bound their number too,
         # since callers may create arbitrary conversation identifiers.
         self._conversations: dict[tuple[str, str, str, object | None], ConversationalDynamicsEngine] = {}
@@ -223,8 +226,12 @@ class ConversationalDynamicsEngine:
         # No phase, learning or memory write is repeated during recovery.
         restored = ConversationalDynamicsEngine(scoped=True)
         if window is not None:
-            for speaker, words, at in window.messages:
-                restored._advance(words, speaker, [], at)
+            restored._recovered_history = True
+            for index, (speaker, words, at) in enumerate(window.messages):
+                restored._advance(
+                    words, speaker, [], at, closes_question=index not in window.nonclosing_replies,
+                    partial_answer=index in window.partial_answers,
+                )
         with _SCOPE_LOCK:
             engine = self._conversations.setdefault(key, restored)
             if len(self._conversations) > 128:
@@ -249,7 +256,10 @@ class ConversationalDynamicsEngine:
             return engine.update(message, role, entries_in_current_conversation(working_memory))
         return self._advance(message, role, working_memory, time.time())
 
-    def _advance(self, message: str, role: str, working_memory: list[dict], at: float) -> ConversationalDynamicsState:
+    def _advance(
+        self, message: str, role: str, working_memory: list[dict], at: float, *,
+        closes_question: bool = True, partial_answer: bool = False,
+    ) -> ConversationalDynamicsState:
         self._message_count += 1
 
         new_state = ConversationalDynamicsState()
@@ -261,20 +271,27 @@ class ConversationalDynamicsEngine:
         new_state.open_threads = list(self._state.open_threads)
 
         if role == "user":
+            self._last_user_index = self._message_count
             self._process_user_message(message, new_state, working_memory)
         else:
-            self._process_aura_message(message, new_state)
+            self._process_aura_message(message, new_state, closes_question=closes_question)
+            if partial_answer:
+                for thread in new_state.open_threads:
+                    if thread.message_index == self._last_user_index:
+                        thread.waiting_for_completion = True
 
         # Age open threads
         for thread in new_state.open_threads:
             thread.age_turns += 1
-            thread.urgency = max(0.0, min(1.0, float(thread.urgency) * self.OPEN_THREAD_URGENCY_DECAY))
+            if not thread.waiting_for_completion:
+                thread.urgency = max(0.0, min(1.0, float(thread.urgency) * self.OPEN_THREAD_URGENCY_DECAY))
 
         # Prune old/open-ended scaffolding so stale callbacks do not keep
         # dragging the model back to abandoned topics.
         new_state.open_threads = [
             t for t in new_state.open_threads
-            if t.age_turns < self.MAX_OPEN_THREAD_AGE_TURNS and t.urgency >= 0.35
+            if (t.waiting_for_completion and t.age_turns <= self.MAX_ANCHOR_AGE_TURNS)
+            or (t.age_turns < self.MAX_OPEN_THREAD_AGE_TURNS and t.urgency >= 0.35)
         ][:self.MAX_OPEN_THREADS]
         new_state.topic_anchors = [
             anchor
@@ -386,7 +403,7 @@ class ConversationalDynamicsEngine:
         # If Aura's last output was mismatched with partner's current frame, flag it
         state.frame_mismatch_risk = False  # Will be set externally if needed
 
-    def _process_aura_message(self, message: str, state: ConversationalDynamicsState):
+    def _process_aura_message(self, message: str, state: ConversationalDynamicsState, *, closes_question: bool = True):
         """Track what Aura said (for state continuity)."""
         state.turns_since_user_spoke = self._state.turns_since_user_spoke + 1
         state.floor_state = "open"
@@ -394,12 +411,15 @@ class ConversationalDynamicsEngine:
         state.partner_intensity = self._state.partner_intensity
         state.partner_trajectory = self._state.partner_trajectory
         state.current_topic = self._state.current_topic
-        state.conditional_relevance_open = False  # Aura responded, clear the flag
-        state.open_threads = [
-            thread
-            for thread in self._state.open_threads
-            if thread.thread_type not in {"question", "invitation"}
-        ]
+        if closes_question:
+            state.open_threads = [
+                thread for thread in self._state.open_threads
+                if thread.thread_type not in {"question", "invitation"}
+                or (self._recovered_history and thread.message_index != self._last_user_index)
+            ]
+        else:
+            state.conditional_relevance_open = self._state.conditional_relevance_open
+            state.pending_question = self._state.pending_question
         state.register = self._state.register
         state.in_group_active = self._state.in_group_active
         state.accommodation_cues = self._state.accommodation_cues

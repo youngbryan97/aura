@@ -290,6 +290,12 @@ rejects the earlier answer, Aura can withdraw that answer while keeping
 the remark. The dynamics engine reconstructs recent topics and questions
 from delivered messages without replaying past actions or learning.
 
+When delivery records an incomplete task or a missing source, the
+restored conversation keeps the corresponding question open. A later
+unsolicited remark and an answer to a different question leave that
+question available within the rolling window. The durable work record
+still owns execution and completion.
+
 The [restart and remark tests](../tests/test_rolling_dialogue.py) reopen
 the conversation database with a new desktop session and exercise
 participant, surface, and host boundaries. They also exercise the desktop

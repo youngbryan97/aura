@@ -22,7 +22,7 @@ REPLY = "Can we look at the budget together?"
 NOTE = "Did you mean next quarter?"
 
 
-def _record(*, index=1, scope=SCOPE, user=WORDS, **changes):
+def _record(*, index=1, scope=SCOPE, user=WORDS, incomplete=False, **changes):
     turn = f"t-{index}"
     digest = sha256(REPLY.encode()).hexdigest()
     return {**stamp_runtime_payload({
@@ -31,7 +31,8 @@ def _record(*, index=1, scope=SCOPE, user=WORDS, **changes):
         "user": user, "aura": REPLY, "delivered_response_sha256": digest,
         "session_id": scope.session_id,
         "dialogue_binding": dialogue_binding(scope.session_id, scope.principal_id,
-                                             scope.principal_surface, user, turn, digest),
+                                             scope.principal_surface, user, turn, digest, incomplete=incomplete),
+        **({"answer_incomplete": True} if incomplete else {}),
     }), **changes}
 
 
@@ -251,3 +252,55 @@ def test_the_last_question_must_be_unambiguous_and_uninterrupted(changes):
     with bind_shared_past_scope(SCOPE), _turn():
         record_turn_transcript([row])
         assert not conversation_readings("An individual?")
+
+@pytest.mark.parametrize("contract", [
+    {"semantic_completion_contract_expected": True, "semantic_completion_satisfied": False},
+    {"inquiry_coverage": {"complete": False}},
+])
+@pytest.mark.asyncio
+async def test_a_partial_delivery_reopens_with_its_question_still_pending(tmp_path, monkeypatch, contract):
+    from interface.routes import chat_preflight
+
+    path = tmp_path / "unfinished.sqlite3"
+    request = "What did the two reports find?"
+    answer = "The first report came back. The second is still outstanding."
+    scope = dict(session_id="visit", principal_id="visitor-a", principal_surface="paired_device")
+    capture = chat_preflight.TerminalExchangeCapture({
+        "earlier": {"session": "visit", "principal": "visitor-a", "surface": "paired_device", "user": request}
+    })
+
+    async def complete(exchange, asked, reply, *, exchange_metadata, **_):
+        ConversationPersistence(path).record_exchange(
+            asked, reply, cid=exchange, exchange_metadata=exchange_metadata, **scope,
+        )
+        return "committed"
+
+    monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", complete)
+    monkeypatch.setattr(chat_preflight, "_keep_what_she_said_of_herself", lambda *_: None)
+    assert await chat_preflight.finalize_terminal_exchanges(capture, {
+        "turn_id": "earlier-turn", "response": answer, "status": "complete",
+        "live_turn_contract": contract,
+    })
+    with bind_shared_past_scope(SharedPastScope(**scope)), _turn():
+        exchanges = chat_memory_state._load_durable_conversation_exchanges_sync(
+            persistence=ConversationPersistence(path), session_id="visit", limit=4,
+        )
+        assert exchanges[0]["answer_incomplete"] is True
+        record_turn_transcript(exchanges)
+        prior = ConversationalDynamicsEngine().get_current_state()
+        assert prior.pending_question == request and prior.conditional_relevance_open
+        assert [thread.content for thread in prior.open_threads] == [request]
+        assert prior.open_threads[0].waiting_for_completion
+
+
+def test_a_side_remark_and_a_reply_to_another_question_cannot_close_the_waiting_thread():
+    request = "What did the two reports find?"
+    first = _record(user=request, incomplete=True, said_after=[NOTE],
+                    identified_dialogue=(("note", NOW - 21, NOTE),))
+    other = _record(index=3, user="How many shelves do we need?")
+    with bind_shared_past_scope(SCOPE), _turn():
+        record_turn_transcript([first, other])
+        prior = ConversationalDynamicsEngine().get_current_state()
+        assert not prior.conditional_relevance_open
+        assert [thread.content for thread in prior.open_threads] == [request]
+        assert prior.open_threads[0].waiting_for_completion

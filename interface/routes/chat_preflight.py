@@ -169,6 +169,14 @@ async def finalize_terminal_exchanges(
                     "delivery_status": str(payload.get("status") or ""),
                     "delivered_response_sha256": hashlib.sha256(reply.encode("utf-8")).hexdigest(),
                 })
+                metadata.pop("answer_incomplete", None)
+                contract = payload.get("live_turn_contract")
+                if isinstance(contract, dict):
+                    coverage = contract.get("inquiry_coverage")
+                    if ((contract.get("semantic_completion_contract_expected") is True
+                         and contract.get("semantic_completion_satisfied") is False)
+                            or (isinstance(coverage, dict) and coverage.get("complete") is False)):
+                        metadata["answer_incomplete"] = True
                 appraisal = entry.get("appraisal")
                 if appraisal and entry["principal"] and entry["surface"]:
                     # The measurement belongs to the turn. Its joint payoff

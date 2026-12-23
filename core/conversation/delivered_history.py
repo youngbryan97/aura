@@ -17,9 +17,11 @@ from core.utils.injected_blocks import is_stamped_runtime_payload
 VISIBLE_CONVERSATION_EXCHANGES = 40
 
 
-def dialogue_binding(session: str, principal: str, surface: str, user: str, turn: str, digest: str) -> str:
+def dialogue_binding(
+    session: str, principal: str, surface: str, user: str, turn: str, digest: str, *, incomplete: bool = False,
+) -> str:
     """Detect mix-ups after the loader checks access, without exposing the principal in model context."""
-    return sha256(json.dumps([session, principal, surface, user, turn, digest]).encode()).hexdigest()
+    return sha256(json.dumps([session, principal, surface, user, turn, digest, incomplete]).encode()).hexdigest()
 
 
 def delivered_history_metadata(
@@ -47,8 +49,11 @@ def delivered_history_metadata(
     digest = metadata.get("delivered_response_sha256")
     if original_answer and isinstance(turn, str) and turn and isinstance(digest, str) and len(digest) == 64:
         result.update(delivery_turn_id=turn, delivered_response_sha256=digest)
+        incomplete = metadata.get("answer_incomplete") is True
+        if incomplete:
+            result["answer_incomplete"] = True
         if all(reader):
-            result["dialogue_binding"] = dialogue_binding(*reader, turn, digest)
+            result["dialogue_binding"] = dialogue_binding(*reader, turn, digest, incomplete=incomplete)
     return result
 
 

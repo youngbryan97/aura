@@ -20,6 +20,8 @@ class DialogueWindow:
     # Keep speaker and time separate. A later remark by Aura cannot be
     # joined to the person's next words or to the answer's delivery hash.
     messages: tuple[tuple[str, str, float], ...] = field(repr=False)
+    nonclosing_replies: frozenset[int] = frozenset()
+    partial_answers: frozenset[int] = frozenset()
     token: object = field(default_factory=object, repr=False, compare=False)
 
     def history(self) -> list[dict]:
@@ -47,6 +49,7 @@ def admitted_dialogue(exchanges: Any, session: str, turn: str) -> DialogueWindow
     seen = {scope.exchange_id}
     turns = {turn}
     groups = []
+    total = 0
     for item in reversed(exchanges[-MAX_PAIRS:]):
         if not is_stamped_runtime_payload(item):
             break
@@ -59,11 +62,12 @@ def admitted_dialogue(exchanges: Any, session: str, turn: str) -> DialogueWindow
         exchange_id, delivered = item.get("exchange_id"), item.get("delivery_turn_id")
         if not all(isinstance(x, str) and x.strip() for x in (user, answer, exchange_id, delivered)):
             break
+        incomplete = item.get("answer_incomplete") is True
         if (exchange_id in seen or delivered in turns or item.get("status", "complete") != "complete"
                 or answer.strip() == "..." or len(user) > 4096 or len(answer) > 32_768
                 or sha256(answer.encode(errors="replace")).hexdigest() != item.get("delivered_response_sha256")
                 or item.get("dialogue_binding") != dialogue_binding(
-                    origin, *identity[1:], user, delivered, item["delivered_response_sha256"])):
+                    origin, *identity[1:], user, delivered, item["delivered_response_sha256"], incomplete=incomplete)):
             break
         opened, closed = recorded_time(item.get("opened_at")), recorded_time(item.get("timestamp"))
         if opened is None or closed is None or not 0 < opened <= closed <= later:
@@ -89,13 +93,23 @@ def admitted_dialogue(exchanges: Any, session: str, turn: str) -> DialogueWindow
             group.append(("assistant", words, at))
         if len(group) != 2 + len(remarks):
             break
-        if later - group[-1][2] > A_SITTING_BREAKS_AFTER_S or sum(map(len, groups)) + len(group) > 2 * MAX_PAIRS:
+        if later - group[-1][2] > A_SITTING_BREAKS_AFTER_S or total + len(group) > 2 * MAX_PAIRS:
             break
         seen.add(exchange_id)
         turns.add(delivered)
-        groups.append(group)
+        groups.append((group, incomplete))
+        total += len(group)
         later = opened
-    return DialogueWindow(identity, tuple(message for group in reversed(groups) for message in group))
+    messages = []
+    nonclosing = set()
+    partial = set()
+    for group, incomplete in reversed(groups):
+        start = len(messages)
+        nonclosing.update(range(start + 2, start + len(group)))
+        if incomplete:
+            partial.add(start + 1)
+        messages.extend(group)
+    return DialogueWindow(identity, tuple(messages), frozenset(nonclosing | partial), frozenset(partial))
 
 
 def current_dialogue() -> DialogueWindow | None:
