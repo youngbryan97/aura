@@ -325,6 +325,43 @@ async def test_an_adapter_change_invalidates_fits_at_the_same_model_path(tmp_pat
     assert not reader._where(client.basis).exists()
 
 
+@pytest.mark.parametrize(("changed", "read_again"), [
+    (lambda state, text: state, 8),  # the code that serves her changed, and what she reads did not
+    (lambda state, text: state * 1.01, 20),
+    (lambda state, text: state * 1.01 if len(text) > 100 else state, 20),  # only a long transcript is read otherwise
+])
+def test_kept_readings_stand_where_a_few_read_again_are_the_same_to_the_bit(tmp_path, changed, read_again):
+    """23 December 2026: every change to the code that serves her model cost minutes in which no request was read."""
+    declared = [(kind, f"{kind} {i}") for kind in ("talk", "program") for i in range(10)]
+    declared[7] = ("talk", "talk " + "of this and that " * 10)
+    encoded = []
+
+    class Client:
+        basis, now = "artifact:before", staticmethod(lambda state, text: state)
+
+        def turn_state_basis(self):
+            return self.basis
+
+        async def states_at_turn(self, transcripts, *, in_a_turn):
+            encoded.extend(transcripts)
+            return [np.asarray(self.now(np.full((2, 4), (1.0 if text.startswith("program") else -1.0) + len(text) / 512, np.float32),
+                                        text), np.float32) for text in transcripts]
+
+    client = Client()
+    assert asyncio.run(FittedOnHerModel("kept", lambda: declared, kind_of_nothing="talk", root=tmp_path).learn(client))
+    assert len(encoded) == 20
+    encoded.clear()
+    client.basis, client.now = "artifact:after", changed
+    after = FittedOnHerModel("kept", lambda: declared, kind_of_nothing="talk", root=tmp_path)
+    assert asyncio.run(after.learn(client)) and after.ready(client)
+    assert len(encoded) == len(set(encoded)) == read_again
+    held = after._load("artifact:after")
+    assert len(held) == 20
+    for _kind, text in declared:
+        truth = asyncio.run(client.states_at_turn([text], in_a_turn=False))[0]
+        assert np.array_equal(held[after._key(text)], truth.astype(np.float16)), "what is kept is what she reads now"
+
+
 def test_duplicate_and_conflicting_transcripts_cannot_cross_calibration_folds(tmp_path):
     declared = [(kind, f"{kind} {i}") for kind in ("talk", "program") for i in range(3)]
     declared += [declared[0], ("talk", "ambiguous"), ("program", "ambiguous")]

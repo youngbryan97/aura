@@ -37,6 +37,8 @@ REGULARISED = 0.01
 FOLDS = 5
 #: How many examples one job of the worker reads.
 A_BATCH = 8
+#: How many of the sets kept under other identities are compared: the last few, since each is held in memory while it is.
+KEPT_COMPARED = 3
 _TRANSCRIPT_STATES: ContextVar[dict[tuple[int, str, str], np.ndarray] | None] = ContextVar(
     "aura_transcript_states", default=None,
 )
@@ -196,7 +198,9 @@ class FittedOnHerModel:
         if model.startswith("boot:"):
             with self._lock:
                 return dict(self._held.states) if self._held.model == model else {}
-        path = self._where(model)
+        return self._kept_in(self._where(model))
+
+    def _kept_in(self, path: Path) -> dict[str, np.ndarray]:
         if not path.is_file():
             return {}
         try:
@@ -295,8 +299,11 @@ class FittedOnHerModel:
             def same_basis() -> bool:
                 return self.model_of(client) == model
 
-            for at in range(0, len(missing), A_BATCH):
-                batch = missing[at:at + A_BATCH]
+            if len(missing) == len(wanted):
+                states = await self._read_the_same_before(model, wanted, ask, waiting, same_basis)
+            unread = [(key, text) for key, text in missing if key not in states]
+            for at in range(0, len(unread), A_BATCH):
+                batch = unread[at:at + A_BATCH]
                 got = await self._read_when_it_can([text for _key, text in batch], ask, waiting, same_basis=same_basis)
                 if not got:
                     break
@@ -332,6 +339,45 @@ class FittedOnHerModel:
         finally:
             with self._lock:
                 self._held.learning = False
+
+    async def _read_the_same_before(
+        self, model: str, wanted: dict[str, str], ask: Any, waiting: Any, same_basis: Callable[[], bool],
+    ) -> dict[str, np.ndarray]:
+        """The states kept under another identity, where a few examples read now come out the same to the last bit.
+
+        An identity covers the code that serves her model, so a change to that code sets every reading aside, whatever
+        it changed. 23 December 2026: thirteen sets kept under thirteen identities were the same to the bit, and each had
+        cost minutes in which nothing a person asked for was read. So one batch is read again and compared. It has the
+        longest transcript in it, since a change in where a long one is cut shows nowhere else. Where nothing kept is the
+        same, that batch is the beginning of the new reading.
+        """
+        if model.startswith("boot:"):
+            return {}
+        others = await asyncio.to_thread(self._kept_for_others, model, frozenset(wanted))
+        if not others:
+            return {}
+        newest = sorted(others[0])
+        longest = max(newest, key=lambda key: len(wanted[key]))
+        batch = [longest, *(key for key in newest if key != longest)][:A_BATCH]
+        got = await self._read_when_it_can([wanted[key] for key in batch], ask, waiting, same_basis=same_basis)
+        if not got:
+            return {}
+        now = dict(zip(batch, got, strict=True))
+        for kept in others:
+            if all(key in kept and np.array_equal(kept[key], now[key].astype(kept[key].dtype)) for key in batch):
+                logger.info("%s: %d examples read again are the same to the bit, so %d kept readings stand.",
+                            self.name, len(batch), len(kept))
+                return kept
+        logger.info("%s: %d examples read again differ from every reading kept, so all are read again.", self.name, len(batch))
+        return now
+
+    def _kept_for_others(self, model: str, wanted: frozenset[str]) -> list[dict[str, np.ndarray]]:
+        """What is kept of the wanted examples under other identities, the newest first."""
+        own = self._where(model)
+        paths = sorted((path for path in own.parent.glob(f"{self.name}-*.npz") if path != own),
+                       key=lambda path: path.stat().st_mtime, reverse=True)
+        found = ({key: state for key, state in self._kept_in(path).items() if key in wanted} for path in paths[:KEPT_COMPARED])
+        return [kept for kept in found if kept]
 
     @staticmethod
     async def _read_when_it_can(
