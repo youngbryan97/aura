@@ -11,6 +11,7 @@ import pytest
 
 from core.conversation import response_reliability as reliability
 from core.conversation.closed_answer import gives_a_closed_answer
+from core.conversation.request_coverage import unanswered_question_parts
 from core.conversation.response_repetition import repeated_statements
 from core.conversation.response_surface_checks import (
     _has_function_word_starvation,
@@ -21,6 +22,7 @@ from core.language import english_grammar
 from core.language.how_a_reply_is_to_be_written import only_says_how_to_write_it
 from core.language.words_a_reply_is_to_hold import words_a_reply_is_to_hold
 from core.language.words_of_the_language import is_a_word
+from core.runtime.structured_input import analyze_prompt_shape
 
 grammar = pytest.mark.skipif(english_grammar.parse("Read this.") is None, reason="her parser is not installed here")
 
@@ -135,6 +137,41 @@ def test_a_count_of_answers_is_no_sum():
 ])
 def test_a_clause_about_the_writing_names_nothing_to_speak_of(clause, only):
     assert only_says_how_to_write_it(clause) is only
+
+
+@grammar
+@pytest.mark.parametrize(("clause", "only"), [
+    ("Answer: Let's think step by step.", True),
+    ("Explain: the tides.", False),
+    ("Question: name the capital of Peru.", False),
+])
+def test_a_label_before_a_clause_is_no_act_of_it(clause, only):
+    assert only_says_how_to_write_it(clause) is only
+
+
+ASKED_WITH_CHOICES = """Mara put the lamp on the shelf and left. Tom moved it to the cellar and told nobody.
+
+Where will Mara look for the lamp? You must pick one option.
+
+Pick one of the following choices:
+1 - cellar
+2 - shelf
+3 - garden"""
+
+
+@pytest.mark.parametrize(("reply", "left_out"), [
+    ("Mara never saw it moved, so she will look for the lamp on the shelf.\n\nANSWER: 2", []),
+    # None of the choices is named, and the ask is told missing with its list.
+    ("Mara will look for the lamp where she last saw it.", ["Pick one of the following choices:\n1 - cellar\n2 - shelf\n3 - garden"]),
+])
+def test_naming_one_of_the_choices_picks_one(reply, left_out):
+    """LIVE 23 December 2026: 53 of 73 right answers to such questions were said to have left a part out."""
+    assert unanswered_question_parts(reply, analyze_prompt_shape(ASKED_WITH_CHOICES)) == left_out
+
+
+def test_a_list_of_asks_stays_a_list_of_asks():
+    asks = analyze_prompt_shape("Tell me about these:\n1. What is a tide?\n2. Explain the moon's pull.").question_segments
+    assert "What is a tide?" in " ".join(asks) and not any("\n" in ask for ask in asks)
 
 
 @grammar

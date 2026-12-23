@@ -81,9 +81,17 @@ def _names_nothing_to_speak_of(act: Any) -> bool:
         or _can_be_writing(thing) and not _has_a_subject(thing) for thing in things)
 
 
+def _after_its_label(document: Any) -> Any:
+    """"Answer: think it through": a name with a colon after it announces the clause, and "Explain: the tides" is an act."""
+    if len(document) > 2 and document[1].text == ":" and document[0].pos_ in ("NOUN", "PROPN"):
+        return english_grammar.parse(document[2:].text)
+    return document
+
+
 def only_says_how_to_write_it(clause: str) -> bool:
     """Whether every act ``clause`` asks for is about the writing alone; False where her grammar cannot be asked."""
     document = english_grammar.parse(clause) if clause.strip() else None
+    document = _after_its_label(document) if document is not None else None
     if document is None or clause.rstrip().endswith("?"):
         return False
     acts = [act for sentence in document.sents for act in (sentence.root, *sentence.root.conjuncts)

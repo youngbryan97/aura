@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from itertools import takewhile
 
 # Depends on nothing, so it can be imported here though core.conversation imports this module.
 from core.conversation.closed_answer import asks_for_a_closed_answer
@@ -594,6 +595,22 @@ def answer_surface_planning_tokens(text: str) -> int:
 _ASK_SPLIT_RE = re.compile(r"(?<=[.?!])\s+|\n+")
 
 
+#: A line of a list: "- red", "2) red", "(b) red", "2 - red".
+_LIST_LINE_RE = re.compile(r"^\s*(?:[-*\u2022]|\(?(?:\d+|[A-Za-z])(?:[.)]|\s+-))\s+\S")
+
+
+def _with_its_list(ask: str, below: list[str]) -> str:
+    """An ask that ends in a colon, with the lines of the list it announces that ask nothing of their own.
+
+    LIVE 23 December 2026: a reply that named one of the choices was said to have left out "Pick one of the following
+    choices:", since it shares no word with it, and her second look at the draft was skipped. So it went for 52 of 73
+    right answers of October to such questions."""
+    if not ask.endswith(":"):
+        return ask
+    listed = list(takewhile(lambda line: _LIST_LINE_RE.match(line) and not line.endswith("?"), below))
+    return "\n".join((ask, *listed))
+
+
 def _inline_numbered_segments(text: str) -> tuple[str, ...]:
     """Return a contiguous ``(1) ... (N) ...`` obligation list.
 
@@ -832,7 +849,7 @@ def _question_segments(text: str) -> tuple[str, ...]:
         return ()
     segments = [part.strip() for part in _ASK_SPLIT_RE.split(raw) if part.strip()]
     sentence_asks: list[str] = []
-    for part in segments:
+    for at, part in enumerate(segments):
         coordinated = _coordinated_directive_segments(part)
         if coordinated:
             sentence_asks.extend(coordinated)
@@ -843,7 +860,7 @@ def _question_segments(text: str) -> tuple[str, ...]:
         elif (
             part.endswith("?") or _DIRECTIVE_LINE_RE.match(part)
         ) and not _EMPTY_CONTAINER_DIRECTIVE_RE.match(part):
-            sentence_asks.append(part)
+            sentence_asks.append(_with_its_list(part, segments[at + 1:]))
     inline_list = _inline_numbered_obligation_list(raw)
     if inline_list is None:
         return tuple(sentence_asks)
