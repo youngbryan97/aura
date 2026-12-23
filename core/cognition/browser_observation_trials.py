@@ -3,7 +3,7 @@
 The host supplies a fresh offline trial context and a loader for one trial
 document. The task is to persist a particular record in that document's local
 storage. The page supplies no goal, selectors, script, text input or URLs.
-Coverage is restricted to native buttons, checkboxes and radio controls on a single surface.
+Coverage includes native buttons, checkboxes, radio controls and single-select controls on one surface.
 """
 from __future__ import annotations
 
@@ -33,24 +33,26 @@ from core.runtime.page_gateway import await_browser_call, get_page_gateway, page
 
 _SOURCE = "cognition.browser_observation_trials"
 _ORIGIN = "https://work-experiment.invalid"
-_CONTROLS = 'button,input[type="checkbox"],input[type="radio"]'
+_CONTROLS = 'button,input[type="checkbox"],input[type="radio"],select,option'
 # Retain element handles across the decision. Replacing a button with a
 # lookalike must not redirect a click to the replacement.
 _READ = page_script(r"""nodes => {
     const fail = reason => ({reason});
     const all = document.querySelectorAll('*');
     if (all.length > 2048) return fail('surface_too_large');
-    const selector = 'button,input[type="checkbox"],input[type="radio"]';
+    const selector = 'button,input[type="checkbox"],input[type="radio"],select,option';
     const controls = Array.from(document.querySelectorAll(selector));
     if (nodes.length !== controls.length || nodes.some((n, i) => controls[i] !== n))
         return fail('control_replaced');
-    const role = e => e.matches('button') ? 'button' : e.type;
+    const role = e => e.matches('button') ? 'button' : e.matches('select') ? 'combobox' :
+        e.matches('option') ? 'option' : e.type;
     const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty: true,
         visibilityProperty: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
     for (const e of all) {
         if (e.shadowRoot || e.matches('iframe,frame,object,embed,canvas'))
             return fail('unsupported_surface');
         if (!visible(e)) continue;
+        if (e.matches('select') && (e.multiple || e.size > 1)) return fail('unsupported_select');
         if (e.matches(selector)) {
             if (e.hasAttribute('role') && e.getAttribute('role') !== role(e))
                 return fail('unsupported_role');
@@ -65,7 +67,7 @@ _READ = page_script(r"""nodes => {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
         const e = walker.currentNode.parentElement;
-        if (!e.closest('button,script,style') && visible(e)) {
+        if (!e.closest('button,select,script,style') && visible(e)) {
             const text = walker.currentNode.textContent.trim();
             if (text) fields.push(text);
         }
@@ -82,20 +84,39 @@ _READ = page_script(r"""nodes => {
         }
         return path;
     };
+    const labelText = label => {
+        const words = [];
+        const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode()) {
+            const parent = walk.currentNode.parentElement;
+            if (visible(parent) && !parent.closest('input,select,button,script,style'))
+                words.push(walk.currentNode.textContent);
+        }
+        return normalized(words.join(' '));
+    };
+    const controlName = e => normalized(e.getAttribute('aria-label') || (
+        e.matches('input,select') ? Array.from(e.labels).map(labelText).join(' ') : e.innerText));
+    const disabled = e => e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
     const rows = nodes.map(e => {
+        if (e.matches('option')) {
+            const select = e.closest('select');
+            if (!select || !visible(select) || e.closest('[hidden],[inert],[aria-hidden="true"]')
+                    || getComputedStyle(e).display === 'none' || getComputedStyle(e).visibility === 'hidden') return null;
+            const group = e.closest('optgroup');
+            const path = [...context(select), controlName(select)];
+            if (group) path.push(normalized(group.label));
+            return [role(e), normalized(e.label), disabled(select) || disabled(e),
+                    e.selected, path, nodes.indexOf(select)];
+        }
         if (!visible(e)) return null;
-        const choice = e.matches('input');
-        const label = normalized(e.getAttribute('aria-label') || (choice ?
-            Array.from(e.labels).map(l => l.innerText).join(' ') : e.innerText));
-        const disabled = e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
-        return [role(e), label, disabled,
-                choice ? e.checked : e.getAttribute('aria-pressed'), context(e)];
+        return [role(e), controlName(e), disabled(e),
+                e.matches('input') ? e.checked : e.getAttribute('aria-pressed'), context(e)];
     });
     return {fields, rows};
 }""")
 
 
-def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int]]:
+def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, int]]]:
     """Translate observed choices to opaque identities, never to executable strings."""
     if reason := result.get("reason"):
         raise TraceReadStopped(reason, {})
@@ -104,18 +125,18 @@ def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int]]:
     for index, row in enumerate(result["rows"]):
         if row is None:
             continue
-        role, name, disabled, state, context = row
+        role, name, disabled, state, context, *parent = row
         if not name or len(name) > 128:
             raise TraceReadStopped("invalid_control_name", {})
-        if len(context) > 8 or any(len(group) > 128 for group in context):
+        if len(context) > 8 or any(not group or len(group) > 128 for group in context):
             raise TraceReadStopped("unsupported_control_scope", {})
         identity = [role, name, context] if context else [role, name]
         key = canonical_request_hash(identity)
         if key in controls:
             raise TraceReadStopped("ambiguous_control", {})
         controls[key] = [disabled, state]
-        if not disabled:
-            actions[key] = index
+        if not disabled and role != "combobox":
+            actions[key] = (parent[0], index) if parent else index
     reading = json.dumps({
         "text": canonical_request_hash(result["fields"]),
         "controls": canonical_request_hash(controls),
@@ -132,8 +153,7 @@ class _Episode:
         self.factory, self.load = context_factory, load
         self.key, self.value = key, value
         self.resources = AsyncExitStack()
-        self.gateway = get_page_gateway()
-        self.actions: dict[str, int] = {}
+        self.actions: dict[str, int | tuple[int, int]] = {}
         self.context: Any = None
         self.page: Any = None
         self.changed = False
@@ -157,7 +177,7 @@ class _Episode:
         if self.context.pages:
             raise TraceReadStopped("trial_context_in_use", {})
         await self.context.set_offline(True)
-        self.page = await self.gateway.new_page(self.context, source=_SOURCE)
+        self.page = await get_page_gateway().new_page(self.context, source=_SOURCE)
         self.changed = False
         self.context.on("page", self._changed)
         self.page.on("pageerror", self._changed)
@@ -175,9 +195,9 @@ class _Episode:
                 or len(self.page.frames) != 1):
             raise TraceReadStopped("trial_surface_changed", {})
 
-    async def read(self) -> tuple[str, dict[str, int]]:
+    async def read(self) -> tuple[str, dict[str, int | tuple[int, int]]]:
         self.check_scope()
-        raw = await self.gateway.read(self.page, _READ, self.elements, source=_SOURCE)
+        raw = await get_page_gateway().read(self.page, _READ, self.elements, source=_SOURCE)
         self.check_scope()
         return _inventory(raw)
 
@@ -196,8 +216,13 @@ class _Episode:
     async def attempt(self, action: str) -> tuple[bool, PublicObservation]:
         if action not in self.actions or await self.read() != (self.reading, self.actions):
             raise TraceReadStopped("stale_control", {})
-        target = self.elements[self.actions[action]]
-        await self.gateway.click(target, source=_SOURCE, timeout=1500)
+        target = self.actions[action]
+        if isinstance(target, tuple):
+            select, choice = target
+            await get_page_gateway().select_option(self.elements[select], element=self.elements[choice],
+                                             source=_SOURCE, timeout=1500)
+        else:
+            await get_page_gateway().click(self.elements[target], source=_SOURCE, timeout=1500)
         return True, await self.observe()
 
     async def confirm(self) -> bool:

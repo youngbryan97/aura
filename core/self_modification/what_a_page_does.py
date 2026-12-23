@@ -126,7 +126,10 @@ async def _use(page: Any, control: dict[str, Any]) -> None:
     if tag == "select":
         options = await target.evaluate("(el) => [...el.options].map((o) => o.value)")
         if len(options) > 1:
-            await target.select_option(options[1] if await target.input_value() == options[0] else options[0])
+            await get_page_gateway().select_option(
+                target, options[1] if await target.input_value() == options[0] else options[0],
+                source="what_a_page_does.use",
+            )
         return
     if tag == "textarea" or (tag == "input" and kind not in ("button", "submit", "reset", "checkbox", "radio", "range", "color", "image")):
         await target.fill("12" if kind in ("number", "range") else "ab")

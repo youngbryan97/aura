@@ -340,7 +340,7 @@ class _Doing:
                 closest = the_option_meant(offered, value)
                 if closest is None:
                     return f"the list {target!r} has no {value!r} in it"
-                await box.select_option(value=closest, timeout=2000)
+                await get_page_gateway().select_option(box, value=closest, timeout=2000, source="checks_a_person_makes.step")
             elif tag.endswith(":checkbox") or tag.endswith(":radio"):
                 await box.set_checked(value.lower() not in ("false", "no", "off", "0"), timeout=2000)
             else:

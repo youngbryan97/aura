@@ -129,6 +129,11 @@ class PageGateway:
         self._counts["fill", source] += 1
         return target.fill(*args, **options)
 
+    def select_option(self, target: Any, *args: Any, source: str, **options: Any) -> Any:
+        """Select an offered option on a native control."""
+        self._counts["select_option", source] += 1
+        return target.select_option(*args, **options)
+
 
 _GATEWAY = PageGateway()
 

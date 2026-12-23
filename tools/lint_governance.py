@@ -570,7 +570,7 @@ _GATEWAY_METHODS = {
         }
     ),
     "desktop_action_gateway": frozenset({"run_applescript", "run_applescript_async"}),
-    "page_gateway": frozenset({"click", "fill", "go_to", "new_page", "press", "read", "type_text"}),
+    "page_gateway": frozenset({"click", "fill", "go_to", "new_page", "press", "read", "select_option", "type_text"}),
     "memory_write_gateway": frozenset({"quarantine", "write"}),
     "state_gateway": frozenset({"mutate"}),
     "will_decision": frozenset({"decide", "decide_async"}),

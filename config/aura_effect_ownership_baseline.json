@@ -8185,6 +8185,38 @@
       "scope": "<module>._ActsOnThePage.type"
     },
     {
+      "callee": "core.runtime.page_gateway.get_page_gateway().click",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/cognition/browser_observation_trials.py",
+      "scope": "<module>._Episode.attempt"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().select_option",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/cognition/browser_observation_trials.py",
+      "scope": "<module>._Episode.attempt"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/cognition/browser_observation_trials.py",
+      "scope": "<module>._Episode.read"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/cognition/browser_observation_trials.py",
+      "scope": "<module>._Episode.reset"
+    },
+    {
       "callee": "<page_gateway>.go_to",
       "canonical_owner": false,
       "category": "page_gateway",
@@ -8405,6 +8437,14 @@
       "canonical_owner": false,
       "category": "page_gateway",
       "count": 3,
+      "path": "core/rebuilding/checks_a_person_makes.py",
+      "scope": "<module>._Doing.step"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().select_option",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
       "path": "core/rebuilding/checks_a_person_makes.py",
       "scope": "<module>._Doing.step"
     },
@@ -8647,6 +8687,14 @@
       "count": 2,
       "path": "core/self_modification/what_a_page_does.py",
       "scope": "<module>._changes_something"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().select_option",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/self_modification/what_a_page_does.py",
+      "scope": "<module>._use"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
@@ -17506,6 +17554,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "5353eea5aef2f4b58619f19cd7d31b7203fd9ef03579dc16a650689429a30dfb",
+  "inventory_sha256": "7c606e850871e807e258add130a1e9723619eaf436ba897f485e163d3b57af3f",
   "schema_version": 1
 }

@@ -107,6 +107,7 @@ def test_refuse_partial_or_ambiguous_inventories_and_unearned_goals(tmp_path: Pa
             ('<section aria-label="Same"><button>Go</button></section>'
              '<section aria-label="Same"><button>Go</button></section>', "ambiguous_control"),
             ("<button>Go</button><input type=text>", "incomplete_control_inventory"),
+            ('<label>Multiple<select multiple><option>One</option></select></label>', "unsupported_select"),
             ("<script>localStorage.setItem('out','1')</script><p>Done</p>", "goal_already_present"),
             ("""<button onclick="document.body.textContent = 'Saved!'">Save</button>""",
              "no_bounded_winning_policy"),
@@ -289,5 +290,55 @@ def test_radio_choices_are_observed_as_mutually_exclusive_controls(tmp_path: Pat
             assert result["status"] == "verified", result["reason"]
             assert len(result["replay"]["actions"]) == 3
             assert result["replay"]["reason"] == "goal_confirmed"
+
+    asyncio.run(run())
+
+
+def test_native_dropdown_options_are_bound_to_observed_elements(tmp_path: Path) -> None:
+    async def run() -> None:
+        markup = """
+        <label>Delivery format
+          <select id="format">
+            <option value="a">Standard</option>
+            <option value="b">Reader friendly</option>
+            <option value="never" disabled>Unavailable</option>
+            <option value="hidden" hidden>Concealed</option>
+          </select>
+        </label>
+        <button onclick="review()">Review</button>
+        <script>
+        let selected;
+        function review() {
+            selected = document.querySelector('select').value;
+            document.body.innerHTML = '<p>Review format</p><button onclick=save()>Confirm</button>';
+        }
+        function save() {
+            localStorage.setItem('format', selected);
+            document.body.textContent = 'Selection saved';
+        }
+        </script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            result = await run_browser_observation_trial(
+                fresh, load, storage_key="format", expected_value="b", history_depth=4,
+            )
+            assert result["status"] == "verified", result["reason"]
+            assert len(result["replay"]["actions"]) == 3
+            assert result["replay"]["reason"] == "goal_confirmed"
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _Episode(fresh, load, "format", "b")
+            async with episode.resources:
+                sample = await episode.reset()
+                assert len(sample.reading.legal_actions) == 3
+                choices = [target for target in episode.actions.values() if isinstance(target, tuple)]
+                assert len(choices) == 2
+                await get_page_gateway().read(runs[-1], page_script("""() => {
+                    const option = document.querySelectorAll('option')[1];
+                    option.replaceWith(option.cloneNode(true));
+                }"""), source="test.browser_trial")
+                action = next(key for key, target in episode.actions.items() if isinstance(target, tuple))
+                with pytest.raises(TraceReadStopped, match="control_replaced"):
+                    await episode.attempt(action)
+                assert not await episode.matches_goal()
 
     asyncio.run(run())

@@ -165,6 +165,15 @@ passed, including native chat ingress and the existing integer routes.
 An additional 980 generated rational cases agreed with enumeration or
 known affine laws. Signed replay of these new fractional cases is pending.
 
+An isolated Chromium trial acquired a three-action route through an
+unfamiliar document with a native dropdown. It confirmed the selected
+record after page closure in a fresh context. Disabled and hidden
+options were withheld, and an option replaced after observation stopped
+the action. Native selection now passes through the page effect owner.
+The browser and effect-owner suite passed 28 tests. The related maker
+and browser subset passed 24 tests with one skip. The trial remains
+limited to an explicitly supplied offline instrument and storage goal.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

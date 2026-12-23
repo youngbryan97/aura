@@ -155,3 +155,16 @@ def test_no_page_effect_is_made_outside_her_page_owner():
     named = ("webbrowser.open", "driver.get(url)")
     assert [line for line in left if not any(name in line for name in named)] == []
     assert len(left) <= 5
+
+
+def test_native_choice_is_counted_by_its_effect_owner():
+    class Choices:
+        def select_option(self, *, element, timeout):
+            return element, timeout
+
+    gateway = get_page_gateway()
+    source = "test.choice"
+    option = object()
+    before = gateway.counts().get(f"select_option:{source}", 0)
+    assert gateway.select_option(Choices(), element=option, timeout=1500, source=source) == (option, 1500)
+    assert gateway.counts()[f"select_option:{source}"] == before + 1
