@@ -76,7 +76,7 @@ class BrowserWorkflowSkill(BaseSkill):
         spec = BrowserTrialSpec.model_validate(read_json_literal(params.trial))
         try:
             async with open_experiment_browser() as browser:
-                async def load(page):
+                async def load(page: Any) -> Any:
                     return await open_trial_document(browser, page, spec.document, source="skills.browser_workflow")
 
                 receipt = await run_browser_observation_trial(
