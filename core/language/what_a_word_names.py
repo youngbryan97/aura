@@ -45,7 +45,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "leaves_it_the_kind_it_was", "name_one_thing",
+__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "leaves_it_the_kind_it_was", "name_one_thing",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
@@ -417,12 +417,13 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
 
 @functools.lru_cache(maxsize=16384)
 def things_called(noun: str) -> tuple[int, ...]:
-    """Those of ``noun``'s senses somebody could have eleven of, most often met first: something made, something grown, an animal or a
-    plant. A person, a substance, a dance and a place are none of these."""
+    """Those of ``noun``'s senses somebody could have eleven of, most often met first: something made, grown or picked to eat, an
+    animal or a plant. A person, a substance, a dance and a place are none of these."""
     nouns = _nouns()
     if nouns is None:
         return ()
-    had = frozenset(at for one in ("artifact", "natural_object", "animal", "plant") for at in nouns.senses(one)[:1])
+    # A plant is a factory first to WordNet, so living things are asked for by the name of them all.
+    had = frozenset(at for one in ("artifact", "natural_object", "produce", "organism") for at in nouns.senses(one)[:1])
     people = frozenset(nouns.senses("person")[:1])
     return tuple(at for at in nouns.senses("_".join(noun.lower().split())) if _has_ancestor(nouns, at, had) and not _has_ancestor(nouns, at, people))
 
@@ -431,6 +432,19 @@ def is_a(sense: int, kind: str) -> bool:
     """Whether WordNet puts the sense at ``sense`` under any sense of ``kind``."""
     nouns = _nouns()
     return nouns is not None and _has_ancestor(nouns, sense, frozenset(nouns.senses("_".join(kind.lower().split()))))
+
+
+@functools.lru_cache(maxsize=4096)
+def is_eaten_as_its(plant: str, part: str) -> bool:
+    """Whether what is eaten of ``plant`` is that ``part`` of it, by how WordNet puts the meaning ("stalks eaten raw or cooked", for
+    celery) or by a name it has for a sort of it ("head lettuce"). An apple is not eaten as its core."""
+    nouns, key = _nouns(), "_".join(plant.lower().split())
+    if nouns is None or not part:
+        return False
+    food = frozenset(nouns.senses("produce"))
+    said = b" ".join(nouns.data[at:nouns.data.find(b"\n", at)].split(b" | ", 1)[-1] for at in nouns.senses(key) if _has_ancestor(nouns, at, food))
+    words = {one_of_them(word) or word for word in re.findall(r"[a-z]+", said.decode().split(";")[0].lower())}
+    return bool(said) and (part in words or bool(nouns.senses(f"{part}_{key}")))
 
 
 @functools.lru_cache(maxsize=4096)

@@ -26,6 +26,8 @@ ARTICLES = [
     ("Tarang", "Tarang may refer to: a film, or a village.", "book"),
     ("Glim", "Glim is a dark, viscous liquid.", "book"),
     ("Glim (instrument)", "The glim is a plucked string instrument.", "book"),
+    ("Garlic", "Garlic is a species of bulbous flowering plant in the genus Allium.", "book"),
+    ("Still Life", "Still Life, or Garlic, is an oil painting.", "book"),
 ]
 
 
@@ -54,6 +56,27 @@ def _answers(request):
 ])
 def test_what_each_one_has_is_counted_by_kind(asked, answer):
     assert _answers(HELD + asked) == [answer]
+
+
+@pytest.mark.parametrize(("request_", "answer"), [
+    ("I have two dogs, a cat and three violins. How many animals do I have?", "You have 3 animals."),
+    ("I have a fridge, a chair, and a microwave. How many objects do I have?", "You have 3 objects."),
+    # What is grown and eaten is a thing, and so is the plant it grows on: an onion is a bulb, a plant and a vegetable at once.
+    ("I have a yam, two onions, a carrot and a lamp. How many vegetables do I have?", "You have 4 vegetables."),
+    ("I have a chicken, an onion and a pig. How many animals do I have?", "You have 2 animals."),
+    ("I have three apple cores and a pear. How many fruits do I have?", "You have 1 fruit."),
+    # A head of lettuce is one lettuce. It is no head of cattle, and an apple's core is no apple.
+    ("I have a head of broccoli, two lettuce heads and three stalks of celery. How many vegetables do I have?", "You have 6 vegetables."),
+    ("I have a lettuce head, a cow and two frogs. How many animals do I have?", "You have 3 animals."),
+])
+def test_a_count_is_read_in_words_as_in_figures(request_, answer):
+    assert _answers(request_) == [answer]
+
+
+def test_a_thing_whose_own_article_does_not_settle_it_is_named_and_not_left_out_in_silence():
+    # The painting called by the same name is no vegetable, and that says nothing of the garlic.
+    part, = settled_parts("I have a garlic, a pear, three lamps and two onions. How many vegetables do I have?", [COUNTED], unfinished=True)
+    assert part.lacks == ("garlic",) and "1 garlic" in part.answer and "2 vegetables" in part.answer
 
 
 @pytest.mark.parametrize("told", [

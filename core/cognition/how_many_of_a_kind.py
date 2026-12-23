@@ -47,7 +47,7 @@ class Asked:
     def answered(self, came: Counted) -> str:
         """The answer in words, or, where something could not be placed, what has been counted and what has not."""
         counts = came.counts
-        each = [f"{count} {'/'.join(kind)}" for count, kind in zip(counts, self.kinds, strict=True)]
+        each = [f"{count} {'/'.join(map(one_of, kind) if count == 1 else kind)}" for count, kind in zip(counts, self.kinds, strict=True)]
         said = each[0] if len(each) == 1 else f"{', '.join(each[:-1])} and {each[-1]}"
         said = f"{_told_back(self.who)} {said}" if self.who else f"There are {said}"
         if came.left:
@@ -170,7 +170,8 @@ def _by_its_article(thing: str, kinds: tuple[tuple[str, ...], ...], *, doubtful:
                 continue
             # Nobody has eleven of a liquid, a town or a singer, so an article that says so is not about these.
             if (head := _head_of(sort.said)) and things_called(head) and not first_sense_is_a(head, "person"):
-                if sort.own and name != thing:
+                # "Violins" is the title of something else than a violin. A garlic has no other name to have its article under.
+                if sort.own and (name != thing or len(endings) == 1):
                     own.append(_placed_by(head, sort, kinds))
                 elif not sort.a_group:
                     (given if sort.given else others).append(_placed_by(head, sort, kinds))
@@ -179,7 +180,8 @@ def _by_its_article(thing: str, kinds: tuple[tuple[str, ...], ...], *, doubtful:
             return found.pop()
         if found:
             break
-        if (sure := own if heard is own else given) and None not in [*sure, *heard]:
+        # An oil painting called "Garlic" is no vegetable, and says nothing of the garlic whose own article left it open.
+        if (sure := own if heard is own else given if not own else []) and None not in [*sure, *heard]:
             return NEITHER
     # Two words run together that are the name of nothing else are what the last one is.
     if apart and not before and not own and not others and not given:
@@ -294,10 +296,23 @@ def _things(tokens: Sequence[Any]) -> list[tuple[int, str, int]] | None:
         what = list(tokens[start + 1:stop])
         while what and stop < len(tokens) and (what[-1].text == "," or what[-1].lower_ == "and"):
             what.pop()
-        if count is None or count != int(count) or not what or what[0].text == "," or any(one.lower_ in _TIES or one.text in ";:" for one in what):
+        if count is None or count != int(count) or not what or what[0].text == ",":
             return None
-        found.append((int(count), "".join(one.text_with_ws for one in what).strip().lower(), what[-1].idx + len(what[-1].text)))
+        ends = what[-1].idx + len(what[-1].text)
+        if len(what) > 2 and what[1].lower_ == "of" and _grows_as(what[0].lower_, what[2].lower_):
+            what = [*what[2:], what[0]]
+        if any(one.lower_ in _TIES or one.text in ";:" for one in what):
+            return None
+        found.append((int(count), " ".join(one.lower_ for one in what), ends))
     return found
+
+
+def _grows_as(part: str, plant: str) -> bool:
+    """Whether "a head of broccoli" is one broccoli head: the first word is a part of plants and holds nothing, as a box does."""
+    from core.language.what_a_word_names import names_a_kind_of, one_of_them
+
+    unit = one_of_them(part) or part
+    return names_a_kind_of(unit, "plant_part") and not names_a_kind_of(unit, "container") and names_a_kind_of(one_of_them(plant) or plant, "plant")
 
 
 def _kinds(said: str) -> tuple[tuple[str, ...], ...] | None:
@@ -344,7 +359,7 @@ def what_each_has(request: str) -> Tallied | None:
     from core.cognition.who_is_spoken_of import sentences_by_their_marks
     from core.language.english_grammar import parse
 
-    if not re.search(r"\d", request) or "?" not in request or (cut := _past_brackets(request)) is None:
+    if "?" not in request or (cut := _past_brackets(request)) is None:
         return None
     plain, asides = cut
     if (document := parse(plain)) is None:

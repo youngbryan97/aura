@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from core.language.what_a_word_names import (
     first_sense_is_a,
     is_a,
+    is_eaten_as_its,
     leaves_it_the_kind_it_was,
     names_a_kind_of,
     one_of_them,
@@ -63,6 +64,11 @@ def the_one_it_is(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
     start, name = next(((at, one) for at in range(len(words)) if (one := one_of_them(" ".join(words[at:])))), (0, ""))
     if not name:
         return _built_of(words[-1], names)
+    if start and names_a_kind_of(name, "plant_part") and names_a_kind_of(grows := one_of_them(words[start - 1]) or "", "plant"):
+        # A head of lettuce is no head of cattle. It is a lettuce where that is how one is eaten, and an apple's core is no apple.
+        if is_eaten_as_its(grows, name):
+            return the_one_it_is(" ".join((*words[:start - 1], grows)), kinds)
+        raise CannotTellError(thing, unknown=True)
     kind_of = [next((at for at, kind in enumerate(names) if any(is_a(sense, one) for one in kind)), NEITHER) for sense in things_called(name)]
     ours = set(kind_of) - {NEITHER}
     if not ours:
@@ -76,13 +82,16 @@ def the_one_it_is(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
                 return the_one_it_is(name.split()[-1], kinds)
             raise CannotTellError(thing, unknown=True)
         return NEITHER
-    # The sense most often met is the one meant: a drum is an instrument before it is a fish.
-    if kind_of[0] == NEITHER:
+    # The sense most often met is the one meant: a drum is an instrument before it is a fish. An onion is a bulb, a plant and a
+    # vegetable, and is one thing all the while, so the plant and its parts do not stand against what is eaten of it.
+    met = next(at for at, one in enumerate(kind_of) if one != NEITHER)
+    if met and not (is_a(things_called(name)[met], "produce") and all(
+            is_a(one, "plant") or is_a(one, "plant_part") for one in things_called(name)[:met])):
         raise CannotTellError(thing, doubtful=True)
-    living = any(names_a_kind_of(one, "organism") or names_a_kind_of(one, "plant_part") for one in names[kind_of[0]])
+    living = any(names_a_kind_of(one, "organism") or names_a_kind_of(one, "plant_part") for one in names[kind_of[met]])
     if any(_undone_by(word, living=living) for word in words[:start]):
         raise CannotTellError(thing, unknown=True)
-    return kind_of[0]
+    return kind_of[met]
 
 
 def _with_a_sense_in(name: str, kinds: Sequence[Sequence[str]]) -> bool:
@@ -94,8 +103,9 @@ def _could_yet_be_one(name: str, kinds: Sequence[Sequence[str]]) -> bool:
     # A keyboard is put straight under "device", as a musical instrument is, which says too little to call the one not the other.
     if any(straight_above(name) & straight_above(one) for kind in kinds for one in kind):
         return True
-    # What a plant bears goes by the plant's name: a plantain, a chardonnay grape.
-    if names_a_kind_of(name, "plant") and any(names_a_kind_of(one, "plant_part") for kind in kinds for one in kind):
+    # What a plant bears goes by the plant's name: a plantain, a chardonnay grape, a garlic. WordNet has said what an apple tree bears.
+    if names_a_kind_of(name, "plant") and not names_a_kind_of(name, "produce") and any(
+            names_a_kind_of(one, borne) for kind in kinds for one in kind for borne in ("plant_part", "produce")):
         return True
     # Its own last word is of a kind though the whole is not.
     last = one_of_them(name.split()[-1])
