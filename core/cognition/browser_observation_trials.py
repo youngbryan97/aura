@@ -22,7 +22,7 @@ from core.cognition.finite_trace_acquisition import (
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
 from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 from core.cognition.procedure import Precondition
-from core.cognition.surface_goal import ControlStateGoal, SurfaceGoal, VisibleTextGoal
+from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal, SurfaceCondition, SurfaceGoal, VisibleTextGoal
 from core.cognition.observed_task_learning import (
     ObservedTask,
     ObservedTaskEvaluation,
@@ -120,46 +120,13 @@ _READ = page_script(r"""nodes => {
 
 
 
-# An independent read of the native surface verifies the text reached in
-# replay. The exact requested words are a value, never a selector or script.
-_CHECK_TEXT = page_script(r"""wanted => {
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-        const e = walker.currentNode.parentElement;
-        if (e.closest('button,select,script,style,[hidden],[inert],[aria-hidden="true"]')) continue;
-        if (!e.getClientRects().length || !e.checkVisibility({opacityProperty: true, visibilityProperty: true}))
-            continue;
-        if (walker.currentNode.textContent.trim().replace(/\s+/g, ' ') === wanted) return true;
-    }
-    return false;
-}""")
-_CHECK_CONTROL = page_script(r"""element => {
-    if (!element.isConnected || element.closest('[hidden],[inert],[aria-hidden="true"]')) return null;
-    if (element.matches('option')) {
-        const select = element.closest('select');
-        if (!select || !select.checkVisibility({opacityProperty: true, visibilityProperty: true})
-                || getComputedStyle(element).display === 'none' || getComputedStyle(element).visibility === 'hidden')
-            return null;
-        return element.selected;
-    }
-    if (!element.getClientRects().length || !element.checkVisibility({opacityProperty: true, visibilityProperty: true}))
-        return null;
-    if (element.matches('input[type=checkbox],input[type=radio]')) return element.checked;
-    if (element.matches('button')) {
-        const state = element.getAttribute('aria-pressed');
-        return state === 'true' ? true : state === 'false' ? false : null;
-    }
-    return null;
-}""")
-
-
 def _control_for_goal(raw: dict[str, Any], goal: ControlStateGoal) -> int | None:
     matches = [index for index, row in enumerate(raw["rows"]) if row is not None
                and (row[0], row[1], tuple(row[4])) == (goal.role, goal.name, goal.context)]
     return matches[0] if len(matches) == 1 else None
 
 
-def _surface_goal_matches(raw: dict[str, Any], goal: SurfaceGoal) -> bool:
+def _surface_condition_matches(raw: dict[str, Any], goal: SurfaceCondition) -> bool:
     """Apply the shared typed precondition semantics to an observed value."""
     if isinstance(goal, VisibleTextGoal):
         seen = any(" ".join(text.split()) == goal.text for text in raw["fields"])
@@ -171,6 +138,11 @@ def _surface_goal_matches(raw: dict[str, Any], goal: SurfaceGoal) -> bool:
     if goal.role == "button":
         state = {"true": True, "false": False}.get(state)
     return Precondition("control", "boolean", equals=goal.state).satisfied_by({"control": state})
+
+
+def _surface_goal_matches(raw: dict[str, Any], goal: SurfaceGoal) -> bool:
+    conditions = goal.conditions if isinstance(goal, AllSurfaceGoals) else (goal,)
+    return all(_surface_condition_matches(raw, condition) for condition in conditions)
 
 
 def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, int]]]:
@@ -218,26 +190,7 @@ class _Episode:
         self.changed = False
         self.reached = False
 
-    async def matches_goal(self) -> bool:
-        if self.surface_goal is not None:
-            self.check_scope()
-            goal = self.surface_goal
-            if isinstance(goal, VisibleTextGoal):
-                matched = await get_page_gateway().read(self.page, _CHECK_TEXT, goal.text, source=_SOURCE)
-            else:
-                # Re-observe identity before reading the current native state.
-                nodes = await self.page.query_selector_all(_CONTROLS)
-                raw = await get_page_gateway().read(self.page, _READ, nodes, source=_SOURCE)
-                _inventory(raw)
-                index = _control_for_goal(raw, goal)
-                if index is None:
-                    return False
-                state = await get_page_gateway().read(nodes[index], _CHECK_CONTROL, source=_SOURCE)
-                again = await get_page_gateway().read(self.page, _READ, nodes, source=_SOURCE)
-                _inventory(again)
-                matched = type(state) is bool and state == goal.state and _surface_goal_matches(again, goal)
-            self.check_scope()
-            return matched is True
+    async def matches_stored_goal(self) -> bool:
         # Browser storage is independent of DOM assertions. A read after
         # page closure also catches a write undone by a pagehide handler.
         storage = await self.context.storage_state()
@@ -281,7 +234,7 @@ class _Episode:
         self.check_scope()
         reading, actions = _inventory(raw)
         reached = (_surface_goal_matches(raw, self.surface_goal) if self.surface_goal is not None
-                   else await self.matches_goal())
+                   else await self.matches_stored_goal())
         self.check_scope()
         return reading, actions, reached
 
@@ -310,11 +263,12 @@ class _Episode:
     async def confirm(self) -> bool:
         self.check_scope()
         if self.surface_goal is not None:
-            # A surface goal is confirmed while the fresh replay is visible.
-            # It makes no assertion about persistence after closure.
-            return await self.matches_goal()
+            # Read the replay's current surface in one browser evaluation.
+            # The replay's terminal flag does not supply the verification.
+            _, _, reached = await self.read()
+            return reached
         await self.page.close()
-        return not self.changed and await self.matches_goal()
+        return not self.changed and await self.matches_stored_goal()
 
 
 def _replay_success(
@@ -384,7 +338,8 @@ async def run_browser_observation_trial(
             raise ValueError("expected a bounded storage record")
         goal_identity = [storage_key, expected_value]
     else:
-        if storage_key is not None or expected_value is not None or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal)):
+        if (storage_key is not None or expected_value is not None
+                or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals))):
             raise ValueError("expected one admitted surface goal")
         goal_identity = surface_goal.model_dump(mode="json")
     episode = _Episode(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)

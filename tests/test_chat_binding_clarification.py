@@ -5796,8 +5796,8 @@ async def test_sandbox_and_its_output_are_one_governed_chat_operation(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("visible_goal", [False, True])
-async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch, visible_goal):
+@pytest.mark.parametrize("goal_kind", ["storage", "visible_text", "all"])
+async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch, goal_kind):
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.skills.browser_workflow import BrowserSurfaceTrialSpec, BrowserTrialSpec, BrowserWorkflowSkill
@@ -5809,7 +5809,7 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
         "<button onclick=\"localStorage.setItem('receipt',f.value);document.body.textContent='Saved'\">Commit</button>"
     )
     # Use a compact literal JSON envelope as the direct request operand.
-    if visible_goal:
+    if goal_kind != "storage":
         document = (
             "<label>Format<select id='f'><option value='a'>Standard</option>"
             "<option value='b'>Accessible</option></select></label>"
@@ -5817,7 +5817,11 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
             "<button onclick=\"document.querySelector('#state').textContent="
             "f.value==='b'?'Accessible format accepted':'Review needed'\">Commit</button>"
         )
-        trial = json.dumps({"document": document, "surface_goal": {"kind": "visible_text", "text": "Accessible format accepted"},
+        visible = {"kind": "visible_text", "text": "Accessible format accepted"}
+        goal = visible if goal_kind == "visible_text" else {"kind": "all", "conditions": [
+            visible, {"kind": "control_state", "role": "option", "name": "Accessible", "context": ["Format"], "state": True},
+        ]}
+        trial = json.dumps({"document": document, "surface_goal": goal,
                             "history_depth": 3})
         spec = BrowserSurfaceTrialSpec
     else:
@@ -5852,6 +5856,11 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
     )
     assert receipt["trial"]["replay"]["reason"] == "goal_confirmed"
     assert len(receipt["trial"]["replay"]["actions"]) == 2
+    if goal_kind != "storage":
+        assert receipt["trial"]["goal_observation"] == goal_kind
+        assert receipt["trial"]["goal_sha256"] == canonical_request_hash(
+            BrowserSurfaceTrialSpec.model_validate_json(trial).surface_goal.model_dump(mode="json")
+        )
     assert receipt["receipt_sha256"] == canonical_request_hash(
         {name: value for name, value in receipt.items() if name != "receipt_sha256"}
     )

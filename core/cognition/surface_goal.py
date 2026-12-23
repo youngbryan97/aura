@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class VisibleTextGoal(BaseModel):
@@ -52,4 +52,30 @@ class ControlStateGoal(BaseModel):
         return normalized
 
 
-SurfaceGoal = Annotated[VisibleTextGoal | ControlStateGoal, Field(discriminator="kind")]
+SurfaceCondition = Annotated[VisibleTextGoal | ControlStateGoal, Field(discriminator="kind")]
+
+
+class AllSurfaceGoals(BaseModel):
+    """Conditions that must hold in the same observation."""
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    kind: Literal["all"]
+    conditions: tuple[SurfaceCondition, ...] = Field(min_length=2, max_length=8)
+
+    @field_validator("conditions", mode="before")
+    @classmethod
+    def literal_conditions(cls, value: Any) -> Any:
+        return tuple(value) if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def consistent_states(self) -> AllSurfaceGoals:
+        controls = {}
+        for condition in self.conditions:
+            if isinstance(condition, ControlStateGoal):
+                key = condition.role, condition.name, condition.context
+                if controls.setdefault(key, condition.state) != condition.state:
+                    raise ValueError("The same control cannot be required to have opposing states.")
+        return self
+
+
+SurfaceGoal = Annotated[VisibleTextGoal | ControlStateGoal | AllSurfaceGoals, Field(discriminator="kind")]

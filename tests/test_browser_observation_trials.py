@@ -141,7 +141,7 @@ def test_replaced_control_stops_before_the_click(tmp_path: Path) -> None:
                 await get_page_gateway().read(runs[-1], _REPLACE, source="test.browser_trial")
                 with pytest.raises(TraceReadStopped, match="control_replaced"):
                     await episode.attempt(action)
-                assert not await episode.matches_goal()
+                assert not await episode.matches_stored_goal()
 
     asyncio.run(run())
 
@@ -339,7 +339,7 @@ def test_native_dropdown_options_are_bound_to_observed_elements(tmp_path: Path) 
                 action = next(key for key, target in episode.actions.items() if isinstance(target, tuple))
                 with pytest.raises(TraceReadStopped, match="control_replaced"):
                     await episode.attempt(action)
-                assert not await episode.matches_goal()
+                assert not await episode.matches_stored_goal()
 
     asyncio.run(run())
 
@@ -492,3 +492,52 @@ def test_surface_goal_requires_a_separate_current_readback(tmp_path):
                 assert not await episode.confirm()
 
     asyncio.run(run())
+
+
+def test_surface_conditions_must_be_true_in_the_same_readback(tmp_path):
+    from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal, VisibleTextGoal
+
+    goal = AllSurfaceGoals(kind="all", conditions=(
+        VisibleTextGoal(kind="visible_text", text="Ready"),
+        ControlStateGoal(kind="control_state", role="checkbox", name="Reviewed", state=True),
+    ))
+    markup = """
+    <label><input type="checkbox" oninput="document.querySelector('p').textContent='Pending'">Reviewed</label>
+    <p>Pending</p>
+    <button onclick="document.querySelector('p').textContent='Ready'">Publish</button>
+    """
+
+    async def run():
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _Episode(fresh, load, None, None, surface_goal=goal)
+            async with episode.resources:
+                await episode.reset()
+                review = next(key for key, index in episode.actions.items() if index == 0)
+                publish = next(key for key, index in episode.actions.items() if index == 1)
+                _, sample = await episode.attempt(publish)
+                assert sample.reading.terminal is None
+                assert not await episode.confirm()
+                _, sample = await episode.attempt(review)
+                assert sample.reading.terminal is None
+                assert not await episode.confirm()
+                _, sample = await episode.attempt(publish)
+                assert sample.reading.terminal == 1
+                assert await episode.confirm()
+                await get_page_gateway().read(
+                    runs[-1], page_script("() => { document.querySelector('input').checked = false; }"),
+                    source="test.browser_trial",
+                )
+                assert not await episode.confirm()
+                await get_page_gateway().read(runs[-1], _REPLACE, source="test.browser_trial")
+                with pytest.raises(TraceReadStopped, match="control_replaced"):
+                    await episode.confirm()
+
+    asyncio.run(run())
+
+
+def test_surface_conjunction_rejects_conflicting_states_for_a_control():
+    from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal
+
+    reviewed = ControlStateGoal(kind="control_state", role="checkbox", name="Reviewed", state=True)
+    with pytest.raises(ValueError, match="opposing states"):
+        AllSurfaceGoals(kind="all", conditions=(reviewed, reviewed.model_copy(update={"state": False})))

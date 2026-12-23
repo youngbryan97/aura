@@ -234,6 +234,15 @@ model generations. This establishes the bounded offline instrument
 and its actual Chromium readbacks. Native desktop discovery and signed
 runtime replay remain open.
 
+Browser acquisition can also learn a route to several visible conditions
+that must hold together. The final Chromium read verifies the whole
+condition on one snapshot of the fresh replay. A visible label from an
+earlier step and a control state from a later step cannot satisfy the
+goal. The registered chat path delivered a receipt for a goal requiring
+both a selected option and visible confirmation text, without model
+generation. Twenty-three focused checks passed, including stale controls,
+contradictory requirements and changes before final readback.
+
 The numeric observation reader can now check ratios of affine expressions
 after refuting the supported polynomial families. It normalizes the
 denominator at the requested point. Linear equations establish agreement
