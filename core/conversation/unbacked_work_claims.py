@@ -113,6 +113,8 @@ def _prose_sentences(part: str) -> tuple[str, ...]:
     return tuple(sentences)
 
 
+#: A row of a table on a line of its own.
+_TABLE_ROW = re.compile(r"^[ \t]*\|[^\n]*\|[ \t]*$", re.MULTILINE)
 #: The title of a part, as Markdown marks one or as a line all in bold.
 _HEADING = re.compile(r"[ \t]{0,3}(?:#{1,6}[ \t]+\S|\*\*[^*\n]+\*\*:?[ \t]*$)", re.MULTILINE)
 
@@ -319,10 +321,12 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
             if sentence.lstrip().startswith(">"):
                 continue
             said.append(start)
-            # An equation set on its own is a block, and any equation is one piece. The sentence before one ends where it
-            # begins, so taking the sentence out leaves the equation whole.
+            # An equation set on its own is a block, and any equation is one piece. So is a table. The sentence before one ends
+            # where it begins, so taking the sentence out leaves the equation or the table whole.
             ends = next((low for low, high in maths if start < low < offset
                          and (offset < high or draft.startswith(("$$", "\\["), low))), offset)
+            table = _TABLE_ROW.search(draft, start, ends)
+            ends = table.start() if table is not None and table.start() > start else ends
             sentence = draft[start:ends].rstrip()
             spoken = re.sub(r"^[\s*_#-]+", "", sentence)
             if not re.search(r"[^\W\d_]{2,}", _without(spoken, drawn_maths_spans(spoken))):

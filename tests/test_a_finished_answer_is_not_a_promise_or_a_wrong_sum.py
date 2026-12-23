@@ -125,3 +125,12 @@ def test_a_label_over_reckoning_stays_with_the_work_under_it(label):
 ])
 def test_a_label_over_work_done_elsewhere_is_still_a_claim(claim):
     assert unbacked_work_claims(f"{claim}\n\n$$2x = 6$$\n\nSo $x = 3$.")
+
+
+def test_a_table_is_not_taken_out_with_the_line_above_it():
+    """23 December 2026: "Computing each term:" went out of a finished answer and took the table of its terms along."""
+    table = "| Row | Total |\n|---|---|\n| a | 4 |\n| b | 9 |"
+    for draft in (f"I'll work through each row:\n{table}\n\nThe sum is 13.", f"I'll email the results.\n{table}"):
+        claims = unbacked_work_claims(draft)
+        assert [claim.sentence for claim in claims] == [draft.split("\n", 1)[0]]
+        assert all(draft[claim.start:claim.end] == claim.sentence for claim in claims)
