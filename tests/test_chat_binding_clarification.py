@@ -6043,7 +6043,20 @@ async def test_followup_recovers_only_readings_delivered_beside_an_explanation(m
         assert ("Only 1 of 2" in text) == (shortfall == "partial")
         assert ("timed out" in text) == (shortfall == "timeout")
         assert source_findings_for_delivery(asked, text)[0] == text
-        binding = delivered_inquiry(asked, text)
+        from interface.routes.chat_turn_contract import _build_live_turn_contract_payload, current_exchange_metadata
+
+        metadata = current_exchange_metadata(asked, text, response_path="cognitive_engine", desktop_state={}, trace={})
+        binding = metadata["inquiry_binding"]
+        assert binding == delivered_inquiry(asked, text)
+        for completed in (True, False):
+            contract = _build_live_turn_contract_payload(
+                desktop_required=False, request_surface="desktop", lane_status={}, response_confidence="high",
+                status="answered", turn_trace={"semantic_completion_satisfied": completed},
+            )
+            assert contract["inquiry_coverage"] == {
+                "requested": 2, "completed": 1 if shortfall else 2, "complete": not shortfall,
+            }
+            assert contract["semantic_completion_satisfied"] is (completed and not shortfall)
         assert binding and "tidal" not in str(binding)
         assert not delivered_inquiry(asked, text.replace("tidal", "wind"))
         assert not delivered_inquiry(asked + "!", text)

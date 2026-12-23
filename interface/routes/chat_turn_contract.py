@@ -33,6 +33,47 @@ from interface.routes.chat_common import (  # noqa: E402
 )
 
 
+def current_exchange_metadata(
+    request_text: str, answer_text: str, *, response_path: str, desktop_state: dict, trace: dict,
+) -> dict[str, Any] | None:
+    """Bind the actual delivery to its work, observed sources and authorship."""
+    metadata: dict[str, Any] = {}
+    from core.conversation.supporting_evidence import delivered_inquiry
+    from core.conversation.turn_evidence_custody import turn_work_subjects
+
+    if inquiry := delivered_inquiry(request_text, answer_text):
+        metadata["inquiry_binding"] = inquiry
+    if len(subjects := turn_work_subjects()) == 1:
+        metadata["work_subject_id"] = subjects[0]
+    from interface.routes.chat_work_beside import UNDER_WAY
+
+    screen_result = desktop_state.get("result")
+    if (response_path == UNDER_WAY and isinstance(screen_result, dict)
+            and screen_result.get("status") == UNDER_WAY and screen_result.get("work_id")):
+        metadata["work_subject_id"] = screen_result["work_id"]
+    episode = desktop_state.get("action_episode")
+    if isinstance(episode, dict):
+        metadata["action_episode"] = dict(episode)
+    try:
+        from core.conversation.answer_provenance import answer_provenance_from_turn
+
+        if answer_text:
+            metadata["answer_provenance"] = answer_provenance_from_turn(
+                answer_text,
+                response_path=(
+                    str(response_path or "")
+                    or str(trace.get("response_path") or "")
+                ),
+                model_native_inference=bool(
+                    trace.get("foreground_model_generation_count")
+                    or trace.get("foreground_model_generation_consumed")
+                    or str(response_path or "") == "protected_foreground"
+                ),
+            ).to_dict()
+    except _CHAT_RECOVERABLE_ERRORS as provenance_exc:
+        record_degradation("chat.answer_provenance", provenance_exc)
+    return metadata or None
+
 def _runtime_cognitive_engine_available() -> bool:
     try:
         engine = ServiceContainer.get("cognitive_engine", default=None)
@@ -1147,6 +1188,9 @@ def _build_live_turn_contract_payload(
         trace.get("semantic_completion_receipt_present")
         or qualified_recurrent_path_proven
     )
+    from core.conversation.supporting_evidence import inquiry_coverage
+
+    coverage = inquiry_coverage()
     semantic_completion_satisfied = not terminal_draft_served and bool(
         trace.get("semantic_completion_satisfied") or qualified_recurrent_path_proven
     )
@@ -1295,7 +1339,10 @@ def _build_live_turn_contract_payload(
         ),
         "semantic_completion_contract_expected": semantic_completion_expected,
         "semantic_completion_receipt_present": semantic_completion_receipt_present,
-        "semantic_completion_satisfied": semantic_completion_satisfied,
+        # The authored explanation can be complete while a source is
+        # missing. Keep its own checks, but never report a completed task.
+        "semantic_completion_satisfied": semantic_completion_satisfied and (not coverage or coverage["complete"]),
+        **({"inquiry_coverage": coverage} if coverage else {}),
         "semantic_completion_mode": (
             "certified_state_serialization"
             if qualified_recurrent_path_proven

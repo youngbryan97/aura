@@ -10,7 +10,7 @@ from hashlib import sha256
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
-from core.conversation.inquiry_delivery import PARTIAL, inquiry_excerpt
+from core.conversation.inquiry_delivery import OBSERVED, PARTIAL, inquiry_excerpt
 from core.conversation.turn_evidence_custody import (
     current_turn_evidence_custody,
     record_turn_grounding,
@@ -167,6 +167,18 @@ def _inquiry_rows(request: str) -> tuple[dict, ...]:
         return ()
     digest = sha256(request.encode()).hexdigest()
     return tuple(item for item in rows if item["request_sha256"] == digest)
+
+
+def inquiry_coverage() -> dict:
+    """Count completed reads, independently of whether the explanation was well formed."""
+    rows = [row for row in _supporting_observations(_SOURCE_READING_KIND) if row.get("inquiry_count")]
+    if not rows:
+        return {}
+    count = rows[0]["inquiry_count"]
+    done = sum(row.get("complete") is True and row.get("status") == OBSERVED for row in rows)
+    aligned = (all(row["inquiry_count"] == count and row["ordinal"] == n for n, row in enumerate(rows, 1))
+               and len({row["request_sha256"] for row in rows}) == 1)
+    return {"requested": count, "completed": done, "complete": aligned and count == len(rows) == done}
 
 
 def delivered_inquiry(request: str, reply: str) -> dict:

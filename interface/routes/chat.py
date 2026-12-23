@@ -8355,42 +8355,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             *,
             response_path: str = "",
         ) -> dict[str, Any] | None:
-            metadata: dict[str, Any] = {}
-            from core.conversation.supporting_evidence import delivered_inquiry
-            from core.conversation.turn_evidence_custody import turn_work_subjects
-
-            if inquiry := delivered_inquiry(_semantic_user_message, answer_text):
-                metadata["inquiry_binding"] = inquiry
-            if len(subjects := turn_work_subjects()) == 1:
-                metadata["work_subject_id"] = subjects[0]
-            from interface.routes.chat_work_beside import UNDER_WAY
-
-            screen_result = _desktop_exec_state.get("result")
-            if (response_path == UNDER_WAY and isinstance(screen_result, dict)
-                    and screen_result.get("status") == UNDER_WAY and screen_result.get("work_id")):
-                metadata["work_subject_id"] = screen_result["work_id"]
-            episode = _desktop_exec_state.get("action_episode")
-            if isinstance(episode, dict):
-                metadata["action_episode"] = dict(episode)
-            try:
-                from core.conversation.answer_provenance import answer_provenance_from_turn
-
-                if answer_text:
-                    metadata["answer_provenance"] = answer_provenance_from_turn(
-                        answer_text,
-                        response_path=(
-                            str(response_path or "")
-                            or str(_live_turn_trace.get("response_path") or "")
-                        ),
-                        model_native_inference=bool(
-                            _live_turn_trace.get("foreground_model_generation_count")
-                            or _live_turn_trace.get("foreground_model_generation_consumed")
-                            or str(response_path or "") == "protected_foreground"
-                        ),
-                    ).to_dict()
-            except _CHAT_RECOVERABLE_ERRORS as provenance_exc:
-                record_degradation("chat.answer_provenance", provenance_exc)
-            return metadata or None
+            return _chat_turn_contract.current_exchange_metadata(
+                _semantic_user_message, answer_text, response_path=response_path,
+                desktop_state=_desktop_exec_state, trace=_live_turn_trace,
+            )
 
         async def _run_desktop_objective_tracked(
             message: str, *, cognitive_reply: str, her_reply_first: bool = False, her_reply_stands: bool = False,
