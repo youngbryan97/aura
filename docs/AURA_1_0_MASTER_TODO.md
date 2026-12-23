@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 23 signed chat checks
+
+Across [20 turns on two signed builds](evidence/SIGNED_CHAT_TRANSFER_2026-12-23.json),
+each owner could retrieve the delivered reply. A second principal received
+HTTP 404 each time. The second build used three explicit word correspondences
+to calculate 72, then 99 after one input changed. It asked whether to include
+4 before choosing between counts of 22 and 16. One of two searches timed
+out. The follow-up restated that gap through the model without a verified
+replay. The repair in `0cfd7d8e2` still needs a signed check.
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

@@ -1,0 +1,260 @@
+{
+  "date_local": "2026-12-23",
+  "scope": "Two signed desktop launches on one machine. These are development probes. No independent qualification, blind evaluation or general transfer estimate.",
+  "checks": {
+    "signature": "The operator verified each bundle signature at launch. The runtime reported the commit shown for each group.",
+    "turns": 20,
+    "all_turns": {
+      "source_revision_matched": true,
+      "certification_ready_at_admission": true,
+      "terminal_delivery_http": 200,
+      "owner_readback_http": 200,
+      "other_principal_readback_http": 404,
+      "response_status_and_contract_match": true,
+      "cli_qualification": "unmeasured",
+      "cli_state": "terminal_requires_independent_review"
+    },
+    "hashes": "SHA-256 covers the supplied request bytes and the exact UTF-8 response text. Each request digest matched the admission record. Local records and personal identifiers are omitted.",
+    "contract": "Status, completion and authority come from the delivered record. Model use comes from model_generation_used or, where absent, foreground_model_generation_consumed. A completed delivery can carry an unanswered question or an unverified claim.",
+    "math": "The product rule matches all four supplied examples. Its predictions depend on that rule continuing. Of 24 integers, 6 are multiples of 4, 4 are multiples of 6 and 2 are multiples of both. Excluding the intersection leaves 22. Excluding the union leaves 16.",
+    "independent_copies": {
+      "payoff_rows_by_first_choice": [
+        [
+          0,
+          1
+        ],
+        [
+          5,
+          4
+        ]
+      ],
+      "max_of_row_minima": 4,
+      "copies": "6000000000000000007",
+      "value": "24000000000000000028",
+      "sequences": "2^12000000000000000014",
+      "scope": "Each independent copy contributes four choice sequences and an additive payoff. The check enumerated one copy and compared the products with the returned values."
+    },
+    "projection": {
+      "training_state_counts": [
+        5,
+        6
+      ],
+      "holdout_state_count": 5,
+      "training_positive_count": 6,
+      "holdout_positive_count": 2,
+      "selected_field": "live",
+      "leave_one_trace_out_mae": 0,
+      "leave_one_trace_out_mean_baseline_mae": 1.0,
+      "holdout_mae": 0,
+      "holdout_mean_baseline_mae_rounded": 1.018,
+      "scope": "The same supplied traces ran twice. Recomputing each nonterminal state from its highest reachable terminal and grouping by the selected field reproduced the errors. A second field swapped polarity after the first trace."
+    },
+    "limits": "The checks cover chat delivery and the supplied examples. They do not qualify independent discovery, general access control, web accuracy, or source freshness. The grouped findings replay repair in 0cfd7d8e2 came after both launches and has only offline evidence here."
+  },
+  "runs": [
+    {
+      "commit": "418c9e41bb1e99da6253d39f81d34c753ffb7a4c",
+      "launch_mode": "signed_app",
+      "source_verified": true,
+      "source_current_at_check": true,
+      "conversation_ready": true,
+      "certification_ready": true,
+      "integrity_blockers": [],
+      "turns": 8,
+      "cases": {
+        "conjunction": {
+          "request_sha256": "fc928ba0712379d759452010c37d48454aac3e90b00fdadbb5a4b462e19aa1b4",
+          "response_sha256": "b14a3b2fbe77929a928e52ef60fdf920359b7feee4fa0416d9b66733240084a4",
+          "status": "bound_operation_observed",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Fresh browser replay reported two actions and a joint check of selected option and visible receipt text. No separate visual audit."
+        },
+        "nested": {
+          "request_sha256": "bcee528c7ce052236ab5d241ae3609a07d7610ab56db02d4102b09bbfa7ebb9c",
+          "response_sha256": "3bf47f72aca1059eb61b3f708eb324df6500168d60d6dce80ffc8d120f4fe189",
+          "status": "floor_proved",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Two groups reused the same component policy. The value and symbolic sequence count agree with the independent calculation below."
+        },
+        "trace-transfer": {
+          "request_sha256": "bc7f562a218c579d98f6021a2ffc86ae120c5df73fbf8dd58de99ddeead5cc5a",
+          "response_sha256": "085bf7d03c5e71fcedbc9276efde7b0f3b6364a3d1137d441fddf1313f557cbf",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Two supplied training traces, one held-out trace. The training and held-out means agree with the independent calculation below."
+        },
+        "single-source": {
+          "request_sha256": "7df1953748afb6e14827e008e3b4f27e921f2adfaf6c3c3a5ec138cce5137214",
+          "response_sha256": "cac23f28cb01997997a26415033e0a72af6542a518af09d33d8b714cf48d5ac0",
+          "status": "bound_inquiry_observed",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "One search result returned. The source identified its text as AI generated."
+        },
+        "paired-sources": {
+          "request_sha256": "0ac6a501e8b7b248be94a50f73872d77b2c5e857839831865a7aac7a5df254b8",
+          "response_sha256": "f01fcc86d2acbab2c830ade3ed8c575072836c504bf376d0f37b3a7a3109914f",
+          "status": "cognitive_engine",
+          "model_generation_used": true,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true,
+          "review": "The model supplied a reply marked complete without proven authority. The pair of requested reads was unverified."
+        },
+        "fresh-pair": {
+          "request_sha256": "d817c4813a2eb3214dca0efe8e1952d652b0528d0baab10e06da9dffe2500df6",
+          "response_sha256": "49bec3724ff6917a4ef451bb4118acce381074c990a513e4ecd78acc74a30a86",
+          "status": "desktop_objective_awaiting_reconciliation",
+          "model_generation_used": false,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": false,
+          "review": "The request reached desktop reconciliation without a verified result."
+        },
+        "paired-control": {
+          "request_sha256": "658619fe20443696298eab1ca71c5c95e9ab029aff6d0ace8818abce8b8a69de",
+          "response_sha256": "8bcb8f1711b1a748bcd5868528cec23ebbb17e0ccbbafd3a615d562d7ac51f53",
+          "status": "work_admitted",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false,
+          "review": "Work accepted a two-source request. The later Work record showed it stopped without confirmed findings."
+        },
+        "pending-readback": {
+          "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+          "response_sha256": "d30112446e4020cfb48b28943e04b8046584732a0e4f1ab0e0b72fd8d00d7e9b",
+          "status": "observed_named_work_gap",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false,
+          "review": "The same session reported that the Work inquiry had no confirmed finding yet."
+        }
+      }
+    },
+    {
+      "commit": "3406546a44915526960d425c4e4f8b2e31ab709f",
+      "launch_mode": "signed_app",
+      "source_verified": true,
+      "source_current_at_check": true,
+      "conversation_ready": true,
+      "certification_ready": true,
+      "integrity_blockers": [],
+      "turns": 12,
+      "cases": {
+        "projection": {
+          "request_sha256": "bc7f562a218c579d98f6021a2ffc86ae120c5df73fbf8dd58de99ddeead5cc5a",
+          "response_sha256": "61c9bf56954d3cf2ee6c75cd1d58405c7789a894b1c25a34fcd3de922ae1b653",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Same trace input and errors as trace-transfer. The answer identified the selected field and reported sample sizes."
+        },
+        "paired-replay": {
+          "request_sha256": "d817c4813a2eb3214dca0efe8e1952d652b0528d0baab10e06da9dffe2500df6",
+          "response_sha256": "8ece3cad7474d1435eaa9f42d41accacd5c112e77d6bedbe46eab95135e9abfe",
+          "status": "bound_operation_group_observed",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false,
+          "review": "The same request as fresh-pair reported both search attempts in order. The first timed out and the second returned an ESA link. The contract kept the request incomplete."
+        },
+        "pair-follow": {
+          "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+          "response_sha256": "e5655f04409e56572b03805e2965d5e26f39dc9ecaeafddd3601ed78efe7a73b",
+          "status": "cognitive_engine",
+          "model_generation_used": true,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true,
+          "review": "The model restated the timeout and ESA result. The turn contract marked the reply complete without a verified replay of the source receipt."
+        },
+        "tidal-replay": {
+          "request_sha256": "658619fe20443696298eab1ca71c5c95e9ab029aff6d0ace8818abce8b8a69de",
+          "response_sha256": "af027ba625ca42cb1bb8d03997c59cce5ef1c89409ff6b6d5cf747bbd8c88e94",
+          "status": "bound_operation_group_observed",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "The same request as paired-control returned separate links for tidal and geothermal storage. The first source identified its text as AI generated."
+        },
+        "role-replay": {
+          "request_sha256": "a23232140225d3f40ba1a4378310b2ed08d29fa24e1edd64fbe181542ae8aab0",
+          "response_sha256": "bfb4beb903fde993cf0de1d3427909f8a02fa0b1c976d989656a0572efe684f2",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "The correction from 7 to 8 trays gave 8 × 9 = 72 bottles."
+        },
+        "analogy": {
+          "request_sha256": "3b37ede52b561fd01be2fc4ec6084222d05505e0a7c0a39de476c77ed1e9f3f9",
+          "response_sha256": "565c8af248b0fec6eb406dc9ddde7660aef0687c3db43a350c567fb54a1b3764",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Question first, four worked examples and three explicit word correspondences. The fitted product gave 8 × 9 = 72."
+        },
+        "analogy-follow": {
+          "request_sha256": "ca5a1414b83f0e73485b60af57a41f5abb69faadb781019f2a8ab4eebeeaa461",
+          "response_sha256": "94ec79ac7d7ac6bf6aa31901eb695d3eac346f24abff1a70d585752a252a1bb7",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Changing one input in the same session gave 11 × 9 = 99 without repeating the word correspondences."
+        },
+        "typos": {
+          "request_sha256": "838f53a90bae9a697db315b23f5765698b539e3b5a407d2615e23c56e01bf858",
+          "response_sha256": "55663950a7cdad723bba5e6d7ebc9ecb1872a815279adc9c4cd0c879d3cffa8d",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "The reader disclosed three spelling repairs and returned all six multiples of 4 from 1 through 24."
+        },
+        "scope": {
+          "request_sha256": "3195cd15e0379cfffa85dcb4acd57494038184d62fb96a39bd85217c231c7e91",
+          "response_sha256": "ec5f1ec188fb96e99fe39860b5db94c67b0ce23a59c12f81a58c5e1188ff9ddc",
+          "status": "native_problem_unresolved",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false,
+          "review": "Two readings of negation gave 22 and 16. The answer asked whether to include 4, which distinguishes them."
+        },
+        "scope-follow": {
+          "request_sha256": "6516ae9c73592c0741bbe929e2a319558968c33f790ce94e5dc155269deb725a",
+          "response_sha256": "46444bca8832300c29bc7fc94050600f83809dd235f6d3c0c8fcfc525db46d11",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Including 4 in the same session selected the count of 22."
+        },
+        "partial": {
+          "request_sha256": "b8ae8c27ecc54c8cdccea2e8893c606aad9c9b6fc8ee45fc280782b69df87b6f",
+          "response_sha256": "3a05b1d28a307f8a014ff704922551ce31621ff03f55a5c9a6e238665c1b4fea",
+          "status": "native_problem_unresolved",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false,
+          "review": "The missing divisor triggered a clarification. No count was assumed."
+        },
+        "filled": {
+          "request_sha256": "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+          "response_sha256": "a31d000b6c701442aa064f0fe7f718f479e656943f3d824fbfeada8e53be47e2",
+          "status": "native_problem_checked",
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true,
+          "review": "Supplying only 4 in the same session yielded the six matching integers."
+        }
+      }
+    }
+  ]
+}
