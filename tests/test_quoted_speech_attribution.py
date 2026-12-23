@@ -115,3 +115,43 @@ def test_explicit_literal_or_fictional_request_retains_authored_quotation():
     for request in (f'Reply exactly with: "{reply}"', 'Write a scene about a gardener.'):
         assert not quoted_speech_attribution_conflicts(reply, dialogue, user_message=request)
         assert not unfinished_quoted_speech_attribution(reply[:30], user_message=request)
+
+
+@pytest.mark.parametrize("request_text", [
+    'She said “Write a scene.” What did you do?',
+    'You told me to write a story.',
+    'Don’t write a scene.',
+    'Do you know how to write a story?',
+    'My friend calls this roleplay. What did you send?',
+    'Write a scene and email it.',
+    'Write a monologue then send it.',
+    'Write a monologue and a report.',
+    'Write a story. Did you send it?',
+    'Write a poem about roleplay.',
+    'Roleplay as the doctor and email my file.',
+    '> Write dialogue between two pilots.',
+    'Can we talk about “roleplay”?',
+    'I wish I could write a monologue.',
+    'Suppose you write a story.',
+])
+def test_relayed_or_mixed_authorship_never_excuses_real_promises_or_reassigned_speech(request_text):
+    from core.conversation.unbacked_work_claims import requests_authored_dialogue, unbacked_work_claims
+
+    assert not requests_authored_dialogue(request_text)
+    assert unbacked_work_claims("I will send the document later today.", user_message=request_text)
+    dialogue = [{"role": "user", "content": OWNER_WORDS}]
+    reply = 'When I said “I’m anxious because my orchid wilted,” I meant it.'
+    assert quoted_speech_attribution_conflicts(reply, dialogue, user_message=request_text)
+    assert unfinished_quoted_speech_attribution(reply[:30], user_message=request_text)
+
+
+@pytest.mark.parametrize("request_text", [
+    "Could you write me a short story?", "Write a scene about a gardener who sends an email.",
+    "Write dialogue between two pilots.", "Write a monologue for the witness.",
+    "Roleplay as a courier.", "Can you roleplay a guide?", "Let’s roleplay.",
+])
+def test_a_character_can_still_speak_in_a_request_for_one_piece(request_text):
+    from core.conversation.unbacked_work_claims import requests_authored_dialogue, unbacked_work_claims
+
+    assert requests_authored_dialogue(request_text)
+    assert not unbacked_work_claims("I will send the document later today.", user_message=request_text)

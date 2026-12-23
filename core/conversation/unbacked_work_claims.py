@@ -32,11 +32,53 @@ class UnbackedWorkClaim:
         return self.reason
 
 
+_FICTION = {"story", "scene", "monologue", "dialogue"}
+
+
 def requests_authored_dialogue(user_message: str) -> bool:
-    """The request calls for a fictional or role-play response."""
-    return bool(re.search(
-        r"\b(?:roleplay|write (?:me )?(?:a story|a scene|a monologue|dialogue))\b", user_message, re.IGNORECASE,
-    ))
+    """Only a direct request for one piece can lend a character the whole reply.
+
+    A quotation, suggestion or second act cannot transfer that character's
+    voice to a claim of actual work or past speech.
+    """
+    if not user_message or len(user_message) > 4096 or not re.search(
+        r"\b(?:roleplay|write|compose|draft)\b", user_message, re.I,
+    ):
+        return False
+    from core.language.action_authority import action_source
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import (
+        denied_predicates, directed_predicates, named_direct_results, requested_predicates,
+    )
+
+    text = user_message.strip()
+    document = parse(text)
+    if document is None or len(sentences := tuple(document.sents)) != 1:
+        return False
+    root = sentences[0].root
+    if not action_source(text).allows(root.idx, root.idx + len(root.text)) or denied_predicates(document):
+        return False
+    # Account for every predicate. A relative describing a character
+    # belongs to the story. A second verb with an unknown attachment
+    # ("write a monologue then send it") has no such evidence.
+    for word in document:
+        if word == root or word.pos_ not in {"VERB", "AUX"} or word.dep_ in {"aux", "auxpass"}:
+            continue
+        if word.dep_ in {"acl", "relcl"} and word.head.pos_ in {"NOUN", "PROPN"}:
+            continue
+        return False
+    # The grammar also reads an initial bare "Roleplay as ..." as a noun.
+    if root.lower_ == "roleplay" and root.pos_ == "NOUN":
+        return (root.idx == 0 and len(document) > 2 and document[1].lower_ == "as"
+                and not any(token.pos_ in {"VERB", "AUX"} for token in document))
+    if directed_predicates(document) != {root.i} or requested_predicates(document) != {root.i}:
+        return False
+    if root.lemma_.lower() == "roleplay":
+        return True
+    if root.lemma_.lower() == "let":
+        return bool(re.fullmatch(r"let['’]s\s+roleplay[.!]?", text, re.I))
+    objects = named_direct_results(text, {"write", "compose", "draft"}, only_one_act=True)
+    return bool(objects and objects <= _FICTION)
 
 
 def _prose_sentences(part: str) -> tuple[str, ...]:
