@@ -94,6 +94,21 @@ def test_any_other_address_is_refused(address):
     assert page.ran == []
 
 
+@pytest.mark.parametrize(("address", "goes"), [
+    ("https://example.org/", False), ("http://192.168.1.4/", False), ("http://localhost.example.org/", False),
+    ("http://localhost:8000/", True), ("http://127.0.0.1:9000/a", True), ("http://[::1]:9000/", True),
+    ("file:///tmp/a.html", True), ("about:blank", True)])
+def test_with_network_access_off_her_page_stays_on_this_machine(monkeypatch, address, goes):
+    from core.runtime import page_gateway
+
+    monkeypatch.setattr(page_gateway.config.security, "allow_network_access", False)
+    if goes:
+        assert get_page_gateway().go_to(_Page(), address, source="test") == "went"
+        return
+    with pytest.raises(PageRefused, match="network access is turned off"):
+        get_page_gateway().go_to(_Page(), address, source="test")
+
+
 def test_every_effect_is_counted_by_the_source_that_asked():
     class Keys:
         def press(self, key):

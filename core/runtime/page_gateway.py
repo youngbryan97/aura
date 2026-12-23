@@ -10,7 +10,8 @@ in as an argument, never into its text, so nothing she read on a page and nothin
 she runs. ``SCRIPT % values`` or an f-string gives a plain string, which ``read`` refuses.
 
 An address she goes to is one of the kinds she browses: a web page, a file of her own, or a blank page. A
-``javascript:`` address is a script by another name and is refused.
+``javascript:`` address is a script by another name and is refused. Where ``allow_network_access`` is off, so is a page that is
+not on this machine. Until 23 December 2026 that setting stopped her requests and not her browser.
 
 Keys, clicks, typing and filling are made on a page she opened, each named by the source that asked for it, and
 counted (``counts``).
@@ -21,10 +22,13 @@ for a page in a test is driven as before.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import sys
 from collections import Counter
 from typing import Any
 from urllib.parse import urlsplit
+
+from core.config import config
 
 __all__ = ["PageGateway", "PageRefused", "PageScript", "await_browser_call", "get_page_gateway", "page_script"]
 
@@ -32,6 +36,14 @@ _DECLARING = object()
 
 #: What an address may be: a web page, a file of hers, or a blank page.
 _SCHEMES = frozenset({"http", "https", "file", "about"})
+
+
+def _on_this_machine(address: str) -> bool:
+    host = (urlsplit(address).hostname or "").lower()
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
 
 
 async def await_browser_call(operation: Any, *, timeout: float | None = None) -> Any:
@@ -101,6 +113,8 @@ class PageGateway:
         scheme = urlsplit(str(address)).scheme.lower()
         if scheme not in _SCHEMES:
             raise PageRefused(f"{source} asked her page to go to a {scheme or 'schemeless'}: address")
+        if scheme in {"http", "https"} and not _on_this_machine(str(address)) and not config.security.allow_network_access:
+            raise PageRefused(f"{source} asked her page to leave this machine, and network access is turned off")
         self._counts["go_to", source] += 1
         return page.goto(address, **options)
 

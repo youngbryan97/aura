@@ -213,7 +213,11 @@ class SecurityConfig(BaseModel):
     - ``security_profile``: Named posture for the local deployment. The tracked
       repo defaults to ``"owner_autonomous"`` to match the intended single-owner,
       self-directed operating mode for this workspace.
-    - ``internal_only_mode``: When True, blocks all external network access.
+    - ``internal_only_mode``: When True, only this machine may connect to her.
+      It stops no connection of her own; ``allow_network_access`` does that.
+    - ``allow_network_access``: When False, the network gateway refuses her
+      requests, and she cannot send her browser to an address off this machine.
+      A library that opens its own connection is not stopped by it.
     - ``auto_fix_enabled``: Requests self-repair capability. Live runtime
       mutation is proposal-only by default. Source-code promotion requires the
       SafeSelfModification quarantine pipeline, a clean git branch, validated

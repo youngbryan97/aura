@@ -1069,7 +1069,7 @@ class PhantomBrowser(_ArrivesWhereItWasSent, _ReadsItsFrames, _ActsOnThePage):
                 page, url, source="phantom_browser.browse", timeout=_NAVIGATION_MS, wait_until="domcontentloaded",
             ))
             await self._human_delay(1, 2)
-        except (RuntimeError, AttributeError, TypeError, ValueError, PlaywrightError) as e:
+        except (RuntimeError, AttributeError, TypeError, ValueError, PermissionError, PlaywrightError) as e:
             if not downloads and "Download is starting" in str(e):
                 # Playwright's documented error for a navigation answered with a file. Its download event can come
                 # after the error: on headless Chromium it came after it, by at most 0.2 ms, in 20 of 20 navigations

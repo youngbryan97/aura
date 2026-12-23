@@ -148,6 +148,7 @@ There is no `AURA_HOST` environment variable; use the `--host` command-line flag
 |----------|---------|--------------|
 | `--port PORT` | `8000` | Port to run the local API on. This is a flag for `launch_aura.sh`, not an environment variable (`launch_aura.sh` sets `AURA_PORT` itself before reading the environment, so exporting it has no effect). |
 | `AURA_INTERNAL_ONLY` | from security profile | Set to `1` to reject requests from outside localhost. |
+| `AURA_ALLOW_NETWORK_ACCESS` | `1` | Set to `0` to refuse her own web requests and keep her browser on this machine. |
 | `AURA_API_TOKEN` | unset | Secret token required to authenticate API requests. |
 | `AURA_LORA_PATH` | auto-detected | Path to the directory containing fine-tuned LoRA weights. |
 | `AURA_MODEL` | `Aura-Cortex` | Main language model (`Aura-Qwen3.8-27B-persona`, a persona fine-tune of the fused Qwen3.8-27B). |
