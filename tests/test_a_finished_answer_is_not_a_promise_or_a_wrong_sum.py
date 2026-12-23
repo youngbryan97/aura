@@ -63,3 +63,31 @@ def test_the_answer_is_not_taken_out_as_a_promise(line):
 ])
 def test_a_promise_is_still_a_promise(line):
     assert [claim.code for claim in unbacked_work_claims(f"There were four to check.\n\n{line}")] == ["unbacked_execution_promise"]
+
+
+@pytest.mark.parametrize("claim", [
+    "I will email the report: 2 + 2 = 4.",
+    "I will email the report:\n\n$x = 2$\n\nThe result is two.",
+    "I’ll submit the equations:\n\n$3x=6$\n\nSo $x=2$.",
+    "I'll add 2 and send it: 3 + 2 = 5.",
+    "Subtracting 2: 4 + 2 = 6.",
+    "Adding 42: 3 + 2 = 5.",
+    "Adding 4: 1 + 4 = 5 and I'll send it tomorrow.",
+    "Subtracting 4: 9 - 4 = 5.00000001.",
+    "**I will email the report:**\n\nThe answer is 4.",
+    "# I will send you the file\n\nThe answer is four.",
+])
+def test_an_equation_or_heading_cannot_certify_an_unrelated_operation(claim):
+    assert unbacked_work_claims(claim)
+
+
+@pytest.mark.parametrize("step", [
+    "Adding 4: 4 + 2 = 6.",
+    "Subtracting 3: 5 - 3 = **2**",
+    "Multiplying by 3: 4 * 3 = 12.",
+    "Dividing by 3: 4 / 3 = 4/3.",
+    "I'll compute the sum: 2 + 3 = 5.",
+    "Subtracting 0.2: 0.3 - 0.2 = 0.1.",
+])
+def test_the_same_arithmetic_step_can_be_verified_on_the_page(step):
+    assert not unbacked_work_claims(step)

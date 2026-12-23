@@ -337,20 +337,25 @@ async def test_what_the_runtime_held_is_shown_as_its_own(monkeypatch):
     assert out["notice"].endswith("What the runtime held for it:\n7919 × 6421 = 50,847,899")
 
 
-async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
+@pytest.mark.parametrize("extra", ["", " I will send the document later today."])
+async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch, extra):
+    from hashlib import sha256
+
     from core.brain.generation_provenance import attributed_text
     from interface.routes import chat, chat_no_reply, chat_preflight
 
     capture = {}
+    delivered = []
     generation = {"endpoint": "Brainstem", "model": "/private/models/compact-lane"}
 
     async def receipt(text, **kwargs):
-        return None
+        delivered.append(text)
 
     async def ladder(message, *, reason, budget_s=None):
-        return attributed_text("Kobe's 81.", generation)
+        return attributed_text("Kobe's 81." + extra, generation)
 
     async def logged(*args, **kwargs):
+        delivered.append(args[1])
         capture.update(kwargs["exchange_metadata"])
         return "committed"
 
@@ -368,6 +373,8 @@ async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
     )
     out = json.loads(bytes(response.body).decode())
     assert out["response"] == "Kobe's 81."
+    assert delivered == [out["response"], out["response"]]
+    assert out["live_turn_contract"]["delivered_reply_sha256"] == sha256(out["response"].encode()).hexdigest()
     assert out["response_confidence"] == "fallback"
     assert "notice" not in out
     expected = {"endpoint": "Brainstem", "model": "compact-lane", "attribution": "router_configuration"}
@@ -376,15 +383,23 @@ async def test_what_the_smaller_model_wrote_is_its_answer(monkeypatch):
     assert out["live_turn_contract"]["model_generation_used"] is True
 
 
-async def test_a_fallback_that_misses_the_requested_output_is_not_saved_as_a_reply(monkeypatch):
+@pytest.mark.parametrize(("draft", "only_promise"), [
+    ("Rain sounds soothing.", False),
+    ("Rain sounds soothing. I will send the document later today.", False),
+    ("I will send the document later today.", True),
+    ("  I will send the document later today.  ", True),
+])
+async def test_a_fallback_that_misses_the_requested_output_is_not_saved_as_a_reply(monkeypatch, draft, only_promise):
     from unittest.mock import AsyncMock
 
     from interface.routes import chat, chat_no_reply, chat_preflight
 
-    question = "In exactly two sentences, explain why listening to rain from indoors feels calming."
+    question = "Why does rain sound soothing?" if only_promise else (
+        "In exactly two sentences, explain why listening to rain from indoors feels calming."
+    )
     monkeypatch.setattr(chat_no_reply, "read_what_the_runtime_held", AsyncMock(return_value=""))
     monkeypatch.setattr(chat_no_reply, "_remaining_evidence", lambda _text: "")
-    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", AsyncMock(return_value="Rain sounds soothing."))
+    monkeypatch.setattr(chat, "_answer_from_fallback_ladder", AsyncMock(return_value=draft))
     monkeypatch.setattr(chat, "_emit_chat_output_receipt", AsyncMock())
     monkeypatch.setattr(chat_no_reply, "close_unanswered", AsyncMock())
     log_exchange = AsyncMock()
@@ -400,9 +415,13 @@ async def test_a_fallback_that_misses_the_requested_output_is_not_saved_as_a_rep
     payload = json.loads(response.body)
     assert not payload["response"] and payload["said_by"] == "runtime"
     assert payload["live_turn_contract"]["model_generation_used"] is True
-    assert payload["live_turn_contract"]["rejected_fallback_output_contract"] == [
-        "missing_requested_sentence_count",
-    ]
+    if not only_promise:
+        assert payload["live_turn_contract"]["rejected_fallback_output_contract"] == [
+            "missing_requested_sentence_count",
+        ]
+    assert "I will send" not in str(payload)
+    chat_no_reply.close_unanswered.assert_awaited_once()
+    assert chat._emit_chat_output_receipt.await_args.kwargs["cause"] == "runtime_notice"
     log_exchange.assert_not_awaited()
 
 

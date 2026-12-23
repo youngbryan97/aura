@@ -600,7 +600,13 @@ async def what_a_turn_with_no_reply_returns(
     if said:
         from .chat_foreground_lane import fallback_generation_metadata
 
+        # Attribution belongs to the draft. The output contract and transcript belong to what survives.
         fallback_generation = fallback_generation_metadata(said)
+        said = await _chat._what_her_record_leaves(semantic_message, said, deterministic_only=True)
+        if not str(said or "").strip():
+            said = ""
+            rejected_fallback = {"model_generation_used": True, "fallback_generation": fallback_generation}
+    if said:
         fallback_contract = await off_the_loop(
             _fallback_delivery_contract,
             {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.conversation.on_page_calculation import checked_arithmetic_step, introduces_equation
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
 from core.runtime.structured_input import literal_sentence_segments
 
@@ -87,6 +88,14 @@ def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int,
     line = draft.rfind("\n", 0, start) + 1
     if not _HEADING.match(draft, line) and not _is_set_as_a_title(draft[line:].split("\n", 1)[0]):
         return False
+    # Headings can name a calculation. An explicit first-person
+    # commitment in a heading still requires evidence of that action.
+    from core.epistemics.acts_she_claims import acts_she_announces
+    from core.language.typography import fold_typography
+
+    title = fold_typography(draft[line:].split("\n", 1)[0].strip(" \t#*_"))
+    if acts_she_announces(title):
+        return False
     under = [text for text in draft[start:].splitlines()[1:] if text.strip()]
     section = next((text.lstrip() for text in under if not _HEADING.match(text)), "")
     return bool(section) and not section.startswith(("```", "~~~"))
@@ -95,20 +104,6 @@ def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int,
 #: A line of marks that ends one part of a page.
 _RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
 _BLOCK = re.compile(r"\S(?:.*\S)?(?:\n[ \t]*\S.*)*")
-
-
-def _is_worked_where_it_stands(sentence: str) -> bool:
-    """Whether the sentence holds the sum it announces, and the sum comes out: "Subtracting 2: 4 − 2 = 2".
-
-    That act was done on the page. LIVE 21 December 2026: over 3,000 saved answers, lines like this one were taken out as
-    work never done, the last line of three of them included. "Running the tests: all pass" holds no sum and is still
-    stopped, and so is a sum that comes out wrong.
-    """
-    from core.reasoning.symbolic_bridge import SymbolicBridge
-
-    _opening, colon, work = sentence.partition(":")
-    claims = SymbolicBridge().inspect_arithmetic_claims(re.sub(r"[*_`$]", "", work).replace("−", "-")) if colon else []
-    return bool(claims) and all(claim["valid"] for claim in claims)
 
 
 def _without(text: str, spans: tuple[tuple[int, int], ...]) -> str:
@@ -126,7 +121,7 @@ def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tup
     """
     inside = [(low, high) for low, high in maths if start <= low < end]
     colon = next((at for at in range(start, end) if draft[at] == ":" and not any(low <= at < high for low, high in inside)), None)
-    after = [high for low, high in inside if colon is not None and low > colon]
+    after = [(low, high) for low, high in inside if colon is not None and low > colon]
     if not after:
         rest = draft[end:]
         if colon is None and not re.match(r"[ \t*_]*(?:\n|$)", rest):
@@ -134,8 +129,12 @@ def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tup
         under = _BLOCK.search(rest)
         if under is None or under[0].startswith(("```", "~~~")):
             return False
-        after = [high for low, high in maths if low < end + under.end() and end + under.start() < high]
-    return bool(after) and bool(draft[max(min(after), end):].strip(" \n*_|"))
+        after = [(low, high) for low, high in maths if low < end + under.end() and end + under.start() < high]
+    if not after:
+        return False
+    first, last = min(after)
+    return (introduces_equation(draft[start:colon if colon is not None else end], draft[first:last])
+            and bool(draft[max(last, end):].strip(" \n*_|")))
 
 
 def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:
@@ -245,7 +244,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                 continue
             if (acts_she_announces(fold_typography(spoken), include_progress=True)
                     and not _announces_nothing(draft, start, start + len(sentence), maths)
-                    and not _is_worked_where_it_stands(sentence)
+                    and not checked_arithmetic_step(sentence)
                     and not _is_worked_in_mathematics(draft, start, start + len(sentence), maths)):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored announcement carries no admitted operation or pending job.",

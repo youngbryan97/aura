@@ -8597,7 +8597,12 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             except _CHAT_RECOVERABLE_ERRORS as rec_exc:
                 record_degradation("chat", rec_exc)
                 recovered = None
-            if not recovered:
+            # Check the recovered prose before a citation can turn an empty answer into a source line.
+            if recovered and not _bind_qualified_recurrent_public_answer(recovery_trace, recovered):
+                recovered = await _what_her_record_leaves(
+                    _semantic_user_message, recovered, recovery_trace, deterministic_only=True,
+                )
+            if not str(recovered or "").strip():
                 return None
 
             try:

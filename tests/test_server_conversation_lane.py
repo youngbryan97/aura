@@ -8958,7 +8958,12 @@ async def test_api_chat_desktop_surface_outer_timeout_refuses_direct_gate_fallba
 
 
 @pytest.mark.asyncio
-async def test_desktop_reply_recovery_reuses_the_admitted_turn_evidence(monkeypatch):
+@pytest.mark.parametrize(("draft", "only_promise"), [
+    ("The published schedule gives Tuesday as the next date.", False),
+    ("The published schedule gives Tuesday as the next date. I will send the document later today.", False),
+    ("I will send the document later today.", True),
+])
+async def test_desktop_reply_recovery_reuses_the_admitted_turn_evidence(monkeypatch, draft, only_promise):
     from interface import server as server_module
     from interface.routes import chat as chat_routes
 
@@ -8992,15 +8997,17 @@ async def test_desktop_reply_recovery_reuses_the_admitted_turn_evidence(monkeypa
             "response_path": "cognitive_engine",
             **_bound_live_mind_controls_trace(),
         })
-        return "The published schedule gives Tuesday as the next date."
+        return draft
 
     async def _record(*_args, **_kwargs):
         return None
 
-    async def _log_recovered(*_args, **kwargs):
-        recovered_exchanges.append(kwargs["exchange_metadata"])
+    async def _log_recovered(_message, text, **kwargs):
+        recovered_exchanges.append((text, kwargs["exchange_metadata"]))
 
     async def _unexpected_fallback(*_args, **_kwargs):
+        if only_promise:
+            return ""
         pytest.fail("the admitted recovery should deliver through the cognitive engine")
 
     patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
@@ -9044,10 +9051,19 @@ async def test_desktop_reply_recovery_reuses_the_admitted_turn_evidence(monkeypa
     assert first["conversation_resume_handle"] == one_use_handle
     assert recovered["conversation_resume_handle"] == ""
     payload = json.loads(response.body)
+    assert "I will send" not in payload["response"]
+    if only_promise:
+        assert payload["status"] != "cognitive_engine_recovered"
+        assert not payload["response"] and payload["said_by"] == "runtime"
+        assert not recovered_exchanges
+        return
     assert payload["status"] == "cognitive_engine_recovered"
     assert "The published schedule gives Tuesday" in payload["response"]
     assert "https://example.test/schedule" in payload["response"]
-    assert recovered_exchanges[0]["answer_provenance"]["response_path"] == "cognitive_engine_recovered"
+    [(logged, metadata)] = recovered_exchanges
+    assert logged == payload["response"]
+    assert metadata["answer_provenance"]["response_path"] == "cognitive_engine_recovered"
+    assert metadata["answer_provenance"]["answer_sha256"] == hashlib.sha256(logged.encode()).hexdigest()
 
 
 @pytest.mark.asyncio
