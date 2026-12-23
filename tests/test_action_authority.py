@@ -1,5 +1,5 @@
 """Check who asked for an act even where a reader insists it heard a request."""
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
 import pytest
 from pydantic import BaseModel
@@ -7,7 +7,9 @@ from pydantic import BaseModel
 from core.cognition.reading_a_request import ASKED, parts_of
 from core.language.action_authority import action_source
 from core.language.pointing_at_words import Pointed
+from core.language.typography import quotation_spans
 from core.language.what_she_is_asked_to_do import asks_to_end, the_acts_asked_of_her
+from core.runtime.argument_types import ArgumentType
 from core.runtime.what_is_wanted import Wanted
 
 
@@ -89,3 +91,41 @@ def test_authority_survives_neither_a_bad_interval_nor_expanding_a_retracted_req
     assert not source.allows(-1, len(said))
     assert not source.allows(3, 3)
     assert not source.allows(0, len(said) + 1)
+
+
+class Sign(BaseModel):
+    wanted: ClassVar[dict[str, Wanted]] = {"": Wanted("Someone wants a sign put up.", ("words",))}
+    asked_for: ClassVar[dict[str, str]] = {"words": "What does the sign say?"}
+
+    words: Annotated[str, ArgumentType.QUOTED_TEXT]
+
+
+def _all_of_it(said, questions):
+    """The reader takes the whole line for the request, as it does with these, and points at the words quoted first."""
+    quoted = quotation_spans(said)
+    points = {ASKED + Sign.wanted[""].sentence: (0, len(said)), Sign.asked_for["words"]: quoted[0]} if quoted else {}
+    return [Pointed((points[question],), (90.0,), (90.0,), 0.0) if question in points else Pointed((), (), (), 0.0)
+            for question in questions]
+
+
+@pytest.mark.parametrize("said", [
+    '"Turn left after the red barn" — put that up on a sign', "“Turn the eggs” needs to be the message on a sign.",
+    '"Your locker is still open." Can you put that on a sign?', '"Are we still on for doubles?" That\'s all I want it to say.',
+])
+def test_a_request_may_open_with_the_words_it_is_about(said):
+    """MEASURED 23 December 2026: ten of 702 lines by outside authors open this way, and all ten were withheld."""
+    assert action_source(said).allows(0, len(said))
+    parts = parts_of(said, {"sign": Sign}, points=_all_of_it)
+    first, last = quotation_spans(said)[0]
+    assert [part.read.given for part in parts if part.read] == [{"words": said[first:last].strip("“”\"")}]
+
+
+@pytest.mark.parametrize("said", [
+    "“Ring the bell.” she said.", "“Ring the bell,” said Mira.", "“Ring the bell”, my boss wrote.", "“Ring the bell.” “Ring the bell.”",
+])
+def test_words_that_only_report_a_quotation_ask_for_nothing(said):
+    source = action_source(said)
+    assert not source.allows(0, len(said))
+    assert not source.allows(said.index("Ring"), said.index("Ring") + len("Ring the bell"))
+    # Nor does a reading that begins inside the quotation and runs on past it.
+    assert not source.allows(said.index("Ring"), len(said))

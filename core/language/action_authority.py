@@ -35,6 +35,7 @@ _WITHDRAWN = re.compile(
 )
 _ASIDE = re.compile(r"\s*(?:[,—–]|--|\s-|\s(?=/[js]\b))\s*", re.I)
 _REPORT = re.compile(r"\b(?:said|wrote|asked|replied|responded)\s*[:,]?\s*$", re.I)
+_REPORTED_AFTER = re.compile(r"[ \t]*,?[ \t]*(?:[\w'’]+[ \t]+){0,2}(?:said|wrote|asked|replied|responded)\b", re.I)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,12 +47,21 @@ class ActionSource:
     withheld: tuple[tuple[int, int], ...]
 
     def allows(self, start: int, end: int) -> bool:
-        """Check a predicate or a proposed request beginning in the speaker's own words."""
-        if not 0 <= start < end <= len(self.text):
+        """Check a predicate or a proposed request that is in the speaker's own words.
+
+        A request may open with a quotation it holds whole: what is quoted is then
+        what the request is about ("“Turn the eggs” is the message for a popup").
+        A few words inside a quotation, or a quotation alone, ask for nothing.
+        """
+        if not 0 <= start < end <= len(self.text) or any(a < end and start < b for a, b in self.withheld):
             return False
-        head = _WORD.search(self.text, start, end)
-        return (head is not None and not any(a <= head.start() < b for a, b in self.quoted)
-                and not any(a < end and start < b for a, b in self.withheld))
+        for word in _WORD.finditer(self.text, start, end):
+            around = [span for span in self.quoted if span[0] <= word.start() < span[1]]
+            if not around:
+                return True
+            if any(a < start or end < b for a, b in around):
+                return False
+        return False
 
 
 def _quoted(text: str) -> tuple[tuple[int, int], ...]:
@@ -79,6 +89,8 @@ def action_source(text: str) -> ActionSource:
         prefix = max(text.rfind(mark, 0, start) for mark in ".!?;\n") + 1
         if _REPORT.search(text[prefix:start]) or is_relayed_message(text[prefix:start + 1]):
             withheld.append((prefix, end))
+        elif after := _REPORTED_AFTER.match(text, end):
+            withheld.append((start, after.end()))
     for start, end in withheld:
         visible[start:end] = " " * (end - start)
     outside = "".join(visible)
