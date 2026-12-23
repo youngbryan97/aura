@@ -7,7 +7,7 @@ import copy
 import httpx
 import pytest
 
-from tools.run_desktop_campaign_case import run_case
+from tools.run_desktop_campaign_case import run_case, wait_for_runtime
 
 pytestmark = pytest.mark.unit
 
@@ -159,3 +159,44 @@ async def test_cli_uses_the_native_launchers_readiness_route(monkeypatch, tmp_pa
     assert paths[0] == "/api/health/boot"
     assert saved[-1]["runtime_revision"]["actual_commit_sha"] == "checkpoint"
     assert saved[-1]["qualification"] == "unmeasured"
+
+
+@pytest.mark.asyncio
+async def test_waits_through_reader_warmup_and_busy_turns_for_exact_proof_readiness():
+    revision = {"actual_commit_sha": "requested", "verified": True, "source_current": True}
+    phases = iter([
+        {"conversation_ready": False},
+        {"conversation_ready": True, "conversation_busy": True, "certification_ready": True},
+        {"conversation_ready": True, "certification_ready": False},
+        {"conversation_ready": True, "certification_ready": True},
+    ])
+    seen = []
+
+    async def transport(request):
+        assert request.url.path == "/api/health" and request.method == "GET"
+        seen.append(request.url.path)
+        if len(seen) == 1:
+            raise httpx.ConnectError("runtime still starting", request=request)
+        return httpx.Response(200, json={**next(phases), "runtime_revision": revision})
+
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(transport)) as client:
+        ready = await wait_for_runtime(client, commit="requested", seconds=10, certification=True, poll_s=0)
+    assert ready["runtime_revision"] == revision
+    assert ready["certification_ready"] is True
+    assert len(seen) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_different_signed_process_cannot_satisfy_the_readiness_wait():
+    seen = []
+
+    async def transport(request):
+        seen.append(request)
+        return httpx.Response(503, json={"conversation_ready": False, "runtime_revision": {
+            "actual_commit_sha": "another", "verified": True, "source_current": True,
+        }})
+
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(transport)) as client:
+        with pytest.raises(RuntimeError, match="different source revision"):
+            await wait_for_runtime(client, commit="requested", seconds=10, poll_s=0)
+    assert len(seen) == 1 and seen[0].method == "GET"

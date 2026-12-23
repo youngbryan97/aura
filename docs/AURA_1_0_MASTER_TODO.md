@@ -117,8 +117,9 @@ follow-up went through generation on that build. `dd135fb11` adds replay
 from the exact delivered response, bound to the original conversation and
 turn. Offline checks cover stale, altered, and foreign deliveries. Signed
 replay of this follow-up remains open. The signed health snapshot reported
-the memory vault ready. Conversation readiness still blocked certification
-before the next resident evaluation acquired the model lane.
+the memory vault ready. The app subsequently finished warming its chat
+readers after the verification client had reached its startup deadline.
+The resident evaluation later acquired the model lane.
 
 The unquoted Python request and its request to show output now reach one
 sandbox operation in the chat integration test. The response displays the

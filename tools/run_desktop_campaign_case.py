@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import json
 import math
+import re
 import sys
 import time
 import uuid
@@ -100,6 +101,49 @@ async def run_case(client, *, message: str, session: str, key: str, seconds: flo
     return record
 
 
+async def wait_for_runtime(
+    client, *, commit: str, seconds: float, certification: bool = False, poll_s: float = 2.0,
+) -> dict:
+    """Wait for the exact running revision without submitting work during startup."""
+    if not math.isfinite(seconds) or not 0 <= seconds <= 3600:
+        raise ValueError("runtime readiness needs a finite wait of up to one hour")
+    if not math.isfinite(poll_s) or poll_s < 0:
+        raise ValueError("runtime readiness needs a finite nonnegative poll interval")
+    path = "/api/health" if certification else "/api/health/boot"
+    deadline = time.monotonic() + seconds
+    while True:
+        reason = "the desktop did not return a readiness snapshot"
+        remaining = max(0, deadline - time.monotonic())
+        try:
+            reply = await client.get(path, headers=HEADERS, timeout=min(10., remaining) if seconds else 10.)
+            health = reply.json()
+        except TRANSPORT_ERRORS:
+            health = None
+        if isinstance(health, dict):
+            revision = health.get("runtime_revision")
+            if isinstance(revision, dict):
+                actual = revision.get("actual_commit_sha")
+                if actual and actual != commit:
+                    raise RuntimeError("the running desktop is on a different source revision")
+                if revision.get("verified") is True and revision.get("source_current") is False:
+                    raise RuntimeError("the running desktop source no longer matches its verified revision")
+                if actual == commit and revision.get("verified") is True and revision.get("source_current") is True:
+                    if health.get("conversation_ready") is not True:
+                        reason = "the running desktop conversation lane is not ready"
+                    elif health.get("conversation_busy") is True:
+                        reason = "the running desktop conversation lane is occupied"
+                    elif certification and health.get("certification_ready") is not True:
+                        reason = "the running desktop is not ready for proof certification"
+                    elif reply.status_code == 200:
+                        return health
+                else:
+                    reason = "the running desktop has not verified the requested checkpoint"
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(reason)
+        await asyncio.sleep(min(poll_s, remaining))
+
+
 async def main() -> int:
     from core.governance_context import local_internal_governed_scope
     from core.runtime.file_write_gateway import get_file_write_gateway
@@ -109,26 +153,32 @@ async def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--seconds", type=float, default=300.)
+    parser.add_argument("--ready-seconds", type=float, default=0.,
+                        help="Wait for matching runtime readiness before admission")
+    parser.add_argument("--require-certification", action="store_true",
+                        help="Require the running desktop to report proof readiness")
+    parser.add_argument("--session", default="desktop-campaign",
+                        help="Conversation identity shared by related campaign cases")
     args = parser.parse_args()
     if args.out.exists():
         parser.error("use a new output path so earlier attempts remain intact")
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.session) is None:
+        parser.error("the conversation identity must have 1 to 64 letters, digits, dashes or underscores")
     async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", timeout=10.) as client:
-        health_response = await client.get("/api/health/boot")
-        health = health_response.json()
-        revision = health.get("runtime_revision") or {}
-        if (revision.get("actual_commit_sha") != args.expected_commit or revision.get("verified") is not True
-                or revision.get("source_current") is not True):
-            raise RuntimeError("running desktop revision is not the requested verified checkpoint")
-        if health.get("conversation_ready") is not True:
-            raise RuntimeError("the running desktop conversation lane is not ready")
+        health = await wait_for_runtime(client, commit=args.expected_commit, seconds=args.ready_seconds,
+                                        certification=args.require_certification)
+        revision = health["runtime_revision"]
 
         async def save(record):
             with local_internal_governed_scope("desktop_campaign_case"):
-                await get_file_write_gateway().write_json_async(args.out, {**record, "runtime_revision": revision},
-                                                               schema_version=1, source="desktop_campaign_case")
+                await get_file_write_gateway().write_json_async(
+                    args.out, {**record, "runtime_revision": revision,
+                               "certification_ready_at_admission": health.get("certification_ready")},
+                    schema_version=1, source="desktop_campaign_case",
+                )
 
         key = f"aura-campaign-{uuid.uuid4()}"
-        result = await run_case(client, message=args.message_file.read_text(), session="desktop-campaign",
+        result = await run_case(client, message=args.message_file.read_text(), session=args.session,
                                 key=key, seconds=args.seconds, save=save)
     print(json.dumps({"receipt": str(args.out.resolve()), "state": result["state"], "qualified": False}))
     return 0 if result["delivery_terminal"] else 2
