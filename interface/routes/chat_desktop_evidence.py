@@ -9,16 +9,23 @@ what made them the first ones that could leave.
 """
 from __future__ import annotations
 
+import asyncio
+import re
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
+from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS as _CURRENT_SEARCH_DAYS
 from core.language.whose_words import leaves_her_words_to_supply, the_words_are_there
 from core.runtime.errors import record_degradation
-from core.runtime.what_this_turn_asks import is_done_and_not_said
 from core.runtime.structured_input import (
     analyze_prompt_shape,
     answer_surface_token_floor,
 )
-from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS as _CURRENT_SEARCH_DAYS
+from core.runtime.what_this_turn_asks import is_done_and_not_said
 from core.utils.completed_capability import make_completed_capability_evidence
 from core.utils.intent_normalization import normalize_memory_intent_text
 from interface.routes import chat_capability_inventory as _chat_capability_inventory  # noqa: E402
@@ -28,13 +35,10 @@ from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E4
 from interface.routes import chat_preflight as _chat_preflight  # noqa: E402
 from interface.routes import chat_runtime_proof as _chat_runtime_proof  # noqa: E402
 from interface.routes.chat_common import _CHAT_RECOVERABLE_ERRORS, _SEARCH_SKILL_NAMES, logger
-from interface.routes.chat_turn_evidence import _build_explicit_local_file_artifact, _read_named_document
-from datetime import UTC, datetime
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
-import asyncio
-import re
-import time
+from interface.routes.chat_turn_evidence import (
+    _build_explicit_local_file_artifact,
+    _read_named_document,
+)
 
 if TYPE_CHECKING:
     from core.conversation.what_the_world_says import WorldEvidence
@@ -1151,7 +1155,7 @@ def _about_the_world_now(user_message: str, seeks_the_world: bool) -> bool:
     from core.conversation.asks_about_the_world import is_about_her
     from core.intent.artifact_request import asks_for_an_artifact
     from core.language.asking_clauses import asking_clauses
-    from core.search.research_pipeline import _query_is_current
+    from core.search.research_pipeline import _query_is_current, is_said_from_now
 
     if not _query_is_current(user_message) or is_about_her(user_message) or asks_for_an_artifact(user_message):
         return False
@@ -1162,10 +1166,14 @@ def _about_the_world_now(user_message: str, seeks_the_world: bool) -> bool:
     # November 2026, 00:07: "What's it like to play Stockfish?" counted as current because "stock" begins "Stockfish",
     # and its pages, read as shown, took the turn's time before her model was asked.
     from core.cognition.evidence_relevance import semantic_routing_ready
+    from core.conversation.asks_about_the_world_now import (
+        asks_about_the_world_now,
+        told_of_a_settled_time,
+    )
 
+    if not is_said_from_now(user_message) and told_of_a_settled_time(user_message):
+        return False
     if semantic_routing_ready():
-        from core.conversation.asks_about_the_world_now import asks_about_the_world_now
-
         return asks_about_the_world_now(user_message) is True
     return bool(seeks_the_world) or any(_query_is_current(clause) for clause in asking_clauses(user_message))
 
@@ -1225,8 +1233,8 @@ async def _what_the_world_says_for_the_turn(
         within_the_evidence_budget,
         world_source_from_retrieval,
     )
-    from core.verify.turn_receipt import current_receipt, record_latency
     from core.search.recent_pages import publication_is_recent
+    from core.verify.turn_receipt import current_receipt, record_latency
 
     if _only_hands_her_something_to_keep(user_message):
         # The person is the source of what they asked her to keep, and the route pins it (chat_memory_state). LIVE 19

@@ -77,3 +77,34 @@ def test_on_her_encoder_his_question_is_not_about_now_and_the_news_is():
                "What was the Immortal Game?", "How was your day today?"]
     assert all(asks_about_the_world_now(question) is True for question in now)
     assert not any(asks_about_the_world_now(question) is True for question in not_now)
+
+
+@pytest.mark.parametrize("asked", [
+    "What is a warm front, and what weather does it usually bring as it passes?",
+    "As of the 2020 census, what was the population of Weston, Ohio?",
+    "What was the final score of Super Bowl LVII?",
+    "What was the price of bread in Paris in 1789?",
+    "What is a stock?",
+])
+def test_what_was_settled_or_holds_of_a_kind_is_not_about_now(grammars_loaded, monkeypatch, asked):
+    """LIVE 23 December 2026: with no page of today's found, "The web search returned no usable sources." was the whole reply."""
+    from core.conversation import asks_about_the_world_now as reading
+    from interface.routes.chat_desktop_evidence import _about_the_world_now
+
+    monkeypatch.setattr("core.cognition.evidence_relevance.semantic_routing_ready", lambda: True)
+    monkeypatch.setattr(reading, "asks_about_the_world_now", lambda _message: True)
+    assert not _about_the_world_now(asked, seeks_the_world=True)
+
+
+@pytest.mark.parametrize("asked", [
+    "What is Apple's stock price?", "What's the score of the Lakers game?", "What is the price of gold?",
+    "Who won the election yesterday?", "What was the score of the game last night?", "What were the scores of today's games?",
+    "What is the current population of Rome, last counted in 2021?", "What's the release date of the new Zelda game?",
+])
+def test_what_changes_with_the_day_is_still_about_now(grammars_loaded, monkeypatch, asked):
+    from core.conversation import asks_about_the_world_now as reading
+    from interface.routes.chat_desktop_evidence import _about_the_world_now
+
+    monkeypatch.setattr("core.cognition.evidence_relevance.semantic_routing_ready", lambda: True)
+    monkeypatch.setattr(reading, "asks_about_the_world_now", lambda _message: True)
+    assert _about_the_world_now(asked, seeks_the_world=True)

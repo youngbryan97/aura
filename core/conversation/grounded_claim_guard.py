@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from core.conversation.a_piece_asked_for import said_beside_the_piece
-from core.conversation.here_and_now import (
+from core.conversation.asks_about_the_world_now import (
     WhatWasRaised,
     is_of_a_kind,
     is_put_elsewhere,

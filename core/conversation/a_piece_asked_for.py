@@ -11,12 +11,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 
-from core.conversation.request_coverage import markdown_fences
-
 __all__ = ["BLOCK", "ThePiece", "said_beside_the_piece", "the_piece_asked_for"]
 
 #: A line of marks that ends one part of a page.
 _RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
+#: The line that opens or closes a block of code.
+_FENCE = re.compile(r"^[ \t]*(?:`{3}|~{3})", re.MULTILINE)
 BLOCK = re.compile(r"\S(?:.*\S)?(?:\n[ \t]*\S.*)*")
 
 
@@ -70,7 +70,7 @@ def the_piece_asked_for(draft: str, request: str) -> ThePiece | None:
     piece is a block of code: what is written around that is hers."""
     from core.language.whose_words import what_she_is_to_write
 
-    if any(True for _ in markdown_fences(draft)):
+    if _FENCE.search(draft):
         return None
     called = what_she_is_to_write(request) if request.strip() else None
     return None if called is None else ThePiece(draft, called)

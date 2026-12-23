@@ -52,21 +52,15 @@ _HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-_CURRENTNESS_TERMS = {
+#: Said from where the clock of the person asking stands.
+_SAID_FROM_NOW = {
     "current",
     "currently",
     "today",
     "latest",
     "recent",
     "recently",
-    "news",
     "now",
-    "price",
-    "weather",
-    "stock",
-    "score",
-    "schedule",
-    "release date",
     # Temporal deictics. "today" and "now" were here; the rest of the family
     # was not, so "who won the election yesterday" and "what happened last
     # night" were classified as timeless and could be answered from a dated
@@ -86,13 +80,13 @@ _CURRENTNESS_TERMS = {
     "so far this",
     "right now",
     "at the moment",
-    "as of",
-    "breaking",
-    "live",
     "today's",
     "upcoming",
     "just announced",
     "still",
+}
+_CURRENTNESS_TERMS = _SAID_FROM_NOW | {
+    "news", "price", "weather", "stock", "score", "schedule", "release date", "live", "breaking", "as of",
 }
 
 _STOP_WORDS = {
@@ -275,6 +269,11 @@ def _freshness_window(query: str) -> int:
 
 def _query_is_current(query: str) -> bool:
     return names_any(query, _CURRENTNESS_TERMS)
+
+
+def is_said_from_now(query: str) -> bool:
+    """Whether a word of it stands on the clock: "yesterday", "the latest". A price or a score alone has no date."""
+    return names_any(query, _SAID_FROM_NOW)
 
 
 def _quoted_phrases(text: str) -> list[str]:

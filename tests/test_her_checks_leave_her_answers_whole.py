@@ -16,6 +16,7 @@ from core.conversation.a_piece_asked_for import said_beside_the_piece
 from core.conversation.asks_about_the_world_now import asks_about_the_world_now
 from core.conversation.grounded_claim_guard import verify_grounded_claims
 from core.conversation.response_reliability import _has_truncated_tail, complete_truncated_tail
+from core.conversation.response_repetition import _phrase_loop_reason
 from core.conversation.said_in_a_loop import (
     asked_for_so_many_times,
     goes_round_in_a_loop,
@@ -195,3 +196,21 @@ def test_a_false_figure_of_hers_is_put_right_though_nobody_asked_about_her(monke
 def test_a_figure_of_something_else_stays_as_she_wrote_it(monkeypatch: pytest.MonkeyPatch, said: str) -> None:
     monkeypatch.setattr(capability_ledger, "measured_self_metrics", lambda: dict(READINGS))
     assert capability_ledger.with_her_readings_in_place(said, about_her=False) == (said, [])
+
+
+@pytest.mark.parametrize(("request_text", "reply"), [
+    ('Write "I will water the ferns." ten times, one to a line.', "\n".join(["I will water the ferns."] * 10)),
+    ("Write out 'Practice makes progress' six times, numbered.", "\n".join(f"{at}. Practice makes progress" for at in range(1, 7))),
+    ("Say the word banana 30 times, separated by commas.", ", ".join(["banana"] * 30)),
+    ("Repeat the word banana 20 times.", " ".join(["banana"] * 20)),
+])
+def test_what_the_request_asked_to_hear_again_is_no_loop(request_text: str, reply: str) -> None:
+    assert _phrase_loop_reason(request_text, reply) == ""
+
+
+@pytest.mark.parametrize(("request_text", "reply"), [
+    ("How should I care for a fern?", "I want to help you with the fern. " * 8),
+    ("Write a paragraph about rain.", "The rain falls on the old town roof. " * 9),
+])
+def test_what_nobody_asked_to_hear_again_is_a_loop(request_text: str, reply: str) -> None:
+    assert _phrase_loop_reason(request_text, reply)
