@@ -759,3 +759,48 @@ def test_holdout_scores_known_fields_without_guessing_at_missing_readings():
 
     with pytest.raises(ValueError, match="select bounded scalars"):
         evaluate_observed_task(ObservedTaskEvaluation(trace=holdout, feature_fields=[["signal"]]))
+
+
+def test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world(tmp_path):
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_outcomes, recheck_finite_outcomes
+
+    path = tmp_path / "reusable-classes.sqlite3"
+
+    def single(owner, outcome, name):
+        return FiniteObservationWorld.model_validate({"start": name, "states": {
+            name: {"observation": name, "owner": owner, "transitions": {"choose": "end"}},
+            "end": {"observation": "settled", "terminal": outcome},
+        }})
+
+    def remember(world, owner="same-owner"):
+        memory = FiniteOutcomeMemory(path, scope=owner)
+        assert abstract_finite_outcomes(world, memory=memory)["status"] == "proved"
+        assert memory.retained
+
+    remember(single("hers", 1, "cancel terms"))
+    remember(single("against", -1, "rejected shipment"))
+    for owner, outcome, name in (
+        ("hers", -1, "missed alignment"), ("hers", 0, "same frame"),
+        ("against", 0, "held update"), ("against", 1, "duplicate accepted"),
+        ("hers", 0, "read only"),
+    ):
+        remember(single(owner, outcome, name))
+
+    target = FiniteObservationWorld.model_validate({"start": "prepare", "states": {
+        "prepare": {"observation": "waiting", "transitions": {"open": "commit", "retry": "decline"}},
+        "commit": {"observation": "can commit", "transitions": {"save": "complete"}},
+        "decline": {"observation": "other party may withhold", "owner": "against",
+                    "transitions": {"stop": "aborted"}},
+        "complete": {"observation": "saved", "terminal": 1},
+        "aborted": {"observation": "refused", "terminal": -1},
+    }})
+    expected = abstract_finite_outcomes(target)
+    restored = FiniteOutcomeMemory(path, scope="same-owner")
+    actual = abstract_finite_outcomes(target, memory=restored)
+    assert restored.reused_decisions == 2
+    assert actual == expected and recheck_finite_outcomes(target, actual)
+
+    foreign = FiniteOutcomeMemory(path, scope="another-owner")
+    assert abstract_finite_outcomes(target, memory=foreign) == expected
+    assert foreign.reused_decisions == 0

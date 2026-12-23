@@ -60,10 +60,13 @@ class FloorPolicyMemory:
             return None
         return recipe if isinstance(recipe, dict) else None
 
-    def analogues(self, key: str, structure: str) -> tuple[dict[str, Any], ...]:
+    def analogues(
+        self, key: str, structure: str, *, limit: int = _MAX_PER_FAMILY,
+    ) -> tuple[dict[str, Any], ...]:
         """Read the newest valid recipe per related family before taking another."""
         if not self._path.is_file():
             return ()
+        limit = min(_MAX_RECIPES, max(1, limit))
         ranks: list[list[dict[str, Any]]] = [[] for _ in range(_MAX_PER_FAMILY)]
         family_sizes: dict[str, int] = {}
         with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
@@ -84,9 +87,9 @@ class FloorPolicyMemory:
                     continue
                 ranks[rank].append(recipe)
                 family_sizes[family] = rank + 1
-                if len(ranks[0]) == _MAX_PER_FAMILY:
+                if len(ranks[0]) == limit:
                     return tuple(ranks[0])
-        return tuple(islice(chain.from_iterable(ranks), _MAX_PER_FAMILY))
+        return tuple(islice(chain.from_iterable(ranks), limit))
 
     def keep(self, key: str, recipe: dict[str, Any], *, structure: str | None = None) -> bool:
         body = json.dumps(recipe, sort_keys=True, separators=(",", ":"))

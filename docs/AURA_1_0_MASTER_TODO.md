@@ -85,6 +85,13 @@ builds above predate the changes.
   saved request and delivered reply. The checks reject changes to that
   source and questions that silently add samples. [Transfer checks](../tests/test_measurement_transfer.py)
 
+- The finite outcome library retained distinct proof families through
+  unrelated tasks and ranked them using possible target coverage and the
+  number of source classes to check. A new target reused two old decision
+  classes and produced the same certificate as a fresh solution. Each
+  reuse passed the exact partition and policy checks. The ordering
+  estimate alone could not establish an outcome. [Reuse check](../tests/test_observed_task_learning.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

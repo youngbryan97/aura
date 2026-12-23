@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +21,50 @@ from core.cognition.finite_state_abstraction import (
     recheck_finite_outcomes,
 )
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
 _FAMILY = "aura.anonymous_outcome_classes.v1"
 _MAX_CLASSES = 128
+_MAX_CANDIDATES = 12
+_MAX_COMPOSED_SOURCES = 8
+
+
+def _decision_signatures(states: Mapping[str, FiniteStateObservation]) -> Counter[tuple]:
+    """A cheap necessary test for two decision classes to match."""
+    marks = {name: (row.owner, row.terminal if row.terminal is not None else 2)
+             for name, row in states.items()}
+    return Counter((row.owner, tuple(sorted({marks[name] for name in row.transitions.values()})))
+                   for row in states.values() if row.transitions)
+
+
+def _source_order(
+    states: Mapping[str, FiniteStateObservation], sources: list[FiniteOutcomeSource],
+) -> list[FiniteOutcomeSource]:
+    """Look for more possible target coverage per source class checked.
+
+    Signatures give an upper bound on coverage. Only the joint partition
+    and policy verifier can establish that a source class actually applies.
+    """
+    original = _decision_signatures(states)
+    pending = original.copy()
+    options = [(source, set(_decision_signatures(source.world.states)) & pending.keys()) for source in sources]
+    options = [(source, coverage) for source, coverage in options if coverage]
+    chosen = []
+    while options and len(chosen) < _MAX_COMPOSED_SOURCES:
+        def utility(option: tuple[FiniteOutcomeSource, set[tuple]]) -> tuple[Fraction, Fraction]:
+            source, coverage = option
+            cost = len(source.world.states)
+            return (Fraction(sum(pending[mark] for mark in coverage), cost),
+                    Fraction(sum(original[mark] for mark in coverage), cost))
+
+        index = max(range(len(options)), key=lambda index: utility(options[index]))
+        source, coverage = options.pop(index)
+        chosen.append(source)
+        for mark in coverage:
+            pending.pop(mark, None)
+    return chosen
 
 
 def _anonymous_source(world: FiniteObservationWorld, proof: Mapping[str, Any]) -> FiniteOutcomeSource | None:
@@ -56,7 +97,6 @@ def _anonymous_source(world: FiniteObservationWorld, proof: Mapping[str, Any]) -
 def finite_outcome_scope() -> str:
     """Use the authenticated principal and surface of the current conversation."""
     from core.conversation.our_shared_past import current_shared_past_scope
-    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     scope = current_shared_past_scope()
     if scope is None:
@@ -91,7 +131,10 @@ class FiniteOutcomeMemory:
             return {}
         sources = []
         try:
-            for raw in self.store.candidates(self._family):
+            candidates = self.store.candidates(self._family) + self.store.analogues(
+                self._family, self._family, limit=_MAX_CANDIDATES,
+            )
+            for raw in candidates:
                 try:
                     source = FiniteOutcomeSource.model_validate(raw)
                     if len(source.world.states) > _MAX_CLASSES or not recheck_finite_outcomes(source.world, source.receipt):
@@ -100,9 +143,11 @@ class FiniteOutcomeMemory:
                     self.rejected += 1
                     continue
                 sources.append(source)
-            if not sources:
+            states = world.checked()
+            chosen = _source_order(states, sources)
+            if not chosen:
                 return {}
-            matched = _outcome_source_boundaries(world.checked(), sources)
+            matched = _outcome_source_boundaries(states, chosen)
             checked = {}
             decisions = set()
             for name, group in partition.items():
@@ -124,7 +169,12 @@ class FiniteOutcomeMemory:
             return
         try:
             source = _anonymous_source(world, proof)
-            self.retained = source is not None and self.store.keep(self._family, source.model_dump(mode="json"))
+            if source is not None:
+                signatures = _decision_signatures(source.world.states)
+                shape = canonical_request_hash(sorted(signatures.items()))
+                self.retained = self.store.keep(
+                    f"{self._family}:{shape}", source.model_dump(mode="json"), structure=self._family,
+                )
         except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:
             record_degradation("finite_outcome_memory", exc, action="returned the checked policy without retaining it")
 
