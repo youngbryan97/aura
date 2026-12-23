@@ -32,7 +32,7 @@ from core.language.model_features import model_hidden_features as _model_hidden_
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["asks_for_sources", "asks_about_a_named_thing", "is_about_her", "wants_outside_evidence"]
+__all__ = ["asked_about_her", "asks_for_sources", "asks_about_a_named_thing", "is_about_her", "wants_outside_evidence"]
 
 #: Asking where something came from. An instruction, not a topic.
 _WANTS_SOURCES = re.compile(
@@ -346,6 +346,26 @@ def is_about_her(message: object) -> bool:
     from core.self.recent_activity import looks_like_a_question_about_recent_activity
 
     return looks_like_a_question_about_recent_activity(text)
+
+
+def asked_about_her(message: object) -> bool | None:
+    """Whether the person asked about her or her readings, or told her how she seems; None where there is no message to read.
+
+    It is read from the questions put to her, so "put your final answer in a box" does not make a sum a question about her.
+    """
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.runtime.self_state_intent import (
+        asks_about_own_runtime,
+        asserts_something_about_her_state,
+    )
+
+    said = str(message or "").strip()
+    if not said:
+        return None
+    if asks_about_own_runtime(said) or asserts_something_about_her_state(said):
+        return True
+    asked = the_questions_put_to_her(said)
+    return any(is_about_her(one) for one in ([said] if asked is None else asked))
 
 
 def wants_outside_evidence(message: object, *, learn: bool = True) -> bool:

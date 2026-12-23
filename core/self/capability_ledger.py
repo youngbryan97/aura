@@ -60,6 +60,7 @@ from sqlite3 import Error as SQLiteError
 from typing import Any, NamedTuple
 
 from core.self.denial_scope import complement_names_something_else, denied_bounds
+from core.self.whose_figure import is_a_reading_of_hers
 
 logger = logging.getLogger("Aura.Self.CapabilityLedger")
 
@@ -911,7 +912,7 @@ def _claimed_as_fraction(number: float, had_percent: bool) -> float | None:
     return None
 
 
-def self_reading_mentions(reply: str) -> list[tuple[str, str, float, bool]]:
+def self_reading_mentions(reply: str, *, about_her: bool | None = None) -> list[tuple[str, str, float, bool]]:
     """Every number in ``reply`` attached to a quantity this runtime measures.
 
     Returns ``(metric, claimed_text, measured_value, agrees)``. One pass, two
@@ -928,7 +929,7 @@ def self_reading_mentions(reply: str) -> list[tuple[str, str, float, bool]]:
     Reading the same instrument in both places is what stops that.
     """
 
-    return [(m.metric, m.claimed, m.value, m.agrees) for m in _mentions_of_her_readings(reply)]
+    return [(m.metric, m.claimed, m.value, m.agrees) for m in _mentions_of_her_readings(reply, about_her)]
 
 
 class _Mention(NamedTuple):
@@ -966,7 +967,7 @@ def _instruments_a_name_can_mean(alias: str, metric: str, measured: dict[str, fl
     return meant
 
 
-def _mentions_of_her_readings(reply: str) -> list[_Mention]:
+def _mentions_of_her_readings(reply: str, about_her: bool | None = None) -> list[_Mention]:
     text = str(reply or "")
     if not text.strip():
         return []
@@ -1023,6 +1024,9 @@ def _mentions_of_her_readings(reply: str) -> list[_Mention]:
                     continue
                 claimed_spans.append(span)
                 percent = match.group(2) == "%"
+                name = (span[0], span[0] + len(alias)) if forward_pass else (span[1] - len(alias), span[1])
+                if not is_a_reading_of_hers(text, metric, name, match.span(1), about_her=about_her):
+                    continue
                 try:
                     claimed = float(raw)
                 except ValueError:
@@ -1046,7 +1050,7 @@ def _mentions_of_her_readings(reply: str) -> list[_Mention]:
     return found
 
 
-def with_her_readings_in_place(reply: str) -> tuple[str, list[tuple[str, str, float]]]:
+def with_her_readings_in_place(reply: str, *, about_her: bool | None = None) -> tuple[str, list[tuple[str, str, float]]]:
     """``reply`` with each figure its instrument contradicts replaced by the reading, at the precision she used.
 
     Bryan, 14 November 2026, of a bracketed "[Correcting myself from my own
@@ -1055,7 +1059,7 @@ def with_her_readings_in_place(reply: str) -> tuple[str, list[tuple[str, str, fl
     Returns the text and ``(metric, claimed, reading)`` for each figure changed.
     """
     text = str(reply or "")
-    wrong = [m for m in _mentions_of_her_readings(text) if not m.agrees]
+    wrong = [m for m in _mentions_of_her_readings(text, about_her) if not m.agrees]
     for mention in sorted(wrong, key=lambda m: m.figure[0], reverse=True):
         start, end = mention.figure
         figure = f"{mention.value * mention.scale:.{mention.decimals}f}" + ("%" if mention.percent else "")
@@ -1073,7 +1077,7 @@ def reports_measured_self_state(reply: str) -> bool:
     return any(agrees for _metric, _claimed, _value, agrees in self_reading_mentions(reply))
 
 
-def contradicted_self_readings(reply: str) -> list[tuple[str, str, float]]:
+def contradicted_self_readings(reply: str, *, about_her: bool | None = None) -> list[tuple[str, str, float]]:
     """Numbers she attached to instruments she HAS, that the instrument denies.
 
     LIVE DEFECT, 2026-08-10. Asked to watch RAM pressure and report if it
@@ -1101,7 +1105,7 @@ def contradicted_self_readings(reply: str) -> list[tuple[str, str, float]]:
 
     return [
         (metric, claimed, value)
-        for metric, claimed, value, agrees in self_reading_mentions(reply)
+        for metric, claimed, value, agrees in self_reading_mentions(reply, about_her=about_her)
         if not agrees
     ]
 

@@ -288,6 +288,18 @@ def _is_current_request_recap_request(user_message: str) -> bool:
     )
 
 
+def _readings_of_hers_denied(text: str, user_message: str) -> tuple[list[tuple[str, str, float]], bool | None]:
+    """The figures her own instruments deny, and whether the message was about her. The message is read only where a figure is denied."""
+    from core.self.capability_ledger import contradicted_self_readings
+
+    if not contradicted_self_readings(text):
+        return [], None
+    from core.conversation.asks_about_the_world import asked_about_her
+
+    about_her = asked_about_her(user_message)
+    return contradicted_self_readings(text, about_her=about_her), about_her
+
+
 def _still_contradicts_the_runtime(
     text: str,
     ledger: Any,
@@ -312,7 +324,6 @@ def _still_contradicts_the_runtime(
         # is precisely how the eighteen-second figure survived its own
         # correction twice.
         from core.self.capability_ledger import (
-            contradicted_self_readings,
             fabricated_self_metrics,
             unsupported_self_specification,
         )
@@ -320,7 +331,7 @@ def _still_contradicts_the_runtime(
         return bool(
             unsupported_self_specification(text)
             or fabricated_self_metrics(text, request_context=user_message)
-            or contradicted_self_readings(text)
+            or _readings_of_hers_denied(text, user_message)[0]
         )
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.self_metrics", exc)
@@ -461,7 +472,11 @@ async def _fetch_deep_memory_context(user_message: str) -> str:
         ready.their_turn_came(key)
         got_ready = ready.take(key, since=began)
     async def read() -> str:
-        from core.memory.rag_bridge import RecallCandidates, fetch_deep_context, read_prepared_recall
+        from core.memory.rag_bridge import (
+            RecallCandidates,
+            fetch_deep_context,
+            read_prepared_recall,
+        )
 
         leave_out = await _her_earlier_answers_to(user_message, began)
         recalled = await fetch_deep_context(

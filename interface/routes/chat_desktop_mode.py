@@ -98,6 +98,7 @@ from .chat_lane_bookkeeping import (  # noqa: E402
     _assess_live_mind_snapshot,
     _env_float,
     _host_condition,
+    _readings_of_hers_denied,
     _still_contradicts_the_runtime,
 )
 from .chat_own_source import (
@@ -369,7 +370,6 @@ async def _reanswer_when_the_runtime_contradicts_her(
     # have given instead.
     try:
         from core.self.capability_ledger import (
-            contradicted_self_readings,
             fabricated_self_metrics,
             measured_self_metrics,
             unsupported_self_specification,
@@ -428,8 +428,9 @@ async def _reanswer_when_the_runtime_contradicts_her(
         # note in her voice. Bryan, 14 November 2026, of the bracketed line the
         # runtime added under her reply: "ideally just make the correction vs
         # putting it in a note".
-        if contradicted_self_readings(text):
-            corrected, figures = with_her_readings_in_place(text)
+        denied, about_her = _readings_of_hers_denied(text, user_message)
+        if denied:
+            corrected, figures = with_her_readings_in_place(text, about_her=about_her)
             if isinstance(turn_trace, dict):
                 _append_turn_text_mutation(
                     turn_trace,
