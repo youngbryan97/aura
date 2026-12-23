@@ -89,6 +89,34 @@ def test_their_bad_news_is_about_their_wellbeing_and_carries_their_distress():
     assert frame.value("agency_circumstance") == 1.0
 
 
+def test_their_own_fear_said_to_her_is_not_blame_for_her_answer():
+    """"I'm so scared about tomorrow. What would you do?" speaks to her and is about them."""
+    ledger = RelationalLedger()
+    reading = TurnReading(feelings={"fear": 0.9, "curiosity": 0.67, "caring": 0.18}, addressed_to_her=True, confidence=0.9)
+    event = note_what_it_did(ledger, a_person_said("bryan", "I'm so scared about tomorrow. What would you do?", at=time.time()),
+                             reading, person="bryan")
+    assert event.object == "bryan:wellbeing"
+    assert event.observations["context"].value > 0.0
+    assert _frame(ledger, event).value("agency_self") == 0.0
+
+
+def test_blame_with_some_sadness_in_it_is_still_blame():
+    ledger = RelationalLedger()
+    reading = TurnReading(feelings={"disappointment": 0.41, "disapproval": 0.16, "sadness": 0.08}, addressed_to_her=True,
+                          confidence=0.4)
+    event = note_what_it_did(ledger, a_person_said("bryan", "Your last answer was wrong.", at=time.time()), reading, person="bryan")
+    frame = _frame(ledger, event)
+    assert event.object == "her_last_answer"
+    assert frame.value("congruence") < 0 and frame.value("agency_self") == 1.0
+
+
+def test_a_plain_question_to_her_is_neither():
+    ledger = RelationalLedger()
+    reading = TurnReading(feelings={"curiosity": 0.9, "neutral": 0.2}, addressed_to_her=True, confidence=0.9)
+    event = note_what_it_did(ledger, a_person_said("bryan", "Do you know what time it is?", at=time.time()), reading, person="bryan")
+    assert event.object != "her_last_answer"
+
+
 def test_nothing_read_leaves_the_event_as_it_was():
     ledger = RelationalLedger()
     event = a_person_said("bryan", "What time is it?", at=time.time())

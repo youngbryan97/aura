@@ -26,8 +26,9 @@ and writes, for the event:
 
 * a correction: the object is her last answer, it is blocked (goal delta -1),
   and she caused it;
-* praise or blame addressed to her: the object is her last answer, its goal
-  delta is the valence of what was expressed, and the cause is split between
+* praise or blame addressed to her, where that is more of the message than
+  what the person feels about their own life: the object is her last answer, its
+  goal delta is how good or bad the praise or blame is, and the cause is split between
   her (judgement of her work: disapproval, disappointment) and them (hostility:
   anger, annoyance, disgust), with hostility also a breach of how she is to be
   treated;
@@ -83,6 +84,11 @@ DISTRESS = frozenset({"sadness", "grief", "fear", "nervousness", "remorse", "emb
 
 #: What is warmth toward somebody, of the feelings a person can express to them.
 WARM = frozenset({"admiration", "caring", "gratitude", "love"})
+
+#: Feelings about somebody and what they did, good and bad. The rest are about what has happened in the speaker's own life
+#: (Ortony, Clore and Collins 1988 part reactions to agents from reactions to events).
+AIMED_WELL = WARM | {"approval"}
+AIMED_ILL = HOSTILE | JUDGING
 
 #: Where a reader trained on this machine lives, under her data directory.
 HEAD_RELATIVE = "interiority/turn_reader_head.npz"
@@ -142,6 +148,28 @@ class TurnReading:
     def hostile_share(self) -> float:
         hostile, judging = self._mass(HOSTILE), self._mass(JUDGING)
         return 0.0 if hostile + judging <= 0.0 else hostile / (hostile + judging)
+
+    @property
+    def aimed(self) -> float:
+        """How good or bad what was felt about the one spoken to is, from -1 to 1."""
+        return max(-1.0, min(1.0, self._mass(AIMED_WELL) - self._mass(AIMED_ILL)))
+
+    @property
+    def their_own(self) -> float:
+        """How good or bad what was felt about the speaker's own life is, from -1 to 1."""
+        return max(-1.0, min(1.0, self._mass(POSITIVE - AIMED_WELL) - self._mass(NEGATIVE - AIMED_ILL)))
+
+    @property
+    def is_about_her(self) -> bool:
+        """Whether it was said to her and is more about her than about the one saying it.
+
+        "You" in a message was enough until 22 December 2026, so "I'm so scared
+        about tomorrow. What would you do?" was 0.8 of blame for her last answer.
+        On held-out comments that speak to somebody, labelled by people: of 168
+        that held only the speaker's own feeling, all went to the one spoken to
+        and 55 do now; of 300 that held only a feeling about that one, 260 still do.
+        """
+        return self.addressed_to_her and self.aimed != 0.0 and abs(self.aimed) >= abs(self.their_own)
 
     @property
     def distress(self) -> float:
@@ -264,7 +292,8 @@ def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *,
     valence = reading.valence
     if valence is None:
         return event
-    if reading.addressed_to_her and abs(valence) > 0.0:
+    if reading.is_about_her:
+        valence = reading.aimed
         pointed = replace(event, object=HER_LAST_ANSWER)
         notes.note_goal_delta(HER_LAST_ANSWER, valence)
         if valence < 0.0:
@@ -275,6 +304,8 @@ def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *,
         else:
             notes.note_attribution(pointed.event_id, own=1.0, other=0.0, circumstance=0.0)
         return pointed
+    if reading.addressed_to_her:
+        valence = reading.their_own
     wellbeing = f"{person or 'them'}:wellbeing"
     notes.note_goal_delta(wellbeing, valence)
     if reading.distress > 0.0:
