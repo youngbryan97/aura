@@ -57,12 +57,13 @@ def _lookup_restatement(qualifier: str, topic: str) -> str:
     return f"{qualifier[0].upper()}{qualifier[1:]}, search {quote}{topic}{quote}"
 
 
-def _active_owner(said: str, *, max_chars: int = 4096) -> bool:
+def _active_owner(said: str, *, max_chars: int | None = 4096) -> bool:
+    """Whether her owner said this, in the turn at hand. The length is for questions about what was meant; None is any length."""
     scope = current_shared_past_scope()
     custody = current_turn_evidence_custody()
     return (scope is not None and scope.principal_surface == "owner" and bool(scope.principal_id)
             and custody is not None and custody.session_id == scope.session_id and custody.admits_current_execution()
-            and 0 < len(said) <= max_chars)
+            and bool(said) and (max_chars is None or len(said) <= max_chars))
 
 
 def _source_registrations(

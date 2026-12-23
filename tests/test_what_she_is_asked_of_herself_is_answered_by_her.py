@@ -231,7 +231,8 @@ def test_what_she_will_want_later_is_not_what_she_wants_having_just_had_it(recor
     asked = f"Suppose I asked you in ten minutes: '{TEA_OR_COFFEE}'. Which would you choose? Answer with only that word."
     assert own.her_own_answer(asked).answer == "tea"
     assert record._engine.salience._records["topic:Tea"].last_wanting == seen
-    assert dynamics.satiation("topic:Tea").suppression == pytest.approx(held, rel=1e-3)
+    # It comes back by the clock while the test runs: 0.900 to 0.893 on a loaded machine. Ten minutes would have taken it well below.
+    assert 0.9 * held < dynamics.satiation("topic:Tea").suppression <= held
     assert own.her_own_answer(TEA_OR_COFFEE).answer == "coffee"
 
 
