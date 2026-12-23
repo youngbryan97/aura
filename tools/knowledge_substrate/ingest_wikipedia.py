@@ -24,6 +24,9 @@ One command, bounded, resumable:
 - --rebuild takes a newer dump. It builds a new library beside hers, carries
   over the pages she kept herself, indexes it, and then changes the two over.
   The old one is left beside it as <name>.before
+- --rebuild --stay-beside stops before the change-over, so the new library can
+  be checked while she goes on using hers. --finish then carries over what she
+  has kept since, indexes that, and changes the two over
 """
 from __future__ import annotations
 
@@ -258,9 +261,10 @@ _OF_THE_DUMP = ("schema_version", "sources", "snapshot")
 
 def carry_what_she_kept(old_db: Path, new_db: Path, *, source_label: str = "wikipedia") -> int:
     """Copy into a new library every document of the old one that no dump gave it: the pages her searches kept, with when and where
-    each was read. All of them or none. Returns how many; 0 where they were carried before."""
+    each was read. All of them or none. Returns how many. Those it has already are not carried twice, so it can be run again for
+    what she kept while the new library lay beside hers."""
     store = LocalCorpusStore(new_db)
-    if not old_db.exists() or store.get_meta("kept_pages_carried", ""):
+    if not old_db.exists():
         return 0
     store.set_meta("sources", source_label)
     conn = sqlite3.connect(f"file:{new_db}", uri=True, timeout=30.0)
@@ -271,7 +275,10 @@ def carry_what_she_kept(old_db: Path, new_db: Path, *, source_label: str = "wiki
         publications = conn.execute("SELECT 1 FROM old.sqlite_master WHERE name = 'published_passages'").fetchone()
         became: dict[str, str] = {}
         kept = conn.execute("SELECT id, title, source, ingested_at FROM old.docs WHERE source != ? ORDER BY id", (source_label,)).fetchall()
+        has = set(conn.execute("SELECT title, source, ingested_at FROM docs WHERE source != ?", (source_label,)))
         for was, title, source, when in kept:
+            if (title, source, when) in has:
+                continue
             now = conn.execute("INSERT INTO docs(title, source, ingested_at) VALUES(?,?,?)", (title, source, when)).lastrowid
             conn.execute("INSERT INTO docs_fts(rowid, title, body) SELECT ?, title, body FROM old.docs_fts WHERE rowid = ?", (now, was))
             if publications:
@@ -280,10 +287,11 @@ def carry_what_she_kept(old_db: Path, new_db: Path, *, source_label: str = "wiki
         # A record of what she kept names its document by number, and the numbers are new.
         for key, value in conn.execute("SELECT key, value FROM old.meta").fetchall():
             if key not in _OF_THE_DUMP and not key.endswith("_pages_processed"):
-                conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?,?)", (key, became.get(value, value)))
-        conn.execute("INSERT INTO meta(key, value) VALUES('kept_pages_carried', ?)", (str(len(kept)),))
+                how = "REPLACE" if value in became else "IGNORE"
+                conn.execute(f"INSERT OR {how} INTO meta(key, value) VALUES(?,?)", (key, became.get(value, value)))
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('kept_pages_carried', ?)", (str(len(kept)),))
         conn.commit()
-        return len(kept)
+        return len(became)
     except BaseException:
         conn.rollback()
         raise
@@ -314,6 +322,23 @@ def change_over(new_db: Path, new_index: Path, db: Path, index: Path) -> None:
         new.rename(old)
 
 
+def finish(new_db: Path, new_index: Path, db: Path, index: Path, *, stay_beside: bool = False) -> int:
+    """Everything after the dump is read: her own pages, the index, and the change-over. Returns how many of her pages were carried."""
+    from core.knowledge.passage_index import build
+
+    if not new_db.exists():
+        raise RuntimeError(f"{new_db} is not built; nothing was changed over")
+    carried = carry_what_she_kept(db, new_db)
+    logger.info("carried over %d pages she kept", carried)
+    logger.info("indexed: %s", build(new_db, new_index, on_progress=lambda so_far: logger.info("indexing: %s", so_far)))
+    if stay_beside:
+        logger.info("built beside the live corpus, not changed over: %s and %s", new_db, new_index)
+    else:
+        change_over(new_db, new_index, db, index)
+        logger.info("rebuild swapped into place: %s", db)
+    return carried
+
+
 def _taken_on(dump: Path) -> str:
     """The day a dump was taken, from the name Wikimedia gives it (enwiki-20261201-...), as an ISO date; empty where it has none."""
     found = re.search(r"-(\d{4})(\d{2})(\d{2})-", dump.name)
@@ -322,7 +347,7 @@ def _taken_on(dump: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dump", required=True, type=Path)
+    parser.add_argument("--dump", type=Path, help="needed for everything but --finish")
     parser.add_argument("--db", type=Path, default=None)
     parser.add_argument("--max-pages", type=int, default=0)
     parser.add_argument("--deadline-minutes", type=float, default=0.0)
@@ -339,21 +364,27 @@ def main() -> int:
     )
     parser.add_argument("--stay-beside", action="store_true",
                         help="with --rebuild: stop before the change-over, so the new copy can be checked first")
+    parser.add_argument("--finish", action="store_true",
+                        help="carry over what she kept since a --stay-beside, index it, and change the two over; run it with Aura closed")
     args = parser.parse_args()
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
     )
-    if not args.dump.exists():
-        logger.error("dump not found: %s", args.dump)
-        return 2
     target_db = args.db or default_corpus_db_path()
-    if args.rebuild:
-        from core.knowledge.passage_index import build, default_passage_index_path
+    if args.rebuild or args.finish:
+        from core.knowledge.passage_index import default_passage_index_path
 
         rebuild_db = Path(str(target_db) + ".rebuild.tmp")
         index = target_db.with_name("paragraphs.tantivy") if args.db else default_passage_index_path()
         rebuild_index = Path(str(index) + ".rebuild.tmp")
+    if args.finish:
+        finish(rebuild_db, rebuild_index, target_db, index)
+        return 0
+    if args.dump is None or not args.dump.exists():
+        logger.error("dump not found: %s", args.dump)
+        return 2
+    if args.rebuild:
         if not args.resume:
             rebuild_db.unlink(missing_ok=True)
             shutil.rmtree(rebuild_index, ignore_errors=True)
@@ -374,13 +405,7 @@ def main() -> int:
             return 3
         if taken := _taken_on(args.dump):
             LocalCorpusStore(rebuild_db).set_meta("snapshot", taken)
-        logger.info("carried over %d pages she kept", carry_what_she_kept(target_db, rebuild_db))
-        logger.info("indexed: %s", build(rebuild_db, rebuild_index, on_progress=lambda so_far: logger.info("indexing: %s", so_far)))
-        if args.stay_beside:
-            logger.info("built beside the live corpus, not changed over: %s and %s", rebuild_db, rebuild_index)
-        else:
-            change_over(rebuild_db, rebuild_index, target_db, index)
-            logger.info("rebuild swapped into place: %s", target_db)
+        finish(rebuild_db, rebuild_index, target_db, index, stay_beside=args.stay_beside)
         logger.info("ingest summary: %s", summary)
         return 0
     summary = ingest(

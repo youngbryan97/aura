@@ -518,6 +518,26 @@ class TestANewerDumpKeepsWhatSheKept:
         assert LocalCorpusStore(beside).document_count() == 3
         assert carry_what_she_kept(tmp_path / "corpus.db", beside) == 0 and LocalCorpusStore(beside).document_count() == 3
 
+    def test_what_she_keeps_while_the_new_copy_waits_is_not_lost(self, tmp_path, monkeypatch, hers):
+        from core.knowledge.passage_index import PassageIndex
+
+        live, _observed = hers
+        dump = self._dump(tmp_path / "new.xml.bz2", "Lunar geology", "Fresh words about basalt plains. " * 12)
+        assert self._run(monkeypatch, "--dump", str(dump), "--db", str(tmp_path / "corpus.db"), "--rebuild", "--stay-beside") == 0
+        assert live.add_retained_document("A ferry", "The ferry crosses at noon in winter.", artifact_id="ferry")
+        assert self._run(monkeypatch, "--db", str(tmp_path / "corpus.db"), "--finish") == 0
+        new = LocalCorpusStore(tmp_path / "corpus.db")
+        assert new.document_count() == 4
+        assert not new.add_retained_document("A ferry", "The ferry crosses at noon in winter.", artifact_id="ferry")
+        index = PassageIndex(tmp_path / "paragraphs.tantivy", tmp_path / "corpus.db")
+        assert [one.title for one in index.search("when does the ferry cross", limit=1)] == ["A ferry"]
+        assert [one.title for one in index.search("a heron in the river", limit=1)] == ["A heron"]
+
+    def test_there_is_nothing_to_finish_where_nothing_was_built(self, tmp_path, monkeypatch, hers):
+        with pytest.raises(RuntimeError, match="not built"):
+            self._run(monkeypatch, "--db", str(tmp_path / "corpus.db"), "--finish")
+        assert LocalCorpusStore(tmp_path / "corpus.db").document_count() == 7
+
     def test_a_library_being_written_to_is_not_changed_over(self, tmp_path, hers):
         import sqlite3
 
