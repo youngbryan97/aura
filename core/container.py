@@ -1446,7 +1446,7 @@ class ServiceContainer(_SealsItsKeys):
             descriptors = sorted(cls._services.items()) if resolved is None else (
                 [(resolved, cls._services[resolved])] if resolved in cls._services else []
             )
-            snapshot = [
+            snapshot: list[tuple[Any, Any, dict[str, Any]]] = [
                 (desc.factory, desc.instance, {
                     "name": key,
                     "status": "online" if desc.initialized else "offline",

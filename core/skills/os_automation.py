@@ -1363,7 +1363,7 @@ end tell
             if match:
                 query = match.group(1).strip(" ,")
                 if query and only_points_back(query):
-                    sentence = re.search(r"[^.!?]*$", text[: match.start()]).start()
+                    sentence = 1 + max(text.rfind(mark, 0, match.start()) for mark in ".!?")
                     end = re.search(r"[.!?]|$", text[match.end():])
                     rest = (text[:sentence] + " " + text[match.end() + (end.end() if end else 0):]).strip(" .!?")
                     query = " ".join(rest.split())

@@ -119,7 +119,8 @@ def _stop_with_all_it_began(proc: subprocess.Popen[Any]) -> None:
 
     def begun_by(one: psutil.Process) -> list[psutil.Process]:
         try:
-            return one.children()
+            begun: list[psutil.Process] = one.children()
+            return begun
         except psutil.Error:
             return []  # not a failure: it has ended, and what it began is nobody's
 

@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.being.causal_self_state import CausalSelfVector, CausalSignal
 from core.brain.cognitive_engine import CognitiveEngine
 from core.brain.latent_bridge import compute_inference_params
 from core.brain.types import ThinkingMode
@@ -427,23 +428,19 @@ def test_latent_bridge_sampling_consumes_spiking_active_inference():
 def test_latent_bridge_sampling_consumes_causal_valenced_workspace():
     ServiceContainer.clear()
 
-    class Vector:
-        values = {
-            "organismal_coherence": 0.22,
-            "verification_need": 0.86,
-            "governance_pressure": 0.74,
-            "metabolic_budget": 0.48,
-            "sentience_candidate_strength": 0.04,
-        }
+    read = {
+        "organismal_coherence": 0.22,
+        "verification_need": 0.86,
+        "governance_pressure": 0.74,
+        "metabolic_budget": 0.48,
+        "sentience_candidate_strength": 0.04,
+    }
 
-        def value(self, name, default=0.0):
-            return self.values.get(name, default)
+    def moment(status: str) -> SimpleNamespace:
+        signals = {name: CausalSignal(name, value, "test", 0.9, status=status) for name, value in read.items()}
+        return SimpleNamespace(_last_causal_self_vector=CausalSelfVector(signals=signals))
 
-    ServiceContainer.register_instance(
-        "being_runtime",
-        SimpleNamespace(_last_causal_self_vector=Vector()),
-        required=False,
-    )
+    ServiceContainer.register_instance("being_runtime", moment("observed"), required=False)
 
     steered = compute_inference_params(base_max_tokens=1000, base_temperature=0.70)
 
@@ -455,3 +452,8 @@ def test_latent_bridge_sampling_consumes_causal_valenced_workspace():
     assert steered.max_tokens < base.max_tokens
     assert steered.repetition_penalty > base.repetition_penalty
     assert any("cvw=" in item and "verify=" in item for item in steered.rationale)
+
+    # The same numbers, marked as not observed, are no reading of her and move nothing.
+    ServiceContainer.register_instance("being_runtime", moment("unobserved"), required=False)
+    assert compute_inference_params(base_max_tokens=1000, base_temperature=0.70).temperature == base.temperature
+    ServiceContainer.clear()

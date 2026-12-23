@@ -382,7 +382,7 @@ class StructuredErrorLogger:
             except (TypeError, ValueError):
                 logger.debug("One unreadable error record was omitted from the repair scan")
 
-        def key(event: ErrorEvent) -> tuple:
+        def key(event: ErrorEvent) -> tuple[float, str, str, str]:
             return (event.timestamp, event.fingerprint(), str(event.error_message), str(event.skill_name))
 
         recorded = Counter(key(event) for event in retained)
@@ -786,7 +786,7 @@ class ErrorIntelligenceSystem:
         """Admit observed runtime faults for repair evaluation in priority order."""
         observations = await asyncio.to_thread(self.logger_system.repair_evidence, 200)
         patterns = self.analyzer._cluster_errors(observations)
-        candidates = []
+        candidates: list[dict[str, Any]] = []
         blocked: dict[str, int] = defaultdict(int)
         for pattern in patterns:
             blocker = self.analyzer.repair_blocker(pattern)
@@ -812,7 +812,7 @@ class ErrorIntelligenceSystem:
                 },
                 "priority": self._calculate_priority(pattern),
             })
-        candidates.sort(key=lambda candidate: candidate["priority"], reverse=True)
+        candidates.sort(key=lambda candidate: float(candidate["priority"]), reverse=True)
         self._last_repair_scan = {
             "observed_at": time.time(),
             "observations": len(observations),

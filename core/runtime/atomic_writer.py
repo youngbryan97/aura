@@ -865,9 +865,8 @@ def atomic_write_json(
     text = _json_envelope(
         path, obj, schema_version=schema_version, schema_name=schema_name, indent=indent
     )
-    atomic_write_text(
-        path, text, power_safe=power_safe, **({"require_sync": True} if require_sync else {}),
-    )
+    asked: dict[str, Any] = {"require_sync": True} if require_sync else {}
+    atomic_write_text(path, text, power_safe=power_safe, **asked)
 
 
 def _json_envelope(

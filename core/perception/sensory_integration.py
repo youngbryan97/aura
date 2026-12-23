@@ -361,7 +361,7 @@ class SensorySystem:
             captured_ns = data.get("capture_end_ns")
             captured_at = data.get("timestamp")
             if (type(captured_ns) is not int or captured_ns <= 0 or captured_ns > time.monotonic_ns()
-                    or type(captured_at) not in (int, float) or not math.isfinite(captured_at)):
+                    or captured_at is None or type(captured_at) not in (int, float) or not math.isfinite(captured_at)):
                 captured_ns = captured_at = None
             acoustic = acoustic_claim_values(data.get("acoustic_measurements", {}))
             retained = data.get("raw_retained")

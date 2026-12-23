@@ -39,6 +39,7 @@ core/perception/sensory_integration.py
 core/perception/visual_speech.py
 core/perception/visual_speech_auto_avsr.py
 core/perception/visual_speech_tracking.py
+core/utils/handed_back_by_the_mac.py
 core/persistence/db_maintenance.py
 core/quantum/algorithms.py
 core/quantum/statevector.py

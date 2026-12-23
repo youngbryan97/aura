@@ -406,7 +406,7 @@ class PhysicsWorld:
         upper = np.nextafter(upper, np.inf)
 
         indices = np.arange(len(bodies))
-        pairs = []
+        pairs: list[tuple[int, int]] = []
         for i in np.flatnonzero(dynamic):
             eligible = ~dynamic | (indices > i)
             intersects = (lower <= upper[i]).all(axis=1) & (upper >= lower[i]).all(axis=1)

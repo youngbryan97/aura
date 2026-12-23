@@ -1716,7 +1716,7 @@ class HostAutomationProvider(_ReadsTheScreen):  # type: ignore[misc]
                 pyautogui.mouseUp(*last, _pause=False)
             receipt = AutomationReceipt(action="drag", target=f"{start}->{end}", adapter="pyautogui", success=True,
                                         duration_ms=(time.time() - began) * 1000)
-        except (ImportError, *_pointer_faults()) as e:
+        except _pointer_faults() as e:
             receipt = AutomationReceipt(action="drag", target=f"{start}->{end}", adapter="pyautogui", success=False,
                                         error=_what_stopped_it(e), duration_ms=(time.time() - began) * 1000)
         self._log_receipt(receipt)

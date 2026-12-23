@@ -195,7 +195,8 @@ class EmbodiedAgent:
             if body.oriented:
                 to_local = body.rotation_matrix().T
                 local, d = to_local @ local, to_local @ d
-            return ray_box_distance(local, d, body.half_extents)
+            struck: float | None = ray_box_distance(local, d, body.half_extents)
+            return struck
         return None
 
     def look(self, *, rays: int = 8, max_distance: float = 30.0) -> list[dict[str, Any]]:
@@ -414,7 +415,8 @@ class EmbodiedAgent:
 
         @cache
         def support(cell: tuple[int, int]) -> float:
-            return geometry.support(position(cell))
+            top: float = geometry.support(position(cell))
+            return top
 
         def nearby(cell: tuple[int, int]) -> list[tuple[int, int]]:
             i, j = cell
