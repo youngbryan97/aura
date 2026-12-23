@@ -115,11 +115,18 @@ The signed desktop at `d87a5b77e` returned captured sandbox output and an
 observed search result linking to the NASA Science News index. The same-chat
 follow-up went through generation on that build. `dd135fb11` adds replay
 from the exact delivered response, bound to the original conversation and
-turn. Offline checks cover stale, altered, and foreign deliveries. Signed
-replay of this follow-up remains open. The signed health snapshot reported
-the memory vault ready. The app subsequently finished warming its chat
+turn. Offline checks cover stale, altered, and foreign deliveries. The signed
+health snapshot reported the memory vault ready. The app subsequently finished warming its chat
 readers after the verification client had reached its startup deadline.
 The resident evaluation later acquired the model lane.
+
+On signed build `fd6ee8d98` the original chat recovered the exact search
+response to “What did you find?” The result identified a NASA index and
+supplied no dated article. The sandbox returned captured stdout `137`.
+The checked threshold case returned true. All four turns recorded zero
+model generations, HTTP 200 in the owning session and HTTP 404 in a
+different session. Health reported the vault and certification ready.
+[Signed chat receipts](evidence/SIGNED_INQUIRY_AND_SANDBOX_2026-12-22.json)
 
 The unquoted Python request and its request to show output now reach one
 sandbox operation in the chat integration test. The response displays the

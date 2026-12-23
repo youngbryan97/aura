@@ -1,0 +1,55 @@
+{
+  "runtime_commit": "fd6ee8d986515187041d37eceec09462227a3a02",
+  "source_verified": true,
+  "source_current": true,
+  "certification_ready": true,
+  "conversation_ready": true,
+  "vault_state": "ready",
+  "cases": {
+    "sandbox": {
+      "request_sha256": "42f881567e7178fd03390bcb652c9ab0c44fc48f58a8242882ce71f22dde6be3",
+      "delivery_terminal": true,
+      "route": "bound_operation_observed",
+      "response": "stdout\n\n```text\n137\n\n```",
+      "response_sha256": "8a90ea60b56351f71180718d269207b7a4c1d37ad3ed00eeae7d3c1bcd6e5ec6",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "news": {
+      "request_sha256": "ce3ae5d7c8b0d1d265d64f98158a7e2645ee7f77b66d63d845dd78d0d18d0948",
+      "delivery_terminal": true,
+      "route": "bound_inquiry_observed",
+      "response": "From the web\n\n**[Latest News, Missions and Discoveries from NASA Science](https://science.nasa.gov/science-news/)** · science.nasa.gov\nLatest NASA Science News About NASA Science Stay up-to-date with the latest news from NASA Science as we explore the universe, solar system, sun and our home planet Earth. Biological & Physical Sciences Science &…",
+      "response_sha256": "61fe4e00d3c14094eda355b7c719202230223c9653b84ca1e3430f95bfd3de31",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "news-followup": {
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "delivery_terminal": true,
+      "route": "bound_inquiry_delivery_replayed",
+      "response": "From the web\n\n**[Latest News, Missions and Discoveries from NASA Science](https://science.nasa.gov/science-news/)** · science.nasa.gov\nLatest NASA Science News About NASA Science Stay up-to-date with the latest news from NASA Science as we explore the universe, solar system, sun and our home planet Earth. Biological & Physical Sciences Science &…",
+      "response_sha256": "61fe4e00d3c14094eda355b7c719202230223c9653b84ca1e3430f95bfd3de31",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "threshold": {
+      "request_sha256": "9ff9d3f23e61d825e9725d9eb2785196dd41ae1191b482a116d9635873e08994",
+      "delivery_terminal": true,
+      "route": "native_problem_checked",
+      "response": "The predicted indicator yielded true. Assuming a single cutoff on one measured quantity, with either direction allowed. Every cutoff that fits the 4 observations agrees.",
+      "response_sha256": "d3bfa5da76ac6fa9aed66d47433258124f602cb80ec31a16448b5e3cb0b43c04",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    }
+  },
+  "search_scope": "The fetch returned a publisher index. The replay establishes delivery of the same result. The index supplied no dated news item."
+}
