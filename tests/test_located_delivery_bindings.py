@@ -3,7 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.cognition.invoking_herself import bind_registered_literal_action, bind_registered_located_action
+from core.cognition.invoking_herself import (
+    bind_registered_literal_action,
+    bind_registered_located_action,
+)
 from core.language.english_grammar import prewarm_english_grammar
 from core.skills.email_adapter import EmailAdapterSkill, EmailInput
 from core.skills.sovereign_terminal import SovereignTerminalSkill, TerminalInput
@@ -94,3 +97,29 @@ def test_open_in_the_addressees_terminal_is_a_file_view():
     assert pending is None and operation == "view_file"
     assert arguments["action"] == "view_file"
     assert arguments["target"] == "/tmp/receiving-list.txt"
+
+
+def test_the_named_sandbox_owns_the_literal_program():
+    from types import SimpleNamespace
+
+    from core.cognition.operation_requests import read_operations
+    from core.skills.code_repl import CodeREPLInput, CodeREPLSkill
+
+    def registered(skill, form):
+        return SimpleNamespace(name=skill.name, enabled=True, skill_class=skill, input_model=form,
+                               schema_def=form.model_json_schema())
+
+    catalog = {
+        CodeREPLSkill.name: registered(CodeREPLSkill, CodeREPLInput),
+        SovereignTerminalSkill.name: registered(SovereignTerminalSkill, TerminalInput),
+    }
+    for request in ("Run `print(137)` in the Python sandbox.", "Execute `print(137)` in your Python sandbox."):
+        complete = [row for row in read_operations(request, catalog) if row.arguments is not None]
+        assert len(complete) == 1
+        assert complete[0].name == CodeREPLSkill.name
+        assert complete[0].effect_scope == "sandboxed_compute"
+        assert complete[0].arguments["code"] == "print(137)"
+    for request in ("Do not run `print(137)` in the Python sandbox.",
+                    "Run `pwd` in the terminal."):
+        assert not any(row.arguments is not None and row.name == CodeREPLSkill.name
+                       for row in read_operations(request, catalog))

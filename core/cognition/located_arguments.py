@@ -769,7 +769,7 @@ def read_located_action(
             covered.update(_caller_beneficiary_terms(root))
         covered.update(word.i for pair in formats for word in pair)
         medium = getattr(form, "literal_artifact_medium", "")
-        covered.update(word.i for word in descriptor.children if medium and word.lemma_ == medium
+        covered.update(word.i for word in descriptor.children if medium and word.lemma_.casefold() == medium
                        and word.dep_ in {"compound", "amod"} and not tuple(word.children))
         if contract.delivery_medium is not None:
             relation, channel = contract.delivery_medium

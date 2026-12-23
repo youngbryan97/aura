@@ -19,7 +19,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, Field
 
@@ -27,6 +27,7 @@ from core.being.body_state_service import BodyStateService
 from core.being.welfare_state import WelfareState
 from core.being.welfare_transaction import WelfareTransaction
 from core.config import config
+from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.skills.base_skill import BaseSkill
@@ -607,7 +608,12 @@ _LONGEST_ACCEPTED_TIMEOUT_S = 120
 
 
 class CodeREPLInput(BaseModel):
-    code: str = Field(..., description="Python code to execute in the REPL.")
+    literal_artifact_medium: ClassVar[str] = "python"
+
+    code: Annotated[
+        str, LocatedAction("run", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT),
+        LocatedAction("execute", "in", "sandbox", "execute", ArgumentType.QUOTED_TEXT),
+    ] = Field(..., description="Python code to execute in the REPL.")
     session_id: str | None = Field(
         None,
         pattern=r"^[A-Za-z0-9_-]{1,64}$",

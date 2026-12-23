@@ -122,7 +122,11 @@ async def execute_bound_operation(
     from core.skills.catalog_policy import DESK_COMPANY_TOOLS
     from core.skills.email_adapter import EmailAdapterSkill
     from core.skills.file_operation import FileOperationSkill
-    from core.skills.http_request import HttpRequestSkill, observed_http_response, observed_http_text
+    from core.skills.http_request import (
+        HttpRequestSkill,
+        observed_http_response,
+        observed_http_text,
+    )
     from core.skills.sovereign_terminal import SovereignTerminalSkill
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
@@ -222,6 +226,18 @@ async def execute_bound_operation(
         complete = not terminal_view["truncated"]
         text = ("The file is open in the terminal view." if complete
                 else "The terminal view contains a partial preview of the file.")
+    elif effect_scope == "sandboxed_compute" and operation == "execute":
+        from core.runtime.tool_result_contracts import captured_output_channels
+
+        channels = captured_output_channels(result)
+        if (type(result.get("returncode")) is not int or result["returncode"] != 0
+                or not channels or None in channels.values()):
+            return OperationOutput("The sandbox did not return complete output.", status="operation_output_unavailable")
+        sections = [f"{channel}\n\n{literal_tool_output(value)}" for channel, value in channels.items() if value]
+        text = "\n\n".join(sections) if sections else "The sandbox run returned no output."
+        if len(text) > body_limit:
+            return OperationOutput("The sandbox result exceeds the display budget.", status="operation_output_unavailable")
+        complete = execution_complete = True
     elif (name == SovereignTerminalSkill.name and operation == "execute"
           and type(result.get("return_code")) is int and result["return_code"] == 0
           and isinstance(result.get("stdout"), str)):
