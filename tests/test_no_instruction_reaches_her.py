@@ -164,3 +164,16 @@ async def test_desktop_dispatch_does_not_take_a_voice_from_profiles_or_style_fie
     assert all(text not in shown for text in (profile, style, tone))
     assert "a retained conversation" in shown
     assert messages[-1]["role"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_incomplete_phrases_reach_the_reply_only_as_possible_readings(monkeypatch):
+    from core.conversation.fragment_readings import conversation_readings
+    from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE
+
+    reading = conversation_readings("Are you a writer? A painter?")
+    assert reading
+    messages = await _what_reaches_her(monkeypatch, {"fragment_context": reading})
+    [passage] = [one for one in messages if reading in one["content"]]
+    assert passage["role"] == RUNTIME_EVIDENCE_ROLE
+    assert messages[-1]["role"] == "user"

@@ -3309,6 +3309,15 @@ async def _run_cognitive_engine_chat_turn(
         record_turn_grounding(transcript_evidence)
     # Read history under the same principal and transcript boundary as the
     # delivered exchanges. The wording and delivery checks read the same passages.
+    # Local ellipsis belongs only to the reply. It cannot enter a transcript,
+    # supply evidence of facts or become the request for an operation.
+    from core.conversation.fragment_readings import conversation_readings, may_have_fragments
+    fragment_context = ""
+    if not state_native_output_owner and may_have_fragments(visible):
+        try:
+            fragment_context = await asyncio.to_thread(conversation_readings, visible)
+        except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("chat", exc, severity="warning", action="kept the original fragments without a parse")
     dated_transcript_passages = ""
     try:
         from core.conversation.our_shared_past import current_shared_past_scope, read_our_shared_past
@@ -3344,6 +3353,7 @@ async def _run_cognitive_engine_chat_turn(
         "recent_completed_exchanges": recent_exchanges,
         "recent_conversation_context": recent_conversation_context,
         "dated_transcript_passages": dated_transcript_passages,
+        "fragment_context": fragment_context,
         "recent_context_needed": recent_context_needed,
         "discourse_repair_contract": discourse_repair_contract,
         "action_episode_evidence": action_episode_evidence[:1800],

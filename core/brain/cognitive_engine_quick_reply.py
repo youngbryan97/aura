@@ -361,6 +361,8 @@ class _AnswersTheDesktopDirectly:
                 "[CONVERSATION RECALL EVIDENCE]\n"
                 f"{recall_evidence}"
             )
+        if fragment_context := context.get("fragment_context"):
+            task_grounding_blocks.append(str(fragment_context))
         dated_passages = str(context.get("dated_transcript_passages") or "").strip()
         if dated_passages:
             task_grounding_blocks.append(dated_passages)

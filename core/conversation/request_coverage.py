@@ -1276,8 +1276,8 @@ def unanswered_question_parts(
 
     This intentionally fails open unless the upstream prompt-shape contract
     already classified the turn as requiring single-reply coverage. A segment
-    is missing only when it has at least two distinctive words and shares none
-    with the reply. The check catches a wholly dropped part without grading
+    with one distinctive word needs a positive semantic miss as well as
+    no overlap with the reply. The check catches a wholly dropped part without grading
     answer quality or punishing concise prose.
     """
 
@@ -1387,6 +1387,16 @@ def unanswered_question_parts(
         # coverage was demanding the reply mention its own format.
         wanted = coverage_tokens(without_reply_shape_prefix(segment))
         if len(wanted) < _MIN_COVERAGE_TOKENS:
+            # A one-word focus can carry a whole ask. With so little text,
+            # absence of overlap alone is never grounds for retry. Require
+            # affirmative evidence that meaning was missed as well.
+            if (
+                wanted and not numbered_parts and str(segment).rstrip().endswith("?")
+                and not wanted.intersection(local_answered)
+                and not matching_word_forms(wanted, local_answered)
+                and left_out(str(segment), local_body) is True
+            ):
+                missed.append(str(segment))
             continue
         overlap = wanted & local_answered
         if not overlap:
