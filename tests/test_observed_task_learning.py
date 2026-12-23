@@ -526,14 +526,15 @@ async def test_held_out_evaluator_delivers_a_bound_result_to_the_active_owner(tm
     from interface.routes import chat_preflight
     from interface.routes.chat_floor_analysis import run_explicit_native_problem
 
-    databases = [_Transaction(tmp_path / f"chat-{i}.sqlite", i) for i in (31, 97)]
+    databases = [_Transaction(tmp_path / f"chat-{i}.sqlite", i) for i in (31, 63, 97)]
     try:
-        training, holdout = [_learn(db.instrument())[1]["trace"] for db in databases]
+        training, additional, holdout = [_learn(db.instrument())[1]["trace"] for db in databases]
     finally:
         for db in databases:
             db.close()
     request = json.dumps({"schema": "aura.native_problem.v1", "backend": "observed task evaluation",
                           "inputs": {"trace": training, "holdout": {"trace": holdout},
+                                     "additional_training": [additional],
                                      "discover_feature_fields": True}})
     logged = AsyncMock()
     monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
@@ -550,6 +551,7 @@ async def test_held_out_evaluator_delivers_a_bound_result_to_the_active_owner(tm
     assert delivered["live_turn_contract"]["semantic_completion_satisfied"]
     assert not delivered["live_turn_contract"]["model_generation_used"]
     assert "Scored " in delivered["response"] and "held-out observations" in delivered["response"]
+    assert "Leaving each of 2 training traces out" in delivered["response"]
     logged.assert_awaited_once()
     assert logged.await_args.args == (request, delivered["response"])
     evidence, = (row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem")
@@ -657,6 +659,69 @@ def test_field_discovery_rejects_unique_identifiers_and_holdout_reformatting():
         evaluate_observed_task(ObservedTaskEvaluation.model_validate({
             "trace": trace, "feature_fields": [["constant"]], "holdout": {"trace": reformatted},
         }))
+    with pytest.raises(ValueError, match="training traces must use distinct"):
+        evaluate_observed_task(ObservedTaskEvaluation(
+            trace=trace, additional_training=[reformatted], discover_feature_fields=True,
+        ))
+
+
+def test_projection_requires_support_and_checks_each_training_trace():
+    from core.cognition.observed_task_learning import (
+        ObservedTaskEvaluation,
+        ObservedTaskProjection,
+        evaluate_observed_task,
+    )
+
+    def trial(name, winning, losing):
+        # The route, training-only proxy and reading identity change
+        # between trials. Only the measured signal can transfer.
+        routes = {
+            "start": {f"try {i}": f"branch {i}" for i in range(winning + losing)},
+            **{f"branch {i}": {f"{name} operation": "success" if i < winning else "fail"}
+               for i in range(winning + losing)},
+        }
+        states = {}
+        for i, (state, actions) in enumerate(routes.items()):
+            supported = i <= winning
+            reading = json.dumps({"signal": supported, "proxy": supported if name == "calibration" else not supported,
+                                  "label": f"{name} {i}"})
+            states[state] = StateObservation(observation=reading, legal_actions=list(actions))
+        states["success"] = StateObservation(observation="finished", terminal=1)
+        states["fail"] = StateObservation(observation="stopped", terminal=-1)
+        return FiniteTraceSpec.model_validate({
+            "start": "start", "states": states,
+            "observations": [{"before": state, "action": action, "after": target}
+                             for state, actions in routes.items() for action, target in actions.items()],
+        })
+
+    training = trial("calibration", 2, 2)
+    second = trial("inspection", 2, 3)
+    holdout = trial("translation", 1, 3)
+    request = ObservedTaskEvaluation(
+        trace=training, additional_training=[second], discover_feature_fields=True,
+        holdout=ObservedTaskProjection(trace=holdout),
+    )
+    result = evaluate_observed_task(request)
+    assert result["feature_fields"] == [["signal"]]
+    assert len(set(result["training_certificates"])) == 2
+    assert [fold["observations"] for fold in result["projection_discovery"]["leave_trace_out"]] == [5, 6]
+    assert all(fold["mean_absolute_error"] == 0 < fold["baseline_mean_absolute_error"]
+               for fold in result["projection_discovery"]["leave_trace_out"])
+    assert result["holdout"]["observations"] == result["holdout"]["scored"] == 5
+    assert result["holdout"]["mean_absolute_error"] == 0
+    with pytest.raises(ValueError, match="absent from training"):
+        evaluate_observed_task(request.model_copy(update={"holdout": ObservedTaskProjection(trace=second)}))
+
+    # Reverse the relationship inside the second trace. Per-trace checks
+    # prevent a large or easier trace from concealing the regression.
+    for state, row in second.states.items():
+        if row.terminal is None:
+            reading = json.loads(row.observation)
+            reading["signal"] = not reading["signal"]
+            reading["proxy"] = reading["signal"]
+            second.states[state] = row.model_copy(update={"observation": json.dumps(reading)})
+    with pytest.raises(ValueError, match="no supported field projection"):
+        evaluate_observed_task(request)
 
 
 def test_holdout_scores_known_fields_without_guessing_at_missing_readings():

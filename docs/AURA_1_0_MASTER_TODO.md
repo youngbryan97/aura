@@ -243,6 +243,19 @@ both a selected option and visible confirmation text, without model
 generation. Twenty-three focused checks passed, including stale controls,
 contradictory requirements and changes before final readback.
 
+Observed-task evaluator discovery can fit across up to four supplied
+training traces. It removes each trace in turn and checks every reading
+against estimates from the remaining traces. Each candidate must cover
+every fold and improve the mean error without worsening any fold versus
+the training-mean baseline. The final held-out trace is scored after
+feature selection and checked for overlap with all training readings.
+An original fixture rejected a reversed rule between traces and scored
+five readings with zero error on a separate topology. The registered
+chat path also fitted two measured SQLite traces and scored a third.
+Twenty-two focused checks passed. This measures transfer over shared
+observed fields, with automatic alignment between unlike instruments
+still open.
+
 The numeric observation reader can now check ratios of affine expressions
 after refuting the supported polynomial families. It normalizes the
 denominator at the requested point. Linear equations establish agreement

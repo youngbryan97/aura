@@ -141,6 +141,7 @@ class ObservedTaskEvaluation(ObservedTaskProjection):
         default=None, min_length=1, max_length=8,
     )
     discover_feature_fields: bool = False
+    additional_training: list[FiniteTraceSpec] | None = Field(default=None, min_length=1, max_length=3)
     check_replay_policy: bool = False
     holdout: ObservedTaskProjection | None = None
 
@@ -165,6 +166,10 @@ def _structured_reading(reading: str) -> dict[str, Any]:
     if not isinstance(decoded, dict):
         raise ValueError("feature fields require a structured observation")
     return decoded
+
+
+def _record_identity(reading: str) -> str:
+    return json.dumps(_structured_reading(reading), sort_keys=True, allow_nan=False)
 
 
 def _label(parts: list[Any]) -> str:
@@ -224,12 +229,8 @@ def _training_measurements(task: ObservedTask) -> dict[str, tuple[int, ...]]:
 def _leave_reading_out_error(
     outcomes: dict[str, tuple[int, ...]], labels: dict[str, str],
 ) -> Fraction | None:
-    totals: dict[str, tuple[int, int]] = {}
+    totals = _outcome_totals(outcomes, labels)
     error_by_count: dict[int, int] = defaultdict(int)
-    for reading, values in outcomes.items():
-        label = labels[reading]
-        total, count = totals.get(label, (0, 0))
-        totals[label] = total + sum(values), count + len(values)
     for reading, values in outcomes.items():
         total, count = totals[labels[reading]]
         # Remove all observations associated with this exact public reading,
@@ -242,8 +243,36 @@ def _leave_reading_out_error(
     return sum((Fraction(error, count) for count, error in error_by_count.items()), Fraction())
 
 
-def _discover_fields(task: ObservedTask) -> tuple[list[list[str]], dict[str, str], dict[str, Any]]:
-    outcomes = _training_measurements(task)
+def _outcome_totals(outcomes: dict[str, tuple[int, ...]], labels: dict[str, str]) -> dict[str, tuple[int, int]]:
+    totals: dict[str, tuple[int, int]] = {}
+    for reading, values in outcomes.items():
+        label = labels[reading]
+        total, count = totals.get(label, (0, 0))
+        totals[label] = total + sum(values), count + len(values)
+    return totals
+
+
+def _leave_trace_out_errors(
+    traces: list[dict[str, tuple[int, ...]]], totals: dict[str, tuple[int, int]], labels: dict[str, str],
+) -> list[Fraction] | None:
+    errors = []
+    for trace in traces:
+        if not trace:
+            return None
+        remaining = {}
+        for label, (total, count) in _outcome_totals(trace, labels).items():
+            pooled_total, pooled_count = totals[label]
+            if count == pooled_count:
+                return None
+            remaining[label] = Fraction(pooled_total - total, pooled_count - count)
+        error = sum(abs(value - remaining[labels[reading]]) for reading, values in trace.items() for value in values)
+        errors.append(error / sum(map(len, trace.values())))
+    return errors
+
+
+def _discover_fields(
+    traces: list[dict[str, tuple[int, ...]]], outcomes: dict[str, tuple[int, ...]],
+) -> tuple[list[list[str]], dict[str, str], dict[str, Any]]:
     if len(outcomes) < 2:
         raise ValueError("field discovery needs multiple distinct training readings")
     try:
@@ -254,9 +283,20 @@ def _discover_fields(task: ObservedTask) -> tuple[list[list[str]], dict[str, str
     varying = [field for field in common if len({_label([row[field]]) for row in rows.values()}) > 1]
     if len(varying) > 16:
         raise ValueError("field discovery exceeded its varying-field budget")
-    baseline = _leave_reading_out_error(outcomes, dict.fromkeys(outcomes, "all"))
-    assert baseline is not None
-    best = baseline
+    count = sum(map(len, outcomes.values()))
+    cross_trace = len(traces) > 1
+
+    def errors(labels: dict[str, str]) -> list[Fraction] | None:
+        if cross_trace:
+            return _leave_trace_out_errors(traces, _outcome_totals(outcomes, labels), labels)
+        error = _leave_reading_out_error(outcomes, labels)
+        return [error / count] if error is not None else None
+
+    baseline = errors(dict.fromkeys(outcomes, "all"))
+    if baseline is None:
+        raise ValueError("field discovery needs nonterminal training readings in each trace")
+    best = sum(baseline)
+    best_errors = baseline
     best_fields = None
     best_labels = {}
     tried = 0
@@ -264,18 +304,27 @@ def _discover_fields(task: ObservedTask) -> tuple[list[list[str]], dict[str, str
         for fields in combinations(varying, width):
             labels = {reading: _label([row[field] for field in fields]) for reading, row in rows.items()}
             tried += 1
-            error = _leave_reading_out_error(outcomes, labels)
-            if error is not None and error < best:
-                best, best_fields, best_labels = error, fields, labels
+            candidate = errors(labels)
+            if (candidate is not None and sum(candidate) < best
+                    and all(error <= control for error, control in zip(candidate, baseline, strict=True))):
+                best, best_fields, best_labels = sum(candidate), fields, labels
+                best_errors = candidate
     if best_fields is None:
         raise ValueError("no supported field projection beat the training-mean control")
-    count = sum(map(len, outcomes.values()))
-    return [list(path) for path in best_fields], best_labels, {
+    discovery = {
         "candidate_projections": tried,
         "training_readings": len(outcomes),
-        "leave_reading_out_mean_absolute_error": float(best / count),
-        "leave_reading_out_baseline_mean_absolute_error": float(baseline / count),
     }
+    if cross_trace:
+        discovery["leave_trace_out"] = [
+            {"observations": sum(map(len, trace.values())), "mean_absolute_error": float(error),
+             "baseline_mean_absolute_error": float(control)}
+            for trace, error, control in zip(traces, best_errors, baseline, strict=True)
+        ]
+    else:
+        discovery["leave_reading_out_mean_absolute_error"] = float(best_errors[0])
+        discovery["leave_reading_out_baseline_mean_absolute_error"] = float(baseline[0])
+    return [list(path) for path in best_fields], best_labels, discovery
 
 
 def _holdout_evaluation(
@@ -323,16 +372,34 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
     fields = spec.feature_fields
     if fields is not None and len({tuple(path) for path in fields}) != len(fields):
         raise ValueError("feature field paths must be distinct")
+    if spec.additional_training and not spec.discover_feature_fields:
+        raise ValueError("additional training traces require field discovery")
     discovery = None
+    training_certificates = []
     if spec.discover_feature_fields:
         if spec.feature_classes is not None or fields is not None:
             raise ValueError("field discovery requires training readings without a supplied projection")
         task = ObservedTask.from_trace(spec.trace, memory=memory)
-        fields, labels, discovery = _discover_fields(task)
+        tasks = [task, *(ObservedTask.from_trace(trace, retain_outcomes=False) for trace in spec.additional_training or ())]
+        traces = [_training_measurements(training) for training in tasks]
+        outcomes = {}
+        seen = set()
+        for trace in traces:
+            if spec.additional_training:
+                identities = {_record_identity(reading) for reading in trace}
+                if identities & seen:
+                    raise ValueError("training traces must use distinct nonterminal readings")
+                seen.update(identities)
+            outcomes.update(trace)
+        fields, labels, discovery = _discover_fields(traces, outcomes)
+        fitted = {label: ObservedEstimate(total / count, count)
+                  for label, (total, count) in _outcome_totals(outcomes, labels).items()}
+        training_certificates = [training.certificate["receipt_sha256"] for training in tasks]
     else:
         if fields is None and spec.estimate is None:
             raise ValueError("name the classes to estimate or specify feature fields")
         task, labels = spec.checked_task(memory=memory, fields=fields)
+        fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
     held_task = held_labels = None
     if spec.holdout is not None:
         held_task, held_labels = spec.holdout.checked_task(fields=fields, allow_missing_fields=True)
@@ -341,12 +408,10 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         else:
             # Field projections have already validated these records. Layout
             # and key order cannot turn a training record into a fresh reading.
-            training_records = {json.dumps(_structured_reading(reading), sort_keys=True) for reading in labels}
-            repeated = any(json.dumps(_structured_reading(reading), sort_keys=True) in training_records
-                           for reading in _observed_readings(held_task))
+            training_records = {_record_identity(reading) for reading in labels}
+            repeated = any(_record_identity(reading) in training_records for reading in _observed_readings(held_task))
         if repeated:
             raise ValueError("the holdout must use nonterminal readings absent from training")
-    fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
     requested = spec.estimate if spec.estimate is not None else sorted(set(labels.values()))[:32]
     body = {
         "schema": "aura.observed_task_estimates.v1", "status": "proved",
@@ -360,6 +425,8 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         body["fitted_classes"] = len(fitted)
     if discovery is not None:
         body["projection_discovery"] = discovery
+    if spec.additional_training:
+        body["training_certificates"] = training_certificates
     if held_task is not None and held_labels is not None:
         body["holdout"] = _holdout_evaluation(fitted, held_task, held_labels)
     if spec.check_replay_policy:
@@ -385,11 +452,17 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
     detail = " ".join(estimates)
     if (discovery := receipt.get("projection_discovery")) is not None:
         fields = json.dumps(receipt["feature_fields"], ensure_ascii=False)
-        detail += (f" Training selected {fields} from {discovery['candidate_projections']} candidate projections."
-                   f" Leaving each reading out in turn gave error"
-                   f" {discovery['leave_reading_out_mean_absolute_error']:.4g},"
-                   f" compared with {discovery['leave_reading_out_baseline_mean_absolute_error']:.4g}"
-                   " for the training-mean control.")
+        detail += f" Training selected {fields} from {discovery['candidate_projections']} candidate projections."
+        if (folds := discovery.get("leave_trace_out")) is not None:
+            mean = sum(fold["mean_absolute_error"] for fold in folds) / len(folds)
+            control = sum(fold["baseline_mean_absolute_error"] for fold in folds) / len(folds)
+            detail += (f" Leaving each of {len(folds)} training traces out in turn gave mean error"
+                       f" {mean:.4g}, compared with {control:.4g} for the training-mean control.")
+        else:
+            detail += (f" Leaving each reading out in turn gave error"
+                       f" {discovery['leave_reading_out_mean_absolute_error']:.4g},"
+                       f" compared with {discovery['leave_reading_out_baseline_mean_absolute_error']:.4g}"
+                       " for the training-mean control.")
     if (held := receipt.get("holdout")) is not None:
         detail += f" Scored {held['scored']} of {held['observations']} held-out observations against checked outcomes."
         if held["scored"]:

@@ -53,6 +53,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/outcome-task-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-sqlite.xml \
             tests/test_observed_task_learning.py::test_learns_transaction_rules_and_replays_a_verified_commit \
+            tests/test_observed_task_learning.py::test_projection_requires_support_and_checks_each_training_trace \
             tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task
       - name: Learn and check procedures from prose in a clean runtime
         shell: bash
