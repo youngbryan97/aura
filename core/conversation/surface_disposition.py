@@ -849,6 +849,8 @@ UNSPEAKABLE_REASONS: frozenset[str] = frozenset(
         # An earlier reply of hers, said again word for word to a later turn that did not ask for it: an answer to
         # what was the case then (core/brain/llm/mlx_worker_surface_quality.repeats_an_earlier_reply). Checked by
         # comparing the words, not judged.
+        # A dated assertion computed against the host civil calendar.
+        "local_calendar_conflict",
         "repeated_earlier_reply",
     }
 )

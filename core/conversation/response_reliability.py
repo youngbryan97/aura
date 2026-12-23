@@ -57,6 +57,7 @@ from core.conversation.arithmetic_check import (
 from core.conversation.asked_scale import answers_the_scale_it_was_asked_for
 from core.conversation.closed_answer import adds_nothing_to_the_question, hands_the_question_back
 from core.conversation.escaped_controls import has_escaped_whitespace_artifact
+from core.conversation.local_calendar import conflicts_with_local_calendar
 from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
 from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import gives_a_closed_answer, unanswered_question_parts
@@ -7147,7 +7148,7 @@ def _record_on_turn_ledger(
             gate="response_reliability",
             reasons=reasons,
             hard=bool(assessment.hard_failure),
-            recoverable=not (set(reasons) & _INTERNAL_LEAK_REASONS),
+            recoverable="local_calendar_conflict" not in reasons and not (set(reasons) & _INTERNAL_LEAK_REASONS),
         )
     except (AttributeError, LookupError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation(
@@ -7209,6 +7210,7 @@ _HARD_USER_FACING_REASONS = frozenset(
         "unsupported_context_continuation_claim",
         "ungrounded_person_narrative",
         "fabricated_shared_history",
+        "local_calendar_conflict",
         # NOT ungrounded_person_address. A vocative is one word. Even when the
         # name is genuinely wrong the honest remedy is to drop the vocative and
         # deliver the answer — destroying the whole reply over how it addressed
@@ -7435,6 +7437,9 @@ def _assess_user_facing_reply(
         )
 
     reasons: list[str] = []
+
+    if conflicts_with_local_calendar(str(reply_text or ""), request=user_message):
+        reasons.append("local_calendar_conflict")
 
     operational_status_turn = is_operational_status_turn(user_message)
 

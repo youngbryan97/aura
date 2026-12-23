@@ -30,6 +30,7 @@ import math
 import time
 from datetime import datetime
 
+from core.conversation.local_calendar import nearby_calendar
 from core.ontogeny.lifetime import affect_history_grounding, settled_affect_observation
 from core.runtime.errors import record_degradation
 
@@ -186,6 +187,9 @@ def present_moment_block(*, now: datetime | None = None) -> str:
         f"- Clock: {stamp.strftime('%A %d %B %Y, %H:%M')} local"
         f" — {_part_of_day(stamp.hour)} by the clock.",
     ]
+
+    if nearby := nearby_calendar(stamp.date()):
+        lines.append(f"- Local calendar: {nearby}.")
 
     herself = _herself_line()
     if herself:
