@@ -91,3 +91,71 @@ class TestTheExistingContractsStillHold:
             "the worker script is the one thing the browser must always revalidate; "
             "caching it would make the pin unescapable"
         )
+
+
+def test_worker_covers_exactly_the_signed_static_assets(source):
+    from core.runtime.launch_provenance import RUNTIME_SHELL_ASSETS
+
+    declared = source.split("const ASSETS_TO_CACHE", 1)[0]
+    paths = set(re.findall(r"'(/static/[^']+)'", declared))
+    assert paths == {name.removeprefix("interface") for name in RUNTIME_SHELL_ASSETS}
+    assert "path !== '/' && path !== '/static/service-worker.js'" in source
+
+
+@pytest.mark.asyncio
+async def test_a_revision_bound_page_can_render_equations_and_diagrams_after_disconnect():
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    from core.runtime.launch_provenance import RUNTIME_SHELL_ASSETS
+
+    playwright = pytest.importorskip("playwright.async_api")
+    assets = {name.removeprefix("interface"): SERVICE_WORKER.parent.parents[1] / name
+              for name in RUNTIME_SHELL_ASSETS}
+    revision = "d" * 64
+    shell = """<!DOCTYPE html><link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+        <link rel="stylesheet" href="/static/conversation_visuals.css">
+        <script src="/static/vendor/katex/katex.min.js"></script>
+        <script src="/static/chat_reading.js"></script>
+        <script src="/static/conversation_visuals.js"></script><main class="msg-content"></main>"""
+
+    async def serve(request):
+        if request.path in ("/", "/static/index.html"):
+            return web.Response(text=shell, content_type="text/html")
+        if request.path not in assets:
+            raise web.HTTPNotFound()
+        return web.FileResponse(assets[request.path], headers={"Service-Worker-Allowed": "/"})
+
+    app = web.Application()
+    app.router.add_get("/{path:.*}", serve)
+    async with TestServer(app) as server, playwright.async_playwright() as driver:
+        try:
+            browser = await driver.chromium.launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Chromium is unavailable")
+            raise
+        try:
+            page = await browser.new_page()
+            page.set_default_timeout(8000)
+            await page.goto(str(server.make_url(f"/?_aura_runtime={revision}")))
+            await page.evaluate("""async () => {
+                await navigator.serviceWorker.register('/static/service-worker.js' + location.search, {scope:'/'});
+            }""")
+            await page.wait_for_function("!!navigator.serviceWorker.controller")
+            await page.context.set_offline(True)
+            await page.reload()
+            await page.evaluate("""reply => {
+                const main = document.querySelector('main');
+                main.innerHTML = AuraChatReading.render(reply);
+                AuraConversationVisuals.enhance(main);
+            }""", "$$x^2 = 9$$\n\n```mermaid\nflowchart LR\nA[Read] --> B[Check]\n```")
+            assert await page.locator(".katex-display").is_visible()
+            assert await page.locator(".conversation-flow svg").is_visible()
+            assert await page.evaluate("""async () => {
+                const faces = await document.fonts.load('16px KaTeX_Main');
+                return faces.length > 0 && faces.every(face => face.status === 'loaded');
+            }""")
+            assert not await page.evaluate("""() => fetch('/api/health').then(() => true, () => false)""")
+        finally:
+            await browser.close()

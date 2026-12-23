@@ -225,9 +225,9 @@
     }
 
     function scrollRegion(event) {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const region = event.target;
-        if (!region.matches?.('.msg-equation-scroll, .msg-table-scroll')) return;
+        if (!region.matches?.('.msg-equation-scroll, .msg-table-scroll, .conversation-flow-canvas')) return;
         if (region.scrollWidth <= region.clientWidth) return;
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
             region.scrollLeft += event.key === 'ArrowLeft' ? -40 : 40;

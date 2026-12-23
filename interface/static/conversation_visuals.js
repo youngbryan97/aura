@@ -130,6 +130,9 @@
         return { nodes, edges, levels, horizontal: header[1] === 'LR' };
     }
 
+    const messagePane = node => node.closest('.msg-content, .message-reading');
+    const paneWidth = node => messagePane(node)?.clientWidth ?? window.innerWidth;
+
     function diagram(code, expanded = false) {
         const source = code.closest('.code-block-wrap');
         const language = source?.querySelector('.code-lang-label')?.textContent;
@@ -137,7 +140,7 @@
         const flow = flowOf(code.textContent);
         if (!flow) return;
         const { nodes, edges, levels } = flow;
-        const horizontal = flow.horizontal && (source.closest('.msg-content')?.clientWidth || window.innerWidth) >= 700;
+        const horizontal = flow.horizontal && paneWidth(source) >= 700;
         const counts = new Map();
         const places = new Map();
         for (const node of nodes.values()) {
@@ -176,7 +179,12 @@
             picture.append(label);
         }
         const canvas = element('div', 'conversation-flow-canvas');
-        picture.style.minWidth = `${width}px`;
+        const singleColumn = !horizontal && [...places.values()].every(([x]) => x === 24);
+        picture.style.minWidth = singleColumn ? '0' : width + 'px';
+        canvas.setAttribute('role', 'region');
+        canvas.setAttribute('aria-label', 'Diagram');
+        canvas.tabIndex = 0;
+        canvas.addEventListener('keydown', event => globalThis.AuraChatReading?.scrollRegion(event));
         canvas.append(picture);
         figure.append(canvas);
         const details = sourceView(source, 'View diagram source');
@@ -186,14 +194,14 @@
         if (typeof ResizeObserver !== 'undefined' && flow.horizontal) {
             const observer = new ResizeObserver(() => {
                 if (!figure.isConnected) { observer.disconnect(); return; }
-                const nowHorizontal = (figure.closest('.msg-content')?.clientWidth || window.innerWidth) >= 700;
+                const nowHorizontal = paneWidth(figure) >= 700;
                 if (nowHorizontal === horizontal) return;
                 observer.disconnect();
                 const open = details.open;
                 figure.replaceWith(source);
                 diagram(code, open);
             });
-            observer.observe(figure);
+            observer.observe(messagePane(figure) || figure);
         }
     }
 

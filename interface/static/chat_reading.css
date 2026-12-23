@@ -36,7 +36,7 @@
     min-inline-size: 100%;
     margin: 0.2em 0;
 }
-:is(.msg-table-scroll, .msg-equation-scroll):focus-visible {
+:is(.msg-table-scroll, .msg-equation-scroll, .conversation-flow-canvas):focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: 3px;
 }

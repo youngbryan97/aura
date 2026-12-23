@@ -235,3 +235,62 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
             assert "9200.25" in await page.locator(".conversation-visual-source pre").inner_text()
         finally:
             await browser.close()
+
+
+@pytest.mark.parametrize("engine", ["chromium", "webkit"])
+@pytest.mark.asyncio
+async def test_chat_visuals_respond_to_a_narrow_pane_inside_a_wide_window(engine):
+    playwright = pytest.importorskip("playwright.async_api")
+    static = ROOT / "interface" / "static"
+    async with playwright.async_playwright() as driver:
+        try:
+            browser = await getattr(driver, engine).launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip(f"{engine} browser is unavailable")
+            raise
+        try:
+            page = await browser.new_page(viewport={"width": 1200, "height": 800})
+            await page.route("**/*", lambda route: route.abort())
+            await page.set_content('<main style="width:280px" class="message-reading"></main>')
+            await page.add_style_tag(path=static / "chat_reading.css")
+            await page.add_style_tag(path=static / "conversation_visuals.css")
+            await page.add_script_tag(path=static / "chat_reading.js")
+            await page.add_script_tag(path=static / "conversation_visuals.js")
+            reply = "\n".join([
+                "| Stage | Stored |", "| --- | --- |",
+                "| Extract candidate observations | 12,000,123,700 KB |",
+                "| Finish | 15,000,123,700 KB |", "",
+                "```mermaid", "flowchart LR", "A[Observe] --> B[Act] --> C[Check]", "```",
+            ])
+            await page.evaluate("""reply => {
+                const content = document.querySelector('main');
+                content.innerHTML = window.AuraChatReading.render(reply);
+                window.AuraConversationVisuals.enhance(content);
+            }""", reply)
+            assert await page.locator(".conversation-chart-row").evaluate_all(
+                "(rows) => rows.every(row => row.scrollWidth <= row.clientWidth + 1)"
+            )
+            diagram = page.locator(".conversation-flow svg")
+            await diagram.wait_for()
+            assert await diagram.get_attribute("viewBox") == "0 0 248 384"
+            details = page.locator(".conversation-flow details")
+            await details.locator("summary").click()
+            await page.locator("main").evaluate("(pane) => pane.style.width = '940px'")
+            await page.wait_for_function(
+                "document.querySelector('.conversation-flow svg').getAttribute('viewBox') === '0 0 712 120'"
+            )
+            assert await details.evaluate("(view) => view.open")
+            await page.locator("main").evaluate("(pane) => pane.style.width = '700px'")
+            await page.evaluate("""() => document.addEventListener('keydown',
+                event => window.AuraChatReading.scrollRegion(event))""")
+            diagram_region = page.get_by_role("region", name="Diagram")
+            await diagram_region.focus()
+            await page.keyboard.press("ArrowRight")
+            assert await diagram_region.evaluate("(region) => region.scrollLeft") == 40
+            await page.locator("main").evaluate("(pane) => pane.style.width = '280px'")
+            await page.wait_for_function(
+                "document.querySelector('.conversation-flow svg').getAttribute('viewBox') === '0 0 248 384'"
+            )
+        finally:
+            await browser.close()
