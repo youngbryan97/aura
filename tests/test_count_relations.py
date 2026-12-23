@@ -20,6 +20,7 @@ EMBEDDED = "Each chip has 2 contacts. There are 10 chips per strip. How many con
 
 
 @pytest.mark.parametrize(("text", "result"), [
+    ("Each station requires 3 panels. Each panel requires 2 rods. How many rods are needed for 5 stations?", 30),
     (FORWARD, 120), (REVERSE, 2), (COMBINED, 13), (RATIO, 28), (EMBEDDED, 60),
     ("Each goose has 2 wings. There are 6 geese. How many wings are there?", 12),
     ("There are 3 crates in total. There are twice as many boxes as crates. How many boxes are there?", 6),
@@ -107,3 +108,32 @@ def test_no_explosion_from_impossible_premises_or_missing_information(text):
     assert read_count_relations(text)
     result = solve_count_relations({"text": text})[3]
     assert result["status"] == "unresolved" and "result" not in result and "bounds" not in result
+
+
+@pytest.mark.parametrize("text", [
+    ("Each red crate contains 2 bolts. Each blue crate contains 3 bolts. There are 3 red crates. "
+     "There are 2 blue crates. How many bolts are there?"),
+    ("For every 2 red crates, there are 4 bolts. For every 2 blue crates, there are 6 bolts. "
+     "There are 3 red crates. There are 2 blue crates. How many bolts are there?"),
+    "Each dog has 4 legs. Each cat has 4 legs. There are 4 cats. How many dogs are there?",
+    "There are 3 fewer ducks than geese. There are 5 geese. How many ducks are there in 5 geese?",
+    "There are 5 balls. There are 2 more red balls than balls. How many red balls are there?",
+    "Each bin contains 2 trays. Each tray contains 2 bins. How many trays in 4 bins?",
+    "Each kit contains 2 modules. How many kits are there in 6 modules?",
+    "For every 2 wheels, there are 4 tires. How many tires in 6 wheels?",
+    "Each cabinet requires 2 hinges. There are 8 cabinets. How many hinges are there?",
+    "Each cabinet requires 2 hinges. How many hinges are there in 8 cabinets?",
+    "Each box contains 4 pins. How many pins are needed for 4 boxes?",
+    "Each shelf requires 2 nails. There are 4 nails. How many nails are required for 2 shelves?",
+])
+def test_an_equation_alone_cannot_establish_population_or_membership(text):
+    assert read_count_relations(text) is None
+    assert solve_count_relations({"text": text})[3]["status"] == "unresolved"
+
+
+def test_expose_the_scope_of_the_equations():
+    assert "full totals" in solve_count_relations({"text": RATIO})[2]
+    assert "without overlap" in solve_count_relations({"text": REVERSE})[2]
+    assert solve_count_relations({"text": EMBEDDED})[3]["dependencies"] == {
+        "contacts": ["chips", "count"], "chips": ["strips", "count"],
+    }

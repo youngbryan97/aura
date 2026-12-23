@@ -1830,6 +1830,7 @@ _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 # These workers are pure, deterministic, and cheap enough that the result
 # can be derived again both on receipt and when retained evidence is used.
 _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
+    "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
     "prediction from observations": _observation_prediction,
@@ -1900,7 +1901,6 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "quantity bounds": bound_supplied_quantity, "python syntax": _python_syntax,
     "integer function plot": _integer_function_plot,
     **_REPLAYABLE_ENGINES,
-    "scale diagram": _scale_diagram,
     "thermal equilibration": _thermal_equilibration,
     "numeric scale": _numeric_scale,
     "lattice path": _lattice_path, "lattice tiles": _lattice_tiles,
