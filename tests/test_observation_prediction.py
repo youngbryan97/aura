@@ -15,6 +15,8 @@ from tests.test_prose_observations import (
     BOOLEAN_QUERY,
     DEMONSTRATION,
     REPEATED,
+    RATIONAL_AFFINE,
+    RATIONAL_THRESHOLD,
     THRESHOLD_QUERY,
     TRANSFER,
 )
@@ -26,6 +28,7 @@ QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 
 @pytest.mark.parametrize(("message", "answer"), (
     (QUERY, "33"), (BOOLEAN_QUERY, "true"), (THRESHOLD_QUERY, "true"),
     (REPEATED, "72"), (TRANSFER, "-3"), (EMBEDDED, "60"),
+    (RATIONAL_THRESHOLD, "true"), (RATIONAL_AFFINE, "19/6"),
 ))
 async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict

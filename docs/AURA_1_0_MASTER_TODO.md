@@ -128,6 +128,15 @@ model generations, HTTP 200 in the owning session and HTTP 404 in a
 different session. Health reported the vault and certification ready.
 [Signed chat receipts](evidence/SIGNED_INQUIRY_AND_SANDBOX_2026-12-22.json)
 
+The next signed build, `7c081b2ab`, retrieved a publisher-dated NASA
+article from December 22 and replayed the complete response on the
+findings follow-up. A separate Voyager lookup also completed. All
+three recorded zero model generations and returned HTTP 200 in the
+owning session and HTTP 404 in a different session. The vault and
+certification checks passed. The checked publication scope is the
+past seven days, ordered by observed publisher dates.
+[Signed dated publication receipts](evidence/SIGNED_DATED_PUBLICATION_2026-12-22.json)
+
 The unquoted Python request and its request to show output now reach one
 sandbox operation in the chat integration test. The response displays the
 captured output. A missing channel leaves delivery incomplete. The reader
@@ -145,6 +154,16 @@ checks the joint assignment against every original equation.
 A separate [Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/51222949744)
 checked the learning checkpoint that preserves coverage when a held-out
 reading lacks a selected field. Those trials used repository-authored tasks.
+
+The observation reader accepts exact decimal and fractional measurements.
+A cutoff proof uses open rational bounds when the measurements are
+fractional. The affine family derives a query as a linear combination
+of observed rows. It checks the resulting value, reports two fitting
+rules when the prediction varies, and derives a contradiction
+certificate when no affine rule fits. Seventy-three focused tests
+passed, including native chat ingress and the existing integer routes.
+An additional 980 generated rational cases agreed with enumeration or
+known affine laws. Signed replay of these new fractional cases is pending.
 
 ### Earlier continuation evidence
 

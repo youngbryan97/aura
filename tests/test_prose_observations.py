@@ -423,3 +423,97 @@ def test_thresholds_use_both_directions_and_keep_conflicting_input_roles_open():
     assert replay == {("batch sizes", -1, -2, True), ("spare trays", 1, 8, False)}
     assert predict_observed_threshold(fields=("batch sizes", "spare trays"),
                                       rows=rows[:2], inputs=(1, 6))["reason"] == "missing_outcome"
+
+
+RATIONAL_THRESHOLD = (
+    "When the inlet pressure is -1.5 and the reservoir level is 9, the signal is false. "
+    "The signal is true when the inlet pressure is 1.5 and the reservoir level is 9. "
+    "When the inlet pressure is 2.5 and the reservoir level is 3, the signal is true. "
+    "When the inlet pressure is -0.5 and the reservoir level is 3, the signal is false. "
+    "When the inlet pressure is 4 and the reservoir level is 5.2, what is the signal?"
+)
+
+
+def test_decimal_thresholds_and_discriminating_measurements_preserve_exact_values():
+    from fractions import Fraction
+    from core.cognition.observation_prediction import continue_observations, predict_from_observations, read_observation_prediction
+
+    assert read_observation_prediction(RATIONAL_THRESHOLD)
+    proof = predict_from_observations({"text": RATIONAL_THRESHOLD})[3]
+    assert proof["status"] == "proved" and proof["result"] is True
+    assert proof["thresholds"] == [
+        {"field": "inlet pressure", "sign": 1, "lower": "-1/2", "upper": "3/2", "lower_open": True},
+    ]
+    uncertain = RATIONAL_THRESHOLD.replace("inlet pressure is 4", "inlet pressure is 1/2")
+    proof = predict_from_observations({"text": uncertain})[3]
+    assert proof["reason"] == "ambiguous"
+    assert {row["prediction"] for row in proof["witnesses"]} == {False, True}
+    assert all(Fraction("-1/2") < Fraction(row["cutoff"]) <= Fraction("3/2") for row in proof["witnesses"])
+    probe = proof["proposed_observation"]
+    assert probe["fields"] == ["inlet pressure", "reservoir level"]
+    first, second = probe["inputs"]
+    response = f"When the inlet pressure is {first} and the reservoir level is {second}, the signal is false."
+    combined = continue_observations(uncertain, response)
+    assert combined and predict_from_observations({"text": combined})[3]["observations"] == 5
+    assert continue_observations(uncertain, response.replace(f"level is {second}", "level is 7")) is None
+    assert read_observation_prediction(uncertain.replace("1/2", "1/0")) is None
+
+
+RATIONAL_AFFINE = (
+    "When the mixing amount is 0.5 and the reserve is 2, the total is 3. "
+    "When the mixing amount is 1.5 and the reserve is 2, the total is 5. "
+    "The total is 3.5 when the reserve is 1 and the mixing amount is 1. "
+    "When the mixing amount is 0 and the reserve is -2, the total is 0. "
+    "When the mixing amount is 1/3 and the reserve is 3, what is the total?"
+)
+
+
+def test_fractional_prose_affine_prediction_is_certified_by_the_original_rows():
+    from fractions import Fraction
+    from core.cognition.observation_prediction import predict_from_observations, read_observation_prediction
+
+    assert read_observation_prediction(RATIONAL_AFFINE)
+    _, _, method, proof = predict_from_observations({"text": RATIONAL_AFFINE})
+    assert "Assuming" in method and proof["family"] == "exact_affine"
+    assert proof["status"] == "proved" and proof["result"] == "19/6"
+    weights = tuple(map(Fraction, proof["observation_weights"]))
+    rows = ((Fraction("0.5"), 2, 3), (Fraction("1.5"), 2, 5), (1, 1, Fraction("3.5")), (0, -2, 0))
+    assert sum(weights) == 1
+    assert sum(w * row[0] for w, row in zip(weights, rows)) == Fraction(1, 3)
+    assert sum(w * row[1] for w, row in zip(weights, rows)) == 3
+    assert sum(w * row[2] for w, row in zip(weights, rows)) == Fraction(19, 6)
+
+
+def test_rank_deficient_and_inconsistent_affine_examples_return_replayable_certificates():
+    from fractions import Fraction
+    from core.reasoning.observed_affine import predict_observed_affine
+
+    rows = [((Fraction(i, 2), Fraction(i)), i + 3) for i in range(4)]
+    fields = ("first", "second")
+    common = predict_observed_affine(fields=fields, rows=rows, inputs=(Fraction(5, 2), 5))
+    assert common["status"] == "proved" and common["result"] == "8"
+    ambiguous = predict_observed_affine(fields=fields, rows=rows, inputs=(Fraction(5, 2), 4))
+    assert ambiguous["reason"] == "ambiguous"
+    for witness in ambiguous["witnesses"]:
+        intercept, first, second = map(Fraction, witness["coefficients"])
+        assert all(intercept + first * values[0] + second * values[1] == outcome for values, outcome in rows)
+        assert intercept + first * Fraction(5, 2) + second * 4 == Fraction(witness["prediction"])
+    broken = [*rows[:-1], (rows[-1][0], 7)]
+    refuted = predict_observed_affine(fields=fields, rows=broken, inputs=(0, 0))
+    assert refuted["reason"] == "no_fit"
+    weights = tuple(map(Fraction, refuted["contradiction_weights"]))
+    assert sum(weights) == 0
+    assert all(sum(w * row[0][i] for w, row in zip(weights, broken)) == 0 for i in range(2))
+    assert sum(w * row[1] for w, row in zip(weights, broken)) == 1
+
+
+def test_equivalent_integral_spellings_do_not_change_the_hypothesis_family():
+    from core.cognition.observation_prediction import predict_from_observations
+
+    question = THRESHOLD_QUERY.replace("glass load is 8", "glass load is 8.0").replace(
+        "glass load is 6", "glass load is 12/2")
+    proof = predict_from_observations({"text": question})[3]
+    original = predict_from_observations({"text": THRESHOLD_QUERY})[3]
+    assert {k: v for k, v in proof.items() if k != "source_sha256"} == {
+        k: v for k, v in original.items() if k != "source_sha256"
+    }

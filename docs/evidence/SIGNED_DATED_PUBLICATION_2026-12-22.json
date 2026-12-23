@@ -1,0 +1,44 @@
+{
+  "runtime_commit": "7c081b2ab6c653ec42a545cca47ed28554435753",
+  "source_verified": true,
+  "source_current": true,
+  "certification_ready": true,
+  "conversation_ready": true,
+  "vault_state": "ready",
+  "cases": {
+    "recent-news": {
+      "request_sha256": "ce3ae5d7c8b0d1d265d64f98158a7e2645ee7f77b66d63d845dd78d0d18d0948",
+      "delivery_terminal": true,
+      "route": "bound_inquiry_observed",
+      "response": "From the web · publisher-dated within the past 7 days, newest observed first\n\n**[NASA Sets Artemis III Short Stack Rollout, Tanking Test Coverage - NASA](https://www.nasa.gov/news-release/nasa-sets-artemis-iii-short-stack-rollout-tanking-test-coverage/)** · nasa.gov · Published 2026-12-22T22:28:49+00:00\n3 min read # NASA Sets Artemis III Short Stack Rollout, Tanking Test Coverage Jennifer M. Dooren Dec 22, 2026 MEDIA ADVISORY M26-097 ### NASA Headquarters The SLS (Space Launch System) rocket core stage is integrated…",
+      "response_sha256": "cd037ac3b1396b79aec75a0fc40d4d1701d2370929efc5bc095d70461370ad6a",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "news-followup": {
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "delivery_terminal": true,
+      "route": "bound_inquiry_delivery_replayed",
+      "response": "From the web · publisher-dated within the past 7 days, newest observed first\n\n**[NASA Sets Artemis III Short Stack Rollout, Tanking Test Coverage - NASA](https://www.nasa.gov/news-release/nasa-sets-artemis-iii-short-stack-rollout-tanking-test-coverage/)** · nasa.gov · Published 2026-12-22T22:28:49+00:00\n3 min read # NASA Sets Artemis III Short Stack Rollout, Tanking Test Coverage Jennifer M. Dooren Dec 22, 2026 MEDIA ADVISORY M26-097 ### NASA Headquarters The SLS (Space Launch System) rocket core stage is integrated…",
+      "response_sha256": "cd037ac3b1396b79aec75a0fc40d4d1701d2370929efc5bc095d70461370ad6a",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    },
+    "ordinary": {
+      "request_sha256": "8782c09988e2c76fe8ea76587e5dba3939c910a1b5996fd447886170e4feab06",
+      "delivery_terminal": true,
+      "route": "bound_inquiry_observed",
+      "response": "From the web\n\n**[Voyager - NASA Science](https://science.nasa.gov/mission/voyager/)** · science.nasa.gov\nExplore This Section # Voyager Interstellar Messengers Active Mission milestone Voyager 1 Reaches a Distance One Light-Day Away From Earth where Where are Voyager 1 and Voyager 2 Now? What What’s on the Golden Record…",
+      "response_sha256": "822ef872e28d0c6a8af17c6c278991e23bc3f79bc96a2f36976d2a712e7c1fe1",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true,
+      "original_session_http": 200,
+      "other_session_http": 404
+    }
+  },
+  "scope": "The signed runtime retrieved one publisher-dated entry, replayed the original delivered result and separately completed an undated general lookup. The check covers retrieval and response custody."
+}

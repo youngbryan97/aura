@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
+    observation_periods,
     read_named_values,
     read_observations,
     split_conditional,
@@ -39,7 +41,7 @@ class _Question:
     target: str
     fields: tuple[str, ...]
     observations: tuple[TaskInstance, ...]
-    inputs: tuple[int | bool, ...]
+    inputs: tuple[int | bool | Fraction, ...]
     passage: PassageReading | None = None
     reference: str = ""
 
@@ -112,18 +114,23 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
-    examples, separator, question = text.strip().rpartition(".")
-    if not separator or not question.rstrip().endswith("?"):
+    text = text.strip()
+    boundaries = observation_periods(text)
+    if not boundaries:
+        raise ValueError("The observations need a final question about a new case.")
+    end = boundaries[-1]
+    examples, question = text[:end], text[end + 1:]
+    if not question.rstrip().endswith("?"):
         raise ValueError("The observations need a final question about a new case.")
     # A known conditional schema remains one data set, even when clauses
     # trade places. Only failure to identify that schema may start a search
     # for two frames. Failed checks on named inputs must stay failures.
     try:
         fields, target, rows = read_observations(
-            examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
+            examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, exact_rational=True,
         )
     except ValueError:
-        if not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
+        if re.search(r"[0-9][./][0-9]", text) or not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
             raise
         reference = ""
         try:
@@ -145,23 +152,27 @@ def _read_question(text: str) -> _Question:
     label = " ".join(outcome_question["label"].casefold().split())
     if not valid_label(label):
         raise ValueError("The question must name a single outcome.")
-    values = read_named_values(condition)
+    values = read_named_values(condition, exact_rational=True)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
-    kinds = tuple(type(values[field]) for field in fields)
-    output_kind = type(rows[0]["output"])
-    if (len(set(kinds)) != 1 or (kinds[0] is bool and output_kind is int)
-            or any(type(row["output"]) is not output_kind or tuple(map(type, row["inputs"])) != kinds for row in rows)):
+    kinds = {type(values[field]) for field in fields} | {type(value) for row in rows for value in row["inputs"]}
+    outputs = {type(row["output"]) for row in rows}
+    numeric = {int, Fraction}
+    if ((kinds != {bool} and not kinds <= numeric) or (outputs != {bool} and not outputs <= numeric)
+            or (kinds == {bool} and outputs != {bool})):
         raise ValueError("The observations and question disagree on their input or outcome types.")
-    observed = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
+    input_type = Fraction if Fraction in kinds else bool if kinds == {bool} else int
+    output_type = Fraction if Fraction in outputs else bool if outputs == {bool} else int
+    observed = tuple(TaskInstance(tuple(input_type(value) for value in row["inputs"]), output_type(row["output"]))
+                     for row in rows)
     if len({row.inputs for row in observed}) != len(observed):
         raise ValueError("Supply distinct observed cases so each observation is counted once.")
-    return _Question(label, fields, observed, tuple(values[field] for field in fields))
+    return _Question(label, fields, observed, tuple(input_type(values[field]) for field in fields))
 
 
 def read_observation_prediction(said: str) -> dict[str, str] | None:
     """Bind the entire statement or let the ordinary turn handle it."""
-    if len(said) > _TEXT_LIMIT or not said.rstrip().endswith("?") or said.count(".") < 4:
+    if len(said) > _TEXT_LIMIT or not said.rstrip().endswith("?") or len(observation_periods(said)) < 4:
         return None
     try:
         _read_question(said)
@@ -186,7 +197,7 @@ def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str,
 
 
 def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
-    """Check every cutoff on each integer field and carry concrete rivals back."""
+    """Check every cutoff on each exact numeric field and carry concrete rivals back."""
     from core.reasoning.observed_thresholds import predict_observed_threshold
 
     evidence = predict_observed_threshold(
@@ -204,7 +215,7 @@ def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[st
         alternatives = []
         for rule in evidence["witnesses"]:
             comparison = "at least" if rule["sign"] == 1 else "at most"
-            cutoff = rule["sign"] * rule["cutoff"]
+            cutoff = rule["sign"] * Fraction(rule["cutoff"])
             result_word = str(rule["prediction"]).lower()
             alternatives.append(f'{rule["field"]} {comparison} {cutoff} gives {result_word}')
         method = (f"{scope} Both rules fit every observation. On the new inputs, "
@@ -219,6 +230,27 @@ def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[st
     else:
         method = f"{scope} A cutoff needs observations of both outcomes."
     return asked, "an unresolved result", method, evidence
+
+
+def _predict_affine(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
+    from core.reasoning.observed_affine import predict_observed_affine
+
+    proof = predict_observed_affine(
+        fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
+        inputs=question.inputs,
+    )
+    proof["source_sha256"] = source
+    scope = "Assuming a constant plus a weighted sum of the measured quantities."
+    if proof["status"] == "proved":
+        method = (f"{scope} Every fitting affine rule gives {proof['result']}. "
+                  "The exact combination of the observations verifies that value.")
+        return asked, proof["result"], method, proof
+    if proof["reason"] == "ambiguous":
+        left, right = proof["witnesses"]
+        method = f"{scope} Two checked rules fit every observation and give {left['prediction']} and {right['prediction']} here."
+    else:
+        method = f"{scope} The observations are inconsistent with that family of rules."
+    return asked, "an unresolved result", method, proof
 
 
 def _calculation(program: Program, inputs: tuple[int, ...]) -> str:
@@ -410,6 +442,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             return _predict_boolean(question, asked, source)
         if type(question.observations[0].output) is bool:
             return _predict_threshold(question, asked, source)
+        if type(question.inputs[0]) is Fraction or type(question.observations[0].output) is Fraction:
+            return _predict_affine(question, asked, source)
         if question.reference:
             return _transfer(question, source, evidence)
         pool, viable = _candidates(question.observations, question.inputs)
@@ -463,14 +497,14 @@ def continue_observations(previous: str, said: str) -> str | None:
         return None
     before = _read_question(previous)
     count = before.passage.sentences_per_case if before.passage else 1
-    parts = previous.strip().rsplit(".", count)
-    examples = parts[0] + "."
+    end = observation_periods(previous)[-count] + 1
+    examples, earlier_question = previous[:end], previous[end:]
     if said.rstrip().endswith("?"):
         combined = examples + " " + said.strip()
     else:
-        if type(before.inputs[0]) is bool or said.count(".") != count:
+        if type(before.inputs[0]) is bool or len(observation_periods(said)) != count:
             return None
-        combined = examples + " " + said.strip() + " " + ".".join(parts[1:]).strip()
+        combined = examples + " " + said.strip() + " " + earlier_question.strip()
     if read_observation_prediction(combined) is None:
         return None
     after = _read_question(combined)
@@ -486,6 +520,7 @@ def continue_observations(previous: str, said: str) -> str | None:
         prior = predict_from_observations({"text": previous})[3]
         proposal = prior.get("proposed_observation")
         if (len(after.observations) != len(before.observations) + 1 or before.inputs != after.inputs
-                or not proposal or proposal["inputs"] != list(after.observations[-1].inputs)):
+                or not proposal or tuple(Fraction(value) if isinstance(value, str) else value
+                                         for value in proposal["inputs"]) != after.observations[-1].inputs):
             return None
     return combined
