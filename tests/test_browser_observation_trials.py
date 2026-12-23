@@ -20,16 +20,16 @@ from core.runtime.page_gateway import get_page_gateway, page_script
 
 
 def test_opaque_controls_are_bound_to_semantics_not_position() -> None:
-    a = ["button", "deliberately awkward ' ] selector", False, None]
-    b = ["checkbox", "Include returns", False, True]
-    c = ["button", "Not ready", True, None]
+    a = ["button", "deliberately awkward ' ] selector", False, None, []]
+    b = ["checkbox", "Include returns", False, True, []]
+    c = ["button", "Not ready", True, None, []]
     first, actions = _inventory({"fields": ["Draft"], "rows": [a, b, c, None]})
     second, reordered = _inventory({"fields": ["Draft"], "rows": [c, b, a]})
     assert first == second and actions.keys() == reordered.keys()
     assert len(actions) == 2 and all(len(key) == 64 for key in actions)
     assert sorted(actions.values()) == [0, 1]
     assert sorted(reordered.values()) == [1, 2]
-    assert first != _inventory({"fields": ["Draft"], "rows": [a, [*b[:3], False], c]})[0]
+    assert first != _inventory({"fields": ["Draft"], "rows": [a, [*b[:3], False, []], c]})[0]
     with pytest.raises(TraceReadStopped, match="ambiguous_control"):
         _inventory({"fields": [], "rows": [a, a]})
 
@@ -104,6 +104,8 @@ def test_refuse_partial_or_ambiguous_inventories_and_unearned_goals(tmp_path: Pa
     async def run() -> None:
         examples = [
             ("<button>Go</button><button>Go</button>", "ambiguous_control"),
+            ('<section aria-label="Same"><button>Go</button></section>'
+             '<section aria-label="Same"><button>Go</button></section>', "ambiguous_control"),
             ("<button>Go</button><input type=text>", "incomplete_control_inventory"),
             ("<script>localStorage.setItem('out','1')</script><p>Done</p>", "goal_already_present"),
             ("""<button onclick="document.body.textContent = 'Saved!'">Save</button>""",
@@ -223,5 +225,38 @@ def test_compare_an_evaluator_on_a_separate_verified_form(tmp_path: Path) -> Non
             compare_browser_trial_outcomes(learned, learned)
         with pytest.raises(ValueError, match="closed trial"):
             compare_browser_trial_outcomes(learned, {**later, "require_closed_inventory": False})
+
+    asyncio.run(run())
+
+
+def test_visible_groups_bind_repeated_action_labels_in_an_unfamiliar_form(tmp_path: Path) -> None:
+    async def run() -> None:
+        markup = """
+        <fieldset><legend>Calibration request</legend>
+          <button onclick="const root = this.closest('fieldset');
+              root.innerHTML = '<legend>Calibration review</legend><button onclick=finish()>Continue</button>'">
+            Continue
+          </button>
+        </fieldset>
+        <section aria-label="Discard draft">
+          <button onclick="document.body.textContent = 'Draft closed'">Continue</button>
+        </section>
+        <script>
+        function finish() {
+            localStorage.setItem('approval', 'calibrated');
+            document.body.textContent = 'Calibration recorded';
+        }
+        </script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            result = await run_browser_observation_trial(
+                fresh, load, storage_key="approval", expected_value="calibrated",
+                history_depth=2, close_inventory=True,
+            )
+            assert result["status"] == "verified", result["reason"]
+            assert result["acquisition"]["model"]["status"] == "proved"
+            assert len(result["replay"]["actions"]) == 2
+            assert len(set(result["replay"]["actions"])) == 2
+            assert result["replay"]["reason"] == "goal_confirmed"
 
     asyncio.run(run())

@@ -57,7 +57,7 @@ _READ = page_script(r"""nodes => {
         }
         if (e.tabIndex >= 0 || e.isContentEditable || e.onclick || e.matches(
             'input,select,textarea,a[href],summary,audio[controls],video[controls],[draggable="true"],' +
-            '[role]:not([role="status"],[role="alert"],[role="heading"],[role="main"],[role="group"])'))
+            '[role]:not([role="status"],[role="alert"],[role="heading"],[role="main"],[role="group"],[role="region"])'))
             return fail('incomplete_control_inventory');
     }
     const fields = [];
@@ -70,14 +70,25 @@ _READ = page_script(r"""nodes => {
         }
     }
     if (fields.join(' ').length > 4096) return fail('surface_too_large');
+    const normalized = text => (text || '').trim().replace(/\s+/g, ' ');
+    const context = element => {
+        const path = [];
+        for (let group = element.parentElement; group && group !== document.body; group = group.parentElement) {
+            if (!group.matches('fieldset,section,[role="group"],[role="region"]')) continue;
+            const legend = group.matches('fieldset') && group.querySelector(':scope > legend');
+            const name = normalized(group.getAttribute('aria-label') || (legend && visible(legend) && legend.innerText));
+            if (name) path.unshift(name);
+        }
+        return path;
+    };
     const rows = nodes.map(e => {
         if (!visible(e)) return null;
         const checkbox = e.matches('input');
-        const label = (e.getAttribute('aria-label') || (checkbox ?
-            Array.from(e.labels).map(l => l.innerText).join(' ') : e.innerText)).trim().replace(/\s+/g, ' ');
+        const label = normalized(e.getAttribute('aria-label') || (checkbox ?
+            Array.from(e.labels).map(l => l.innerText).join(' ') : e.innerText));
         const disabled = e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
         return [checkbox ? 'checkbox' : 'button', label, disabled,
-                checkbox ? e.checked : e.getAttribute('aria-pressed')];
+                checkbox ? e.checked : e.getAttribute('aria-pressed'), context(e)];
     });
     return {fields, rows};
 }""")
@@ -92,10 +103,13 @@ def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int]]:
     for index, row in enumerate(result["rows"]):
         if row is None:
             continue
-        role, name, disabled, state = row
+        role, name, disabled, state, context = row
         if not name or len(name) > 128:
             raise TraceReadStopped("invalid_control_name", {})
-        key = canonical_request_hash([role, name])
+        if len(context) > 8 or any(len(group) > 128 for group in context):
+            raise TraceReadStopped("unsupported_control_scope", {})
+        identity = [role, name, context] if context else [role, name]
+        key = canonical_request_hash(identity)
         if key in controls:
             raise TraceReadStopped("ambiguous_control", {})
         controls[key] = [disabled, state]
