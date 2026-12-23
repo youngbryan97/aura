@@ -157,3 +157,12 @@ async def test_confirmation_timeout_is_deferred_in_chat(monkeypatch):
     assert not answer.complete and answer.deferred and answer.receipt is None
     _, status = await read_explicit_floor_problem(text, floor_problem_from_message(text))
     assert status == floor_execution.FLOOR_INPUT_DEFERRED
+
+
+@pytest.mark.parametrize("participant", ["Nobody", "Neither", "Everybody", "Anyone", "Someone", "Whoever", "Each"])
+def test_a_quantified_subject_does_not_name_an_individual_decision_maker(participant):
+    combined = f"{participant} picks an integer x from 0 to 1 to maximize the score."
+    separated = f"{participant} picks an integer x from 0 to 1. {participant} maximizes the score."
+    for premise in (combined, separated):
+        text = premise + " The score is x. What is the score under optimal play?"
+        assert read_choices(text) is None and floor_problem_from_message(text) is None

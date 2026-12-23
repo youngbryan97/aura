@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.language.quantity_relations import require_point_observations
-from core.learning.measurement_roles import align_measurements, question_names_condition
+from core.learning.measurement_roles import align_measurements, has_explicit_measurements, question_names_condition
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     observation_periods,
@@ -67,7 +67,10 @@ def _destination(text: str, start: int, arity: int, limit: int) -> PassageReadin
             body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start,
         )
     except ValueError:
-        return infer_passages(body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start)
+        passage = infer_passages(body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start)
+        if has_explicit_measurements(body, passage):
+            raise ValueError("The stated conditions did not align.") from None
+        return passage
     # A fixed named input or the other side of a correspondence cannot
     # disappear when the transfer enumerates possible register orders.
     if len(passage.roles) != arity + 1 or len(passage.input_columns) != arity:
@@ -126,7 +129,7 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
         # Preserve named measurements even when other sentences in the
         # same passage describe unnamed quantities.
         columns = []
-        for sentence in frame.split("."):
+        for sentence in re.split(r"\.|\s+and\s+", frame, flags=re.I):
             try:
                 columns.extend(read_named_values(sentence))
             except ValueError:
@@ -182,6 +185,9 @@ def _read_question(text: str) -> _Question:
         reference = ""
         try:
             passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+            if has_explicit_measurements(text, passage):
+                raise ValueError("Use the measured conditions and outcome.")
+            _transfer_roles(text, passage)
         except ValueError:
             try:
                 passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)

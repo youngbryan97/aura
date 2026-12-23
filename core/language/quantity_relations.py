@@ -28,6 +28,8 @@ _TAIL = re.compile(r"\b(?:or (?:more|less|fewer|so|above|below)|at (?:least|most
 _UNASSERTED = re.compile(
     r"\b(?:never|not|neither|nor|without|no|might|maybe|possibly|probably|suppose|unless)\b|n['’]t\b"
 )
+_MODAL = re.compile(r"\b(?:may|could|would|should|can)\b")
+_NOUN_CONTEXT = re.compile(r"\b(?:a|the|each|every|per|one|\d+) $")
 
 
 def require_point_observations(text: str) -> None:
@@ -37,11 +39,20 @@ def require_point_observations(text: str) -> None:
     observation problems. Uncertain readings and denied propositions supply
     no equalities, even when their words recur in every case.
     """
-    for sentence in _PHRASE.split(" ".join(text.casefold().split())):
+    normalized = " ".join(text.casefold().split())
+    start = 0
+    for stop in (*_PHRASE.finditer(normalized), None):
+        sentence = normalized[start:stop.start() if stop else None]
+        start = stop.end() if stop else len(normalized)
         quantities = tuple(_VALUE.finditer(sentence))
         if not quantities:
             continue
-        if _UNASSERTED.search(sentence):
+        question = stop is not None and stop[0] == "?"
+        hypothetical = not question and any(
+            modal[0] != "can" or not _NOUN_CONTEXT.search(sentence[:modal.start()])
+            for modal in _MODAL.finditer(sentence)
+        )
+        if _UNASSERTED.search(sentence) or hypothetical:
             raise ValueError("A denied or hypothetical quantity is not an observed value.")
         previous = 0
         for index, quantity in enumerate(quantities):

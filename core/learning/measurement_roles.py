@@ -123,6 +123,29 @@ def _question_roles(role: Role) -> set[Role]:
     return possible | {Role("", prefix, units or "") for prefix in prefixes}
 
 
+def has_explicit_measurements(text: str, passage: PassageReading) -> bool:
+    """A repeated numeric frame must not erase the roles its first case declares.
+
+    Inference already checked the same words and punctuation in every case.
+    Keep multi-quantity phrases such as "3 beams of 5 lumens each" available
+    to that reader when there is no individual clause for each value.
+    """
+    frame = ".".join(text.strip().split(".")[:passage.sentences_per_case]).casefold() + "."
+    roles = set()
+    directed = False
+    for case in _SENTENCE.finditer(frame):
+        try:
+            quantities = _sentence(frame, case)
+        except ValueError:
+            continue
+        for item in quantities:
+            if item.role in roles:
+                raise ValueError("A repeated frame assigns multiple values to one measurement.")
+            roles.add(item.role)
+            directed |= bool(item.role.context)
+    return directed and passage.sentences_per_case == 1
+
+
 def question_names_condition(text: str) -> bool:
     """Never recover an unknown in a condition by using a weaker positional frame."""
     last = text[text.rfind(".") + 1:]

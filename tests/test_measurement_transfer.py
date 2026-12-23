@@ -121,3 +121,40 @@ def test_transfer_is_independent_of_entity_names_statement_order_and_the_positio
             assert guess[1] == "11", case
             assert guess[3]["matching_orders"] == ([[1, 0]] if first else [[0, 1]])
             assert passes_required_replay("prediction from observations", case, guess)
+
+
+def _repeated(frame):
+    examples = [(8, 3, 5), (4, 9, -5), (10, 7, 3), (5, 2, 3), (2, 4, -2), (3, -1, 4)]
+    return " ".join(frame.format(*values) + "." for values in examples) + " " + frame.format(16, 13, "how many") + "?"
+
+
+@pytest.mark.parametrize("text", [
+    _repeated("When the trim is {} and the trim is {}, the net is {}"),
+    _repeated("With {} bolts and {} bolts, the rack holds {} gears"),
+    _repeated("The trim is {}. The trim is {}. The net is {}"),
+    _repeated("The trim is {} and the trim is {}. The net is {}"),
+    _repeated("{} marks and {} marks, yielding {} marks"),
+    _repeated("For {} bolts and {} pins, the rack may hold {} gears"),
+    SOURCE + " For 3 losses and 10 losses, the gauge shows 7 points. "
+    "For 7 losses and 3 losses, the gauge shows -4 points. For 16 losses and 13 losses, the gauge shows how many points?",
+    SOURCE + " " + NEW.replace("shows", "may show") + " " + QUERY,
+    SOURCE + " " + NEW.replace("shows", "could show") + " " + QUERY,
+])
+def test_positional_alignment_cannot_turn_denied_measurement_roles_into_inputs(text):
+    assert read_observation_prediction(text) is None
+    proof = predict_from_observations({"text": text})[3]
+    assert proof["status"] == "unresolved" and "result" not in proof
+
+
+def test_identical_units_are_allowed_when_their_roles_are_different():
+    text = _repeated("With {} incoming bolts and {} outgoing bolts, the rack shows {} bolts")
+    proof = predict_from_observations({"text": text})[3]
+    assert proof["result"] == 3
+    assert proof["reading"]["schema"] == "aura.aligned_measurements.v1"
+
+
+def test_a_container_and_a_question_do_not_assert_possibilities_as_data():
+    text = _repeated("With {} incoming bolts and {} outgoing bolts, the can holds {} bolts")
+    assert predict_from_observations({"text": text})[3]["result"] == 3
+    text = REFERENCE + " When the supply is 16 and the trim is 13, what would be the margin?"
+    assert predict_from_observations({"text": text})[3]["result"] == 3

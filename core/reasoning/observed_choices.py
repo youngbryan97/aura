@@ -12,7 +12,10 @@ from dataclasses import dataclass
 from core.language.formal_clauses import formal_clauses
 
 _NAME = r"[A-Za-z][A-Za-z0-9_]{0,31}"
-_AGENT = rf"(?P<agent>{_NAME})"
+# An indefinite or quantified noun phrase needs its own binding and
+# scope. Treating it as an identifier can reverse a negative assertion.
+_QUANTIFIED = r"(?:(?:some|any|every|no)(?:one|body|thing)?|neither|either|none|each|both|all|whoever|who)"
+_AGENT = rf"(?P<agent>(?!{_QUANTIFIED}\b){_NAME})"
 _TARGET = rf"(?:the )?(?P<target>{_NAME})"
 _OP = r"(?P<direction>max|min)imi[sz]e"
 _LIST = rf"{_NAME}(?:(?:, |,? and ){_NAME})*"
