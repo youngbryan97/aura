@@ -586,7 +586,8 @@ def solve_factored_floor_game(
                     assignment = dict(zip(earlier, row, strict=True))
                     options = _ordered(domains[index])
 
-                    def scored(options=options, assignment=assignment, bucket=bucket, index=index) -> Iterable[tuple[int, int]]:
+                    def scored(options: Iterable[int] = options, assignment: dict[int, int] = assignment,
+                               bucket: list[_Factor] = bucket, index: int = index) -> Iterable[tuple[int, int]]:
                         nonlocal reduction_rows
                         for action in options:
                             meter.step(len(bucket))

@@ -9,11 +9,14 @@ import asyncio
 import logging
 import time
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.errors import record_degradation
 from core.together.a_with import HER, THEM, Together, With, get_together
 from core.together.her_answer import her_answer
+
+if TYPE_CHECKING:
+    from core.conversation.our_shared_past import SharedPastScope
 
 logger = logging.getLogger("Aura.Together")
 
@@ -232,7 +235,7 @@ class TakingItUp:
         return {"this_turn": turn, "withs": self._withs().status()}
 
 
-def _audience():
+def _audience() -> SharedPastScope | None:
     from core.conversation.our_shared_past import current_shared_past_scope
 
     return current_shared_past_scope()

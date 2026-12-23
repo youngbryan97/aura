@@ -152,7 +152,7 @@ def _link_label(phrase: str) -> str:
     return phrase
 
 
-def _partition(text: str, max_rows: int, offset: int):
+def _partition(text: str, max_rows: int, offset: int) -> tuple[list[re.Match[str]], tuple[tuple[str, str, int, int], ...]]:
     """Move just the question for alignment. Never sort or rewrite the evidence."""
     sentences = list(_SENTENCE.finditer(text))
     if "".join(sentence[0] for sentence in sentences) != text.rstrip():
