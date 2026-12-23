@@ -115,6 +115,7 @@ from core.kernel.turn_door import (
     observe_the_person,
     stamp_closure,
 )
+from core.subject.as_imported import empty_slots_of_late_modules, restore_modules, watch_imports
 from core.subject.language_organ import (
     DeterministicMind,
     bring_up_language,
@@ -132,7 +133,6 @@ from core.subject.snapshot import (  # noqa: E402
     _DeclaredHost,
     _differs,
     _effort_state,
-    _empty_again,
     _empty_module_slots,
     _held,
     _HeldObserver,
@@ -148,7 +148,6 @@ from core.subject.snapshot import (  # noqa: E402
     _restore_intentions,
     _restore_layers,
     _restore_lifetime_last,
-    _restore_module_state,
     _restore_moments,
     _restore_organ,
     _restore_services,
@@ -345,6 +344,7 @@ class SubjectRuntime(_HeldHost):
         stood_still = (set(before_modules) | set(after_modules)) - moved(before_modules, after_modules)
         self.forked_modules = None
         self.empty_at_calibration = _empty_module_slots()
+        watch_imports()
         return {
             "services_carried": sorted(self.forked_services),
             "services_seen": len(before_services | after_services.keys()),
@@ -510,7 +510,7 @@ class SubjectRuntime(_HeldHost):
     def _empty_slots(self) -> frozenset[str]:
         if self.empty_at_calibration is None:
             return _empty_module_slots()
-        return _empty_module_slots(self.empty_at_calibration)
+        return _empty_module_slots(self.empty_at_calibration) | empty_slots_of_late_modules()
 
     def restore(self, snapshot: Snapshot) -> None:
         # Every reading of `time.monotonic` the snapshot copied comes back at
@@ -549,8 +549,7 @@ class SubjectRuntime(_HeldHost):
         self._restore_phases(snapshot.phases)
         _restore_singletons(snapshot.singletons)
         _restore_chaos(snapshot.chaos)
-        _restore_module_state(snapshot.module_state)
-        _empty_again(snapshot.empty_module_slots)
+        restore_modules(snapshot.module_state, snapshot.empty_module_slots)
         _restore_services(snapshot.services)
         _restore_layers(self.organism, snapshot.layers)
         _restore_effort(snapshot.effort)

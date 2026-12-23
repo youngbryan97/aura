@@ -10,6 +10,7 @@ of them started each arm a record longer than the arm before.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import sys
 import types
 from collections import deque
@@ -143,6 +144,9 @@ def test_no_module_global_grows_from_one_arm_to_the_next() -> None:
                 runtime.restore(snapshot)
                 starts.append(sizes())
                 await runtime.turn_once(conversation)
+                # What the first tie in her workspace brings in, made to happen in every arm.
+                importlib.import_module("core.cognition.substate").get_impasse_bus()
+                importlib.import_module("core.cognition.cognitive_event").get_event_graph()
             return starts
 
     try:
