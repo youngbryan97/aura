@@ -78,6 +78,7 @@ OUTSIDE_K: dict[str, str] = {
     # Labels on the record of how this state came to be. They are read back by
     # tooling and by the lineage graph, and nothing computes from them.
     "parent_state_id": "which state this one descended from: lineage bookkeeping, not a quantity",
+    "grown_from_id": "which saved state this one was made from: it decides whether a save is refused, never what the state holds",
     "lineage_entity_id": "the same",
     "lineage_signature": "the signature over that lineage record",
     "transition_cause": "why the last transition happened, kept for the record",

@@ -50,6 +50,7 @@ from core.phases.identity_reflection import IdentityReflectionPhase
 from core.phases.initiative_generation import InitiativeGenerationPhase
 from core.phases.memory_consolidation import MemoryConsolidationPhase
 from core.phases.memory_retrieval import MemoryRetrievalPhase
+from core.phases.motivation_update import MotivationUpdatePhase
 from core.phases.proprioceptive_loop import ProprioceptiveLoop
 from core.phases.response_generation import ResponseGenerationPhase
 from core.phases.sensory_ingestion import SensoryIngestionPhase
@@ -71,6 +72,7 @@ _LEGACY_PIPELINE_PREFIX: tuple[PhaseSpec, ...] = (
     PhaseSpec("memory_retrieval", "memory_retrieval_phase", MemoryRetrievalPhase),
     PhaseSpec("conversational_dynamics", "conversational_dynamics_phase", ConversationalDynamicsPhase),
     PhaseSpec("affect_update", "affect_phase", AffectUpdatePhase),
+    PhaseSpec("motivation_update", "motivation_phase", MotivationUpdatePhase),
     PhaseSpec(
         "cognitive_integration",
         "cognitive_integration_phase",

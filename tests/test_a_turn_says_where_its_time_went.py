@@ -29,7 +29,7 @@ def _clean():
 def test_latency_has_a_bounded_vocabulary() -> None:
     assert LATENCY_COMPONENTS == {
         "queue", "retrieval", "prefill", "decode", "tool", "delivery", "preparation",
-        "discourse", "affect", "state_commit", "turn_learning", "binding",
+        "discourse", "affect", "motivation", "state_commit", "turn_learning", "binding",
     }
 
 

@@ -238,7 +238,9 @@ class _RunsTheThinkingLoop:
         """
         from .cognitive_engine import _begin_provenance, _complete_provenance, record_degradation
 
-        wanted = (("ConversationalDynamicsPhase", "discourse"), ("AffectUpdatePhase", "affect"))
+        # And her needs, which a message serves or sets back (core/motivation/what_she_made_of_it.py).
+        wanted = (("ConversationalDynamicsPhase", "discourse"), ("AffectUpdatePhase", "affect"),
+                  ("MotivationUpdatePhase", "motivation"))
         by_name = {type(phase).__name__: phase for phase in self._phases}
         for name, component in wanted:
             phase = by_name.get(name)

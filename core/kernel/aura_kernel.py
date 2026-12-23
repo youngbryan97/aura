@@ -286,7 +286,6 @@ class AuraKernel(_TicksAndShutsDown):
         self.phi_phase = PhiConsciousnessPhase(self)
         self.affect_phase = AffectUpdatePhase(self)
         self.cognitive_integration = CognitiveIntegrationPhase(self)
-        self.motivation_phase = MotivationUpdatePhase(self)
         self.routing_phase = CognitiveRoutingPhase(self)
         self.unity_phase = UnityBindingPhase(self)
         self.response_phase = UnitaryResponsePhase(self)

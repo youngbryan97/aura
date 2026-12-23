@@ -100,7 +100,7 @@ async def test_own_work_and_current_conversation_supply_their_own_appraisal_subj
     assert subjects == ["Explain how the pendulum moves", "Restore the field notes"]
 
 
-def test_a_quick_reply_turn_runs_the_conversation_then_affect():
+def test_a_quick_reply_turn_runs_the_conversation_then_affect_then_her_needs():
     from core.brain.cognitive_engine_thinking_loop import _RunsTheThinkingLoop
 
     ran: list[str] = []
@@ -111,11 +111,12 @@ def test_a_quick_reply_turn_runs_the_conversation_then_affect():
             return state
         return type(name, (), {"execute": staticmethod(execute)})()
 
-    engine = SimpleNamespace(_phases=[phase("AffectUpdatePhase"), phase("MemoryRetrievalPhase"), phase("ConversationalDynamicsPhase")])
+    engine = SimpleNamespace(_phases=[phase(name) for name in (
+        "MotivationUpdatePhase", "AffectUpdatePhase", "MemoryRetrievalPhase", "ConversationalDynamicsPhase")])
     state = object()
     out = asyncio.run(_RunsTheThinkingLoop._feel_the_quick_turn(engine, state, "you were wrong"))
     assert out is state
-    assert ran == ["ConversationalDynamicsPhase", "AffectUpdatePhase"]
+    assert ran == ["ConversationalDynamicsPhase", "AffectUpdatePhase", "MotivationUpdatePhase"]
 
 
 def test_earlier_speech_is_read_only_in_the_admitted_conversation():

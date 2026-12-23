@@ -110,8 +110,20 @@ def test_the_commit_is_the_thing_that_is_all_or_nothing() -> None:
 
     source = inspect.getsource(StateRepository._process_commit_transaction)
     assert "approve_state_mutation" in source, "commits are constitutionally admitted"
-    assert "new_state.version <= current.version" in source, "stale writes are rejected"
+    assert "self._is_older(new_state, current)" in source, "stale writes are rejected"
     assert "return False" in source, "a refused commit publishes nothing"
+
+
+def test_a_state_is_stale_by_its_version_or_by_the_save_it_was_made_from() -> None:
+    from types import SimpleNamespace as State
+
+    from core.state.state_repository import StateRepository
+
+    newest = State(version=7, state_id="g", grown_from_id="g")
+    is_older = StateRepository._is_older
+    assert is_older(State(version=7, state_id="h", grown_from_id="g"), newest)
+    assert is_older(State(version=9, state_id="h", grown_from_id="f"), newest)
+    assert not is_older(State(version=8, state_id="h", grown_from_id="g"), newest)
 
 
 def test_commit_refusal_does_not_raise_into_the_tick() -> None:

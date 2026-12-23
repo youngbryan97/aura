@@ -239,7 +239,8 @@ def recording_turn(
 #: own. LIVE 20 November 2026 a 45 s turn said "unattributed 17.23s", and the route had timed and logged 11 s of it as
 #: preflight and preparation and kept neither.
 _WORK = frozenset({
-    "prefill", "decode", "binding", "tool", "retrieval", "discourse", "affect", "state_commit", "turn_learning",
+    "prefill", "decode", "binding", "tool", "retrieval", "discourse", "affect", "motivation", "state_commit",
+    "turn_learning",
 })
 _AROUND_WORK = frozenset({"queue", "delivery", "preparation"})
 
