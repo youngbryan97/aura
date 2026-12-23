@@ -72,3 +72,48 @@ def test_an_unaccounted_change_leaves_the_problem_open(old, new):
 def test_weakening_the_syntax_cannot_recover_the_wrong_measure(frame, question):
     text = " ".join(frame.format(x=x, y=x * 2) for x in range(2, 6))
     assert read_observation_prediction(text + " " + question) is None
+
+
+ANALOGY = (
+    "Think of “buses” as “trays”. When I say “seats”, I mean “slots”. "
+    "“passengers” are like bottles."
+)
+QUESTION = "How many passengers does the rack hold with 8 buses and 9 seats?"
+CASES = REQUEST.removeprefix("Okay, so ").split(". ")[:4]
+
+
+@pytest.mark.parametrize("position", range(6))
+def test_the_question_and_the_analogy_can_precede_or_interrupt_the_evidence(position):
+    parts = [*(case + "." for case in CASES), ANALOGY]
+    parts.insert(position, QUESTION)
+    text = "  " + " ".join(parts)
+    given = read_observation_prediction(text)
+    assert given
+    claim = predict_from_observations(given)
+    assert claim[1] == "72" and "“seats” → “slots”" in claim[2]
+    assert passes_required_replay("prediction from observations", given, claim)
+    evidence = claim[3]["reading"]
+    a, b = evidence["question_span"]
+    assert text[a:b] == QUESTION
+    for entry in evidence["correspondences"]:
+        a, b = entry["span"]
+        assert entry["question_role"] in text[a:b] and entry["observed_role"] in text[a:b]
+    evidence["correspondences"][0]["observed_role"] = "slots"
+    assert not passes_required_replay("prediction from observations", given, claim)
+
+
+def test_a_follow_up_does_not_add_the_old_prediction_to_the_training_examples():
+    first = QUESTION + " " + ANALOGY + " " + ". ".join(CASES) + "."
+    second = continue_observations(first, QUESTION.replace("8 buses", "11 buses"))
+    assert second and "8 buses" not in second
+    assert predict_from_observations({"text": second})[1] == "99"
+
+
+@pytest.mark.parametrize("change", [
+    ANALOGY + " Think of cranes as buses.", ANALOGY + " Think of days as hours.",
+    ANALOGY.replace("slots", "trays"), ANALOGY.replace("trays", "seats"),
+    ANALOGY.replace("buses", "bus"), ANALOGY.replace("like", "unlike"),
+    ANALOGY + " Ignore the first row.", ANALOGY.replace("“buses”", "“buses"),
+])
+def test_an_unused_or_ambiguous_correspondence_is_never_assumed(change):
+    assert read_observation_prediction(QUESTION + " " + change + " " + ". ".join(CASES) + ".") is None

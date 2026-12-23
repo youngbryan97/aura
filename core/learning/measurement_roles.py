@@ -53,7 +53,7 @@ def _clause(text: str, start: int, end: int, context: str) -> _Reading:
     if len(slots) != 1:
         raise ValueError("Each clause must name exactly one quantity.")
     slot, = slots
-    before = _words(chunk[:slot.start()], initial=not text[:start].rstrip() or text[:start].rstrip().endswith("."))
+    before = _words(chunk[:slot.start()], initial=not text[:start].rstrip() or text[:start].rstrip().endswith((".", "?")))
     after = _words(chunk[slot.end():])
     if not before and not after:
         raise ValueError("The quantity needs a role.")
@@ -135,21 +135,93 @@ def question_names_condition(text: str) -> bool:
     return any(reading.value is None and reading.role.context for reading in readings)
 
 
+_LINKS = (
+    re.compile(r"think of (.+?) as (.+)\.", re.I),
+    re.compile(r"(?:when I say|by) (.+?),? I mean (.+)\.", re.I),
+    re.compile(r"(.+?) (?:is|are) like (.+)\.", re.I),
+)
+
+
+def _link_label(phrase: str) -> str:
+    from core.language.typography import quotation_spans
+
+    if quotation_spans(phrase) == ((0, len(phrase)),):
+        phrase = phrase[1:-1]
+    if not valid_label(phrase.casefold()) or _CONTEXT.search(phrase) or _SLOT.search(phrase):
+        raise ValueError("An analogy must name two complete roles.")
+    return phrase
+
+
+def _partition(text: str, max_rows: int, offset: int):
+    """Move just the question for alignment. Never sort or rewrite the evidence."""
+    sentences = list(_SENTENCE.finditer(text))
+    if "".join(sentence[0] for sentence in sentences) != text.rstrip():
+        raise ValueError("The measurements must cover the whole problem.")
+    examples = []
+    links = []
+    used = set()
+    question = None
+    for sentence in sentences:
+        words = sentence[0].strip()
+        if words.endswith("?"):
+            question = sentence
+            continue
+        link = next((m for form in _LINKS if (m := form.fullmatch(words))), None)
+        if link is None:
+            examples.append(sentence)
+            continue
+        alias, name = map(_link_label, link.groups())
+        if alias == name or {alias, name} & used:
+            raise ValueError("A role cannot participate in competing or chained analogies.")
+        used.update((alias, name))
+        links.append((alias, name, offset + sentence.end() - len(words), offset + sentence.end()))
+    if question is None or not 4 <= len(examples) <= max_rows:
+        raise ValueError("The measurements need observations and a single question.")
+    return [*examples, question], tuple(links)
+
+
+def _match_question(row: list[_Reading], roles: tuple[Role, ...], links: tuple) -> list[_Reading]:
+    """Only whole, uniquely identified units may move. Preserve conditions and predicates."""
+    names = [role.after for role in roles]
+    translated = {alias: name for alias, name, _, _ in links}
+    if any(alias in names or names.count(name) != 1 for alias, name in translated.items()):
+        raise ValueError("A comparison must point to exactly one measured role.")
+    matched = []
+    consumed = set()
+    for item in row:
+        candidates = _question_roles(item.role) if item.value is None else {item.role}
+        matches = []
+        for candidate in candidates:
+            label = candidate.after
+            role = Role(candidate.context, candidate.before, translated.get(label, label))
+            if role in roles:
+                matches.append((role, label))
+        if len(matches) != 1:
+            raise ValueError("The question must identify one observed role per quantity.")
+        (role, label), = matches
+        if label in translated:
+            consumed.add(label)
+        matched.append(_Reading(role, item.span, item.value))
+    if consumed != translated.keys():
+        raise ValueError("Every stated comparison must participate in the question.")
+    return matched
+
+
 def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int = 0) -> PassageReading:
     """Prove a one-to-one alignment of complete sentences with the inferred roles."""
-    if len(text) > 4096 or not text.rstrip().endswith("?") or text.count("?") != 1 or offset < 0:
-        raise ValueError("The measurements need one final question.")
+    if len(text) > 4096 or text.count("?") != 1 or offset < 0:
+        raise ValueError("The measurements need one question.")
     speech = measured_speech(text)
     text = speech.text
     if re.search(r"[0-9],[0-9]", text):
         raise ValueError("A comma inside a number cannot separate two measurements.")
-    cases = list(_SENTENCE.finditer(text))
-    if not 4 <= len(cases) - 1 <= max_rows or "".join(case[0] for case in cases) != text.rstrip():
-        raise ValueError("The measurements must cover the whole problem.")
+    cases, links = _partition(text, max_rows, offset)
+    query = cases[-1]
     records = [_sentence(text, sentence) for sentence in cases]
     roles = tuple(item.role for item in records[0])
     if not 2 <= len(roles) <= max_inputs + 1 or len(set(roles)) != len(roles):
         raise ValueError("Each field needs a distinct, bounded role.")
+    records[-1] = _match_question(records[-1], roles, links)
     aligned = []
     target = None
     for i, row in enumerate(records):
@@ -159,10 +231,6 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
             if item.value is None:
                 if i != len(records) - 1 or target is not None:
                     raise ValueError("Only the final measurement may have one unknown.")
-                matches = _question_roles(role).intersection(roles)
-                if len(matches) != 1:
-                    raise ValueError("The question must identify one observed role.")
-                role, = matches
                 target = roles.index(role)
             if role in assignments:
                 raise ValueError("A role was assigned twice in one case.")
@@ -185,5 +253,8 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
         inputs=values, outputs=tuple(row[target].value for row in aligned[:-1]),
         spans=tuple(tuple((offset + a, offset + b) for a, b in (item.span for item in row)) for row in aligned),
         input_columns=inputs, target_column=target, sentences_per_case=1,
-        roles=tuple(role.name() for role in roles), repairs=speech.repairs, opening_end=speech.opening_end,
+        roles=tuple(role.name() for role in roles),
+        repairs=tuple(tuple(offset + pos for pos in edit) for edit in speech.repairs),
+        opening_end=offset + speech.opening_end, correspondences=links,
+        question_span=(offset + query.end() - len(query[0].lstrip()), offset + query.end()),
     )

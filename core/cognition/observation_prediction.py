@@ -112,6 +112,13 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
     return tuple(names[i] for i in passage.input_columns), names[passage.target_column]
 
 
+def _aligned_question(passage: PassageReading) -> _Question:
+    observed = tuple(TaskInstance(row, output)
+                     for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
+    fields = tuple(passage.roles[i] for i in passage.input_columns)
+    return _Question(passage.roles[passage.target_column], fields, observed, passage.inputs[-1], passage)
+
+
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
@@ -121,7 +128,8 @@ def _read_question(text: str) -> _Question:
     end = boundaries[-1]
     examples, question = text[:end], text[end + 1:]
     if not question.rstrip().endswith("?"):
-        raise ValueError("The observations need a final question about a new case.")
+        passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        return _aligned_question(passage)
     # A known conditional schema remains one data set, even when clauses
     # trade places. Only failure to identify that schema may start a search
     # for two frames. Failed checks on named inputs must stay failures.
@@ -144,8 +152,7 @@ def _read_question(text: str) -> _Question:
                 reference, passage = _paired_passages(text, _MAX_ROWS - 1)
                 fields, target = _transfer_roles(text[len(reference):], passage)
             else:
-                fields = tuple(passage.roles[i] for i in passage.input_columns)
-                target = passage.roles[passage.target_column]
+                return _aligned_question(passage)
         else:
             fields = tuple(f"column {i + 1}" for i in passage.input_columns)
             target = "missing quantity"
@@ -180,7 +187,7 @@ def _read_question(text: str) -> _Question:
 
 def read_observation_prediction(said: str) -> dict[str, str] | None:
     """Bind the entire statement or let the ordinary turn handle it."""
-    if len(said) > _TEXT_LIMIT or not said.rstrip().endswith("?") or len(observation_periods(said)) < 4:
+    if len(said) > _TEXT_LIMIT or said.count("?") != 1 or len(observation_periods(said)) < 4:
         return None
     try:
         _read_question(said)
@@ -505,6 +512,9 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if question.passage and question.passage.roles:
             reading = (f"I read “{question.target}” as the missing measurement. "
                        + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
+        if question.passage and question.passage.correspondences:
+            pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
+            reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
         if question.passage and question.passage.repairs:
             changes = ", ".join(
                 f"{old} → {text[kept:end]}"
@@ -543,8 +553,13 @@ def continue_observations(previous: str, said: str) -> str | None:
         return None
     before = _read_question(previous)
     count = before.passage.sentences_per_case if before.passage else 1
-    end = observation_periods(previous)[-count] + 1
-    examples, earlier_question = previous[:end], previous[end:]
+    if before.passage and before.passage.question_span:
+        start, stop = before.passage.question_span
+        examples = previous[:start] + " " + previous[stop:]
+        earlier_question = previous[start:stop]
+    else:
+        end = observation_periods(previous)[-count] + 1
+        examples, earlier_question = previous[:end], previous[end:]
     if said.rstrip().endswith("?"):
         combined = examples + " " + said.strip()
     else:
