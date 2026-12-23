@@ -787,6 +787,19 @@ async def _her_answer_settled(turn: Any, *, at_most_s: float) -> None:
         await asyncio.sleep(0.5)
 
 
+def _seen_on_display(player: Any, plays: dict[str, Any], seen: str) -> str:
+    """Only the visual channel of the on-screen player read for this sample."""
+    from core.conversation.our_shared_past import may_read_local_watch_history
+    from core.skills.watching_the_screen import OnTheirScreen
+
+    window = plays.get("observed_player_window")
+    if (not window or not seen or not isinstance(player, OnTheirScreen)
+            or (player.window or {}).get("kCGWindowNumber") != window
+            or not may_read_local_watch_history()):
+        return ""
+    return seen[:400]
+
+
 async def watch_in_a_with(open_player: Callable[[], Awaitable[Any]], request: str, *, title: str, url: str,
                           at_most_s: float | None = None, turn: Any = None, who: str = "", by: str = "",
                           **pace: float) -> None:
@@ -860,7 +873,8 @@ async def watch_in_a_with(open_player: Callable[[], Awaitable[Any]], request: st
         playing["moments"].append(moment)
         shown = " ".join(part for part in (moment.seen, moment.read) if part)[:400] or title
         # How much of it is new to her, not how unlike its words are from the last look's (WorthSaying).
-        held.shown(shown, time.time(), change=worth.took_in(moment))
+        held.shown(shown, time.time(), change=worth.took_in(moment),
+                   on_display=_seen_on_display(player, plays, moment.seen))
         at = float(moment.at or 0.0)
         moves.saw(at, getattr(moment, "sight", None), moment.seen)
         seconds = [row for row in (getattr(moment, "sounds", None) or []) if isinstance(row.get("loudness"), (int, float))]

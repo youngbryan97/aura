@@ -146,8 +146,10 @@ class _WhereItPlays:
         # box around every changed pixel took in the browser's sound icon and the page's progress bar too, and was the
         # whole window (LIVE 20 October 2026, on YouTube: her eyes described the page, its title and its views).
         top, bottom = _densest_run(playing.mean(axis=1))
+        if bottom <= top:
+            return None
         left, right = _densest_run(playing[top:bottom].mean(axis=0))
-        if bottom <= top or right <= left:
+        if right <= left:
             return None
         height, width = now.shape[:2]
         box = (left / width, top / height, right / width, bottom / height)
@@ -339,7 +341,8 @@ class OnTheirScreen:
                 self.at = self._place(reading, length)
                 stated = float(reading.at or 0.0)
                 ended = stated >= length - END_WITHIN_S or (reading.pause is None and self.at >= length - END_WITHIN_S)
-                return {"at": self.at, "duration": length, "ended": ended, "paused": reading.pause is None}
+                return {"at": self.at, "duration": length, "ended": ended, "paused": reading.pause is None,
+                        "observed_player_window": showing.get("kCGWindowNumber")}
         # Past its length, a window whose picture has not changed since the look before has stopped playing: a page
         # keeps its title when its video ends (LIVE 20 October 2026, a six-second film watched for two minutes).
         stopped = bool(self.duration_s) and played > self.duration_s and len(self.pictures) > 1 and \

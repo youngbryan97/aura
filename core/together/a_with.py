@@ -80,6 +80,8 @@ class Shown:
     what: str
     where: tuple[float, float, float, float] | None = None
     change: float | None = None
+    shared: bool = False
+    on_display: str = ""
 
 
 @dataclass
@@ -303,9 +305,10 @@ class With:
         where: tuple[float, float, float, float] | None = None,
         change: float | None = None,
         shared: bool = False,
+        on_display: str = "",
     ) -> Shown:
         """Retain a view and ground it jointly only when its audience is known."""
-        seen = Shown(at=at, what=str(what), where=where, change=change)
+        seen = Shown(at=at, what=str(what), where=where, change=change, shared=shared, on_display=on_display)
         self.field_of_view.append(seen)
         key = str(what).strip()
         if shared and key and not self.in_common(key):
@@ -420,6 +423,28 @@ class Together:
                 return False
             held.said(by, at, about=about, until=at, unprompted=unprompted)
             return True
+
+    def pointed_view(self, expected: With, said: str, *, at: float) -> str:
+        from core.conversation.our_shared_past import current_shared_past_scope
+        from core.runtime.principal_context import current_relational_principal
+        from core.together.pointing import pointing_depth, reading
+
+        depth = pointing_depth(said)
+        if depth is None or not expected.session_id or expected.session_id != current_conversation_session():
+            return ""
+        with self._lock:
+            held = self._withs.get((expected.session_id, expected.who))
+            if held is not expected or not held.open or at < held.began:
+                return ""
+            views = tuple(held.field_of_view)
+        scope = current_shared_past_scope()
+        principal = current_relational_principal()
+        if not principal or held.who != f"person:{principal}":
+            return ""
+        if scope and (scope.principal_id != principal or scope.session_id != held.session_id):
+            return ""
+        return reading(tuple(v for v in views if v.at >= held.began), at=at, depth=depth,
+                       allow_display=bool(scope and scope.includes_local_watch_history))
 
     def record_view(self, expected: With, title: str, words: set[str], *, began: float, at: float) -> bool:
         """Attach the view only when no newer observation overlaps this capture."""

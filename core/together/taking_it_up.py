@@ -89,6 +89,8 @@ class TakingItUp:
         }
         if held is not None:
             read["_activity"] = held
+            if scope and scope[1] and scope[2] and not acts:
+                read["pointed_view"] = self._withs().pointed_view(held, said, at=at)
         if participation:
             read["joint_action_spans"] = [item.action_span for item in participation]
         self._this = read
@@ -183,6 +185,8 @@ class TakingItUp:
         if not read or " ".join(str(said or "").split()) != read.get("said"):
             return ""
         blocks = []
+        if read.get("pointed_view") and self._activity_for_turn(read["who"]) is read.get("_activity"):
+            blocks.append(read["pointed_view"])
         if read.get("senses"):
             blocks.append("\n".join([SENSES_HEADER, *read["senses"]]))
         if read.get("screen"):
