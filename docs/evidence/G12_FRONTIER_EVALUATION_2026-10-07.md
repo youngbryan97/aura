@@ -274,6 +274,32 @@ It was found at 06:02, while looking for what broke four of the 300. No score ha
   every program she starts, and the browser she drives runs under the operating system's own rule. Five ways out are tried before
   each start, and she is not started if one of them is open.
 
+### What broke in the first two benchmarks, and how a break is read
+
+Written on 23 December before any score was worked out. 12 of the first 709 replies broke: four in SimpleQA and eight of the first 50
+in IFBench. None broke in the 359 planning puzzles. Every one is kept, and every one is asked again at a commit that has the repair.
+How that is done is in the last two sections of this page.
+
+The runner's first reading of a break did not keep to the rule above. It took any used-up limit for the allowance, and her app sets
+smaller limits of its own. So four replies that her app had cut off at 512 or 566 tokens (IFBench 31, 239, 252 and 266) were
+entered as finished. The runner now reads the limit from the reply's own record. Read again that way, those four of the 709 changed,
+and all four changed from finished to broken.
+
+| Request | What happened | Repaired in |
+|---|---|---|
+| SimpleQA `8d96ded65ac2f1ae` | a name in its own script beside the English was read as a slip | `5828178b2` |
+| SimpleQA `c24a34dfef5ee84c` | a question of fact was sent back as a search | `32e5cc143` |
+| SimpleQA `c25f546d93f7c07e` | a draft that went round in circles was given no second try | `38bc87abf` |
+| SimpleQA `f954312d042ebe6f` | a long reply about a fact was taken for a sum with no result | `92f7466a7` |
+| IFBench 31, 239, 252, 266 | a long answer had 1,072 tokens, then 566 to finish in | `ab1bf731d` |
+| IFBench 191 | a crash after a tool gave a poor answer | `781ca764e` |
+| IFBench 103 | "yes" was refused as too short, where a yes or a no was asked for | `16051acc2` |
+| IFBench 158 | a finished answer was sent back for want of set words, and the second had the whole wait again | `279932b83`, `c66d17ef9` |
+| IFBench 182 | a finished reply was taken for unfinished code by the look of its lines | `a6113532e` |
+
+IFBench's first copy of her, begun at 05:48, had the web open. Her log shows no visit during the 25 questions it was asked, so those
+answers stand.
+
 ### The planning puzzles, asked again
 
 `outside_bar/` asked her the same twelve problems of PlanBench's Blocksworld, and twelve of its disguised twin, four times: twice on 19
@@ -328,3 +354,64 @@ same copy of the grader (`1c40f0c`). It gave the same marks four times out of fo
 
 No score is worked out until 1 and 2 have both ended. The numbers above were settled before the first question was asked. If some of
 3 or 4 is still open when the scores are published, it is asked later, and this page will say what it was.
+
+### Her app changed finished replies, so IFBench begins again
+
+Written on 23 December at 10:29, with 50 of IFBench's 300 questions asked, none of the four benchmarks after it begun, and no score of
+any benchmark worked out.
+
+Each reply keeps a record of what her app changed in it after her model wrote it. Read over all 709 replies, that record shows four
+steps that changed finished answers they were not made for:
+
+| Request | What the step did | What it was made for |
+|---|---|---|
+| IFBench 63 | joined a long answer into one paragraph and dropped lines of it | a reply that repeats itself without end |
+| IFBench 29 and 119 | took lines out as an invented past | a memory of the person that never happened |
+| IFBench 31 (it also broke) | took out a line about the time or the weather | a wrong claim about the hour or the weather here |
+| SimpleQA `d2686a9918008483` | wrote her own energy reading over a figure | a wrong claim about her own state |
+
+With the eight that broke, 11 of the first 50 IFBench replies were not what she had written, or never arrived. Asking only those again
+would mean choosing questions by hand, so nothing is chosen:
+
+* IFBench is asked again from its first question, all 300 at one commit. That is her score.
+* The first 50 replies are kept and will be published, marked as asked before the repairs. Their score is given beside the other.
+* SimpleQA was to be asked again whole in any case. It is asked first now, before IFBench, and no longer after the other benchmarks.
+* A reply that breaks from here on is asked again under the rule above. A reply that arrived is never asked again, right or wrong.
+
+### The commit for everything that is still to be asked
+
+SimpleQA, IFBench, MATH-500, BBEH Mini, MuSR and MMLU-Pro are all asked at `19962b52f`. The planning puzzles were finished at `1afc2b476`
+and stand as they are.
+
+The repairs in the table above and in the table of breaks came from replies in SimpleQA and IFBench. The logs were read with quoted text hidden; the opening words of
+two SimpleQA questions and of one SimpleQA draft, and one line of one IFBench reply, were seen before that was done. The rest of what changed since
+`1afc2b476` was settled on questions that count for no score: practice questions, the published solutions to MATH's
+training half, the published answers to the 27 puzzles of the older BIG-Bench Hard, GPT-4's published replies to IFEval (an older test of
+written instructions), and October's saved answers to the practice halves of MuSR and MMLU-Pro. Each of these went through every check a reply of hers has to pass, and through every reader that decides what kind of
+request she was given. The checks were found to refuse good work, and the readers to mistake a puzzle for something else:
+
+| What was put through | Before | Now |
+|---|---|---|
+| 1,500 long MATH solutions, held to have no answer | 376 | 0 |
+| 7,500 MATH solutions, held to be damaged text | 384 | 24 |
+| 1,500 MATH solutions, the line with the answer taken out as a promise | 16 | 1 |
+| 60 right or wrong verdicts on a quoted argument, held to leave a question unanswered | 11 | 0 |
+| 120 puzzles about cause, sent to a search | 109 | 17 |
+| 50 practice stories of MuSR, sent to a search | 20 | 1 |
+| 400 MATH problems, a number such as 0.5 looked for as a file | 30 | 4 |
+| 541 IFEval replies, 625 MATH solutions and 100 of October's, lines lost to the rule against loops | 46 | 0 |
+| 1,620 finished BIG-Bench Hard answers, the last line ("The answer is: Yes") trimmed where the reply was marked down for something else | 1,217 | 0 |
+| 500 practice questions of SimpleQA, ended with "The web search returned no usable sources." and nothing more | 3 | 0 |
+| 23 figures that belong to something else ("the car has 20% energy"), her own reading written over them | 23 | 0 |
+
+Two more faults showed in practice, on requests made up for it. She was asked to write one sentence ten times. First the rule against
+loops stopped her. With that mended, the rule against false promises took out all ten lines, because the sentence began with "I will".
+Words that the request itself gives between quotation marks are no longer read as a promise of hers.
+
+The checks still have to catch what they were made for. A solution cut off half way is held to have no answer in 164 of 344 cases, where it
+was 184. Of 338 announcements of work not done, each written four ways, the same 76 slip by as before. Of 27 false figures about
+herself, made up for the purpose, 24 are put right where she was asked about herself. Of the 21 that could stand in an answer about
+something else, 19 are put right there. Both counts are the same as before.
+
+The commit also holds the work of the other development agent up to `d0068d973`: how measured
+quantities, dates, quoted speech and withdrawn requests are read in conversation. None of it was fitted to a question of these benchmarks.
