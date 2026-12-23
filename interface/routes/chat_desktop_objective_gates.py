@@ -21,6 +21,7 @@ import logging
 import time
 from typing import Any
 
+from core.language.action_authority import action_source
 from core.runtime.errors import record_degradation
 from interface.routes import chat_capability_inventory as _chat_capability_inventory
 from interface.routes import chat_desktop_objective as _chat_desktop_objective
@@ -68,6 +69,8 @@ async def _lifted_run_desktop_objective_tracked(
     """
     from core.skills.watching_together import stopped_by
 
+    if not action_source(message).allows(0, len(message)):
+        return None
     if stopped_by(message):
         return None  # it stopped what they were watching together, and that was all it asked
     if conversation_only_surface:
@@ -186,6 +189,8 @@ async def _lifted_apply_desktop_objective_chokepoint(
     while no tool ever dispatched — the chokepoint guarded only
     the fastpath door. Both doors now pass through here.
     """
+    if not action_source(_semantic_user_message).allows(0, len(_semantic_user_message)):
+        return final_text, status
     if conversation_only_surface and (await asyncio.to_thread(_chat_preflight._looks_like_desktop_objective, _semantic_user_message)):
         return (
             "This paired device is scoped to conversation and read-only world viewing. "

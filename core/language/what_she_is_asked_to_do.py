@@ -25,6 +25,7 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from core.language.action_authority import action_source
 from core.language.english_grammar import parse as _parse
 from core.language.typography import quotation_spans
 
@@ -158,10 +159,13 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
     doc = _parse(words)
     if doc is None:
         return None
+    source = action_source(words)
     asked: list[str] = []
     for sentence in doc.sents:
         for verb in sentence:
             if verb.pos_ not in ("VERB", "AUX") or verb.dep_ not in ("ROOT", "conj") or _told_not_to(verb):
+                continue
+            if not source.allows(verb.idx, verb.idx + len(verb.text)):
                 continue
             head = verb
             while head.dep_ == "conj" and head.head is not head:
@@ -183,6 +187,7 @@ def _forbidden_before_its_reason(verb: Any) -> bool:
 
 def _acts_in(doc: Any, *, denied: bool = False) -> Iterator[Any]:
     """The verb of each act that is asked of her, in order."""
+    source = action_source(doc.text) if not denied else None
     for verb in doc:
         if verb.pos_ not in ("VERB", "AUX"):
             continue
@@ -201,7 +206,8 @@ def _acts_in(doc: Any, *, denied: bool = False) -> Iterator[Any]:
         wanted = _requested_complement(verb)
         act = wanted if wanted is not None else verb
         if (_told_not_to(act) or _told_not_to(verb)) == denied:
-            yield act
+            if source is None or source.allows(act.idx, act.idx + len(act.text)):
+                yield act
 
 
 #: What a verb's dependents are that are not what it acts on: who acts, its helpers, the acts joined to it, a word of
@@ -313,7 +319,8 @@ def requested_predicates(document: Any) -> frozenset[int]:
         for sentence in document.sents
         if _a_question(sentence) and not _told_not_to(sentence.root)
     )
-    return frozenset(asked)
+    source = action_source(document.text)
+    return frozenset(i for i in asked if source.allows(document[i].idx, document[i].idx + len(document[i].text)))
 
 
 def the_verbs_asked_of_her(text: str) -> list[str] | None:
@@ -475,14 +482,14 @@ def asks_to_end(text: str, doing: str) -> bool:
     work = _parse(doing.strip()) if doing.strip() else None
     if document is None or work is None:
         return False
-    quoted = quotation_spans(text.strip())
+    source = action_source(text.strip())
     its_words = {word.lemma_.casefold() for word in work} | {word.text.casefold() for word in work}
     # "Let's stop" puts it to both of them, and what is let be done is the act.
     together = [clause for word in document if word.lemma_ == "let" and not _told_not_to(word) for clause in word.children
                 if _what_it_lets_be_done(clause) and not _told_not_to(clause)
                 and (who := _subject(clause)) is not None and who.lemma_ == "us"]
     for verb in (*_acts_in(document), *together):
-        if any(start <= verb.idx < stop for start, stop in quoted):
+        if not source.allows(verb.idx, verb.idx + len(verb.text)):
             continue
         particle = next((c for c in verb.children if c.dep_ == "prt"), None)
         if not says_it_is_ended(f"{verb.lemma_} {particle.lemma_}" if particle is not None else verb.lemma_):

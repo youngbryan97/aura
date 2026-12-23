@@ -652,7 +652,9 @@ async def _serve_parts(said: str, asked: tuple[Asked, ...], named: Readings) -> 
 
 
 async def run_registered_binding(said: str) -> JSONResponse | None:
-    if not _active_owner(said):
+    from core.language.action_authority import action_source
+
+    if not _active_owner(said) or not action_source(said).allows(0, len(said)):
         return None
     began = time.monotonic()
     try:

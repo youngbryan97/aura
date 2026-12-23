@@ -55,6 +55,7 @@ from core.cognition.what_each_input_is import (
     held_in,
 )
 from core.engineering.units import QuantityInput
+from core.language.action_authority import action_source
 from core.language.english_grammar import parse
 from core.language.how_a_reply_is_to_be_written import is_writing_no_tool_was_told_of
 from core.language.pointing_at_words import Pointed, point
@@ -297,7 +298,10 @@ def parts_of(said: str, tools: Mapping[str, type], *, points: Points = point, ba
     if not said.strip() or len(said) > _LONGEST:
         return ()
     ways = _ways(tools)
-    parts = _parts(said, ways, points, bars)
+    source = action_source(said)
+    # Slicing a clause loses the enclosing quotation or withdrawal. Check the
+    # final offsets again after any recursive split or extension of a request.
+    parts = [part if source.allows(*part.at) else Part(part.at, None) for part in _parts(said, ways, points, bars)]
     asks = {(way.tool, way.action, way.selector): way.asked_for for way in ways}
     # New writing with nowhere named for it to go is for her reply, and no tool is asked for anything.
     kept = tuple(Part(part.at, None) if (read := part.read) is not None and is_writing_no_tool_was_told_of(
@@ -310,6 +314,7 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
     if not asked:
         return []
     *asked, waits = asked
+    source = action_source(said)
     # "Did it ever get saved? Just check it's there": by themselves the last words sound like something nobody asked for. Whatever a
     # few of the words ask for, all of them together ask for as well.
     heard = [way for one, way in zip(asked, ways, strict=True) if one.best()[0] > bars.acts]
@@ -320,6 +325,8 @@ def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[
         if sure <= bars.asks:
             break
         start, end = _without_space(said, *at)
+        if not source.allows(start, end):
+            continue
         rivals = [index for index, (_, other, _) in enumerate(found) if not apart((start, end), other)]
         has_places = _placed(way, exact_in(said[start:end], held_in(said[start:end])), {}) is not None
         if not has_places and (rivals or not any(way.takes_words(name) for name in way.wanted.takes if name in way.asked_for)):

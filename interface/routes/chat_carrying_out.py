@@ -350,6 +350,10 @@ async def take_up_what_is_asked(
         if stopped := await end_if_asked(typed):
             _recorded(said, {"stopped_now": stopped, "because": "they asked for it"})
             return True
+    from core.language.action_authority import action_source
+
+    if not action_source(typed).allows(0, len(typed)):
+        return False
     asked = this_turn()
     if asked is None or asked.said != said or asked.effect == "retained_board":
         return False

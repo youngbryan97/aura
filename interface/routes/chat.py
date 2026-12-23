@@ -7992,7 +7992,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
             return self_description
 
-    if _owner_text_turn and not body.pasted and floor_input is None and calculation is None:
+    from core.language.action_authority import action_source
+
+    _whole_act = bool(_typed_by_them) and action_source(_semantic_user_message).allows(0, len(_semantic_user_message))
+    if (_owner_text_turn and not body.pasted and floor_input is None and calculation is None
+            and (_whole_act or body.binding_reply_to is not None)):
         from core.cognition.what_each_input_is import share_held_observations
         from interface.routes.chat_registered_binding import run_registered_binding
 
@@ -9452,7 +9456,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         stopped = None
         if (not taken_up and not is_benchmark and not conversation_only_surface
                 and not _qualified_state_serialization_owner and not body.attachments
-                and _typed_by_them == _semantic_user_message.strip()):
+                and _whole_act and _typed_by_them == _semantic_user_message.strip()):
             resumed = await asyncio.to_thread(_chat_desktop_objective._retained_board_for, _semantic_user_message)
             if resumed is not None:
                 app, goal = resumed
