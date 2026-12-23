@@ -139,3 +139,27 @@ def test_an_object_keeps_its_identity_through_a_restore() -> None:
     organ.noise.count = 3
     _restore_organ(organ, saved)
     assert organ.noise is injector
+
+
+def test_looking_at_a_stand_in_does_not_wake_what_it_stands_for() -> None:
+    woken: list[str] = []
+
+    class StandsForAnother:
+        __slots__ = ()
+
+        def __getattr__(self, name: str) -> object:
+            woken.append(name)
+            raise AttributeError(name)
+
+    from core.subject.snapshot import _is_held_state
+
+    assert _state_is_its_dict(StandsForAnother()) is False and _is_held_state(StandsForAnother()) is False
+    assert woken == []
+
+
+def test_her_router_is_not_built_by_a_look_at_its_module(monkeypatch) -> None:
+    from core.brain import llm_health_router
+    from core.subject.snapshot import _is_held_state
+
+    monkeypatch.setattr(llm_health_router, "get_llm_router", lambda: pytest.fail("it was built because it was looked at"))
+    assert _is_held_state(llm_health_router._LazyRouterProxy()) is False

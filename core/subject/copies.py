@@ -220,9 +220,12 @@ def _state_is_its_dict(value: Any) -> bool:
     exactly its `__dict__` says so there. One that keeps numbers in a C base
     returns them instead, and is restored by writing a copy over the field.
     """
-    if not hasattr(value, "__dict__") or isinstance(value, type):
-        return False
     kind = type(value)
+    # Asked of the class, so that looking wakes nothing. A stand-in that builds the thing it stands for when any attribute is
+    # read built her whole router when it was asked for its `__dict__`. Its module was still being imported, the import that
+    # followed looked at it again, and that second look waited for ever on the first one's lock (23 December 2026).
+    if isinstance(value, type) or not kind.__dictoffset__:
+        return False
     known = _WHOLE_STATE_IS_DICT.get(kind)
     if known is not None:
         return known
