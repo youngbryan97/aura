@@ -23,7 +23,7 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
-from core.utils.lengths_on_metal import padding_for
+from core.utils.lengths_on_metal import padding_for, reader_device
 
 logger = logging.getLogger("Aura.Language.PointingAtWords")
 
@@ -168,14 +168,15 @@ def put_on_the_chip(kind: Any, where: Path, together: int, **how: Any) -> tuple[
     import torch
     from transformers import AutoTokenizer
 
-    device = "mps" if torch.backends.mps.is_available() else "cpu"
+    model = kind.from_pretrained(where, local_files_only=True, dtype=torch.float32).eval()
+    device = reader_device(model.config, mps_available=torch.backends.mps.is_available())
     tokenizer = AutoTokenizer.from_pretrained(where, local_files_only=True)
 
     def rows_of(pairs: Sequence[tuple[str, str]]) -> Any:
         rows = [*pairs, *pairs[-1:] * (-len(pairs) % together)]
         return tokenizer([first for first, _ in rows], [second for _, second in rows], return_tensors="pt", padding=True, **padding_for(device), **how)
 
-    return kind.from_pretrained(where, local_files_only=True, dtype=torch.float32).eval().to(device), rows_of
+    return model.to(device), rows_of
 
 
 def _loaded(where: Path) -> Any:
@@ -185,8 +186,6 @@ def _loaded(where: Path) -> Any:
     model, rows_of = put_on_the_chip(AutoModelForQuestionAnswering, where, _ROWS, truncation="only_second", return_offsets_mapping=True)
 
     def read(pairs: Sequence[tuple[str, str]]) -> list[Pointed]:
-        # Other models of hers come out wrong on this chip when texts are read together (core/utils/lengths_on_metal.py). This one
-        # does not: 22 December 2026, 28 questions of each of three requests, none further than 0.001 from the processor's.
         pair = rows_of(pairs)
         offsets = pair.pop("offset_mapping").tolist()
         with torch.inference_mode():

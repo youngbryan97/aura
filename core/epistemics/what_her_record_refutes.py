@@ -48,7 +48,7 @@ from typing import Any, Literal
 
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
-from core.utils.lengths_on_metal import padding_for
+from core.utils.lengths_on_metal import padding_for, reader_device
 
 logger = logging.getLogger("Aura.WhatHerRecordRefutes")
 
@@ -245,7 +245,7 @@ def _reader() -> Callable[[str, str], str] | None:
             # A premise too long for the model loses its beginning: her sentence, and the newest lines, come last.
             tokenizer.truncation_side = "left"
             model = AutoModelForSequenceClassification.from_pretrained(READER, local_files_only=True).eval()
-            device = "mps" if torch.backends.mps.is_available() else "cpu"
+            device = reader_device(model.config, mps_available=torch.backends.mps.is_available())
             model = model.to(device)
             labels = {index: str(name).lower() for index, name in model.config.id2label.items()}
             if {"entailment", "contradiction"} <= set(labels.values()):

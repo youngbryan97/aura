@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["A_MULTIPLE_OF", "padding_for"]
+__all__ = ["A_MULTIPLE_OF", "padding_for", "reader_device"]
 
 #: Thirty-two measured no better: 3.2 GB held after 150 texts either way.
 A_MULTIPLE_OF = 64
@@ -27,3 +27,14 @@ A_MULTIPLE_OF = 64
 def padding_for(device: Any) -> dict[str, int]:
     """What a tokenizer is told besides its texts for a model on ``device``; nothing where it is not that chip."""
     return {"pad_to_multiple_of": A_MULTIPLE_OF} if str(device or "").casefold().startswith("mps") else {}
+
+
+def reader_device(config: Any, *, mps_available: bool) -> str:
+    """Keep affected encoder architectures on the CPU before allocation."""
+    # DeBERTa-v2 also serves v3 weights. Its linear layer can abort the
+    # Python process in MPSNDArrayMatMul even with float32 and padded inputs.
+    # The CPU runs the same weights. MPS exceptions cannot catch SIGABRT.
+    model_type = str(getattr(config, "model_type", "")).casefold()
+    if model_type in {"deberta", "deberta-v2", "deberta-v3"}:
+        return "cpu"
+    return "mps" if mps_available else "cpu"
