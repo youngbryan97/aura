@@ -1,0 +1,297 @@
+"""Acquire and replay a bounded, isolated browser task from its visible controls.
+
+The host supplies a fresh offline trial context and a loader for one trial
+document. The task is to persist a particular record in that document's local
+storage. The page supplies no goal, selectors, script, text input or URLs.
+Coverage is restricted to native buttons and checkboxes on a single surface.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from typing import Any
+
+from core.cognition.finite_trace_acquisition import (
+    PublicHistoryInstrument,
+    PublicObservation,
+    TraceReadStopped,
+    acquire_public_history,
+)
+from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
+from core.cognition.observed_task_learning import ObservedTask, replay_observed_task
+from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
+
+_SOURCE = "cognition.browser_observation_trials"
+_ORIGIN = "https://work-experiment.invalid"
+_CONTROLS = 'button,input[type="checkbox"]'
+# Retain element handles across the decision. Replacing a button with a
+# lookalike must not redirect a click to the replacement.
+_READ = page_script(r"""nodes => {
+    const fail = reason => ({reason});
+    const all = document.querySelectorAll('*');
+    if (all.length > 2048) return fail('surface_too_large');
+    const selector = 'button,input[type="checkbox"]';
+    const controls = Array.from(document.querySelectorAll(selector));
+    if (nodes.length !== controls.length || nodes.some((n, i) => controls[i] !== n))
+        return fail('control_replaced');
+    const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty: true,
+        visibilityProperty: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
+    for (const e of all) {
+        if (e.shadowRoot || e.matches('iframe,frame,object,embed,canvas'))
+            return fail('unsupported_surface');
+        if (!visible(e)) continue;
+        if (e.matches(selector)) {
+            if (e.hasAttribute('role') && e.getAttribute('role') !== (e.matches('button') ? 'button' : 'checkbox'))
+                return fail('unsupported_role');
+            continue;
+        }
+        if (e.tabIndex >= 0 || e.isContentEditable || e.onclick || e.matches(
+            'input,select,textarea,a[href],summary,audio[controls],video[controls],[draggable="true"],' +
+            '[role]:not([role="status"],[role="alert"],[role="heading"],[role="main"],[role="group"])'))
+            return fail('incomplete_control_inventory');
+    }
+    const fields = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+        const e = walker.currentNode.parentElement;
+        if (!e.closest('button,script,style') && visible(e)) {
+            const text = walker.currentNode.textContent.trim();
+            if (text) fields.push(text);
+        }
+    }
+    if (fields.join(' ').length > 4096) return fail('surface_too_large');
+    const rows = nodes.map(e => {
+        if (!visible(e)) return null;
+        const checkbox = e.matches('input');
+        const label = (e.getAttribute('aria-label') || (checkbox ?
+            Array.from(e.labels).map(l => l.innerText).join(' ') : e.innerText)).trim().replace(/\s+/g, ' ');
+        const disabled = e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
+        return [checkbox ? 'checkbox' : 'button', label, disabled,
+                checkbox ? e.checked : e.getAttribute('aria-pressed')];
+    });
+    return {fields, rows};
+}""")
+
+
+def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int]]:
+    """Translate observed choices to opaque identities, never to executable strings."""
+    if reason := result.get("reason"):
+        raise TraceReadStopped(reason, {})
+    controls = {}
+    actions = {}
+    for index, row in enumerate(result["rows"]):
+        if row is None:
+            continue
+        role, name, disabled, state = row
+        if not name or len(name) > 128:
+            raise TraceReadStopped("invalid_control_name", {})
+        key = canonical_request_hash([role, name])
+        if key in controls:
+            raise TraceReadStopped("ambiguous_control", {})
+        controls[key] = [disabled, state]
+        if not disabled:
+            actions[key] = index
+    reading = json.dumps({
+        "text": canonical_request_hash(result["fields"]),
+        "controls": canonical_request_hash(controls),
+        "available": len(actions),
+    }, separators=(",", ":"))
+    return reading, actions
+
+
+class _Episode:
+    def __init__(
+        self, context_factory: Callable[[], AbstractAsyncContextManager[Any]],
+        load: Callable[[Any], Awaitable[Any]], key: str, value: str,
+    ) -> None:
+        self.factory, self.load = context_factory, load
+        self.key, self.value = key, value
+        self.resources = AsyncExitStack()
+        self.gateway = get_page_gateway()
+        self.actions: dict[str, int] = {}
+        self.context: Any = None
+        self.page: Any = None
+        self.changed = False
+
+    async def matches_goal(self) -> bool:
+        # Browser storage is independent of DOM assertions. A read after
+        # page closure also catches a write undone by a pagehide handler.
+        storage = await self.context.storage_state()
+        return any(
+            row["name"] == self.key and row["value"] == self.value
+            for site in storage["origins"] if site["origin"] == _ORIGIN
+            for row in site["localStorage"]
+        )
+
+    def _changed(self, *_: Any) -> None:
+        self.changed = True
+
+    async def reset(self) -> PublicObservation:
+        await self.resources.aclose()
+        self.context = await self.resources.enter_async_context(self.factory())
+        if self.context.pages:
+            raise TraceReadStopped("trial_context_in_use", {})
+        await self.context.set_offline(True)
+        self.page = await self.gateway.new_page(self.context, source=_SOURCE)
+        self.changed = False
+        self.context.on("page", self._changed)
+        self.page.on("pageerror", self._changed)
+        response = await self.load(self.page)
+        if not response or not response.ok or not response.url.startswith(_ORIGIN + "/"):
+            raise TraceReadStopped("outside_trial_document", {})
+        self.address = response.url
+        self.page.on("framenavigated", self._changed)
+        if await self.matches_goal():
+            raise TraceReadStopped("goal_already_present", {})
+        return await self.observe()
+
+    def check_scope(self) -> None:
+        if (self.changed or self.page.url != self.address or self.context.pages != [self.page]
+                or len(self.page.frames) != 1):
+            raise TraceReadStopped("trial_surface_changed", {})
+
+    async def read(self) -> tuple[str, dict[str, int]]:
+        self.check_scope()
+        raw = await self.gateway.read(self.page, _READ, self.elements, source=_SOURCE)
+        self.check_scope()
+        return _inventory(raw)
+
+    async def observe(self) -> PublicObservation:
+        if await self.page.locator(_CONTROLS).count() > 32:
+            raise TraceReadStopped("too_many_controls", {})
+        self.elements = await self.page.query_selector_all(_CONTROLS)
+        self.reading, self.actions = await self.read()
+        terminal = None
+        if not self.actions:
+            terminal = 1 if await self.matches_goal() else -1
+        return PublicObservation(StateObservation(
+            observation=self.reading, legal_actions=sorted(self.actions), terminal=terminal,
+        ))
+
+    async def attempt(self, action: str) -> tuple[bool, PublicObservation]:
+        if action not in self.actions or await self.read() != (self.reading, self.actions):
+            raise TraceReadStopped("stale_control", {})
+        target = self.elements[self.actions[action]]
+        await self.gateway.click(target, source=_SOURCE, timeout=1500)
+        return True, await self.observe()
+
+    async def confirm(self) -> bool:
+        self.check_scope()
+        await self.page.close()
+        return not self.changed and await self.matches_goal()
+
+
+def _replay_success(
+    trace: FiniteTraceSpec, acquisition: dict[str, Any],
+    port: PublicHistoryInstrument, confirm: Callable[[], bool], max_actions: int,
+) -> dict[str, Any]:
+    """Repeat a measured route without treating unvisited branches as solved."""
+    route = tuple(acquisition["replayed_success"]["actions"])
+    executed = []
+    observations = []
+
+    def finish(reason: str) -> dict[str, Any]:
+        result = {
+            "status": "verified" if reason == "goal_confirmed" else "unresolved",
+            "reason": reason, "actions": executed, "observations": observations,
+            "basis": "repeated_route", "acquisition_sha256": acquisition["receipt_sha256"],
+        }
+        return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+    if not 1 <= len(route) <= max_actions:
+        return finish("no_bounded_winning_policy")
+    sample = port.reset()
+    for length in range(len(route) + 1):
+        expected = trace.states.get(canonical_request_hash(route[:length]))
+        reading = sample.reading
+        observations.append(reading.model_dump(mode="json"))
+        if reading != expected:
+            return finish("public_reading_changed")
+        if length == len(route):
+            return finish("goal_confirmed" if reading.terminal == 1 and confirm() else "independent_goal_unconfirmed")
+        action = route[length]
+        if reading.terminal is not None or reading.owner != "hers" or action not in (reading.legal_actions or ()):
+            return finish("stale_control")
+        accepted, sample = port.attempt(action)
+        if accepted is not True:
+            return finish("unconfirmed_action_trial")
+        executed.append(action)
+    raise AssertionError("bounded replay must terminate")
+
+
+async def run_browser_observation_trial(
+    context_factory: Callable[[], AbstractAsyncContextManager[Any]],
+    load: Callable[[Any], Awaitable[Any]],
+    *, storage_key: str, expected_value: str, observation_budget: int = 24,
+    transition_budget: int = 64, history_depth: int = 4,
+) -> dict[str, Any]:
+    """Use trial_context(ExperimentBrowser(...)) and open_trial as host ports.
+
+    The loader takes only the newly created page and returns the trial response.
+    Each reset disposes the entire old context, including during policy replay.
+    The receipt attests only to the host-requested record in the isolated trial.
+    """
+    from playwright.async_api import Error as PlaywrightError
+
+    for budget, limit in ((observation_budget, 128), (transition_budget, 512), (history_depth, 16)):
+        if type(budget) is not int or not 1 <= budget <= limit:
+            raise ValueError("browser trial budgets must be positive and bounded")
+    if (not isinstance(storage_key, str) or not 1 <= len(storage_key) <= 256
+            or not isinstance(expected_value, str) or len(expected_value) > 65536):
+        raise ValueError("expected a bounded storage record")
+    episode = _Episode(context_factory, load, storage_key, expected_value)
+    loop = asyncio.get_running_loop()
+    gate = asyncio.Lock()
+    stopped = False
+
+    async def operate(method: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+        async with gate:
+            if stopped:
+                raise TraceReadStopped("trial_stopped", {})
+            try:
+                return await await_browser_call(method(*args), timeout=8)
+            except (PlaywrightError, TimeoutError) as exc:
+                raise TraceReadStopped("browser_read_or_action_failed", {"error": type(exc).__name__}) from exc
+
+    def call(method: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+        # The learner is synchronous. Keep every browser operation on the
+        # browser's owning loop and allow only one in flight at a time.
+        return asyncio.run_coroutine_threadsafe(operate(method, *args), loop).result(timeout=12)
+
+    def learn() -> dict[str, Any]:
+        port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
+        acquisition = acquire_public_history(
+            instrument=port, observation_budget=observation_budget,
+            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=True,
+        )
+        if acquisition["status"] != "proved":
+            return {"status": "unresolved", "reason": acquisition["termination"], "acquisition": acquisition}
+        trace = FiniteTraceSpec.model_validate(acquisition["trace"])
+
+        def confirm() -> bool:
+            return call(episode.confirm)
+
+        try:
+            if acquisition["model"]["status"] == "proved":
+                task = ObservedTask.from_trace(trace)
+                replay = replay_observed_task(task, port, confirm, max_actions=history_depth)
+            else:
+                replay = _replay_success(trace, acquisition, port, confirm, history_depth)
+        except TraceReadStopped as exc:
+            return {"status": "unresolved", "reason": str(exc), "acquisition": acquisition}
+        return {"status": replay["status"], "reason": replay["reason"], "acquisition": acquisition, "replay": replay}
+
+    try:
+        async with asyncio.timeout(60):
+            result = await asyncio.to_thread(learn)
+    except TimeoutError:
+        result = {"status": "unresolved", "reason": "browser_trial_timeout"}
+    finally:
+        stopped = True
+        async with gate:
+            await episode.resources.aclose()
+    result["goal_sha256"] = canonical_request_hash([storage_key, expected_value])
+    return {**result, "receipt_sha256": canonical_request_hash(result)}

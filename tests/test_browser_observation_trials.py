@@ -1,0 +1,168 @@
+"""Real trial documents. No task-specific control readers or transition lists."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+
+from core.cognition.browser_observation_trials import (
+    _Episode,
+    _inventory,
+    run_browser_observation_trial,
+)
+from core.cognition.finite_trace_acquisition import TraceReadStopped
+from core.making.experiment_browser import ExperimentBrowser, open_trial, trial_context
+from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.runtime.page_gateway import get_page_gateway, page_script
+
+
+def test_opaque_controls_are_bound_to_semantics_not_position() -> None:
+    a = ["button", "deliberately awkward ' ] selector", False, None]
+    b = ["checkbox", "Include returns", False, True]
+    c = ["button", "Not ready", True, None]
+    first, actions = _inventory({"fields": ["Draft"], "rows": [a, b, c, None]})
+    second, reordered = _inventory({"fields": ["Draft"], "rows": [c, b, a]})
+    assert first == second and actions.keys() == reordered.keys()
+    assert len(actions) == 2 and all(len(key) == 64 for key in actions)
+    assert sorted(actions.values()) == [0, 1]
+    assert sorted(reordered.values()) == [1, 2]
+    assert first != _inventory({"fields": ["Draft"], "rows": [a, [*b[:3], False], c]})[0]
+    with pytest.raises(TraceReadStopped, match="ambiguous_control"):
+        _inventory({"fields": [], "rows": [a, a]})
+
+
+@asynccontextmanager
+async def _host(root: Path, markup: str):
+    playwright = pytest.importorskip("playwright.async_api")
+    document = root / "untaught.html"
+    document.write_text("<!doctype html>" + markup, encoding="utf-8")
+    async with playwright.async_playwright() as driver:
+        try:
+            browser = await driver.chromium.launch()
+        except playwright.Error as exc:
+            if "Executable doesn't exist" in str(exc):
+                pytest.skip("Chromium is unavailable")
+            raise
+        try:
+            isolated = ExperimentBrowser(browser, root)
+            runs = []
+
+            def fresh():
+                return trial_context(isolated)
+
+            async def load(page):
+                runs.append(page)
+                return await open_trial(isolated, page, document, source="test.browser_trial", timeout_ms=3000)
+
+            yield fresh, load, runs
+            assert runs and all(page.is_closed() for page in runs)
+            assert not browser.contexts
+        finally:
+            await browser.close()
+
+
+def test_unrelated_trials_learn_and_replay_on_new_pages(tmp_path: Path) -> None:
+    async def run() -> None:
+        tasks = [
+            ("""
+                <main><p>Release notes</p>
+                  <button onclick="document.body.textContent = 'Published!'">Discard</button>
+                  <button onclick="document.querySelector('main').hidden=true;
+                                   document.querySelector('section').hidden=false">Preview</button>
+                </main>
+                <section hidden><button onclick="localStorage.setItem('release','v9');
+                    document.body.textContent='Published!'">Publish</button></section>
+             """, "release", "v9"),
+            ("""
+                <p>Pick a channel</p>
+                <label><input type="checkbox" onchange="this.disabled = true;
+                    document.querySelector('button').disabled = false">Backup</label>
+                <button disabled onclick="localStorage.setItem('routing','backup');
+                    document.body.textContent='Settings saved'">Apply settings</button>
+             """, "routing", "backup"),
+        ]
+        for markup, key, value in tasks:
+            async with _host(tmp_path, markup) as (fresh, load, runs):
+                receipt = await run_browser_observation_trial(
+                    fresh, load, storage_key=key, expected_value=value, history_depth=2,
+                )
+                assert receipt["status"] == "verified", receipt["reason"]
+                assert receipt["acquisition"]["status"] == "proved"
+                assert len(receipt["replay"]["actions"]) == 2
+                assert receipt["replay"]["reason"] == "goal_confirmed"
+                assert len(runs) == receipt["acquisition"]["instrument_activity"]["resets"] + 1
+                assert len({p.context for p in runs}) == len(runs)
+                assert receipt.pop("receipt_sha256") == canonical_request_hash(receipt)
+
+    asyncio.run(run())
+
+
+def test_refuse_partial_or_ambiguous_inventories_and_unearned_goals(tmp_path: Path) -> None:
+    async def run() -> None:
+        examples = [
+            ("<button>Go</button><button>Go</button>", "ambiguous_control"),
+            ("<button>Go</button><input type=text>", "incomplete_control_inventory"),
+            ("<script>localStorage.setItem('out','1')</script><p>Done</p>", "goal_already_present"),
+            ("""<button onclick="document.body.textContent = 'Saved!'">Save</button>""",
+             "no_bounded_winning_policy"),
+            ("""<script>window.onpagehide = () => localStorage.clear()</script>
+                 <button onclick="localStorage.setItem('out','1'); this.remove()">Save</button>""",
+             "independent_goal_unconfirmed"),
+        ]
+        for markup, reason in examples:
+            async with _host(tmp_path, markup) as (fresh, load, _):
+                receipt = await run_browser_observation_trial(fresh, load, storage_key="out", expected_value="1")
+                assert receipt["status"] == "unresolved"
+                assert receipt["reason"] == reason
+
+    asyncio.run(run())
+
+
+_REPLACE = page_script("""() => {
+    const original = document.querySelector('button');
+    original.replaceWith(original.cloneNode(true));
+}""")
+
+
+def test_replaced_control_stops_before_the_click(tmp_path: Path) -> None:
+    async def run() -> None:
+        markup = """<button onclick="localStorage.setItem('out','1')">Ready</button>"""
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _Episode(fresh, load, "out", "1")
+            async with episode.resources:
+                sample = await episode.reset()
+                action, = sample.reading.legal_actions
+                await get_page_gateway().read(runs[-1], _REPLACE, source="test.browser_trial")
+                with pytest.raises(TraceReadStopped, match="control_replaced"):
+                    await episode.attempt(action)
+                assert not await episode.matches_goal()
+
+    asyncio.run(run())
+
+
+def test_success_replays_even_when_some_choices_repeat_without_progress(tmp_path: Path) -> None:
+    async def run() -> None:
+        markup = """
+        <button onclick="document.body.dataset.noop = 'true'">Wait</button>
+        <button onclick="prepare()">Prepare</button>
+        <script>
+        function prepare() {
+            document.body.innerHTML = '<button onclick="commit()">Commit</button>';
+        }
+        function commit() {
+            localStorage.setItem('release', 'yes');
+            document.body.textContent = 'Complete';
+        }
+        </script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(
+                fresh, load, storage_key="release", expected_value="yes", history_depth=3,
+            )
+            assert receipt["status"] == "verified"
+            assert receipt["acquisition"]["termination"] == "success_repeated"
+            assert receipt["replay"]["reason"] == "goal_confirmed"
+
+    asyncio.run(run())
