@@ -161,3 +161,56 @@ def test_dependent_write_uses_only_the_verified_source_documents(monkeypatch, re
         assert [name for name, _ in calls] == ["web_search"]
 
     asyncio.run(trial())
+
+
+@pytest.mark.parametrize("fulfilled", [False, True])
+def test_one_plan_keeps_a_source_and_an_exact_registered_read(monkeypatch, registered_sources, fulfilled):
+    from typing import Annotated
+
+    from pydantic import BaseModel
+
+    from core.runtime.argument_types import ArgumentType, LocatedAction
+
+    class InspectionInput(BaseModel):
+        label: Annotated[str, LocatedAction("inspect", "in", "viewer", "inspect", ArgumentType.QUOTED_TEXT)]
+
+    class Viewer:
+        name = "viewer_inspection"
+        input_model = InspectionInput
+        effect_scope = "read_only"
+
+    registered_sources[Viewer.name] = SimpleNamespace(
+        name=Viewer.name, enabled=True, effect_scope="read_only", description="Inspect an observed label.",
+        input_model=InspectionInput, skill_class=Viewer, schema_def=InspectionInput.model_json_schema(),
+    )
+
+    async def trial():
+        engine = AutonomousTaskEngine(None)
+        engine._persist_plan_state = AsyncMock(return_value=True)
+        engine._safety_registry = SimpleNamespace(is_allowed=AsyncMock(return_value=True))
+
+        async def dispatch(name, arguments, **options):
+            if name == "web_search":
+                assert options["payload_context"]["required_inquiry_source"] == "public_web"
+                return {"ok": True, "observed_documents": [page(0), page(1)] if fulfilled else [page(0)]}
+            assert name == Viewer.name and arguments == {"label": "survey label"}
+            return {"ok": True, "text": "Verified reading of the label."}
+
+        dispatch_calls = AsyncMock(side_effect=dispatch)
+        monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                            lambda: SimpleNamespace(execute_tool=dispatch_calls))
+        plan = await engine._decompose_goal(
+            WEB + " Then inspect `survey label` in the viewer.", "mixed", {"origin": "user"},
+        )
+        assert [step.tool for step in plan.steps] == ["web_search", Viewer.name]
+        assert plan.steps[0].inquiry_source == "public_web"
+        assert plan.steps[1].depends_on == ["mixed_s0"]
+        assert all(step.bound_operation_digest for step in plan.steps)
+        plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+        await engine._execute_plan(plan, None)
+        assert [call.args[0] for call in dispatch_calls.await_args_list] == (
+            ["web_search", Viewer.name] if fulfilled else ["web_search"]
+        )
+        assert plan.steps[1].status == (StepStatus.SUCCEEDED if fulfilled else StepStatus.SKIPPED)
+
+    asyncio.run(trial())

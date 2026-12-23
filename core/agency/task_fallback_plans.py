@@ -876,14 +876,18 @@ class _BuildsAPlanWithoutTheModel:
 
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Compile complete registered clauses against current declared operation contracts."""
+        from core.cognition.inquiry_sources import share_inquiry_sources
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
         from core.cognition.operation_requests import (
+            OperationReading,
             has_operation_prerequisite,
             operation_clauses,
             read_operations,
             registered_operation_contract,
         )
+        from core.cognition.registered_inquiries import read_registered_inquiries
         from core.cognition.what_each_input_is import share_held_observations
+        from core.runtime.pending_arguments import PendingArguments
 
         from .autonomous_task_engine import StepStatus, TaskPlan, TaskStep
 
@@ -892,7 +896,18 @@ class _BuildsAPlanWithoutTheModel:
         def open_plan(reason: str) -> TaskPlan:
             return TaskPlan(plan_id, goal, [], "", context={**admitted, "unbound_result": reason})
 
-        with share_registered_argument_schemas(), share_held_observations():
+        def read_part(part: str) -> list[OperationReading]:
+            exact = read_operations(part, catalog)
+            if exact:
+                return exact
+            inquiries = read_registered_inquiries(part, catalog, include_default_source=False)
+            return [OperationReading(
+                name, registration, "source read", "read_only", args,
+                gap if isinstance(gap, str) else gap.question,
+                pending=gap if isinstance(gap, PendingArguments) else None, inquiry_source=source,
+            ) for name, registration, source, args, gap in inquiries]
+
+        with share_registered_argument_schemas(), share_held_observations(), share_inquiry_sources():
             catalog = dict(discoverable_skills())
             clauses = operation_clauses(goal)
             if clauses is not None and clauses.denied:
@@ -903,7 +918,7 @@ class _BuildsAPlanWithoutTheModel:
             if len(parts) > self.MAX_STEPS:
                 groups = ()
             else:
-                groups = tuple(read_operations(part, catalog) for part in parts)
+                groups = tuple(read_part(part) for part in parts)
         if groups and not any(groups):
             return None
 
@@ -929,7 +944,7 @@ class _BuildsAPlanWithoutTheModel:
             if reading.arguments is None or reading.effect_scope is None or reading.pending is not None:
                 detail = reading.pending.question if reading.pending is not None else reading.gap
                 detail = detail or "The registered operation still needs an observed input."
-                if len(groups) == 1 or reading.pending is None:
+                if len(groups) == 1 or (reading.pending is None and not reading.inquiry_source):
                     return open_plan(detail)
                 steps.append(TaskStep(
                     step_id, f"Clarify the {reading.operation} operation", "", {}, "",
@@ -937,10 +952,13 @@ class _BuildsAPlanWithoutTheModel:
                 ))
                 open_steps.add(step_id)
                 continue
-            if reading.name in self._tool_registry or current.get(reading.name) is not reading.registration:
+            if (current.get(reading.name) is not reading.registration
+                    or (reading.name in self._tool_registry and not reading.inquiry_source)):
                 return open_plan("The operation's registered implementation could not be established.")
             try:
-                contract = registered_operation_contract(reading.name, reading.registration, reading.arguments, goal)
+                contract = registered_operation_contract(
+                    reading.name, reading.registration, reading.arguments, goal, inquiry_source=reading.inquiry_source,
+                )
             except (TypeError, ValueError):
                 return open_plan("The operation inputs could not be retained for execution.")
             if len(groups) > 1 and contract.effect_scope not in {"read_only", "pure_compute"}:
@@ -948,7 +966,8 @@ class _BuildsAPlanWithoutTheModel:
             steps.append(TaskStep(
                 step_id, f"Perform the observed {reading.operation} operation", reading.name,
                 reading.arguments, _what_it_has_to_come_to(contract.effect_scope),
-                depends_on=dependencies, bound_operation_digest=contract.digest, asked=parts[index],
+                depends_on=dependencies, bound_operation_digest=contract.digest,
+                inquiry_source=reading.inquiry_source, asked=parts[index],
             ))
             if open_steps.intersection(dependencies):
                 open_steps.add(step_id)

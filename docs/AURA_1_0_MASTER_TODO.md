@@ -306,6 +306,13 @@ promise, and withholds evidence from a changed request or another
 session. The Work and inquiry suite passed 169 tests. This follow-up
 still needs signed verification once the evaluation releases the host.
 
+The exact planner now admits source inquiries in the same graph as
+other registered read operations. The regressions preserve both
+operations and their dependency. A short source response prevents
+the dependent operation from dispatching. The composed planning and
+task runtime suites passed 216 tests. The preceding smoke run passed
+171 tests with one skip.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
