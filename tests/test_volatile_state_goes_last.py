@@ -81,13 +81,19 @@ def test_the_volatile_block_is_immediately_before_the_user_turn(monkeypatch):
     assert prompt_module.SNAPSHOT_HEADING in messages[-2]["content"]
 
 
-def test_the_first_system_message_holds_no_volatile_state(monkeypatch):
-    """It is the longest reusable span, so nothing that changes may live in it."""
+def test_nothing_that_changes_comes_before_the_history(monkeypatch):
+    """What comes before the state is the span two turns share, so the state may not start it."""
     messages = _messages(monkeypatch, list(HISTORY))
-    assert messages[0]["role"] == "system"
-    assert prompt_module.SNAPSHOT_HEADING not in messages[0]["content"]
-    # The instructions themselves must survive there.
-    assert "protected foreground chat control plane" in messages[0]["content"]
+    assert [m["content"] for m in messages[:2]] == ["earlier question", "earlier answer"]
+    assert all(m["content"] for m in messages)
+
+
+def test_instructions_that_come_with_the_state_go_first_and_the_state_goes_last(monkeypatch):
+    whole = f"Read this first.\n\n{prompt_module.SNAPSHOT_HEADING}\nLane: ready"
+    monkeypatch.setattr(prompt_module, "_build_protected_foreground_system_prompt", lambda _said, *, lane: whole)
+    messages = _messages(monkeypatch, list(HISTORY))
+    assert messages[0] == {"role": "system", "content": "Read this first."}
+    assert messages[-2]["content"] == f"{prompt_module.SNAPSHOT_HEADING}\nLane: ready"
 
 
 def test_the_single_string_form_still_carries_everything():

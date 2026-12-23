@@ -146,7 +146,7 @@ async def test_runtime_contradiction_reanswer_receives_exact_turn_sight(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_runtime_reanswer_passes_computed_arithmetic_evidence(monkeypatch) -> None:
+async def test_runtime_reanswer_passes_computed_arithmetic_evidence(monkeypatch, grammars_loaded) -> None:
     from core.self import capability_ledger
     from interface.routes import chat
 

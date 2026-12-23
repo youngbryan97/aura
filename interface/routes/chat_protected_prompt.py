@@ -366,10 +366,12 @@ def _protected_foreground_prompt_parts(
     rather than within one message.
     """
     full = _build_protected_foreground_system_prompt(user_message, lane=lane)
-    stable, marker, volatile = full.partition(f"\n\n{SNAPSHOT_HEADING}\n")
+    # The state can be all there is. Looked for only after a blank line, it was
+    # then taken for instructions and went first, ahead of the whole history.
+    stable, marker, volatile = f"\n\n{full}".partition(f"\n\n{SNAPSHOT_HEADING}\n")
     if not marker:
         return full, ""
-    return stable, volatile
+    return stable.removeprefix("\n\n"), volatile
 
 
 async def _build_protected_foreground_messages(
@@ -387,9 +389,7 @@ async def _build_protected_foreground_messages(
         user_message, lane=lane
     )
     summary_message = _build_protected_foreground_summary_message()
-    messages = [
-        {"role": "system", "content": stable_prompt},
-    ]
+    messages = [{"role": "system", "content": stable_prompt}] if stable_prompt else []
     if summary_message:
         messages.append(summary_message)
     messages.extend(history)
