@@ -72,14 +72,20 @@ def _call(path: str, body: dict[str, Any] | None = None, seconds: float = 30.0, 
         return exc.code, {"error": exc.read()[:300].decode(errors="replace")}
 
 
-def say(message: str, session: str, seconds: float = 900.0, base: str = BASE) -> str:
-    """One message, by the door her window uses, and what she answers."""
+def say(message: str, session: str = "", seconds: float = 900.0, base: str = BASE) -> str:
+    """One message, by the door her window uses, and what she answers.
+
+    Her window sends no session, and the runtime then gives it the one
+    conversation that goes on across restarts. A named session is a separate
+    conversation, which shares nothing with any other.
+    """
+    named = {"session_id": session} if session else {}
     ends = time.monotonic() + seconds
-    status, said = _call("/api/chat", {"message": message, "session_id": session, "will_wait_s": int(seconds)}, seconds, base)
+    status, said = _call("/api/chat", {"message": message, "will_wait_s": int(seconds)} | named, seconds, base)
     key = str(said.get("idempotency_key") or "")
     while status == 202 and key and time.monotonic() < ends:
         time.sleep(1.0)
-        place = "/api/chat/delivery/" + urllib.parse.quote(key) + "?" + urllib.parse.urlencode({"session_id": session})
+        place = "/api/chat/delivery/" + urllib.parse.quote(key) + ("?" + urllib.parse.urlencode(named) if named else "")
         status, polled = _call(place, base=base)
         said = polled["result"] if isinstance(polled.get("result"), dict) else polled
     return str(said.get("response") or "")
@@ -178,7 +184,7 @@ def _write(place: Path, record: dict[str, Any]) -> None:
 
 
 def live(out: Path, number: int, said: list[str]) -> None:
-    place, session = out / f"life{number}.before.json", f"life-{uuid.uuid4().hex[:8]}"
+    place = out / f"life{number}.before.json"
     if place.exists():
         return
     root = out / "lived" / f"life{number}"
@@ -186,7 +192,7 @@ def live(out: Path, number: int, said: list[str]) -> None:
         raise SystemExit(f"{root} holds a life that was cut short; move it away and live it again")
     began = time.time()
     with Running(root):
-        answers = [say(line, session) for line in said]
+        answers = [say(line) for line in said]
         rows = _idle()
     record = {"said": said, "answers": answers, "rows": rows, "began": began, "stopped": time.time()}
     _write(place, record)
@@ -204,8 +210,7 @@ def wake(out: Path, name: str, lived: Path | None) -> None:
     began = time.time()
     with Running(root):
         rows = _idle()
-        session = f"after-{uuid.uuid4().hex[:8]}"
-        told = [say(line, session) for line in ASKED]
+        told = [say(line) for line in ASKED]
     _write(place, {"rows": rows, "told": told, "began": began, "stopped": time.time(), "root": str(root)})
 
 
