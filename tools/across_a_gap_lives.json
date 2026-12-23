@@ -1,0 +1,125 @@
+{
+ "about": "Eight invented lives for tools/run_across_a_gap.py. Nobody in them is real. Each is said to her in order, in one conversation.",
+ "lives": [
+  {
+   "what": "a boat being mended, with thanks",
+   "said": [
+    "Evening. I'm Tobin. I've got a clinker dinghy in the shed with four cracked planks.",
+    "The larch arrived today. It smells wonderful, honestly the best part of my week.",
+    "Would you steam the planks or laminate them?",
+    "That helped a lot, thank you. You're easy to work with.",
+    "I got the garboard on. First try. I actually shouted.",
+    "My brother says copper rivets are a waste of money. I like how they look.",
+    "I'm naming her Petrel. Do you like that?",
+    "Rain all day, so I just sat in the shed and listened to it on the tin roof.",
+    "Launch is on the slipway at Easter. I wish you could see it.",
+    "Thanks for keeping me company through this. Goodnight."
+   ]
+  },
+  {
+   "what": "a bereavement",
+   "said": [
+    "Hello. It's Maren. I don't really know what I want to talk about.",
+    "My father died on Sunday. He was a beekeeper.",
+    "The hives are still there and I'm frightened of them.",
+    "I keep smelling smoke on his jacket. The smoker, I mean.",
+    "The funeral is on Thursday and I have to read something. I can't write it.",
+    "He used to tell the bees when anybody in the family died. Now somebody has to tell them about him.",
+    "I did it. I stood by the hives and told them. I cried the whole time.",
+    "I don't think I can sleep in this house.",
+    "My aunt wants to sell the honey extractor. I said no. We argued.",
+    "Thank you for listening. I'm going to try and sleep."
+   ]
+  },
+  {
+   "what": "somebody rude",
+   "said": [
+    "You're late answering. Typical.",
+    "I run a print shop and the plotter has jammed again. Fix it.",
+    "That's useless. Did you even read what I wrote?",
+    "The vinyl is wrinkling at the edge. Obviously I already cleaned the rollers.",
+    "Wrong again. You people are all the same.",
+    "The client wants forty banners by Friday and I've got you to help me. Great.",
+    "Stop being so cheerful. It's irritating.",
+    "It was the take-up spool. I found it myself. No thanks to you.",
+    "I don't know why I bother with you.",
+    "We're done here."
+   ]
+  },
+  {
+   "what": "a child's science project",
+   "said": [
+    "Hi! My daughter Wren is nine and we're growing crystals for school.",
+    "We used alum. The first jar grew a crust and she was so disappointed.",
+    "Why would it make a crust and no big crystal?",
+    "Second jar! There's one the size of a lentil hanging on the thread!",
+    "She has named it Gerald. She says goodnight to it.",
+    "She wants to know if crystals are alive. What would you tell her?",
+    "She laughed at that. She's telling her grandmother right now.",
+    "Gerald is nearly as big as a grape.",
+    "The project got a blue ribbon. She's wearing it to bed.",
+    "Wren says to tell you that you're part of the team."
+   ]
+  },
+  {
+   "what": "a failed examination",
+   "said": [
+    "I'm Idris. I failed my gliding exam this morning.",
+    "It was the crosswind landing. I bounced it twice and the examiner took over.",
+    "I've spent two years and most of my savings on this.",
+    "Everyone in the club was watching from the hangar.",
+    "I don't want to go back there.",
+    "The instructor rang. She said I flared too high because I was looking at the ground right in front of me.",
+    "Is that a thing people do?",
+    "I sat in the cockpit today without flying. My hands were shaking.",
+    "I've booked the resit for the ninth. I feel sick about it.",
+    "Wish me luck. I'm not sure I believe in it, but wish me it anyway."
+   ]
+  },
+  {
+   "what": "a bakery in trouble, then not",
+   "said": [
+    "Morning. Oluchi here. I bake sourdough and the landlord wants to double the rent.",
+    "I've got six weeks. Then the ovens go cold.",
+    "Could I open a stall in the market instead? What would I have to think about?",
+    "I hadn't thought of the flour storage. Good point.",
+    "I told my two apprentices today. One of them cried and I nearly did.",
+    "A customer has offered to lend me money. I don't know if I should take it.",
+    "I said yes. I'm terrified.",
+    "We signed for the old tram depot this afternoon. It has a skylight!",
+    "First loaves out of the depot. They're ugly and I love them.",
+    "I'm saving you a crust. You know what I mean."
+   ]
+  },
+  {
+   "what": "a dull job of sorting",
+   "said": [
+    "I need to sort nine hundred slides of mosses for the herbarium.",
+    "They're labelled by hand, by three different people, in Latin.",
+    "Box one is done. Sphagnum, mostly.",
+    "Box two is done. Also Sphagnum.",
+    "Is there a sensible order for slides with no date?",
+    "Box three. Two of the labels have fallen off.",
+    "I had lunch. It was a sandwich.",
+    "Box four is done.",
+    "Box five is half done. The lamp flickers.",
+    "That's enough for today."
+   ]
+  },
+  {
+   "what": "a quarrel over an allotment, mended",
+   "said": [
+    "It's Pavel. I've quit the allotment committee and I'm still angry.",
+    "Greta gave my plot to her cousin while I was in hospital.",
+    "Eleven years I've grown leeks there. Eleven.",
+    "She says there was a letter. There was no letter.",
+    "Do you think I was wrong to shout at her?",
+    "All right. Maybe I was. She did look upset.",
+    "I found the letter. It had gone behind the radiator. I feel like an idiot.",
+    "I took her a cabbage and said sorry. She laughed for about a minute.",
+    "We're sharing the plot. Her cousin is bad at weeding.",
+    "I wouldn't have gone round there without you. Thank you."
+   ]
+  }
+ ]
+}
