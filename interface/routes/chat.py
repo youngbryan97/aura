@@ -3892,14 +3892,10 @@ async def _run_cognitive_engine_chat_turn(
         # reported as usable ("the tool is registered but I haven't confirmed
         # it's reachable"); the gate refused it for three floors, the repair
         # was skipped as out of budget, and the small model answered the turn.
-        # The bounded desktop ceiling still ends the turn.
-        # The wait inside this turn was allowed to outrun the turn itself.
-        #
-        # `engine_cycle_timeout_s` is what the generation was allowed here;
-        # the gate's answer clock raises its own deadline to what the assembled
-        # prompt measures, which is larger, and nothing out here was told. A
-        # draft that took longer than this turn allowed it is this turn's own
-        # doing, so repairing it is the rest of this turn rather than a new one.
+        # The bounded desktop ceiling still ends the turn. `engine_cycle_timeout_s` is what the generation was allowed
+        # here; the gate's answer clock raises its own deadline to what the assembled prompt measures, which is larger,
+        # and nothing out here was told. A draft that took longer than this turn allowed it is this turn's own doing, so
+        # repairing it is the rest of this turn rather than a new one.
         outran_its_allowance = bool(str(rejected_reply or "").strip()) and (
             time.monotonic() - turn_budget_started_at
         ) > engine_cycle_timeout_s
@@ -3923,12 +3919,15 @@ async def _run_cognitive_engine_chat_turn(
                 timeout_s,
                 remaining_turn_budget,
             )
-        if remaining_turn_budget <= 0.25:
+        if remaining_turn_budget <= 0.25 or (
+            not completion_only_retry and response_policy.another_would_outlast_them(turn_budget_started_at)
+            and _servable_draft_or_none(rejected_reply, visible)
+        ):
             if turn_trace is not None:
                 turn_trace["repair_retry_budget_exhausted"] = True
             logger.warning(
                 "Skipping CognitiveEngine desktop repair retry; the turn's %.1fs "
-                "transaction budget is exhausted.",
+                "transaction budget has no room for it.",
                 timeout_s,
             )
             return _retain_completion_incumbent("turn_transaction_budget_exhausted")

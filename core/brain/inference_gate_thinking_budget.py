@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from core.runtime.response_policy import how_long_the_asker_waits
+from core.runtime.response_policy import how_long_the_asker_waits, what_is_left_of_their_wait
 
 logger = logging.getLogger("Aura.InferenceGate")
 
@@ -175,6 +175,6 @@ class _ThinkingBudgetMixin:
         """
         elapsed = max(0.0, float(primary_attempt_elapsed))
         retry_cutoff = min(45.0, max(0.0, float(primary_timeout)) * 0.4)
-        if elapsed <= retry_cutoff or 2 * (elapsed + 2.0) <= (how_long_the_asker_waits() or 0.0):
+        if elapsed <= retry_cutoff or elapsed + 4.0 <= (what_is_left_of_their_wait() or 0.0):
             return (2.0,)
         return ()

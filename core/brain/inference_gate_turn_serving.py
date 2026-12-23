@@ -568,8 +568,8 @@ class _ServesTheTurn:
         # gives up at 480 is two numbers disagreeing again,
         # with the outer one winning silently.
         from core.runtime.response_policy import (
-            how_long_the_asker_waits,
             most_a_turn_may_take,
+            what_is_left_of_their_wait,
         )
 
         _cap = most_a_turn_may_take()
@@ -579,7 +579,9 @@ class _ServesTheTurn:
         # An asker who said how long they will wait has settled the clock. A
         # forecast is what such turns have usually cost, and the one that
         # needs more is the one they said it for.
-        timeout_val = _cap if how_long_the_asker_waits() is not None else min(_cap, _needed)
+        # A second answer in the turn has what the first left of it.
+        _left = what_is_left_of_their_wait()
+        timeout_val = min(_cap, _needed) if _left is None else max(8.0 + _DELIVERY_MARGIN_S, _left)
         primary_timeout = max(8.0, timeout_val - _DELIVERY_MARGIN_S)
         return primary_timeout, timeout_val
 

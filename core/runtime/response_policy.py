@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from contextvars import ContextVar
 from typing import Any
 
@@ -15,18 +16,36 @@ USER_FACING_COMPLETION_DEADLINE_MAX_S = 480.0
 #: 2026), it is time for more than the 32,768 tokens her measured window holds.
 LONGEST_DECLARED_WAIT_S = 3600.0
 
-#: How long the asker of the turn in hand said they will wait, where they said it.
-_THE_ASKER_WAITS: ContextVar[float | None] = ContextVar("aura_the_asker_waits", default=None)
+#: How long the asker of the turn in hand said they will wait, where they said it, and when their wait began.
+_THE_ASKER_WAITS: ContextVar[tuple[float, float] | None] = ContextVar("aura_the_asker_waits", default=None)
 
 
 def the_asker_will_wait(seconds: Any) -> None:
     """Record how long this turn's asker will wait. None leaves the turn the time any turn has."""
-    _THE_ASKER_WAITS.set(None if seconds is None else min(float(seconds), LONGEST_DECLARED_WAIT_S))
+    _THE_ASKER_WAITS.set(None if seconds is None else (min(float(seconds), LONGEST_DECLARED_WAIT_S), time.monotonic()))
 
 
 def how_long_the_asker_waits() -> float | None:
     """What this turn's asker said they will wait, or None where they said nothing."""
-    return _THE_ASKER_WAITS.get()
+    held = _THE_ASKER_WAITS.get()
+    return None if held is None else held[0]
+
+
+def what_is_left_of_their_wait() -> float | None:
+    """The seconds of it not yet spent, or None where they said nothing.
+
+    LIVE 23 December 2026: somebody had said they would wait 2,400 s. A first answer took 1,320 s and was sent back, the
+    second was given the 2,400 s again, and it was finished at 2,752 s with nobody there.
+    """
+    held = _THE_ASKER_WAITS.get()
+    return None if held is None else max(0.0, held[0] - (time.monotonic() - held[1]))
+
+
+def another_would_outlast_them(began_at: float) -> bool:
+    """Whether an answer as long in the making as the one begun at ``began_at`` would not fit in what is left of the wait
+    they named. A draft fit to be served is then served, and not done over for nobody."""
+    left = what_is_left_of_their_wait()
+    return left is not None and time.monotonic() - began_at > left
 
 
 def most_a_turn_may_take(ordinarily: float | None = None) -> float:
@@ -35,7 +54,7 @@ def most_a_turn_may_take(ordinarily: float | None = None) -> float:
     ``ordinarily`` is the ceiling the caller would otherwise hold, where it keeps one of its own.
     """
     ordinary = float(USER_FACING_COMPLETION_DEADLINE_MAX_S if ordinarily is None else ordinarily)
-    return max(ordinary, _THE_ASKER_WAITS.get() or 0.0)
+    return max(ordinary, how_long_the_asker_waits() or 0.0)
 
 _LOW_VALUE_BACKGROUND_PREFIXES = (
     "[identity refresh:",

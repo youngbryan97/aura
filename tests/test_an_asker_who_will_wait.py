@@ -75,7 +75,91 @@ def test_the_answer_clock_is_the_wait_and_not_a_forecast_of_it() -> None:
     assert clock()[1] == 130.0, "an ordinary turn gets what it is forecast to need"
     response_policy.the_asker_will_wait(1800)
     primary, whole = clock()
-    assert whole == 1800.0 and 0 < 1800.0 - primary < 60.0
+    assert whole == pytest.approx(1800.0, abs=1.0) and 0 < 1800.0 - primary < 60.0
+
+
+class _Clock:
+    """The machine's clock, moved by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+def test_a_second_answer_has_what_the_first_left_of_their_wait(monkeypatch) -> None:
+    """LIVE 23 December 2026: 2,400 s were named, the first answer took 1,320 s and was sent back, the second was given 2,400 s
+    again, and it was finished at 2,752 s with nobody there."""
+    clock = _Clock()
+    monkeypatch.setattr(response_policy, "time", clock)
+    assert response_policy.what_is_left_of_their_wait() is None and not response_policy.another_would_outlast_them(clock.now)
+    response_policy.the_asker_will_wait(2400)
+    began = clock.now
+    clock.now += 900.0
+    assert InferenceGate._generate_with_metadata_sink_part_26(100.0, 1, 130.0, 20.0, 700, 1_212, 512, 60.0)[1] == 1500.0
+    assert not response_policy.another_would_outlast_them(began), "another 900 s fit in the 1,500 s left"
+    assert InferenceGate._foreground_retry_schedule(900.0, 1500.0) == (2.0,)
+    clock.now += 420.0
+    assert response_policy.what_is_left_of_their_wait() == 1080.0
+    assert response_policy.another_would_outlast_them(began), "another 1,320 s do not fit in 1,080 s"
+    assert InferenceGate._foreground_retry_schedule(1320.0, 1500.0) == ()
+    assert response_policy.how_long_the_asker_waits() == response_policy.most_a_turn_may_take() == 2400.0
+    clock.now += 5_000.0
+    primary, whole = InferenceGate._generate_with_metadata_sink_part_26(100.0, 1, 130.0, 20.0, 700, 1_212, 512, 60.0)
+    assert 0 < primary < whole < 15.0, "a wait that is over leaves a moment to say so, and no more"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("left", "tries"), [(100.0, 1), (5_000.0, 2)])
+async def test_a_draft_fit_to_serve_stands_where_another_would_outlast_them(monkeypatch, left, tries) -> None:
+    from core.providers import engine_connection_pool
+    from interface.routes import chat
+    from tests.chat_lane_support import patch_chat_lane
+
+    asked = "Name one use of a wool blanket, in exactly two sentences."
+    drafts = ["A wool blanket keeps you warm in bed.",
+              "A wool blanket keeps you warm in bed. It also smothers a small fire."]
+    clock = _Clock()
+
+    class _Engine:
+        calls = 0
+
+        async def think(self, *_args, **_kwargs):
+            clock.now += 300.0
+            self.calls += 1
+            return types.SimpleNamespace(content=drafts[min(self.calls, 2) - 1], metadata={})
+
+    class _Pool:
+        async def acquire_engine_connection(self, *_args, **_kwargs):
+            return None
+
+        async def execute_with_retry(self, _name, operation, **_kwargs):
+            return await operation()
+
+    async def nobody_spoke_before(*_args, **_kwargs):
+        return []
+
+    engine, trace = _Engine(), {}
+    monkeypatch.setattr(response_policy, "time", clock)
+    monkeypatch.setattr(engine_connection_pool, "get_engine_connection_pool", lambda: _Pool())
+    patch_chat_lane(monkeypatch, "_desktop_secondary_model_repair_allowed", lambda **_kwargs: (True, "test_ready"))
+    patch_chat_lane(monkeypatch, "_gather_recent_user_messages_for_relevance", nobody_spoke_before)
+    monkeypatch.setattr(chat.ServiceContainer, "get",
+                        staticmethod(lambda name, default=None: engine if name == "cognitive_engine" else default))
+    # What the chat module reads for the start of the turn is the clock the wait is kept on.
+    monkeypatch.setattr(response_policy, "another_would_outlast_them",
+                        lambda _began: (response_policy.what_is_left_of_their_wait() or 0.0) < 300.0)
+    response_policy.the_asker_will_wait(300.0 + left)
+    reply = await chat._run_cognitive_engine_chat_turn(
+        asked, visible_user_message=asked, origin="user", timeout_s=60.0, lane={"conversation_ready": True, "state": "ready"},
+        source="desktop_ui", require_engine=True, turn_trace=trace)
+    assert engine.calls == tries, trace
+    if tries == 1:
+        assert not reply and trace["repair_retry_budget_exhausted"] is True
+        assert chat._servable_draft_or_none("", asked) == drafts[0], "and the draft is what the last exit serves"
+    else:
+        assert reply == drafts[1]
 
 
 @pytest.mark.parametrize(("waits", "needed", "given", "answers", "to_be_set"), [

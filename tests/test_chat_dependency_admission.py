@@ -70,9 +70,9 @@ async def test_a_lane_that_fits_already_is_not_kept_waiting(monkeypatch):
 async def test_whoever_said_how_long_they_will_wait_is_not_given_the_smaller_lane(monkeypatch):
     from core.runtime import response_policy
 
-    token = response_policy._THE_ASKER_WAITS.set(1200.0)
+    response_policy.the_asker_will_wait(1200.0)
     try:
         gate, reason, _hard_failure, _lane = await _admit(monkeypatch, smaller_lane_fits=True, why=SHORT_OF_MEMORY)
     finally:
-        response_policy._THE_ASKER_WAITS.reset(token)
+        response_policy.the_asker_will_wait(None)
     assert gate.calls == 2 and reason == ""
