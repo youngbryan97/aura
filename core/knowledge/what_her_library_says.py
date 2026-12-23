@@ -206,25 +206,48 @@ def _calendar_date(answer: str) -> tuple[int, int, int] | None:
 
 
 def _pointed_at(question: str, places: Sequence[tuple[str, str]], read: Sequence[Pointed]) -> list[_Pointing]:
-    """Use answer spans inside the passage that supplies the cited sentence."""
+    """What is pointed at in each place, with the sentence that supplies it, the best at first look first. Words the question itself
+    says are no answer to it."""
     asked = _plain(question)
     temporal = _asks_calendar_time(question)
     found = []
     for place, ((title, paragraph), one, share) in enumerate(zip(places, read, _shares(question, places), strict=True)):
-        offset = len(title) + 2
-        worth, start, end = one.best(((0, offset - 1),))
-        if worth <= 0 or not offset - 1 <= start < end <= offset + len(paragraph):
+        worth, words, sentence = _in_the_title(question, title, paragraph, one) or _in_the_text(title, paragraph, one)
+        if worth <= 0 or words not in f"{title}: {sentence}" or not (plain := _plain(words)) or plain <= asked:
             continue
-        shown = f"{title}: {paragraph}"[start:end]
-        start += len(shown) - len(shown.lstrip())
-        words = shown.strip()
-        if (plain := _plain(words)) and not plain <= asked:
-            canonical = _normalized_span(words)
-            calendar = _calendar_date(canonical) if temporal else None
-            sentence = _sentence_at(paragraph, start - offset)
-            if words in sentence:
-                found.append(_Pointing(words, canonical, calendar, sentence, place, worth, share))
+        canonical = _normalized_span(words)
+        calendar = _calendar_date(canonical) if temporal else None
+        found.append(_Pointing(words, canonical, calendar, sentence, place, worth, share))
     return sorted(found, key=lambda one: -(_WORTH * one.worth + _SHARE * one.share))
+
+
+def _in_the_text(title: str, paragraph: str, one: Pointed) -> tuple[float, str, str]:
+    """The best answer inside the passage, and its sentence; no words where it runs over the sentence's end."""
+    offset = len(title) + 2
+    worth, start, end = one.best(((0, offset - 1),))
+    if not offset - 1 <= start < end <= offset + len(paragraph):
+        return worth, "", ""
+    shown = f"{title}: {paragraph}"[start:end]
+    words = shown.strip()
+    sentence = _sentence_at(paragraph, start + len(shown) - len(shown.lstrip()) - offset)
+    return worth, words if words in sentence else "", sentence
+
+
+def _in_the_title(question: str, title: str, paragraph: str, one: Pointed) -> tuple[float, str, str] | None:
+    """The best answer where it stands in the title and the passage names it too, with the sentence that speaks of most of the question.
+
+    An article says its subject's name in full once, and then "Conder has been awarded the 2020 Euler Medal". Asked who was awarded it,
+    the reader pointed at the title "Marston Conder" far ahead of all else. That was thrown away, and she said her library did not
+    have it (22 December 2026)."""
+    from core.knowledge.passages_about import _terms
+
+    worth, start, end = one.best()
+    if end > len(title) + 1 or not _plain(words := title[start:end].strip()) & _plain(paragraph):
+        return None
+    asked = _terms(question)
+    ends = [0, *(hit.end() for hit in SENTENCE_END.finditer(paragraph)), len(paragraph)]
+    said = [paragraph[a:b].strip() for a, b in zip(ends, ends[1:], strict=False)]
+    return worth, words, max(said, key=lambda sentence: len(asked & _terms(sentence)))
 
 
 def _say_the_same(one: _Pointing, other: _Pointing) -> bool:

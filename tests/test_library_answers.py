@@ -58,6 +58,14 @@ async def test_an_incomplete_value_keeps_the_full_source_without_settling_the_cl
 
 
 @pytest.mark.asyncio
+async def test_an_answer_that_is_the_articles_title_settles_the_question_with_the_sentence_about_it(says):
+    given = "In 2021 it was announced that Conder had been awarded the 2020 Euler Medal."
+    says(Said("Marston Conder", "Marston Conder", given, given, 0.93))
+    _, reply = await _turn("Who was awarded the 2020 Euler Medal?")
+    assert reply == f"Marston Conder\n\n“{given}”\n\n“Marston Conder”, offline Wikipedia"
+
+
+@pytest.mark.asyncio
 async def test_an_explicit_year_question_can_use_the_year_of_a_full_date(says):
     date = "Cook died in Hawaii on 14 February 1779."
     says(Said("1779", "James Cook", date, date, 0.98))

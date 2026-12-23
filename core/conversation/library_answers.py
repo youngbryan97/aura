@@ -99,7 +99,7 @@ async def _keep(request: str, question: str) -> None:
     source = question.rstrip(" .!?")
     start = request.find(source)
     record_supporting_reply_evidence(
-        request, producer="her library", source=source, observed=_told(best) if names_it else best.sentence,
+        request, producer="her library", source=source, observed=_told(best) if names_it else _where_it_stands(best),
         scope=await asyncio.to_thread(where_it_is_read, best.title),
         evidence_roots=(sha256(f"{best.title}\n{best.paragraph}".encode()).hexdigest(),),
         completes_clause=names_it and best.sure >= SURE,
@@ -111,14 +111,20 @@ def _told(best: Said) -> str:
     return best.words if best.sentence.strip(" .") == best.words.strip(" .") else f"{best.words}\n\n“{best.sentence}”"
 
 
+def _where_it_stands(best: Said) -> str:
+    """The sentence her answer was read in, behind the article's title where the answer is the title's own words."""
+    return best.sentence if best.words in best.sentence else f"{best.title}: {best.sentence}"
+
+
 def _is_a_name_or_a_number(best: Said, *, question: str = "") -> bool:
     """A complete named or numeric value can settle the clause directly."""
     from core.knowledge.what_her_library_says import _calendar_date
     from core.language.english_grammar import parse
 
-    document = parse(best.sentence)
-    at = best.sentence.find(best.words)
-    if document is None or at < 0 or best.sentence.count(best.words) != 1:
+    shown = _where_it_stands(best)
+    document = parse(shown)
+    at = shown.find(best.words)
+    if document is None or at < 0 or shown.count(best.words) != 1:
         return False
     end = at + len(best.words)
     inside = [word for word in document if word.idx < end and word.idx + len(word) > at and not word.is_punct]

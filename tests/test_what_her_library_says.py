@@ -154,6 +154,13 @@ def test_an_answer_in_a_title_needs_a_passage_that_actually_contains_it():
     assert library.answers_among("What district has the station?", places, read) == ()
 
 
+def test_an_answer_in_a_title_is_taken_where_the_passage_names_it():
+    """22 December 2026: she was asked who was awarded the 2020 Euler Medal, had the article, and said her library did not say."""
+    title, paragraph = "Marston Conder", "Conder is a mathematician. In 2021 it was announced that Conder had been awarded the 2020 Euler Medal."
+    said = library.answers_among("Who was awarded the 2020 Euler Medal?", [(title, paragraph)], [_at(f"{title}: {paragraph}", title, 20.0)])
+    assert [(one.words, one.sentence) for one in said] == [(title, "In 2021 it was announced that Conder had been awarded the 2020 Euler Medal.")]
+
+
 def test_speaking_of_all_of_a_question_says_more_where_the_question_says_more():
     short = _sureness("When did Tesla start?", ("Giga New York", "Tesla said it would start in 2017.", "2017"))
     long = _sureness("When did Tesla start building solar roofs in Buffalo with Panasonic?",
