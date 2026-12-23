@@ -192,6 +192,34 @@ def test_boot_health_separates_system_ready_from_conversation_ready():
     assert "conversation_ready" in payload["blockers"]
 
 
+@pytest.mark.parametrize(("dependency_blocker", "phase", "message"), [
+    ("chat_dependencies_warming", "conversation_warming", "Aura is preparing the chat readers."),
+    ("chat_dependencies_failed", "conversation_failed", "Aura could not prepare the chat readers."),
+])
+def test_boot_health_reports_readers_separately_from_the_ready_model(dependency_blocker, phase, message):
+    _register_runtime_contract_services(tiers={ServiceTier.CRITICAL, ServiceTier.IMPORTANT})
+    status = SimpleNamespace(initialized=True, running=True, healthy=True, last_error="",
+                             cycle_count=12, start_time=time.time() - 5)
+    orchestrator = SimpleNamespace(status=status, health_check=lambda: True)
+    runtime = {"state": {"process_id": 1234}, "sha256": "abc123", "signature": "sig"}
+
+    payload, status_code = build_boot_health_snapshot(
+        orchestrator, runtime, is_gui_proxy=False,
+        conversation_lane={
+            "state": "ready", "conversation_ready": False,
+            "chat_dependencies_ready": False, "readiness_blockers": [dependency_blocker],
+        },
+    )
+
+    assert status_code == 503
+    assert payload["launcher_ready"] is True
+    assert payload["system_ready"] is True
+    assert payload["conversation_ready"] is False
+    assert payload["boot_phase"] == phase
+    assert payload["status_message"] == message
+    assert dependency_blocker in payload["blockers"]
+
+
 def test_boot_health_treats_active_foreground_generation_as_working_not_unhealthy():
     _register_runtime_contract_services(tiers={ServiceTier.CRITICAL, ServiceTier.IMPORTANT})
     status = SimpleNamespace(

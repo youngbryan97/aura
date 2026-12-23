@@ -151,6 +151,8 @@ def _boot_status_message(
             return f"Recovering local {model_label}…"
         return "Recovering Aura's conversation lane…"
     if normalized == "conversation_failed":
+        if "chat_dependencies_failed" in blockers:
+            return "Aura could not prepare the chat readers."
         if failure_reason.startswith(("mlx_runtime_unavailable:", "local_runtime_unavailable:")):
             return (
                 f"Local {model_label} is unavailable: Aura's managed backend "
@@ -160,6 +162,8 @@ def _boot_status_message(
             return f"Local {model_label} is unavailable."
         return "Aura's conversation lane is unavailable."
     if normalized == "conversation_warming":
+        if "chat_dependencies_warming" in blockers:
+            return "Aura is preparing the chat readers."
         if "cortex" in endpoint.lower():
             return f"Warming local {model_label}…"
         return "Warming Aura's conversation lane…"
@@ -407,7 +411,13 @@ def build_boot_health_snapshot(
             # false healthy state while the desktop is still inspectable.
             launcher_ready = True
             http_status = 200 if conversation_standby else 503
-            if conversation_state == "failed":
+            lane_blockers = (conversation_lane or {}).get("readiness_blockers") or ()
+            dependency_failed = conversation_state == "ready" and "chat_dependencies_failed" in lane_blockers
+            if dependency_failed:
+                blockers.append("chat_dependencies_failed")
+            elif conversation_state == "ready" and "chat_dependencies_warming" in lane_blockers:
+                blockers.append("chat_dependencies_warming")
+            if conversation_state == "failed" or dependency_failed:
                 blockers.append("conversation_failed")
                 boot_phase = "conversation_failed"
                 status_text = "degraded"
