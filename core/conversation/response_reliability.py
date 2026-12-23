@@ -5312,28 +5312,51 @@ def _a_run_came_back(receipts: Iterable[Any] | None) -> bool:
     return any(_is_executor_return(row) for row in receipts or ())
 
 
-def _labelled_output(text: str) -> Iterator[tuple[str, str]]:
-    """Each line that labels its words as what a process printed: the channel, and the words without their code marks."""
-    for line in text.splitlines():
+def _labelled_output(text: str) -> Iterator[tuple[str, str | None, bool, tuple[int, int] | None]]:
+    """Read explicit channel labels and their source-aligned literal output."""
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.tool_result_contracts import CAPTURED_OUTPUT_FIELDS
+
+    fences = markdown_fences(text)
+    for fence in fences:
+        before = text[:fence.start].rstrip()
+        header = before.rsplit("\n", 1)[-1].strip().removesuffix(":").casefold()
+        if header in CAPTURED_OUTPUT_FIELDS:
+            yield header, fence.body if fence.closed else None, True, (fence.start, fence.end)
+
+    # A channel name inside a program or an output block is part of that block.
+    outside = text
+    for fence in reversed(fences):
+        outside = outside[:fence.start] + "\n" + outside[fence.end:]
+    for line in outside.splitlines():
         label, mark, words = line.partition(min(":=", key=lambda sign: (line + sign).index(sign)))
         channel, words = label.strip().casefold(), words.strip()
-        if not mark or channel not in {"stdout", "stderr"}:
+        if not mark or channel not in CAPTURED_OUTPUT_FIELDS:
             continue
         if len(words) > 2 and words[0] == words[-1] == "`":
             words = words[1:-1].strip()
         if words and "`" not in words:
-            yield channel, words
+            yield channel, words, False, None
 
 
-def _captured_quote_matches(rows: Iterable[Any], channel: str, quote: str) -> bool:
-    """Match a literal, labeled line to output carried by an executor."""
-    return any(
-        _is_executor_return(row)
-        and isinstance(captured := (row.get("captured_output") or {}).get(channel), str)
-        and any(line.strip() == quote for line in captured.splitlines())
-        for row in rows if isinstance(row, dict)
-        and isinstance(row.get("captured_output"), dict)
-    )
+def _captured_quote_matches(rows: Iterable[Any], channel: str, quote: str | None, whole: bool) -> bool:
+    """Compare channel content to a recorded return, retaining line boundaries."""
+    if quote is None:
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("captured_output"), dict) or not _is_executor_return(row):
+            continue
+        captured = row["captured_output"].get(channel)
+        if not isinstance(captured, str):
+            continue
+        # Markdown contributes a newline before its closing fence.
+        if whole:
+            if quote in (captured, captured + "\n"):
+                return True
+        elif any(line.strip() == quote for line in captured.splitlines()):
+            return True
+    return False
+
 
 
 def _a_lookup_came_back(receipts: Iterable[Any]) -> bool:
@@ -5708,6 +5731,17 @@ def _has_unfounded_tool_execution_claim(
     # himself and knew she was right. Nothing observes an ACTION into
     # existence, though, so "I opened Chrome" still needs a receipt.
     rows = tuple(tool_receipts or ())
+    source = str(reply_text or "")
+    verified_blocks = []
+    for channel, quote, whole, span in _labelled_output(source):
+        if not _captured_quote_matches(rows, channel, quote, whole):
+            return True
+        if span is not None:
+            verified_blocks.append(span)
+    for start, end in reversed(verified_blocks):
+        source = source[:start] + "\n" + source[end:]
+    raw = fold_typography(source).strip()
+
     match = _SCREEN_PERCEPTION_CLAIM_RE.search(raw)
     if match:
         supported = bool(
@@ -5736,10 +5770,6 @@ def _has_unfounded_tool_execution_claim(
             clause = raw[start : end if end != -1 else len(raw)]
             if not _EXECUTION_CLAIM_HEDGE_RE.search(clause):
                 return True
-
-    for channel, quote in _labelled_output(str(reply_text or "")):
-        if not _captured_quote_matches(rows, channel, quote):
-            return True
 
     quoted = _quotes_a_result(raw)
     if quoted and not _a_run_came_back(rows):

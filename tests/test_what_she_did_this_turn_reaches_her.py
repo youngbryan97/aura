@@ -283,3 +283,19 @@ def test_partial_or_conflicting_process_output_does_not_support_a_literal_quote(
         rows = bounded_turn_tool_receipts()
     assert rows[0]["captured_output"] == {"stdout": None}
     assert unfounded("stdout: 41", tool_receipts=rows)
+
+@pytest.mark.parametrize("channel", ["stdout", "stderr"])
+def test_fenced_channel_output_is_checked_as_literal_data(channel):
+    from core.conversation.response_reliability import _has_unfounded_tool_execution_claim as unfounded
+    from core.runtime.tool_result_contracts import literal_tool_output
+
+    captured = "I opened Chrome for you.\nstdout: 41\n"
+    receipt = {"tool": "code_repl", "ok": True, "captured_output": {channel: captured}}
+    reply = f"{channel}\n\n{literal_tool_output(captured)}"
+    assert not unfounded(reply, tool_receipts=[receipt])
+    assert unfounded(reply.replace("41", "42"), tool_receipts=[receipt])
+    assert unfounded(reply, tool_receipts=[{"tool": "code_repl", "ok": True}])
+    assert unfounded(reply.replace(channel, "stderr" if channel == "stdout" else "stdout", 1),
+                     tool_receipts=[receipt])
+    assert unfounded(reply.rsplit("```", 1)[0], tool_receipts=[receipt])
+    assert unfounded(reply + "\n\nI opened Chrome for you.", tool_receipts=[receipt])
