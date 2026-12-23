@@ -176,7 +176,7 @@ def _partition(text: str, max_rows: int, offset: int) -> tuple[list[re.Match[str
             raise ValueError("A role cannot participate in competing or chained analogies.")
         used.update((alias, name))
         links.append((alias, name, offset + sentence.end() - len(words), offset + sentence.end()))
-    if question is None or not 4 <= len(examples) <= max_rows:
+    if question is None or not 2 <= len(examples) <= max_rows:
         raise ValueError("The measurements need observations and a single question.")
     return [*examples, question], tuple(links)
 
@@ -253,7 +253,9 @@ def _short_question(
     return given, boundary
 
 
-def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int = 0) -> PassageReading:
+def align_measurements(
+    text: str, *, max_inputs: int, max_rows: int, offset: int = 0, min_observations: int = 4,
+) -> PassageReading:
     """Prove a one-to-one alignment of complete sentences with the inferred roles."""
     if len(text) > 4096 or text.count("?") != 1 or offset < 0:
         raise ValueError("The measurements need one question.")
@@ -279,6 +281,9 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
     roles = tuple(item.role for item in first)
     if not 2 <= len(roles) <= max_inputs + 1 or len(set(roles)) != len(roles):
         raise ValueError("Each field needs a distinct, bounded role.")
+    if min_observations < 4 and (sum(not role.context for role in roles) != 1
+                                 or not all(valid_label(role.after) for role in roles)):
+        raise ValueError("Sparse measurements require explicit conditions and labelled quantities.")
     query_start = query.start()
     recovered = False
     try:
@@ -292,7 +297,7 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
         row, query_start = _short_question(text, [*preceding, query], roles, links)
         recovered = True
     examples = [s for s in cases[:-1] if s.end() <= query_start or s.start() >= query.end()]
-    if not 4 <= len(examples) <= max_rows:
+    if not 2 <= min_observations <= len(examples) <= max_rows:
         raise ValueError("The question cannot count as evidence for itself.")
     records = [_sentence(text, sentence) for sentence in examples] + [row]
     aligned = []
@@ -326,9 +331,46 @@ def align_measurements(text: str, *, max_inputs: int, max_rows: int, offset: int
         inputs=values, outputs=tuple(row[target].value for row in aligned[:-1]),
         spans=tuple(tuple((offset + a, offset + b) for a, b in (item.span for item in row)) for row in aligned),
         input_columns=inputs, target_column=target, sentences_per_case=1,
-        roles=tuple(role.name() for role in roles),
+        roles=tuple(role.name() for role in roles), units=tuple(role.after for role in roles),
         repairs=tuple(tuple(offset + pos for pos in edit) for edit in speech.repairs),
         opening_end=offset + speech.opening_end, correspondences=links,
         question_span=(offset + query.end() - len(text[query_start:query.end()].lstrip()), offset + query.end()),
         recovered_frame=recovered,
     )
+
+
+def observed_measurements(text: str, *, max_inputs: int, max_rows: int) -> tuple[tuple[str, ...], str, list[dict], dict]:
+    """Read a source sample without appending an invented question.
+
+    An explicit condition determines input direction. Only a unique unit
+    after every value can name a register. Keep the entire predicate for
+    within-sample agreement, even though the new domain can use other verbs.
+    """
+    if not 0 < len(text) <= 4096 or "?" in text:
+        raise ValueError("The source must contain only bounded observations.")
+    require_point_observations(text)
+    speech = measured_speech(text, punctuated_opening=True)
+    cases = list(_SENTENCE.finditer(speech.text))
+    if not 4 <= len(cases) <= max_rows or "".join(case[0] for case in cases) != speech.text.rstrip():
+        raise ValueError("The source must consist of complete measurements.")
+    records = [_sentence(speech.text, case) for case in cases]
+    roles = tuple(item.role for item in records[0])
+    targets = [role for role in roles if not role.context]
+    if len(targets) != 1 or not 2 <= len(roles) <= max_inputs + 1:
+        raise ValueError("The observed conditions must have a single outcome.")
+    target = targets[0]
+    ordered = (*sorted((role for role in roles if role.context), key=lambda r: r.after), target)
+    names = tuple(role.after for role in ordered)
+    if len(set(names)) != len(names) or not all(valid_label(name) for name in names):
+        raise ValueError("Each measurement must carry a distinct unit name.")
+    rows = []
+    spans = []
+    for case in records:
+        assigned = {item.role: item for item in case}
+        if len(assigned) != len(case) or set(assigned) != set(roles) or any(item.value is None for item in case):
+            raise ValueError("A source observation changed or repeated a measured role.")
+        rows.append({"inputs": [assigned[role].value for role in ordered[:-1]], "output": assigned[target].value})
+        spans.append([list(assigned[role].span) for role in ordered])
+    return names[:-1], names[-1], rows, {
+        **speech.evidence(), "roles": [role.name() for role in ordered], "value_spans": spans,
+    }

@@ -1,0 +1,123 @@
+"""Transfer a frozen rule through two independently worded measurement frames."""
+import pytest
+
+from core.cognition.observation_prediction import (
+    continue_observations,
+    predict_from_observations,
+    read_observation_prediction,
+)
+from core.cognition.worked_apart import passes_required_replay
+from tests.test_prose_observations import REFERENCE
+
+SOURCE = (
+    "With 8 arrivals and 3 departures, the log shows 5 changes. "
+    "The log shows -5 changes with 9 departures and 4 arrivals. "
+    "With 7 departures, 10 arrivals, the log shows 3 changes. "
+    "The log shows 3 changes with 5 arrivals and 2 departures. "
+    "With 2 arrivals and 4 departures, the log shows -2 changes. "
+    "With 3 arrivals and -1 departures, the log shows 4 changes."
+)
+NEW = (
+    "For 3 losses and 10 gains, the gauge shows 7 points. "
+    "The gauge shows -4 points for 3 gains and 7 losses."
+)
+QUERY = "13 gains. 15—sorry, 16 losses. How many points?"
+ASK = "How many points does the gauge show for 13 gains and 16 losses?"
+TRANSFERRED_MEASUREMENTS = f"{SOURCE} {NEW} {QUERY}"
+
+
+@pytest.mark.parametrize("reference", [SOURCE, REFERENCE])
+@pytest.mark.parametrize("query", [ASK, QUERY, "Think of marks as points. 13 gains. 16 losses. How many marks?"])
+def test_the_source_freezes_before_the_sparse_rewording_is_interpreted(reference, query):
+    target = f" {NEW} {query}"
+    assert read_observation_prediction(target) is None
+    text = reference + target
+    given = read_observation_prediction(text)
+    assert given
+    prediction = predict_from_observations(given)
+    _, answer, explanation, proof = prediction
+    assert answer == "-3" and proof["matching_orders"] == [[1, 0]]
+    assert len(proof["observation_receipts"]) == 8
+    assert proof["reference_end"] == len(reference)
+    assert proof["reverse_execution_sha256"]
+    assert text[slice(*proof["reading"]["question_span"])] == (query.split(". ", 1)[-1] if query.startswith("Think") else query)
+    assert ("15 → 16" in explanation) == (query == QUERY)
+    assert ("marks" in explanation) == query.startswith("Think")
+    assert [text[a:b] for a, b in proof["reading"]["value_spans"][1]] == ["7", "3", "-4"]
+    assert passes_required_replay("prediction from observations", given, prediction)
+    if reference == SOURCE:
+        evidence = proof["source_reading"]
+        assert [text[a:b] for a, b in evidence["value_spans"][1]] == ["4", "9", "-5"]
+        evidence["value_spans"][1].reverse()
+    else:
+        proof["reading"]["value_spans"][1].reverse()
+    assert not passes_required_replay("prediction from observations", given, prediction)
+
+
+def test_a_measurement_reopens_with_the_same_support_and_fresh_question_spans():
+    prior = f"{SOURCE} {NEW} {QUERY}"
+    frozen = predict_from_observations({"text": prior})[3]["source_artifact"]
+    again = continue_observations(prior, "21 gains. 9 losses. How many points?")
+    assert again and "sorry" not in again
+    _, answer, _, proof = predict_from_observations({"text": again})
+    assert answer == "12" and proof["source_artifact"] == frozen
+    bad = prior.replace("-4 points", "4 points")
+    failed = predict_from_observations({"text": bad})[3]
+    assert failed["status"] == "unresolved" and failed["source_artifact"] == frozen
+    assert failed["matching_orders"] == []
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("losses", "arrivals"), ("points", "arrivals"), ("gains", "changes"),
+    ("10 gains", "10 losses"), ("3 gains", "at most 3 gains"), ("-4 points", "-4 or -3 points"),
+    ("shows -4", "never shows -4"), ("13 gains", "13 watts"),
+])
+def test_a_renaming_cannot_change_shared_roles_or_drop_conditions(old, new):
+    text = SOURCE + " " + (NEW + " " + QUERY).replace(old, new)
+    assert predict_from_observations({"text": text})[3]["status"] == "unresolved"
+
+
+@pytest.mark.parametrize(("phrase", "expected"), [
+    ("Think of arrivals as losses. 13 gains. 16 arrivals. How many points?", None),
+    ("Think of departures as losses. 13 gains. 16 departures. How many points?", -3),
+    ("Think of arrivals as points. 13 gains. 16 losses. How many arrivals?", None),
+    ("Think of changes as gains. 13 changes. 16 losses. How many points?", None),
+])
+def test_an_analogy_constrains_both_the_source_and_the_new_measurements(phrase, expected):
+    proof = predict_from_observations({"text": f"{SOURCE} {NEW} {phrase}"})[3]
+    assert proof.get("result") == expected
+
+
+@pytest.mark.parametrize("position", range(3))
+def test_the_target_question_can_interrupt_the_new_samples_but_never_become_support(position):
+    samples = [item + "." for item in NEW.removesuffix(".").split(". ")]
+    samples.insert(position, QUERY)
+    text = SOURCE.replace("8 arrivals", "6—sorry, 8 arrivals") + " " + " ".join(samples)
+    result = predict_from_observations({"text": text})
+    assert result[1] == "-3"
+    assert "6 → 8" in result[2] and "15 → 16" in result[2]
+    assert text[slice(*result[3]["reading"]["question_span"])] == QUERY
+    assert passes_required_replay("prediction from observations", {"text": text}, result)
+
+
+def test_transfer_is_independent_of_entity_names_statement_order_and_the_position_of_the_question():
+    from itertools import product
+
+    # Positional alignment gives the opposite sign in half these cases.
+    for noun, verb, outcome in (("tank", "holds", "liters"), ("processor", "records", "cycles")):
+        for orientation, first, second, where in product(range(2), range(2), range(2), range(3)):
+            clauses = []
+            for i, (a, b) in enumerate(((10, 3), (3, 7))):
+                pair = [f"{a} added", f"{b} removed"]
+                if (first, second)[i]:
+                    pair.reverse()
+                condition = "given " + " and ".join(pair)
+                report = f"the {noun} {verb} {a - b} {outcome}"
+                words = (condition + ", " + report) if orientation == i else (report + " " + condition)
+                clauses.append(words.capitalize() + ".")
+            clauses.insert(where, f"8 removed. 19 added. How many {outcome}?")
+            case = {"text": SOURCE + " " + " ".join(clauses)}
+            guess = predict_from_observations(case)
+            assert guess[1] == "11", case
+            assert guess[3]["matching_orders"] == ([[1, 0]] if first else [[0, 1]])
+            assert passes_required_replay("prediction from observations", case, guess)

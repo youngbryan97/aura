@@ -88,6 +88,13 @@ def _named_observations(text: str) -> dict[str, Any]:
     fields, outcome, rows = read_observations(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS)
     if any(type(row["output"]) is not int or any(type(value) is not int for value in row["inputs"]) for row in rows):
         raise ValueError("The procedure engine takes whole-number prose observations.")
+    return partition_named_rows(fields, outcome, rows)
+
+
+def partition_named_rows(fields: tuple[str, ...], outcome: str, rows: list[dict]) -> dict[str, Any]:
+    """Use the same partition for every grammar feeding the procedure learner."""
+    if not 4 <= len(rows) <= 2 * MAX_ROWS:
+        raise ValueError("The source needs at least two training and two independent check rows.")
     # Freeze the sample split before fitting. The last third, with at least
     # two rows, evaluates only the frozen procedure.
     first_check = len(rows) - max(2, len(rows) // 3)

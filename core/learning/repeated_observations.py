@@ -37,6 +37,7 @@ class PassageReading:
     question_span: tuple[int, int] | None = None
     correspondences: tuple[tuple[str, str, int, int], ...] = ()
     recovered_frame: bool = False
+    units: tuple[str, ...] = ()
 
     def evidence(self) -> dict:
         """Each pair is a half-open character interval in the original turn."""

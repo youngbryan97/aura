@@ -48,14 +48,39 @@ class _Question:
     reference: str = ""
 
 
+def _source_examples(text: str) -> tuple[dict[str, Any], dict]:
+    """Choose the source schema from the source alone, before fitting a rule."""
+    from core.learning.measurement_roles import observed_measurements
+    from core.learning.observed_procedure import MAX_ROWS, _named_observations, partition_named_rows
+
+    try:
+        return _named_observations(text), {}
+    except ValueError:
+        fields, outcome, rows, source = observed_measurements(text, max_inputs=3, max_rows=2 * MAX_ROWS)
+        return partition_named_rows(fields, outcome, rows), source
+
+
+def _destination(text: str, start: int, arity: int, limit: int) -> PassageReading:
+    body = text[start:]
+    try:
+        passage = align_measurements(
+            body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start,
+        )
+    except ValueError:
+        return infer_passages(body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start)
+    # A fixed named input or the other side of a correspondence cannot
+    # disappear when the transfer enumerates possible register orders.
+    if len(passage.roles) != arity + 1 or len(passage.input_columns) != arity:
+        raise ValueError("A transfer must account for each measured role.")
+    return passage
+
+
 def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
     """Find the boundary without relying on a tag or on a paragraph break.
 
     A source with named roles can teach a second, sparsely observed frame.
     Never search for a split based on which answers agree with the model.
     """
-    from core.learning.observed_procedure import _named_observations
-
     found = []
     for count, stop in enumerate(re.finditer(r"\.", text), 1):
         if count < 4:
@@ -64,7 +89,7 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
             break
         prefix = text[:stop.end()]
         try:
-            source = _named_observations(prefix)
+            source, _ = _source_examples(prefix)
         except ValueError:
             # Every longer prefix must include this failed sentence.
             break
@@ -72,8 +97,7 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
         if arity > 3:
             continue
         try:
-            target = infer_passages(text[stop.end():], max_inputs=arity, max_rows=limit - count,
-                                    min_observations=2, offset=stop.end())
+            target = _destination(text, stop.end(), arity, limit - count)
         except ValueError:
             continue
         if len(target.input_columns) == arity:
@@ -85,6 +109,10 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
 
 def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...], str]:
     """Recover explicit field names from the first complete instance of the repeated frame."""
+    if passage.units:
+        if len(set(passage.units)) != len(passage.units):
+            raise ValueError("The second frame needs distinct measured roles.")
+        return tuple(passage.units[i] for i in passage.input_columns), passage.units[passage.target_column]
     frame = ".".join(text.strip().split(".")[:passage.sentences_per_case])
     if re.search(r"\b(?:when|if)\s+", frame, re.I):
         condition, outcome = split_conditional(frame)
@@ -113,11 +141,13 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
     return tuple(names[i] for i in passage.input_columns), names[passage.target_column]
 
 
-def _aligned_question(passage: PassageReading) -> _Question:
+def _aligned_question(
+    passage: PassageReading, *, fields: tuple[str, ...] = (), target: str = "", reference: str = "",
+) -> _Question:
     observed = tuple(TaskInstance(row, output)
                      for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
-    fields = tuple(passage.roles[i] for i in passage.input_columns)
-    return _Question(passage.roles[passage.target_column], fields, observed, passage.inputs[-1], passage)
+    fields = fields or tuple(passage.roles[i] for i in passage.input_columns)
+    return _Question(target or passage.roles[passage.target_column], fields, observed, passage.inputs[-1], passage, reference)
 
 
 def _read_question(text: str) -> _Question:
@@ -130,7 +160,12 @@ def _read_question(text: str) -> _Question:
     end = boundaries[-1]
     examples, question = text[:end], text[end + 1:]
     if not question.rstrip().endswith("?"):
-        passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        try:
+            passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
+        except ValueError:
+            reference, passage = _paired_passages(text, _MAX_ROWS - 1)
+            fields, target = _transfer_roles(text[len(reference):], passage)
+            return _aligned_question(passage, fields=fields, target=target, reference=reference)
         return _aligned_question(passage)
     # A known conditional schema remains one data set, even when clauses
     # trade places. Only failure to identify that schema may start a search
@@ -158,9 +193,7 @@ def _read_question(text: str) -> _Question:
         else:
             fields = tuple(f"column {i + 1}" for i in passage.input_columns)
             target = "missing quantity"
-        observed = tuple(TaskInstance(row, output)
-                         for row, output in zip(passage.inputs[:-1], passage.outputs, strict=True))
-        return _Question(target, fields, observed, passage.inputs[-1], passage, reference)
+        return _aligned_question(passage, fields=fields, target=target, reference=reference)
 
     condition, outcome = split_conditional(question.strip().removesuffix("?"))
     outcome_question = _OUTCOME.fullmatch(outcome.strip()) or _QUANTITY.fullmatch(outcome.strip())
@@ -402,7 +435,6 @@ def _transfer(
         _acquire,
         _check,
         _check_rows,
-        _named_observations,
         _restore,
         compatible_input_orders,
         reindex_inputs,
@@ -411,8 +443,15 @@ def _transfer(
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     asked = "the prediction assuming a shared rule"
-    examples = _named_observations(question.reference)
-    if question.target in examples["fields"] or examples["outcome"] in question.fields:
+    examples, source_reading = _source_examples(question.reference)
+    if source_reading:
+        evidence["source_reading"] = source_reading
+    # A name reused in the question constrains the bijection as strongly
+    # as a shared name in both samples. Preserve both sets of constraints.
+    aliases = {name: alias for alias, name, _, _ in question.passage.correspondences} if question.passage else {}
+    terms = tuple(aliases.get(field, field) for field in question.fields)
+    if (question.target in examples["fields"] or aliases.get(question.target) in examples["fields"]
+            or examples["outcome"] in (*question.fields, *terms)):
         raise ValueError("A shared name cannot change between input and outcome.")
     artifact = _acquire(
         examples, canonical_request_hash({"statement": question.reference}),
@@ -427,7 +466,11 @@ def _transfer(
     rivals = {}
     rival_orders = {}
     evaluated = 0
-    for order in compatible_input_orders(tuple(examples["fields"]), question.fields):
+    original_fields = tuple(examples["fields"])
+    stated_orders = set(compatible_input_orders(original_fields, terms))
+    for order in compatible_input_orders(original_fields, question.fields):
+        if order not in stated_orders:
+            continue
         target = tuple(TaskInstance(tuple(row.inputs[i] for i in order), row.output)
                        for row in question.observations)
         inputs = tuple(question.inputs[i] for i in order)
@@ -500,10 +543,14 @@ def _what_was_read(question: _Question, text: str) -> str:
     if question.passage and question.passage.correspondences:
         pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
         reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
-    if question.passage and question.passage.repairs:
+    repairs = question.passage.repairs if question.passage else ()
+    if question.reference:
+        _, source = _source_examples(question.reference)
+        repairs = (*source.get("repairs", ()), *repairs)
+    if repairs:
         changes = ", ".join(
             f"{old} → {text[kept:end]}"
-            for begin, kept, end in question.passage.repairs
+            for begin, kept, end in repairs
             for old in re.findall(r"^[+−-]?[0-9]+", text[begin:kept])
         )
         reading = f"I used the correction {changes}. " + reading
@@ -532,7 +579,10 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if type(question.inputs[0]) is Fraction or type(question.observations[0].output) is Fraction:
             return _predict_polynomial(question, asked, source)
         if question.reference:
-            return _transfer(question, source, evidence)
+            asked, result, method, proof = _transfer(question, source, evidence)
+            if question.passage and question.passage.roles:
+                method = _what_was_read(question, text) + method
+            return asked, result, method, proof
         pool, viable = _candidates(question.observations, question.inputs)
         answers = sorted({result for result, _ in viable})
         evidence.update(source_sha256=source, composition_rounds=_COMPOSITION_ROUNDS,
