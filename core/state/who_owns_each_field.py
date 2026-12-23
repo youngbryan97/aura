@@ -82,6 +82,13 @@ THE_DECLARED_OWNERS: dict[str, dict[str, str]] = {
         "others": "the bonding phase writes what the bond grew; canonical_self "
         "restores the saved traits when the self is loaded",
     },
+    "world.recent_percepts": {
+        "owner": "core/state/percepts.py",
+        "others": "whatever senses something adds one to the stream, several "
+        "through emit_percept; each reader marks what it has taken; recall "
+        "withdraws its own when the conversation changes; the response phase "
+        "drops the oldest over the cap",
+    },
     "motivation.forces": {
         "owner": "core/phases/motivation_update.py",
         "others": "written through a local alias the assignment scan cannot "

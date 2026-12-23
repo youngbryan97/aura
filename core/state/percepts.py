@@ -34,6 +34,7 @@ __all__ = [
     "mark_consumed",
     "reweight_stream",
     "read_percept",
+    "withdraw",
 ]
 
 #: Where a percept records which consumers have already taken it. A consumer
@@ -211,6 +212,16 @@ def drop_consumed(world: Any, by: str) -> int:
         percepts[:] = keep
     return dropped
 
+
+
+def withdraw(world: Any, source: str) -> None:
+    """Take back every percept `source` put in the stream, for when it no longer stands behind them.
+
+    A new list, so a state this one was derived from keeps what it had.
+    """
+    world.recent_percepts = [
+        item for item in world.recent_percepts if not (isinstance(item, Mapping) and item.get("source") == source)
+    ]
 
 
 def _attend(record: dict[str, Any]) -> None:

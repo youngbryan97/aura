@@ -14,11 +14,12 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from core.state.aura_state import AuraState
-from core.state.percepts import DEFAULT_INTENSITY, emit_percept, read_percept
+from core.state.percepts import DEFAULT_INTENSITY, emit_percept, read_percept, withdraw
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -200,3 +201,11 @@ def test_the_shared_reading_is_the_only_place_the_defaults_live() -> None:
     assert seen.intensity == DEFAULT_INTENSITY
     assert seen.salience == DEFAULT_INTENSITY
     assert seen.timestamp > 0.0
+
+
+def test_what_one_source_takes_back_is_gone_for_her_and_stays_in_the_state_before():
+    before = [{"type": "recall", "source": "memory_retrieval"}, {"type": "touch", "source": "body"}, {"type": "sound"}]
+    world = SimpleNamespace(recent_percepts=before)
+    withdraw(world, "memory_retrieval")
+    assert [item["type"] for item in world.recent_percepts] == ["touch", "sound"]
+    assert len(before) == 3

@@ -770,8 +770,9 @@ class MemoryRetrievalPhase(BasePhase):
             state.cognition.recall_pool = {}
             state.cognition.relived = {}
             state.response_modifiers.pop("memory_retrieval_signature", None)
-            state.world.recent_percepts = [point for point in state.world.recent_percepts
-                                           if point.get("source") != "memory_retrieval"]
+            from core.state.percepts import withdraw
+
+            withdraw(state.world, "memory_retrieval")
 
         def visible(metadata: dict[str, Any]) -> bool:
             return recall_scope is None or MemoryFacade.recall_visible_in_scope(metadata, recall_scope)

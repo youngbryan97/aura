@@ -181,6 +181,7 @@ def test_done_reports_the_effect_not_the_step_count() -> None:
         "receipts": [{
             "action": "write_text_file",
             "ok": True,
+            "effect_verified": True,
             "result": {"path": _DESKTOP_NOTE},
         }],
     }) == f"wrote {_DESKTOP_NOTE}."
@@ -191,18 +192,19 @@ def test_several_effects_are_listed_in_order() -> None:
 
     assert _desktop_effect_summary({
         "receipts": [
-            {"action": "list_directory", "ok": True, "result": {"path": "/x"}},
-            {"action": "write_text_file", "ok": True, "result": {"path": "/y.txt"}},
+            {"action": "list_directory", "ok": True, "effect_verified": True, "result": {"path": "/x"}},
+            {"action": "write_text_file", "ok": True, "effect_verified": True, "result": {"path": "/y.txt"}},
         ],
     }) == "read /x, and wrote /y.txt."
 
 
-def test_an_unverified_step_is_not_reported_as_an_effect() -> None:
-    """Naming a file that was not written is the false claim again."""
+@pytest.mark.parametrize("said", [{"ok": False}, {"ok": True}, {"ok": True, "effect_verified": False}])
+def test_an_unverified_step_is_not_reported_as_an_effect(said: dict) -> None:
+    """Naming a file that was not written is the false claim again, and so is naming one that nothing looked for."""
     from interface.routes.chat import _desktop_effect_summary
 
     assert _desktop_effect_summary({
-        "receipts": [{"action": "write_text_file", "ok": False, "result": {"path": "/z.txt"}}],
+        "receipts": [{"action": "write_text_file", **said, "result": {"path": "/z.txt"}}],
     }) == ""
 
 
