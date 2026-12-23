@@ -6,7 +6,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from core.conversation.on_page_calculation import checked_arithmetic_step, introduces_equation
+from core.conversation.on_page_calculation import (
+    checked_arithmetic_step,
+    introduces_equation,
+    says_something_in_words,
+)
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
 from core.runtime.structured_input import literal_sentence_segments
 
@@ -329,7 +333,7 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
             ends = table.start() if table is not None and table.start() > start else ends
             sentence = draft[start:ends].rstrip()
             spoken = re.sub(r"^[\s*_#-]+", "", sentence)
-            if not re.search(r"[^\W\d_]{2,}", _without(spoken, drawn_maths_spans(spoken))):
+            if not says_something_in_words(_without(spoken, drawn_maths_spans(spoken))):
                 continue
             if (acts_she_announces(fold_typography(spoken), include_progress=True)
                     and not _announces_nothing(draft, start, start + len(sentence), maths)

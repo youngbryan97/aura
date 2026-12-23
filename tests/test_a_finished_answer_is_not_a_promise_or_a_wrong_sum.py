@@ -134,3 +134,15 @@ def test_a_table_is_not_taken_out_with_the_line_above_it():
         claims = unbacked_work_claims(draft)
         assert [claim.sentence for claim in claims] == [draft.split("\n", 1)[0]]
         assert all(draft[claim.start:claim.end] == claim.sentence for claim in claims)
+
+
+@pytest.mark.parametrize("line", ["q(0) = −Bω sin θ = q₀", "w(0) = Dγ cos β = w₀", "3 log x = θ"])
+def test_an_equation_in_plain_type_announces_nothing(line) -> None:
+    """LIVE 23 December 2026: her grammar read the "sin" of an equation as something somebody does."""
+    draft = f"The start fixes both constants.\n\n- {line}\n- So both are known.\n"
+    assert not unbacked_work_claims(draft)
+
+
+@pytest.mark.parametrize("line", ["I'll set r = 4 and go on from there.", "Let me work out x = 4 next.", "I will send the log now."])
+def test_a_promise_with_an_equation_in_it_is_still_one(line) -> None:
+    assert unbacked_work_claims(line)

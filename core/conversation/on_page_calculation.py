@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import operator
 import re
+import unicodedata
 from fractions import Fraction
 
 from core.language.typography import fold_typography
@@ -58,6 +59,21 @@ def checked_arithmetic_step(sentence: str) -> bool:
     except (ValueError, ZeroDivisionError):
         return False
     return False
+
+
+def says_something_in_words(text: str) -> bool:
+    """Whether ``text`` has a word in it. One letter is a quantity, and so are letters from outside the Latin alphabet, and
+    "sin" and "log" are the names of functions. LIVE 23 December 2026: her grammar read the "sin" in an equation as something
+    somebody does, and the equation was taken out of a worked answer as an announcement of work.
+    """
+    return any(all("LATIN" in unicodedata.name(letter, "") for letter in run) and not _names_a_function(run)
+               for run in re.findall(r"[^\W\d_]{2,}", text))
+
+
+def _names_a_function(word: str) -> bool:
+    from sympy import functions
+
+    return any(callable(getattr(functions, name, None)) for name in (word, word.capitalize()))
 
 
 def introduces_equation(opening: str, equation: str) -> bool:
