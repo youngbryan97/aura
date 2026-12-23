@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import time
 from dataclasses import dataclass, replace
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
     from core.cognition.settled_from_the_words import SettledPart
     from core.cognition.worked_apart import Worked
 
+
+logger = logging.getLogger("Aura.Chat")
 
 #: How long her engines may take over the questions they can read. A filled grid is given eight seconds of its own
 #: (core/brain/observable_registry.py), and a draft takes longer than that.
@@ -401,7 +404,45 @@ async def record_computational_support(request: str, *, allow_named: bool = True
     library says."""
     await _record_what_she_works_out(request, allow_named=allow_named)
     if allow_named and not checked_specialist_observations():
+        await _keep_what_her_procedures_answer(request)
+    if allow_named and not checked_specialist_observations():
         await keep_what_her_library_says(request)
+
+
+async def _keep_what_her_procedures_answer(request: str) -> None:
+    """Answer a problem of a kind she has proven a procedure on, where nothing in it is new to that proof.
+
+    The problem may be the whole request, or stand at its head with something said after it, such as the form the answer is
+    to take. Then the answer goes into the reply beside the whole request, because what is said after a problem can change it.
+    """
+    from core.phases.kept_procedures_in_a_turn import answer_her_proof_covers
+
+    whole = request.strip()
+    ends = [len(whole), *reversed([gap.start() for gap in re.finditer(r"\n\s*\n", whole)])]
+    try:
+        async with asyncio.timeout(time_for_supporting_read(SETTLED_WITHIN_S)):
+            for end in ends:
+                if (kept := await answer_her_proof_covers(whole[:end])) is not None:
+                    break
+            else:
+                return
+    except TimeoutError:
+        logger.info("her kept procedures were still at work when the turn went on")
+        return
+    except (OSError, RuntimeError, ValueError) as exc:
+        record_degradation("chat.kept_procedures", exc, severity="info", enforce_failure_policy=False,
+                           action="left the problem to the rest of the turn")
+        return
+    how = kept.receipt.cognitive_operations[0]
+    source = whole[:end].rstrip(" .!?")
+    start = request.find(whole)
+    record_supporting_reply_evidence(
+        request, producer=f"her procedure for {how['family']}", source=source, observed=kept.answer,
+        scope=f"Worked out by a procedure that agreed with all {how['agreed_known']} known answers to problems of this kind."
+        + ("" if end == len(whole) else " It takes no account of what is said after the problem."),
+        evidence_roots=tuple(one["sha256"] for one in how["procedures"]), completes_clause=end == len(whole),
+        source_span=(start, start + len(source)),
+    )
 
 
 async def _record_what_she_works_out(request: str, *, allow_named: bool) -> None:

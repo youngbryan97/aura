@@ -48,6 +48,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from core.learning.what_a_proof_covers import Wording
+
 SOLVED_EXAMPLE_PROCEDURES_SCHEMA = "aura.solved_example_procedures.v1"
 
 Propose = Callable[[list[str]], list[str]]
@@ -530,6 +532,9 @@ class ProcedureBook:
     as a benchmark poses it (BIG-Bench Hard's three worked examples): left out
     of the kind's meaning and examples, and put back before its procedures
     read a restated request, so they read it as they were kept on.
+    ``wordings`` is how a kind's known problems are worded
+    (core/learning/what_a_proof_covers.py), which tells a request its
+    procedures were proven on from one that is only near it.
     ``steps`` is set on a book read from a file, so a procedure that calls
     another kept kind (core/learning/kept_steps.py) can run; it is not saved.
     """
@@ -540,6 +545,7 @@ class ProcedureBook:
     meanings: dict[str, Any] = field(default_factory=dict)
     examples: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     posing: dict[str, str] = field(default_factory=dict)
+    wordings: dict[str, Wording] = field(default_factory=dict)
     steps: KeptSteps | None = field(default=None, compare=False, repr=False)
 
     @classmethod
@@ -547,7 +553,9 @@ class ProcedureBook:
         kept = {name: family for name, family in families.items() if family.admitted}
         return cls(signatures={name: family.signature for name, family in families.items()},
                    procedures={name: [c.code for c in family.admitted] for name, family in kept.items()},
-                   agreed={name: len(family.pool) + len(family.sealed) for name, family in kept.items()})
+                   agreed={name: len(family.pool) + len(family.sealed) for name, family in kept.items()},
+                   wordings={name: Wording.of([example.problem for example in (*family.pool, *family.sealed)])
+                             for name, family in kept.items()})
 
     @classmethod
     def merged(cls, books: Sequence[ProcedureBook]) -> ProcedureBook:
@@ -563,6 +571,7 @@ class ProcedureBook:
             out.meanings.update(book.meanings)
             out.examples.update(book.examples)
             out.posing.update(book.posing)
+            out.wordings.update(book.wordings)
         return out
 
     @classmethod
@@ -582,7 +591,7 @@ class ProcedureBook:
             keeping = [b for b in having if b.procedures.get(kind)]
             source = (keeping or having)[0]
             out.signatures[kind] = source.signatures[kind]
-            for part in ("meanings", "examples", "posing"):
+            for part in ("meanings", "examples", "posing", "wordings"):
                 value = next((getattr(b, part)[kind] for b in [source, *having] if kind in getattr(b, part)), None)
                 if value is not None:
                     getattr(out, part)[kind] = value
@@ -630,6 +639,21 @@ class ProcedureBook:
         scored = ((signature.similarity(problem), name) for name, signature in self.signatures.items())
         return sorted(((similarity, name) for similarity, name in scored
                        if similarity >= self.signatures[name].nearest_required), reverse=True)
+
+    def new_to_the_proof(self, family: str, problem: str) -> str:
+        """What ``problem`` has that the known problems of ``family`` do not, in words; empty when they cover it."""
+        wording = self.wordings.get(family)
+        return wording.new_in(problem) if wording is not None else "how this kind's known problems are worded was not kept"
+
+    def proven_answer(self, problem: str) -> dict[str, Any] | None:
+        """The answer of the kinds whose known problems cover all of ``problem``; None when none covers it or they disagree."""
+        covering = [kind for kind in self.procedures if not self.new_to_the_proof(kind, problem)]
+        runs = [self._run_kind(kind, problem, {"schema": SOLVED_EXAMPLE_PROCEDURES_SCHEMA, "family": kind, "answer": None,
+                                               "form": "proven"}) for kind in covering]
+        answers = [run["answer"] for run in runs]
+        if not runs or None in answers or any(not answers_agree(one, answers[0]) for one in answers[1:]):
+            return None
+        return runs[0]
 
     def answer(self, problem: str) -> dict[str, Any]:
         """The kept procedures' answer when they apply and agree; otherwise a reason there is none.
@@ -709,7 +733,7 @@ class ProcedureBook:
                 "signatures": {n: asdict(s) for n, s in self.signatures.items()},
                 "procedures": self.procedures, "agreed": self.agreed,
                 "meanings": {n: asdict(m) for n, m in self.meanings.items()}, "examples": self.examples,
-                "posing": self.posing}
+                "posing": self.posing, "wordings": {n: w.to_json() for n, w in self.wordings.items()}}
 
     @classmethod
     def from_json(cls, value: dict[str, Any]) -> ProcedureBook:
@@ -722,7 +746,8 @@ class ProcedureBook:
                    agreed={n: int(k) for n, k in (value.get("agreed") or {}).items()},
                    meanings={n: KindMeaning(**m) for n, m in (value.get("meanings") or {}).items()},
                    examples={n: [dict(e) for e in v] for n, v in (value.get("examples") or {}).items()},
-                   posing={n: str(p) for n, p in (value.get("posing") or {}).items()})
+                   posing={n: str(p) for n, p in (value.get("posing") or {}).items()},
+                   wordings={n: Wording.from_json(w) for n, w in (value.get("wordings") or {}).items()})
 
 
 #: Her own book, under her data directory. Nothing writes it yet but an

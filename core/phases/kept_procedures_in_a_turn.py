@@ -6,8 +6,10 @@ every answer she knew for that kind, computes the answer in milliseconds
 kind's problems is answered as it stands. One that means the kind but is
 worded otherwise is found by her embedding (core/learning/kinds_by_meaning.py),
 restated in the kind's form by her model, and answered from the restatement.
-Its result enters the turn only after an independent verifier reaches the
-answer to the original request.
+Its result enters the turn when an independent verifier reaches the answer to
+the original request. Few kinds have a verifier that can, so it also enters
+when nothing in the request is new to the problems its procedure was proven on
+(core/learning/what_a_proof_covers.py) and no verifier finds a fault in it.
 
 Both response phases use this, and so does the path that answers her desktop
 chat (core/brain/cognitive_engine_quick_reply.py), which runs before the
@@ -72,6 +74,32 @@ def _with_answer_verification(kept: Any, verdict: Any) -> Any:
     return replace(kept, verified=True, receipt=receipt)
 
 
+#: How a kept answer that no verifier could reach came to be trusted, and what was found of the request.
+PROVEN_ON_ITS_KIND, COVERED_BY_ITS_PROOF = "proven_on_its_kind", "covered_by_its_proof"
+_MAY_BE_GIVEN = {("checked_verifier", "verified"), (PROVEN_ON_ITS_KIND, COVERED_BY_ITS_PROOF)}
+
+
+async def answer_her_proof_covers(problem: str) -> Any:
+    """What her procedures answer to a problem with nothing in it that is new to their proof; None otherwise."""
+    from core.brain.reasoning_amplifier_v2 import amplified_from_kept_receipt
+    from core.brain.verifiers.base import verifies_answer
+    from core.learning.procedures_from_solved_examples import kept_procedure_book
+
+    book = await asyncio.to_thread(kept_procedure_book)
+    receipt = await asyncio.to_thread(book.proven_answer, problem) if book is not None else None
+    kept = amplified_from_kept_receipt(receipt) if receipt is not None else None
+    if kept is None:
+        return None
+    verdict = await _check_kept_answer(problem, kept.answer)
+    if verifies_answer(verdict):
+        return _with_answer_verification(kept, verdict)
+    if getattr(verdict, "ok", True) is False:
+        logger.warning("the answer of her %s procedure was refused by %s", receipt["family"], getattr(verdict, "engine", ""))
+        return None
+    return replace(kept, receipt=replace(kept.receipt, promotion_authority=PROVEN_ON_ITS_KIND,
+                                         verification_outcome=COVERED_BY_ITS_PROOF))
+
+
 async def _admit_kept_candidate(objective: str, kept: Any) -> Any:
     from core.brain.verifiers.base import verifies_answer
 
@@ -85,6 +113,8 @@ async def checked_direct_kept_answer(objective: str) -> Any:
     """Check the live result of a learned procedure before it can be delivered."""
     from core.brain.reasoning_amplifier_v2 import answer_from_kept_procedures
 
+    if (proven := await answer_her_proof_covers(objective)) is not None:
+        return proven
     candidate = await asyncio.to_thread(answer_from_kept_procedures, objective)
     return await _admit_kept_candidate(objective, candidate)
 
@@ -158,6 +188,9 @@ async def _restated_as(objective: str, kind: str, examples: Any, *, router: Any,
             allow_cloud_fallback=False,
             skip_runtime_payload=True,
             clean_user_surface_contract=True,
+            # A procedure reads it and nobody hears it. Taken for something she was saying, "my hand is empty" ended it as a
+            # claim to have a body, and the problem never reached the procedure (live, 22 December 2026).
+            read_by_a_machine=True,
             temperature=0.0,
             max_tokens=max(1, cap),
         )
@@ -188,7 +221,10 @@ async def kept_answer_among_the_word_near(objective: str) -> Any:
     """
     from core.brain.reasoning_amplifier_v2 import amplified_from_kept_receipt
     from core.learning.kinds_by_meaning import TASK
-    from core.learning.procedures_from_solved_examples import SOLVED_EXAMPLE_PROCEDURES_SCHEMA, kept_procedure_book
+    from core.learning.procedures_from_solved_examples import (
+        SOLVED_EXAMPLE_PROCEDURES_SCHEMA,
+        kept_procedure_book,
+    )
 
     book = await asyncio.to_thread(kept_procedure_book)
     if book is None or not book.meanings:
@@ -232,10 +268,12 @@ async def kept_answer_for(objective: str, *, router: Any, origin: str, tier: str
     operation = dict(kept.receipt.cognitive_operations[0]) if kept.receipt.cognitive_operations else {}
     known = int(operation.get("agreed_known") or 0)
     family = str(operation.get("family") or "")
+    proven = kept.receipt.promotion_authority == PROVEN_ON_ITS_KIND
     summary = (
         f"computed by the procedure she keeps for problems of the kind {family!r}, "
         f"which agreed with all {known} answers she knows for that kind. "
-        "An independent check also reached this answer on the original request."
+        + ("Nothing in the request is new to those problems." if proven
+           else "An independent check also reached this answer on the original request.")
     )
     if form == "restated":
         summary += f" The request was first written in that kind's form as {operation.get('restated', '')}."
@@ -263,10 +301,9 @@ def planted_for(state: Any, objective: str) -> dict[str, Any] | None:
     if not isinstance(planted, dict) or not planted.get("answer") or planted.get("objective") != objective:
         return None
     receipt = planted.get("receipt")
-    if (
-        not isinstance(receipt, dict) or receipt.get("verification_outcome") != "verified"
-        or receipt.get("promotion_authority") != "checked_verifier"
-    ):
+    if not isinstance(receipt, dict):
+        return None
+    if (receipt.get("promotion_authority"), receipt.get("verification_outcome")) not in _MAY_BE_GIVEN:
         return None
     return planted
 
@@ -286,5 +323,5 @@ async def after_the_draft(draft: str, planted: dict[str, Any]) -> tuple[bool, st
     return False, "computed_answer_served"
 
 
-__all__ = ["after_the_draft", "checked_direct_kept_answer", "her_query_vector", "kept_answer_among_the_word_near", "kept_answer_by_meaning",
+__all__ = ["after_the_draft", "answer_her_proof_covers", "checked_direct_kept_answer", "her_query_vector", "kept_answer_among_the_word_near", "kept_answer_by_meaning",
            "kept_answer_evidence", "kept_answer_for", "planted_for"]
