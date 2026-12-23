@@ -1,4 +1,5 @@
-"""When the thinking a turn was allowed spent the whole budget and left no answer, and which caller set that budget.
+"""What a turn's clock and token budget leave for the answer: the room kept for private thinking, the wait the asker named,
+a second try, and which caller set the budget where the thinking spent all of it.
 
 Lifted whole out of `inference_gate`. Every name taken from it is imported at
 CALL time: that module imports this one to build the class, and a test that
@@ -6,6 +7,12 @@ patches a name on it has to reach the code that reads it.
 """
 from __future__ import annotations
 
+import logging
+from typing import Any
+
+from core.runtime.response_policy import how_long_the_asker_waits
+
+logger = logging.getLogger("Aura.InferenceGate")
 
 
 class _ThinkingBudgetMixin:
@@ -73,3 +80,101 @@ class _ThinkingBudgetMixin:
             ),
         )
 
+    @staticmethod
+    def _the_clock_is_to_be_set(needed_s: float, clock_s: float, context: dict[str, Any], *, answers_somebody: bool) -> bool:
+        """Whether this turn's clock is to be set again: it is too short for the answer, or this answers somebody who said
+        how long they will wait and it is shorter than that. What they said counted only where private thinking had made the
+        turn long already: a plain request had a clock of 103 s, and the 1,072 tokens that fit it (LIVE 23 December 2026)."""
+        given = context.get("answer_within_s")
+        return needed_s > float(given or clock_s) or bool(
+            answers_somebody and not given and float(clock_s) < (how_long_the_asker_waits() or 0.0))
+
+    @classmethod
+    def _reasoning_reserve_for_generation(
+        cls,
+        *,
+        model: str,
+        cognitive_mode: object = None,
+        final_user_surface: bool,
+        completion_floor: object,
+        budget_tokens: object,
+        seconds_remaining: object = 0.0,
+        private_channel_budget: int | None = None,
+        continues_a_reply: bool = False,
+    ) -> int:
+        """The reserve this exact generation role will receive in the worker.
+
+        A reply being carried on begins in the reply, so the worker opens no private channel for it (chat_format.py::
+        render_where_the_decode_begins). LIVE 23 December 2026: 7,626 tokens were set aside for one all the same, 566 were
+        left to finish a long answer in, twice, and 8,269 characters she had written were withheld as cut off.
+        """
+        if continues_a_reply:
+            return 0
+        try:
+            from core.brain.llm.chat_format import (
+                answer_is_derived_for_generation,
+                thinking_enabled_for_generation,
+            )
+
+            derived_here = answer_is_derived_for_generation(
+                completion_floor=completion_floor,
+                budget_tokens=budget_tokens,
+                model_name=model,
+                seconds_remaining=seconds_remaining,
+            )
+            native_thinking = thinking_enabled_for_generation(
+                model,
+                cognitive_mode=cognitive_mode,
+                final_user_surface=final_user_surface,
+                answer_is_derived_here=derived_here,
+            )
+        except (ImportError, AttributeError, TypeError, ValueError) as exc:
+            logger.debug("Chat format unavailable, reserving nothing for reasoning: %s", exc)
+            return 0
+        if native_thinking is not True:
+            return 0
+        # The same number the worker adds: the measured reserve, or the
+        # bound the decoder will hold on the channel when nothing has been
+        # measured yet — which is every turn until a channel has run.
+        try:
+            from core.brain.llm.a_bounded_private_channel import the_channel_budget_for
+
+            bounded = int(
+                the_channel_budget_for(
+                    max_tokens=budget_tokens,
+                    seconds_left=seconds_remaining,
+                    answer_floor=completion_floor,
+                    model=model,
+                    asked_for=private_channel_budget,
+                )
+            )
+        except (ImportError, TypeError, ValueError) as exc:
+            logger.debug(
+                "%s unavailable (%s: %s); no bounded completion figure for this turn",
+                "the_channel_budget_for",
+                type(exc).__name__,
+                exc,
+            )
+            bounded = 0
+        if type(private_channel_budget) is int and private_channel_budget > 0:
+            # A declared private ceiling bounds decoded work even if the worker
+            # allocates more room for its usual measured reserve.
+            return private_channel_budget
+        return max(cls._reasoning_reserve(model), bounded)
+
+    @staticmethod
+    def _foreground_retry_schedule(
+        primary_attempt_elapsed: float,
+        primary_timeout: float,
+    ) -> tuple[float, ...]:
+        """Return bounded retry delays for a failed foreground Cortex call.
+
+        Where the asker said how long they will wait, a second try as long as the first has to fit in that. LIVE 23 December
+        2026: a draft that went round in circles was refused after 41 s, and the turn ended with no answer for somebody who had
+        said they would wait 40 minutes.
+        """
+        elapsed = max(0.0, float(primary_attempt_elapsed))
+        retry_cutoff = min(45.0, max(0.0, float(primary_timeout)) * 0.4)
+        if elapsed <= retry_cutoff or 2 * (elapsed + 2.0) <= (how_long_the_asker_waits() or 0.0):
+            return (2.0,)
+        return ()

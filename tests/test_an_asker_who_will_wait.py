@@ -78,6 +78,19 @@ def test_the_answer_clock_is_the_wait_and_not_a_forecast_of_it() -> None:
     assert whole == 1800.0 and 0 < 1800.0 - primary < 60.0
 
 
+@pytest.mark.parametrize(("waits", "needed", "given", "answers", "to_be_set"), [
+    (None, 60.0, None, True, False),   # an ordinary turn whose clock is long enough
+    (None, 130.0, None, True, True),   # and one whose clock is not
+    (2400, 60.0, None, True, True),    # they said how long they will wait: a plain request has that clock too
+    (2400, 60.0, None, False, False),  # a call of her own inside the turn keeps the clock it was given
+    (2400, 60.0, 90.0, True, False),   # the world gives this answer 90 seconds
+    (50, 60.0, None, True, False),     # and a wait shorter than the clock takes nothing away
+])
+def test_the_wait_they_named_is_the_clock_of_a_plain_request_too(waits, needed, given, answers, to_be_set) -> None:
+    response_policy.the_asker_will_wait(waits)
+    assert InferenceGate._the_clock_is_to_be_set(needed, 103.0, {"answer_within_s": given}, answers_somebody=answers) is to_be_set
+
+
 def test_her_thinking_may_use_the_window_that_was_measured(monkeypatch) -> None:
     monkeypatch.setattr(mlx_worker, "_qualified_serving_limits_for_model", lambda path: _limits())
     monkeypatch.setattr(mlx_worker, "_seconds_left_on", lambda job: 3000.0)

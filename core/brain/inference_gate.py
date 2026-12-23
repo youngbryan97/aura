@@ -4250,72 +4250,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             logger.debug("Reserve tokens unavailable, reserving none: %s", exc)
             return 0
 
-    @classmethod
-    def _reasoning_reserve_for_generation(
-        cls,
-        *,
-        model: str,
-        cognitive_mode: object = None,
-        final_user_surface: bool,
-        completion_floor: object,
-        budget_tokens: object,
-        seconds_remaining: object = 0.0,
-        private_channel_budget: int | None = None,
-    ) -> int:
-        """The reserve this exact generation role will receive in the worker."""
-
-        try:
-            from core.brain.llm.chat_format import (
-                answer_is_derived_for_generation,
-                thinking_enabled_for_generation,
-            )
-
-            derived_here = answer_is_derived_for_generation(
-                completion_floor=completion_floor,
-                budget_tokens=budget_tokens,
-                model_name=model,
-                seconds_remaining=seconds_remaining,
-            )
-            native_thinking = thinking_enabled_for_generation(
-                model,
-                cognitive_mode=cognitive_mode,
-                final_user_surface=final_user_surface,
-                answer_is_derived_here=derived_here,
-            )
-        except (ImportError, AttributeError, TypeError, ValueError) as exc:
-            logger.debug("Chat format unavailable, reserving nothing for reasoning: %s", exc)
-            return 0
-        if native_thinking is not True:
-            return 0
-        # The same number the worker adds: the measured reserve, or the
-        # bound the decoder will hold on the channel when nothing has been
-        # measured yet — which is every turn until a channel has run.
-        try:
-            from core.brain.llm.a_bounded_private_channel import the_channel_budget_for
-
-            bounded = int(
-                the_channel_budget_for(
-                    max_tokens=budget_tokens,
-                    seconds_left=seconds_remaining,
-                    answer_floor=completion_floor,
-                    model=model,
-                    asked_for=private_channel_budget,
-                )
-            )
-        except (ImportError, TypeError, ValueError) as exc:
-            logger.debug(
-                "%s unavailable (%s: %s); no bounded completion figure for this turn",
-                "the_channel_budget_for",
-                type(exc).__name__,
-                exc,
-            )
-            bounded = 0
-        if type(private_channel_budget) is int and private_channel_budget > 0:
-            # A declared private ceiling bounds decoded work even if the worker
-            # allocates more room for its usual measured reserve.
-            return private_channel_budget
-        return max(cls._reasoning_reserve(model), bounded)
-
     @staticmethod
     def _tokens_the_clock_can_deliver(
         max_tokens: Any, *, seconds: float, model: str = ""
@@ -7388,23 +7322,6 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             preserved.append({"role": role, "content": content})
         return preserved
 
-    @staticmethod
-    def _foreground_retry_schedule(
-        primary_attempt_elapsed: float,
-        primary_timeout: float,
-    ) -> tuple[float, ...]:
-        """Return bounded retry delays for a failed foreground Cortex call.
-
-        Where the asker said how long they will wait, a second try as long as the first has to fit in that. LIVE 23 December
-        2026: a draft that went round in circles was refused after 41 s, and the turn ended with no answer for somebody who had
-        said they would wait 40 minutes.
-        """
-        elapsed = max(0.0, float(primary_attempt_elapsed))
-        retry_cutoff = min(45.0, max(0.0, float(primary_timeout)) * 0.4)
-        if elapsed <= retry_cutoff or 2 * (elapsed + 2.0) <= (how_long_the_asker_waits() or 0.0):
-            return (2.0,)
-        return ()
-
     def _publish_exhausted_primary_owner(
         self,
         *,
@@ -9606,7 +9523,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     completion_floor=_answer_floor_final,
                     budget_tokens=max_tokens,
                     seconds_remaining=float(timeout_val or 0.0),
-                    private_channel_budget=context.get("private_channel_budget"),
+                    private_channel_budget=context.get("private_channel_budget"), continues_a_reply=bool(context.get("user_surface_continuation_contract")),
                 )
                 _tokens_to_pay_for = max_tokens + _reserve_the_worker_adds
                 _decode_s, _read_s = self._generate_with_metadata_sink__decode_s(_tokens_to_pay_for, messages, system_prompt, _model_for_clock)
@@ -9614,7 +9531,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                     _needed = (
                         (_decode_s + _read_s) * _generations
                     ) + _DELIVERY_MARGIN_S
-                    if _needed > float(context.get("answer_within_s") or timeout_val):
+                    if self._the_clock_is_to_be_set(_needed, timeout_val, context, answers_somebody=_a_reply_to_somebody):
                         primary_timeout, timeout_val, max_tokens = self._answer_clock(_decode_s, _generations, _needed, _read_s, _reserve_the_worker_adds, _tokens_to_pay_for, max_tokens, timeout_val, context.get("answer_within_s"), _model_for_clock)
                         # The clock is one object, built when the request was
                         # admitted. Raising the number beside it computed an

@@ -390,6 +390,18 @@ def test_answer_clock_prices_only_the_private_channel_worker_will_open() -> None
         )
         == 1024
     )
+    # The same generation carrying on a reply already begun starts in the reply, so no channel opens and none is priced.
+    # LIVE 23 December 2026: 7,626 tokens set aside for one left 566 to finish a long answer in.
+    assert (
+        InferenceGate._reasoning_reserve_for_generation(
+            model=cortex,
+            final_user_surface=True,
+            completion_floor=A_CLOSED_QUESTIONS_FLOOR + 1,
+            budget_tokens=2048,
+            continues_a_reply=True,
+        )
+        == 0
+    )
 
 
 def test_a_long_budget_is_priced_on_long_runs() -> None:
