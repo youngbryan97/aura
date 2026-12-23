@@ -17,7 +17,12 @@ _PROTECTED_MARKUP_RE = re.compile(
     r"|\$\$[\s\S]*?(?:\$\$|\Z)"
     r"|(?<!\\)\$(?:\\.|[^$\n])+?(?<!\\)\$"
     r"|\\\([\s\S]*?(?:\\\)|\Z)"
-    r"|\\\[[\s\S]*?(?:\\\]|\Z)",
+    r"|\\\[[\s\S]*?(?:\\\]|\Z)"
+    # A block of mathematics set by its own name, and a command with what it is given: \boxed{\text{east}}. Before MATH-500,
+    # 23 December 2026: 384 of 7,500 published solutions were held to be damaged, most of them by the \t of a \text in such a
+    # block, and the repair would have put a tab there.
+    r"|\\begin\{(?P<block>[A-Za-z]+\*?)\}[\s\S]*?(?:\\end\{(?P=block)\}|\Z)"
+    r"|\\[A-Za-z]{2,}\*?\{(?:[^{}\n]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})*\}",
 )
 _LITERAL_WHITESPACE_ESCAPE_RE = re.compile(r"(?<!\\)\\(?:r\\n|[nrt])")
 

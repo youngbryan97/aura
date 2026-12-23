@@ -3086,7 +3086,6 @@ _CONCLUSION_MARKER_RE = re.compile(
 
 def final_answer_missing(user_message: Any, reply_text: Any) -> bool:
     """A worked derivation that never states the answer it was asked for.
-
     LIVE DEFECT, 2026-07-26. "…Show the reasoning, then give the exact
     fraction." came back as a correct, well-formatted derivation that walked
     the red case, the blue case, began the green case — and stopped. No sum,
@@ -3108,12 +3107,12 @@ def final_answer_missing(user_message: Any, reply_text: Any) -> bool:
     enumerated = len(
         re.findall(r"(?:^|[\n.!?:])\s*(?:[-*+]|\d{1,2}[.)])\s+\S", body)
     )
-    if enumerated < 3 and _word_count(body) < 120:
+    if enumerated < 3 and _word_count(body) < 120 or not _shows_reckoning(body):
         return False
     # The conclusion lives at the end. Give it the last quarter, and never
     # less than 160 characters of room.
     tail = body[-max(160, len(body) // 4):]
-    return not _CONCLUSION_MARKER_RE.search(tail)
+    return not (_CONCLUSION_MARKER_RE.search(tail) or _BOXED_ANSWER_RE.search(body))
 
 
 def numeric_answer_missing(user_message: Any, reply_text: Any) -> bool:
@@ -7970,6 +7969,7 @@ from .response_request_coverage import (  # noqa: E402,F401  (re-exported for ca
 # Lifted to shrink this module against the size budget. Imported last so
 # the names above already exist when the child reads them back at call time.
 from .response_surface_checks import (  # noqa: E402,F401  (re-exported for callers)
+    _BOXED_ANSWER_RE,
     _has_camelcase_internal_jargon,
     _has_function_word_starvation,
     _has_incomplete_code_response,
@@ -7984,5 +7984,6 @@ from .response_surface_checks import (  # noqa: E402,F401  (re-exported for call
     _looks_like_code_body,
     _looks_like_structured_output,
     _only_says_she_is_there_and_will_answer,
+    _shows_reckoning,
     _terminal_word_is_a_unit,
 )

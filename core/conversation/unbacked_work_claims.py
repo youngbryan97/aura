@@ -12,6 +12,7 @@ from core.conversation.on_page_calculation import (
     says_something_in_words,
 )
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
+from core.conversation.response_surface_checks import _BOXED_ANSWER_RE
 from core.runtime.structured_input import literal_sentence_segments
 
 _SELF_COMPUTATION = re.compile(
@@ -335,7 +336,9 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
             spoken = re.sub(r"^[\s*_#-]+", "", sentence)
             if not says_something_in_words(_without(spoken, drawn_maths_spans(spoken))):
                 continue
-            if (acts_she_announces(fold_typography(spoken), include_progress=True)
+            # With the answer in its box, "Substituting $q = 47$, $t = \boxed{12}$" is no work still to come. LIVE 23 December
+            # 2026, before MATH-500: 16 of 1,500 published solutions lost the line their answer was in. "I'll" is a promise still.
+            if (acts_she_announces(fold_typography(spoken), include_progress=not _BOXED_ANSWER_RE.search(sentence))
                     and not _announces_nothing(draft, start, start + len(sentence), maths)
                     and not checked_arithmetic_step(sentence)
                     and not _is_worked_in_mathematics(draft, start, start + len(sentence), maths)):

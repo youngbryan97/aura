@@ -894,6 +894,17 @@ def _looks_like_code_body(text: Any) -> bool:
     return code_like_lines / len(lines) >= threshold
 
 
+#: The mark mathematics has for "this is the answer". Of 1,500 published solutions with it, 371 were held to have none.
+_BOXED_ANSWER_RE = re.compile(r"\\(?:boxed|fbox)\s*\{")
+_RECKONING_RE = re.compile(r"[=≈]|\\[dt]?frac\b|\d\s*[+*×÷^]\s*\d|\d\s+[-−/]\s+\d")
+
+
+def _shows_reckoning(text: str) -> bool:
+    """Whether anything is worked out on the page. LIVE 23 December 2026: asked "what is the exact amount", a long reply about
+    a fact was held to be a sum that never reached its result, was carried on twice, and was withheld."""
+    return _RECKONING_RE.search(text) is not None
+
+
 def _has_incomplete_code_response(text: Any, *, generation_stop_reason: Any = "") -> bool:
     """Whether this is code that stops partway.
 
