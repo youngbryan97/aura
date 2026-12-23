@@ -136,9 +136,6 @@ class WillEngine:
                     }
                 })
                 logger.debug("[WILL] Submitted metabolic patch to cellular substrate.")
-            else:
-                # Fallback to direct commit if substrate not ready
-                await repo.commit(state, cause="metabolic_evolution_fallback")
 
             # 5. Neural Substrate Coupling (Ph 3 Convergence)
             # This is where 'Metabolism' becomes 'Affect'.

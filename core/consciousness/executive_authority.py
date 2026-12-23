@@ -12,6 +12,7 @@ from core.container import ServiceContainer
 from core.runtime import service_access
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
+from core.state.onto_the_latest import save_onto_the_latest
 
 logger = logging.getLogger("Aura.ExecutiveAuthority")
 
@@ -405,7 +406,7 @@ class ExecutiveAuthority:
             metadata=metadata,
         )
         if new_state is not None and new_state is not state and decision.get("action") == "queued":
-            await repo.commit(new_state, f"executive_authority:{source}")
+            await save_onto_the_latest(repo, new_state, before=state, cause=f"executive_authority:{source}")
         return decision
 
     async def _without_what_has_ended(self, state: Any) -> Any:
@@ -785,7 +786,7 @@ class ExecutiveAuthority:
         state = await repo.get_current()
         updated, decision = await self.suppress_initiatives(state, predicate, reason, source=source)
         if updated is not state and decision.get("action") == "suppressed":
-            await repo.commit(updated, f"executive_authority:{source}")
+            await save_onto_the_latest(repo, updated, before=state, cause=f"executive_authority:{source}")
         return decision
 
     def record_user_objective(

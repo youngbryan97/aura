@@ -22,11 +22,14 @@ from core.runtime.background_policy import is_user_facing_origin
 from core.runtime.effect_boundary import effect_sink
 from core.runtime.errors import record_degradation
 from core.runtime.shutdown_execution import run_sync_shutdown_callable
+from core.runtime.state_ownership import where_she_keeps
 from core.utils.task_tracker import get_task_tracker
 
 from ..bus.shared_mem_bus import SharedMemoryTransport
 from ..container import ServiceContainer
 from .person_transitions import observe_person, take_person_evidence
+from .state_shared import get_state_shm_size_bytes, state_shm_name
+from .state_shared import sign_state_lineage as _sign_state_lineage
 
 if TYPE_CHECKING:
     from .aura_state import (
@@ -151,64 +154,8 @@ def _schedule_state_task(awaitable: Any, *, name: str, tracker: Any = None) -> a
         return None
 
 
-def get_state_shm_size_bytes() -> int:
-    """Scale the state SHM segment to the host instead of pinning it at 2MB."""
-    override = os.getenv("AURA_STATE_SHM_BYTES")
-    if override:
-        try:
-            return max(2 * 1024 * 1024, int(override))
-        except ValueError:
-            logger.warning("Invalid AURA_STATE_SHM_BYTES override: %r", override)
-
-    try:
-        from core.runtime import resource_psutil as psutil
-
-        total_gb = psutil.virtual_memory().total / float(1024**3)
-    # not a failure: a host whose total memory will not read contributes 0 GB, and
-    # the sizing below reads that as unknown.
-    except _STATE_BOUNDARY_ERRORS:
-        total_gb = 0.0
-
-    if total_gb >= 48:
-        return 16 * 1024 * 1024
-    if total_gb >= 24:
-        return 8 * 1024 * 1024
-    return 2 * 1024 * 1024
-
-
-def _sign_state_lineage(state: Any) -> None:
-    """Extend the entity's signed chain with this state's link to its parent.
-
-    The signature is attached to the state so a committed record carries the
-    evidence with it rather than requiring a side lookup, and the chain head
-    lives in the entity identity so a tampered historic link breaks every
-    signature after it.
-    """
-
-    try:
-        from core.identity.entity_key import entity_identity
-
-        continuity_hash = ""
-        if hasattr(state, "get_continuity_hash"):
-            continuity_hash = str(state.get_continuity_hash() or "")
-        link = entity_identity().sign_state_link(
-            state_id=str(getattr(state, "state_id", "") or ""),
-            version=int(getattr(state, "version", 0) or 0),
-            parent_state_id=str(getattr(state, "parent_state_id", "") or ""),
-            continuity_hash=continuity_hash,
-        )
-        state.lineage_signature = link.signature
-        state.lineage_entity_id = link.entity_id
-    except _STATE_BOUNDARY_ERRORS as exc:
-        _record_state_degradation(
-            exc,
-            action="committed state without a lineage signature",
-            severity="warning",
-        )
-
-
-class StateVersionConflictError(Exception):
-    """Raised when a state commit is rejected due to version stagnation or backtrack."""
+class StateVersionConflictError(RuntimeError):
+    """A save was refused: one newer than it was made from has been saved (core/state/onto_the_latest.py)."""
 
     def __init__(self, current_v: int, rejected_v: int, cause: str):
         self.current_v = current_v
@@ -284,8 +231,8 @@ class StateRepository:
     TRANSPORT_PERCEPT_LIMIT = 48
     PROXY_OUTBOX_SLOT = "latest"
 
-    def __init__(self, db_path: str = "data/aura_state.db", is_vault_owner: bool = False):
-        self.db_path = db_path
+    def __init__(self, db_path: str | None = None, is_vault_owner: bool = False):
+        self.db_path = db_path or str(where_she_keeps("data/aura_state.db"))
         self.is_vault_owner = is_vault_owner
         self._current: AuraState | None = None
         self.restored_state: RestoredState | None = None
@@ -409,6 +356,7 @@ class StateRepository:
                 from .aura_state import AuraState
 
                 self._current = AuraState()
+                self._current.grown_from_id = self._current.state_id
                 logger.info("[STATE] No state found in DB. Initialized default AuraState.")
                 # Synchronously commit genesis so it's ready in DB
                 serialized_current = self._serialize(self._current)
@@ -417,7 +365,7 @@ class StateRepository:
 
             # Setup SHM for writing
             self._shm = SharedMemoryTransport(
-                name="aura_state_shm", size=get_state_shm_size_bytes()
+                name=state_shm_name(), size=get_state_shm_size_bytes()
             )
             if self._shm:
                 try:
@@ -467,7 +415,7 @@ class StateRepository:
             await self._load_pending_proxy_commit()
             # Proxy Mode: Attach to SHM for reading
             self._shm = SharedMemoryTransport(
-                name="aura_state_shm", size=get_state_shm_size_bytes()
+                name=state_shm_name(), size=get_state_shm_size_bytes()
             )
             if self._shm:
                 try:
@@ -545,10 +493,15 @@ class StateRepository:
     async def commit(
         self, new_state: AuraState, cause: str, trace_id: str | None = None, *, evidence_taken: bool = False
     ) -> AuraState:
-        """Queue a state transition for atomic owner-side processing; a proxied one keeps its evidence (vault.py)."""
+        """Save a state, and say so where it is refused; a proxied one keeps its evidence (vault.py).
+
+        It returned once the save was queued, and the refusal came after. On 22 December 2026 four turns of a
+        conversation and the shutdown after them were refused without a word, and she woke as she had been before them.
+        """
         trace_id = trace_id or f"trace_{int(time.time() * 1000)}"
         (observe_person if evidence_taken else take_person_evidence)(self, new_state)
         if self.is_vault_owner:
+            settled = asyncio.get_running_loop().create_future()
             await self._enqueue_owner_commit(
                 {
                     "type": "commit",
@@ -556,8 +509,13 @@ class StateRepository:
                     "cause": cause,
                     "trace_id": trace_id,
                     "ts": time.time(),
+                    "settled": settled,
                 }
             )
+            if self._consumer_task is not None and not self._consumer_task.done():
+                newest = None if await settled else self._current
+                if newest is not None and self._is_older(new_state, newest) and new_state.state_id != newest.state_id:
+                    raise StateVersionConflictError(newest.version, new_state.version, cause)
             return new_state  # Processor keeps the 'live' reference
 
         # Proxy to owner via shared bus
@@ -577,10 +535,7 @@ class StateRepository:
             }
             pending_payload = self._pending_proxy_commit_payload
             if pending_payload is not None:
-                pending_ok, transport, pending_error = await self._send_proxy_commit_request(
-                    transport,
-                    pending_payload,
-                )
+                pending_ok, transport, pending_error = await self._replay_pending(transport, pending_payload)
                 if pending_ok:
                     self._pending_proxy_commit_payload = None
                     await self._clear_pending_proxy_commit()
@@ -591,6 +546,7 @@ class StateRepository:
 
             ok, transport, error = await self._send_proxy_commit_request(transport, payload)
             if ok:
+                new_state.grown_from_id = new_state.state_id
                 return new_state
             if _is_shutdown_commit_payload(payload):
                 direct_ok = await self._commit_shutdown_direct_snapshot(new_state, error)
@@ -668,6 +624,14 @@ class StateRepository:
 
         return new_state
 
+    async def _replay_pending(self, transport: Any, payload: dict[str, Any]) -> tuple[bool, Any, BaseException | None]:
+        """Send a save that was waiting. One refused because a newer state has been saved since is done with."""
+        try:
+            return await self._send_proxy_commit_request(transport, payload)
+        except StateVersionConflictError as refused:
+            logger.warning("[STATE] A save that was waiting is older than the newest and is dropped: %s", refused)
+            return True, transport, None
+
     async def _send_proxy_commit_request(
         self,
         transport: Any,
@@ -703,6 +667,10 @@ class StateRepository:
                     payload,
                     timeout=_state_proxy_commit_timeout_seconds(),
                 )
+                if isinstance(response, dict) and "newest" in response:
+                    raise StateVersionConflictError(
+                        int(response["newest"]), int(response["refused"]), str(payload.get("cause", ""))
+                    )
                 if isinstance(response, dict) and (
                     response.get("failed") is True
                     or response.get("ok") is False
@@ -712,6 +680,8 @@ class StateRepository:
                         f"state_vault commit failed: {response.get('error') or response}"
                     )
                 return True, transport, None
+            except StateVersionConflictError:
+                raise
             except (BrokenPipeError, BusDegraded, ConnectionError) as exc:
                 last_error = exc
                 if _is_shutdown_commit_payload(payload):
@@ -1056,6 +1026,23 @@ class StateRepository:
                 source="state_repository.db_directory",
             )
 
+    @staticmethod
+    def _settle(msg: Any, *, kept: bool = False, failed: BaseException | None = None) -> None:
+        """Tell whoever waits on this save how it went."""
+        settled = msg.get("settled") if isinstance(msg, dict) else None
+        if settled is None or settled.done():
+            return
+        settled.set_exception(failed) if failed is not None else settled.set_result(kept)
+
+    @staticmethod
+    def _is_older(new_state: AuraState, newest: AuraState) -> bool:
+        """Whether a state was saved after the one `new_state` was made from.
+
+        Its version alone does not say. A tick raises it once a phase, so one that began before a turn of conversation
+        was saved could end with the higher number, and put back everything the turn had changed.
+        """
+        return new_state.version <= newest.version or new_state.grown_from_id not in (None, newest.state_id)
+
     async def _enqueue_owner_commit(self, payload: dict[str, Any]) -> None:
         """
         Queue owner-side state transitions with overload coalescing.
@@ -1089,9 +1076,9 @@ class StateRepository:
                 break
 
         if keep_latest and drained:
-            latest = drained[-1]
-            self._mutation_queue.put_nowait(latest)
-            return max(0, len(drained) - 1)
+            self._mutation_queue.put_nowait(drained.pop())
+        for item in drained:
+            self._settle(item)
         return len(drained)
 
     def cached_current(self) -> AuraState | None:
@@ -1122,7 +1109,10 @@ class StateRepository:
                         current_version = int(getattr(self._current, "version", 0) or 0)
                         if self._current is None or marker_version > current_version:
                             await self._fetch_state_from_vault()
-                    else:
+                    # The one already held stays, with what has been put into it since; the next save takes that along.
+                    elif self._current is None or (data.get("state_id"), data.get("version")) != (
+                        self._current.state_id, self._current.version
+                    ):
                         try:
                             self._current = self._deserialize(json.dumps(data))
                         except _STATE_BOUNDARY_ERRORS as e:
@@ -1195,8 +1185,12 @@ class StateRepository:
                             state = msg.get("state")
                             cause = msg.get("cause", "unknown")
                             if state:
-                                await self._process_commit(state, cause)
+                                self._settle(msg, kept=await self._process_commit(state, cause))
+                    except _STATE_BOUNDARY_ERRORS as exc:
+                        self._settle(msg, failed=exc)
+                        raise
                     finally:
+                        self._settle(msg)
                         self._mutation_queue.task_done()
                         self._last_consumer_activity_at = time.time()
                 except asyncio.CancelledError:
@@ -1283,7 +1277,7 @@ class StateRepository:
                 else []
             )
             # Atomic Version Guard
-            if current and new_state.version <= current.version:
+            if current and self._is_older(new_state, current):
                 if _is_rebaseable_isolation_commit(cause):
                     logger.debug(
                         "[STATE] Rebased isolation commit: Version %d <= current %d (Cause: %s)",
@@ -1304,6 +1298,7 @@ class StateRepository:
 
             new_state.transition_cause = cause
             new_state.updated_at = time.time()
+            new_state.grown_from_id = new_state.state_id
 
         # Sign this state's link to its parent with the durable entity key.
         #
@@ -1572,10 +1567,7 @@ class StateRepository:
         if not self.is_vault_owner and self._pending_proxy_commit_payload is not None:
             transport = self._resolve_transport()
             if transport is not None:
-                ok, _transport, error = await self._send_proxy_commit_request(
-                    transport,
-                    self._pending_proxy_commit_payload,
-                )
+                ok, _transport, error = await self._replay_pending(transport, self._pending_proxy_commit_payload)
                 if ok:
                     self._pending_proxy_commit_payload = None
                     await self._clear_pending_proxy_commit()
@@ -1989,6 +1981,7 @@ class StateRepository:
                 return self._current
             # Derive a new 'stabilized' state from the previous one
             stabilized_state = await previous_state.derive_async(f"rollback: {reason}")
+            stabilized_state.grown_from_id = stabilized_state.state_id
 
             # Commit the stabilized state
             try:
@@ -2216,6 +2209,7 @@ class StateRepository:
         )
 
         data = payload if isinstance(payload, dict) else json.loads(payload)
+        data.setdefault("grown_from_id", data.get("state_id"))  # a row from before the field is itself a saved state
         # Reconstruct nested dataclasses with safety defaults
         data["identity"] = IdentityKernel(**_declared(IdentityKernel, data.get("identity")))
         data["affect"] = AffectVector(**_declared(AffectVector, data.get("affect")))

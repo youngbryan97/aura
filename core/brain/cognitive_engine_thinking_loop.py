@@ -476,6 +476,7 @@ class _RunsTheThinkingLoop:
         pre_turn_cognition: dict[str, Any],
         state: AuraState,
         temp_state: Any,
+        before: Any = None,
     ) -> tuple[str, Any]:
         from .cognitive_engine import (
             _commit_the_thought_with_retries,
@@ -509,6 +510,7 @@ class _RunsTheThinkingLoop:
             should_bypass_commit=should_bypass_commit,
             state=state,
             temp_state=temp_state,
+            before=before,
         )
         return commit_outcome, state
 
@@ -1175,7 +1177,7 @@ class _RunsTheThinkingLoop:
         # 5. Final State Commit
         # HF12: Handle concurrent version conflicts with a mini-retry loop
         is_test_run = self._is_test_run(origin)
-        commit_outcome, state = await self._run_thinking_loop_should_bypass_commit(context, cycle_deadline_at, is_test_run, origin, pre_turn_cognition, state, temp_state)
+        commit_outcome, state = await self._run_thinking_loop_should_bypass_commit(context, cycle_deadline_at, is_test_run, origin, pre_turn_cognition, state, temp_state, backup_state)
 
         if turn is not None and turn.state_only:
             if commit_outcome == "committed":

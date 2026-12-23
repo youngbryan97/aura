@@ -300,7 +300,9 @@ async def _orchestrator_shutdown_impl(orch: RobustOrchestrator) -> None:
     try:
         state = await orch.state_repo.get_current()
         if state is not None:
-            await orch.state_repo.commit(state.derive("shutdown"), "shutdown")
+            from core.state.onto_the_latest import save_onto_the_latest
+
+            await save_onto_the_latest(orch.state_repo, state.derive("shutdown"), before=state, cause="shutdown")
             pending = getattr(orch.state_repo, "_pending_proxy_commit_payload", None)
             if isinstance(pending, dict) and pending.get("cause") == "shutdown":
                 logger.info("UPSO: Shutdown state queued for boot replay.")

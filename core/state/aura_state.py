@@ -1354,6 +1354,7 @@ class AuraState:
 
     # Lineage — every state knows what state it came from
     parent_state_id: str | None = None
+    grown_from_id: str | None = None  # The last saved state this one was made from (StateRepository._is_older)
     transition_cause: str | None = None  # What caused this state change
     transition_origin: str = "system"       # Which phase/agent caused it
 

@@ -86,7 +86,7 @@ def test_the_reply_is_still_extracted_after_an_uncommitted_turn(fail_closed_and_
             state.cognition.working_memory.append({"role": "assistant", "content": REPLY})
             return state
 
-    async def _commit_timed_out(_context, _deadline, _is_test_run, _origin, _pre, state, _temp):
+    async def _commit_timed_out(_context, _deadline, _is_test_run, _origin, _pre, state, _temp, _before):
         return "commit_timeout", state
 
     engine = CognitiveEngine()
@@ -136,7 +136,7 @@ def test_quick_reply_commits_the_derived_state_and_reads_the_admitted_user_words
             derived.cognition.discourse_depth = 4
             return derived
 
-    async def commit(_context, _deadline, _test, _origin, _pre, state, temp):
+    async def commit(_context, _deadline, _test, _origin, _pre, state, temp, _before):
         assert state is temp and state is not first
         committed.append(state.cognition.discourse_depth)
         return "bypassed_test_isolation", state

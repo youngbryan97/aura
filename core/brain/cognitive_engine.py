@@ -1420,6 +1420,7 @@ async def _commit_the_thought_with_retries(
     should_bypass_commit: Any,
     state: Any,
     temp_state: Any,
+    before: Any = None,
     runtime_context: dict[str, Any] | None = None,
 ) -> tuple[Any, Any]:
     """Commit the thought, retrying inside the attempt budget.
@@ -1430,6 +1431,7 @@ async def _commit_the_thought_with_retries(
     2.
     """
     from core.runtime.turn_origin import a_person_is_waiting
+    from core.state.onto_the_latest import put_onto
     from core.state.state_repository import StateVersionConflictError
 
     owned_foreground = current_turn() is not None and a_person_is_waiting(origin)
@@ -1530,6 +1532,9 @@ async def _commit_the_thought_with_retries(
                 temp_state.cognition,
                 pre_turn_cognition,
             )
+            # What the turn made her feel, and met or spent of her needs, is as much its work as what it thought.
+            if before is not None:
+                put_onto(state, worked=temp_state, before=before, leave=("cognition",))
         except (RuntimeError, AttributeError, TypeError) as e:
             record_degradation(
                 "cognitive_engine",

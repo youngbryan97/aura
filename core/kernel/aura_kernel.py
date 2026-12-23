@@ -1260,7 +1260,13 @@ class AuraKernel(_TicksAndShutsDown):
         if not callable(commit):
             return
         try:
-            await commit(self.state, self.state.transition_cause or f"tick: {objective}")
+            from core.state.onto_the_latest import save_onto_the_latest
+
+            # A turn of conversation may have been saved while this tick ran, and before it: both are kept.
+            self.state = await save_onto_the_latest(
+                self.vault, self.state, before=getattr(self, "_tick_began_from", None),
+                cause=self.state.transition_cause or f"tick: {objective}",
+            )
         except (BrokenPipeError, ConnectionError, OSError) as e:
             logger.warning(
                 "Vault commit failed (pipe/connection): %s — state not persisted this tick.", e

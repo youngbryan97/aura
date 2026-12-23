@@ -64,6 +64,7 @@ __all__ = [
     "stamp_record",
     "runtime_identity",
     "shared_asset_root",
+    "where_she_keeps",
 ]
 
 
@@ -372,6 +373,18 @@ def state_root() -> Path:
         runtime_profile(),
         str(live_state_root()),
     )
+
+
+def where_she_keeps(relative: str, beside: Path | None = None) -> Path:
+    """Where a record of hers is that has always lived under the folder she is started from.
+
+    A run given a state root of its own keeps it there. Two copies of her
+    started from one checkout otherwise shared it: on 22 December 2026 each
+    life of a test meant to tell lives apart went on from the feelings of the
+    one before. Without a root of its own the place is the one it always was.
+    """
+    override = state_root_override()
+    return (Path(override).expanduser().resolve() if override else beside or Path()) / relative
 
 
 def shared_asset_root() -> Path:

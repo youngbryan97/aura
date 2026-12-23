@@ -63,9 +63,9 @@ class CellularSubstrate:
                 for patch in patches:
                     self._apply_patch_recursive(state, patch)
                 
-                # 4. Single Unified Commit
-                await repo.commit(state, cause="cellular_unification")
-                
+                # 4. The state the repository holds now has them, and the next save of it takes them along. A save of
+                # its own here had the version of the one before it and was refused every time.
+
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation('cellular_substrate', e)
                 logger.error("[CELLULAR] Substrate crash: %s", e)

@@ -114,9 +114,6 @@ def test_the_vault_commits_a_proxied_state_without_taking_evidence_again():
     stub = SimpleNamespace(
         repo=SimpleNamespace(commit=commit),
         _deserialize_commit_state=deserialize,
-        _last_shm_update=float("inf"),
-        _track_task=lambda *a, **k: None,
-        _update_shared_memory_async=lambda *a, **k: None,
     )
     asyncio.run(StateVaultActor._process_commit_inner(stub, {"state": {}, "cause": "cognitive_cycle"}, "t"))
     assert seen == {"evidence_taken": True}

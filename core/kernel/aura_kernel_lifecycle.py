@@ -220,6 +220,7 @@ class _TicksAndShutsDown:
             )
 
             # Initial derivation for the tick itself
+            self._tick_began_from = state
             state = await state.derive_async(f"tick_start: {objective[:50]}", origin="tick")
             from core.identity.live_revision import current_identity
 

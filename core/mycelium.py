@@ -68,6 +68,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.flags import FlagKind, declare
 from core.runtime.sqlite_support import connecting
+from core.runtime.state_ownership import where_she_keeps
 from core.utils.concurrency import run_io_bound
 from core.utils.exceptions import capture_and_log
 
@@ -4412,7 +4413,7 @@ class MycelialNetwork(_ReadsTheVault):
             getattr(aegis_cfg, "vault_path", None)
             or "data/mycelium_vault.db"
         )
-        db_path = config.paths.base_dir / vault_path
+        db_path = where_she_keeps(vault_path, config.paths.base_dir)
 
         def _sync_worker() -> tuple[int, int]:
             with MycelialNetwork._vault_io_lock:
@@ -4515,7 +4516,7 @@ class MycelialNetwork(_ReadsTheVault):
             getattr(aegis_cfg, "vault_path", None)
             or "data/mycelium_vault.db"
         )
-        db_path = config.paths.base_dir / vault_path
+        db_path = where_she_keeps(vault_path, config.paths.base_dir)
         if not db_path.exists():
             logger.critical("AEGIS FATAL: Cannot restore; Root Vault missing!")
             return False

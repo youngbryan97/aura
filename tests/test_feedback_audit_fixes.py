@@ -1044,68 +1044,6 @@ def test_record_degraded_event_keeps_foreground_warning_forward(monkeypatch):
     assert forwarded[0][1]["classification"] == "foreground_blocking"
 
 
-@pytest.mark.asyncio
-async def test_state_vault_uses_repository_bounded_shm_sync():
-    from core.state.vault import StateVaultActor
-
-    calls = []
-
-    class DummyRepo:
-        def _serialize(self, state):
-            calls.append(("serialize", state.version))
-            return '{"version": 3}'
-
-        async def _sync_to_shm(self, state, serialized_state):
-            calls.append(("sync", state.version, serialized_state))
-            return "hot"
-
-    actor = StateVaultActor.__new__(StateVaultActor)
-    actor.repo = DummyRepo()
-    actor.shm_transport = None
-
-    class DummyState:
-        version = 3
-
-    await StateVaultActor._update_shared_memory_async(actor, DummyState())
-
-    assert calls == [("serialize", 3), ("sync", 3, '{"version": 3}')]
-
-
-@pytest.mark.asyncio
-async def test_state_vault_shm_sync_runs_inside_governed_scope(monkeypatch):
-    from core.governance_context import require_governance
-    from core.state.vault import StateVaultActor
-
-    calls = []
-
-    class DummyRepo:
-        def _serialize(self, state):
-            calls.append(("serialize", state.version))
-            return '{"version": 7}'
-
-        async def _sync_to_shm(self, state, serialized_state):
-            token = require_governance(
-                "state.sync_to_shm",
-                strict=True,
-                allowed_domains=("state_mutation",),
-            )
-            calls.append(("sync", state.version, serialized_state, token.domain))
-            return "full"
-
-    actor = StateVaultActor.__new__(StateVaultActor)
-    actor.repo = DummyRepo()
-    actor.shm_transport = None
-
-    monkeypatch.setattr("core.governance_context.governance_runtime_active", lambda: True)
-
-    class DummyState:
-        version = 7
-
-    await StateVaultActor._update_shared_memory_async(actor, DummyState())
-
-    assert calls == [("serialize", 7), ("sync", 7, '{"version": 7}', "state_mutation")]
-
-
 def test_governance_policy_blocks_legacy_user_shortcuts_by_default(monkeypatch):
     monkeypatch.delenv("AURA_ALLOW_LEGACY_SHORTCUTS", raising=False)
 

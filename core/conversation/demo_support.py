@@ -425,8 +425,9 @@ async def _record_recent_activity(orchestrator: Any, payload: dict[str, Any]) ->
         state_repo = getattr(orchestrator, "state_repo", None) or ServiceContainer.get(
             "state_repo", default=None
         )
-        state = getattr(state_repo, "_current", None) if state_repo else None
-        if state:
+        held = getattr(state_repo, "_current", None) if state_repo else None
+        if held:
+            state = held.derive("static_source_inspection")
             working_memory = list(getattr(state.cognition, "working_memory", []) or [])
             working_memory.append(
                 {
@@ -453,9 +454,10 @@ async def _record_recent_activity(orchestrator: Any, payload: dict[str, Any]) ->
             }
             state.cognition.modifiers = modifiers
             if hasattr(state_repo, "commit"):
-                await state_repo.commit(
-                    state, cause=f"Static source inspection complete: {payload['target_name']}"
-                )
+                from core.state.onto_the_latest import save_onto_the_latest
+
+                cause = f"Static source inspection complete: {payload['target_name']}"
+                await save_onto_the_latest(state_repo, state, before=held, cause=cause)
     except (ImportError, AttributeError, RuntimeError) as exc:
         _record_demo_degradation(
             exc,

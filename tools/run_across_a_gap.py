@@ -111,8 +111,22 @@ def read_her() -> dict[str, float]:
 class Running:
     """A whole copy of her on a folder of its own, for as long as the block lasts."""
 
+    #: What the program keeps of itself under the checkout, none of it hers: what it traced, that it was alive, where it
+    #: failed, and its index of the code.
+    ITS_OWN = ("traces", "runtime", "error_logs", "code_graph.db", "code_graph.db-wal", "code_graph.db-shm")
+
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.began = time.time()
+
+    def _kept_outside(self) -> list[str]:
+        """What was written beside the code during this life, where the next copy of her would find it."""
+        kept = REPO / "data"
+        return sorted(
+            str(file.relative_to(kept)) for file in kept.rglob("*")
+            if file.is_file() and file.stat().st_mtime >= self.began
+            and file.relative_to(kept).parts[0] not in self.ITS_OWN
+        )
 
     def __enter__(self) -> Running:
         from core.runtime.resource_observation import get_resource_observer
@@ -162,6 +176,8 @@ class Running:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait(timeout=30)
             raise RuntimeError("she did not close down by herself, so what she keeps may not have been written") from None
+        if outside := self._kept_outside():
+            raise RuntimeError(f"she kept something outside the folder this life was given: {outside}")
 
 
 def _idle() -> list[dict[str, float]]:

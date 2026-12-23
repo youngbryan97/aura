@@ -4,7 +4,6 @@ import logging
 import os
 import signal
 import time
-from types import SimpleNamespace
 from typing import Any
 
 from core.runtime.errors import record_degradation
@@ -13,7 +12,8 @@ from core.utils.task_tracker import get_task_tracker
 
 from ..bus.shared_mem_bus import SharedMemoryTransport
 from .aura_state import AuraState
-from .state_repository import StateRepository, get_state_shm_size_bytes
+from .state_repository import StateRepository, StateVersionConflictError
+from .state_shared import get_state_shm_size_bytes, state_shm_name
 
 logger = logging.getLogger("Actor.StateVault")
 
@@ -40,11 +40,11 @@ class StateVaultActor:
     Protects the 'Self' from kernel stalls or actor crashes.
     """
     
-    def __init__(self, db_path: str = "data/aura_state.db"):
-        self.db_path = db_path
+    def __init__(self, db_path: str | None = None):
         # Vault must be the OWNER of the state repository
         self.repo = StateRepository(db_path=db_path, is_vault_owner=True)
-        self.shm_transport = SharedMemoryTransport(name="aura_state_shm", size=get_state_shm_size_bytes())
+        self.db_path = self.repo.db_path
+        self.shm_transport = SharedMemoryTransport(name=state_shm_name(), size=get_state_shm_size_bytes())
         self._is_running = False
         self._bus: Any | None = None # Will be linked to the pipe
         self._heartbeat_interval = 3.0
@@ -230,64 +230,17 @@ class StateVaultActor:
             # Proxied by the process that ran the phases, which took the person's
             # evidence with the writers its provenance saw. This process saw no
             # phase, so it keeps that evidence rather than taking it again.
+            # What is saved is given out by the repository as it saves it, so a
+            # refused state is never the one the next turn starts from.
             committed_state = await self.repo.commit(new_state, cause, trace_id, evidence_taken=True)
-
-            # Debounced SHM Update
-            now = time.time()
-            if not hasattr(self, "_last_shm_update") or (now - self._last_shm_update > 0.1):
-                self._last_shm_update = now
-                self._track_task(
-                    self._update_shared_memory_async(committed_state),
-                    name="state_vault.sync_shared_memory",
-                )
-
             return {"version": committed_state.version, "state_id": committed_state.state_id}
+        except StateVersionConflictError as refused:
+            logger.warning("[STATE] Refused a save made from an older state: %s", refused)
+            return {"newest": refused.current_v, "refused": refused.rejected_v}
         except (OSError, ConnectionError, TimeoutError) as e:
             record_degradation('vault', e)
             logger.error("Commit failed: %s", e)
             raise
-
-    async def _update_shared_memory_async(self, state: AuraState):
-        """Async wrapper for non-blocking SHM sync."""
-        try:
-            serialized_state = await asyncio.to_thread(self.repo._serialize, state)
-            from core.governance_context import governed_scope
-
-            sync_decision = SimpleNamespace(
-                receipt_id=f"state_vault_shm_sync:{getattr(state, 'version', 'unknown')}",
-                domain="state_mutation",
-                source="state_vault.sync_shared_memory",
-                constraints={"path": "shared_memory", "state_version": getattr(state, "version", None)},
-            )
-            async with governed_scope(sync_decision):
-                mode = await self.repo._sync_to_shm(state, serialized_state)
-            logger.debug("SHM Updated: Version %s (%s)", state.version, mode)
-        except (ImportError, AttributeError, RuntimeError, ValueError) as e:
-            # ValueError covers the transport's oversized-payload refusal, which
-            # replaced a silent truncation that published corrupt bytes.
-            record_degradation('vault', e)
-            logger.error("SHM Update Failed: %s", e)
-
-    def _update_shared_memory(self, state: AuraState):
-        """Legacy synchronous path (deprecated).
-
-        The transport now REFUSES an oversized payload rather than truncating
-        it into unparseable bytes and reporting success. That refusal must not
-        take the vault process down with it: a state too large for the segment
-        is a degradation to record, not a reason to stop persisting.
-        """
-        state_dict = self.repo._circular_safe_asdict(state)
-        try:
-            self.shm_transport.write(state_dict)
-        except ValueError as exc:
-            record_degradation(
-                'vault', exc, severity="warning",
-                action=(
-                    "skipped a shared-memory state publish that exceeded the "
-                    "segment; readers keep the previous consistent snapshot"
-                ),
-            )
-            logger.error("SHM publish refused (state too large): %s", exc)
 
 
 def _install_vault_signal_handlers(
