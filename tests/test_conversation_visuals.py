@@ -158,7 +158,7 @@ async def test_capture_releases_its_overlay_suspension_after_losing_the_acknowle
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("engine", "dimension"), [("chromium", 2), ("webkit", 3), ("chromium", 0)])
+@pytest.mark.parametrize(("engine", "dimension"), [("chromium", 2), ("webkit", 3), ("chromium", 0), ("webkit", 0)])
 async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimension):
     playwright = pytest.importorskip("playwright.async_api")
     static = ROOT / "interface" / "static"
@@ -172,13 +172,13 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
             "label": "West",
             "mode": "points",
             "labels": ["Before", "<After>"],
-            "points": [[-123.25, 0.0625, 1][:dimension], [9200.25, 24.0625, -14][:dimension]],
+            "points": [[-123.25, 0.0625, 1][:dimension], [9200000000.25, 24.0625, -14][:dimension]],
         }],
     }
     if dimension == 0:
         from core.cognition.scale_diagram import earth_moon_diagram
 
-        reply, _ = earth_moon_diagram("distance")
+        reply, _ = earth_moon_diagram("both")
     else:
         reply = "```aura-plot\n" + json.dumps(plot) + "\n```"
     async with playwright.async_playwright() as app:
@@ -202,7 +202,15 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
                 window.AuraConversationVisuals.enhance(content);
             }""", reply)
             if dimension == 0:
-                circles = page.locator(".conversation-plot-series circle")
+                figures = page.locator(".conversation-plot")
+                assert await figures.count() == 2
+                assert await figures.first.locator(".conversation-plot-measure").all_text_contents() == [
+                    "12,742 km across", "3,474.8 km across",
+                ]
+                assert await figures.last.locator(".conversation-plot-measure").all_text_contents() == [
+                    "12,742 km across", "3,474.8 km across", "376,291.6 km",
+                ]
+                circles = figures.last.locator(".conversation-plot-series circle")
                 assert await circles.count() == 2
                 assert await circles.first.is_visible()
                 assert await circles.last.is_visible()
@@ -213,6 +221,14 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
                 assert (centers[1] - centers[0]) / earth_radius == pytest.approx(384400 / 6371)
                 assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 return
+            labels = page.locator(".conversation-plot svg text")
+            assert await labels.count() == (12 if dimension == 2 else 3)
+            assert await labels.evaluate_all("""labels => labels.every(label => {
+                const plot = label.ownerSVGElement.getBoundingClientRect();
+                const bounds = label.getBoundingClientRect();
+                return bounds.width > 0 && bounds.left >= plot.left && bounds.right <= plot.right
+                    && bounds.top >= plot.top && bounds.bottom <= plot.bottom;
+            })""")
             assert await page.locator(".conversation-plot-data").count() == 0
             await page.get_by_text("View coordinates", exact=True).click()
             data = page.get_by_role("region", name="Plot coordinates")
@@ -230,9 +246,9 @@ async def test_plot_coordinates_are_readable_on_a_narrow_screen(engine, dimensio
             sample = page.get_by_role("slider", name="Inspect point")
             await sample.focus()
             await page.keyboard.press("End")
-            assert "Horizontal 9200.25" in await page.locator(".conversation-plot-reading").inner_text()
+            assert "Horizontal 9200000000.25" in await page.locator(".conversation-plot-reading").inner_text()
             await page.get_by_text("View plot specification", exact=True).click()
-            assert "9200.25" in await page.locator(".conversation-visual-source pre").inner_text()
+            assert "9200000000.25" in await page.locator(".conversation-visual-source pre").inner_text()
         finally:
             await browser.close()
 

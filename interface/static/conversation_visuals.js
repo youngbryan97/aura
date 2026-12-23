@@ -251,6 +251,42 @@
         return [low, low + span / 4, low + span / 2, high - span / 4, high];
     }
 
+    // A dimensioned pair has one physical scale and no independent y
+    // variable. Read the measurements in HTML so they remain legible when
+    // the pane narrows. Spacing in a size-only view is purely illustrative.
+    function pairedDimensions(plot) {
+        if (plot.scale !== 'equal' || plot.interactive || plot.axes[0] !== plot.axes[1]
+            || ![2, 3].includes(plot.series.length)) return null;
+        const unit = /^Distance \(([a-zA-Zµμ]+)\)$/.exec(plot.axes[0])?.[1];
+        const [left, right, gap] = plot.series;
+        if (!unit || left.mode !== 'circle' || right.mode !== 'circle') return null;
+        const [[a, y]] = left.points, [[b, v]] = right.points;
+        if (y !== v || b <= a) return null;
+        const numbers = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 12 });
+        const measurement = value => numbers.format(value) + ' ' + unit;
+        const sizes = [left, right].map(disc => measurement(2 * disc.radius) + ' across');
+        if (gap) {
+            if (gap.mode !== 'line' || gap.points.length !== 2) return null;
+            const [[start, y1], [end, y2]] = gap.points;
+            const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b));
+            if (y1 !== y || y2 !== y || start > end
+                || Math.abs(start - (a + left.radius)) > tolerance
+                || Math.abs(end - (b - right.radius)) > tolerance) return null;
+            sizes.push(measurement(end - start));
+        }
+        return sizes;
+    }
+
+    function fitPlotLabels(picture) {
+        // A final tick can be much wider than half the edge padding. Use
+        // rendered glyph widths, including locale-specific digit grouping.
+        const bounds = picture.getBBox();
+        const left = Math.min(0, bounds.x - 8), top = Math.min(0, bounds.y - 8);
+        const right = Math.max(540, bounds.x + bounds.width + 8);
+        const bottom = Math.max(300, bounds.y + bounds.height + 8);
+        picture.setAttribute('viewBox', [left, top, right - left, bottom - top].join(' '));
+    }
+
     function makePlot(code) {
         const source = code.closest('.code-block-wrap');
         if (!source || source.closest('.conversation-visual-source')
@@ -263,6 +299,8 @@
         const picture = svg('svg', { viewBox: spatial ? '0 0 440 316' : '0 0 540 300', role: 'img' });
         picture.setAttribute('aria-label', plot.title + '. ' + plot.caption);
         figure.append(picture);
+        const dimensions = pairedDimensions(plot);
+        if (dimensions) figure.classList.add('conversation-plot-dimensions');
         const equalScale = plot.scale === 'equal';
         const bounds = plot.axes.map((_, axis) => [
             Math.min(...plot.series.flatMap(series => series.points.map(point => point[axis] - (series.radius ?? 0)))),
@@ -322,11 +360,16 @@
                     const labelX = tx + (anchor === 'end' ? -5 : 5);
                     picture.append(svg('text', { x: labelX, y: ty - 7, 'text-anchor': anchor }, label));
                 });
+            } else if (dimensions) {
+                const outer = Math.max(plot.series[0].radius, plot.series[1].radius) / unitsPerPixel;
+                const halfHeight = Math.max(38, outer + 10);
+                picture.setAttribute('viewBox', [61, 128.5 - halfHeight, 470, 2 * halfHeight].join(' '));
             } else {
                 for (const [value, label] of axisTicks[0]) {
                     const [x] = project([value, bounds[1][0]]);
                     picture.append(svg('path', { d: `M${x} 23 V234`, class: 'conversation-plot-axis' }));
-                    picture.append(svg('text', { x, y: 253, 'text-anchor': 'middle' }, label));
+                    const anchor = x > 500 ? 'end' : x < 90 ? 'start' : 'middle';
+                    picture.append(svg('text', { x, y: 253, 'text-anchor': anchor }, label));
                 }
                 for (const [value, label] of axisTicks[1]) {
                     const [, y] = project([bounds[0][0], value]);
@@ -334,7 +377,9 @@
                     picture.append(svg('text', { x: 61, y: y + 4, 'text-anchor': 'end' }, label));
                 }
                 picture.append(svg('text', { x: 296, y: 284, 'text-anchor': 'middle' }, plot.axes[0]));
-                picture.append(svg('text', { transform: 'translate(13 128) rotate(-90)', 'text-anchor': 'middle' }, plot.axes[1]));
+                const yWidth = Math.max(...axisTicks[1].map(([, label]) => label.length)) * 8;
+                const axisX = Math.min(13, 50 - yWidth);
+                picture.append(svg('text', { transform: `translate(${axisX} 128) rotate(-90)`, 'text-anchor': 'middle' }, plot.axes[1]));
             }
             for (const [index, series] of plot.series.entries()) {
                 const group = svg('g', { class: 'conversation-plot-series', 'data-series': index });
@@ -374,6 +419,7 @@
         const key = element('ul', 'conversation-plot-key');
         plot.series.forEach((series, index) => {
             const item = element('li', '', series.label);
+            if (dimensions) item.append(element('span', 'conversation-plot-measure', dimensions[index]));
             item.dataset.series = index;
             key.append(item);
         });
@@ -413,6 +459,7 @@
         const coordinates = element('details', 'conversation-visual-source');
         coordinates.append(element('summary', '', 'View coordinates'));
         specification.before(figure);
+        if (!dimensions && !spatial) fitPlotLabels(picture);
         figure.append(coordinates);
         coordinates.addEventListener('toggle', () => {
             if (!coordinates.open || coordinates.querySelector('table')) return;

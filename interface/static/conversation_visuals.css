@@ -80,8 +80,23 @@
 .conversation-plot [data-series="3"] { --plot-color: #ec97c7; }
 .conversation-plot [data-series="4"] { --plot-color: #b9d975; }
 .conversation-plot [data-series="5"] { --plot-color: #81b7ff; }
-.conversation-plot-key { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; margin: 0 0 14px; padding: 0; font-size: .85em; }
+.conversation-plot .conversation-plot-key { display: flex; flex-wrap: wrap; gap: 6px 18px; list-style: none; margin: 0 0 14px; padding: 0; font-size: .85em; }
 .conversation-plot-key li::before { content: ''; display: inline-block; margin-right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--plot-color); }
+.conversation-plot .conversation-plot-key li { margin: 0; padding: 0; overflow-wrap: anywhere; }
+.conversation-plot-dimensions .conversation-plot-key {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.75rem), 1fr));
+    gap: 12px 18px;
+    margin-top: 18px;
+}
+.conversation-plot-measure {
+    display: block;
+    margin: 3px 0 0 16px;
+    color: var(--aura-fg-dim, #c1baca);
+    font-variant-numeric: tabular-nums;
+}
+.conversation-plot-dimensions .conversation-plot-series circle { stroke: none; }
+.conversation-plot-dimensions .conversation-plot-series polyline { stroke-dasharray: 5 4; stroke-width: 1.5; }
 .conversation-plot-control { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; font-size: .85em; }
 .conversation-plot-control span { min-width: 7em; }
 .conversation-plot-control input { flex: 1; min-width: 90px; accent-color: var(--aura-accent, #b1a4ff); }
