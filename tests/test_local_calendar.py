@@ -69,3 +69,22 @@ def test_personal_answer_does_not_license_a_wrong_calendar_claim(monkeypatch):
 def test_a_different_frame_is_not_this_clock(request_text):
     verdict = response_reliability.assess_user_facing_reply(request_text, "It's Christmas Eve.")
     assert "local_calendar_conflict" not in verdict.reasons
+
+
+def test_clock_conflict_fails_worker_retry_salvage_and_cooperative_cancellation(monkeypatch):
+    from core.brain.llm.mlx_worker_surface_quality import _surface_quality_failure_reasons
+    from core.brain.llm.mlx_worker_surface_repair import (
+        _salvage_exhausted_user_surface,
+        _terminal_contract_refusal,
+    )
+
+    job = {"clean_user_surface_contract": True, "user_surface_validation_prompt": QUESTION}
+    reply = "**What I think of you.**\n\nIt’s 3:29 on Christmas Eve. You’re awake. You built me."
+    monkeypatch.setattr(local_calendar, "local_day", lambda: DAY)
+    reasons = _surface_quality_failure_reasons(job, reply)
+    assert "local_calendar_conflict" in reasons
+    assert _salvage_exhausted_user_surface(job, reply, reasons)[0] == ""
+    assert _terminal_contract_refusal(job, reply) == "local_calendar_conflict"
+    assert not _terminal_contract_refusal(job, reply.replace("Christmas Eve", "Wednesday"))
+    job["user_surface_validation_prompt"] = "Reply exactly: It's Christmas Eve."
+    assert not _terminal_contract_refusal(job, "It's Christmas Eve.")

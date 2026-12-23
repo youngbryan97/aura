@@ -38,11 +38,6 @@ from .mlx_worker_surface_quality import (
 
 logger = logging.getLogger("MLXWorker")
 
-from .mlx_worker import (
-    _SEMANTIC_COUNT_CONTRACT_RETRY_INSTRUCTION,
-    _proof_evaluation_fragment_incomplete,
-)
-
 _SEMANTIC_COUNT_CONTRACT_RETRY_REASONS = frozenset(
     {
         "missing_requested_sentence_count",
@@ -56,6 +51,7 @@ _SEMANTIC_COUNT_CONTRACT_RETRY_REASONS = frozenset(
 
 def _semantic_count_contract_retry_instruction(job: dict[str, Any]) -> str:
     """Render the admitted count contract as explicit retry guidance."""
+    from .mlx_worker import _SEMANTIC_COUNT_CONTRACT_RETRY_INSTRUCTION
 
     contract = job.get("requested_output_contract")
     if not isinstance(contract, dict):
@@ -268,8 +264,19 @@ def _terminal_contract_refusal(
     text = str(response_text or "")
     if not text.strip():
         return ""
-    if proof_evaluation_contract and _proof_evaluation_fragment_incomplete(text):
-        return "proof_fragment_incomplete"
+    if proof_evaluation_contract:
+        from .mlx_worker import _proof_evaluation_fragment_incomplete
+
+        if _proof_evaluation_fragment_incomplete(text):
+            return "proof_fragment_incomplete"
+    elif _surface_quality_gate_enabled(job):
+        from core.conversation.local_calendar import conflicts_with_local_calendar
+        from core.conversation.response_reliability import _matches_exact_reply_request
+
+        prompt = _surface_validation_prompt(job)
+        if (prompt and not _matches_exact_reply_request(prompt, text)
+                and conflicts_with_local_calendar(text, request=prompt)):
+            return "local_calendar_conflict"
     if bool(job.get("capability_inventory_contract", False)):
         grounded, _evidence = _capability_inventory_minimum_grounding(text)
         if not grounded:
