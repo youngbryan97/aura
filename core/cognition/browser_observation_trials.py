@@ -28,6 +28,7 @@ from core.cognition.observed_task_learning import (
     replay_observed_task,
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.runtime.lockdep import checked_async_lock
 from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 
 _SOURCE = "cognition.browser_observation_trials"
@@ -253,7 +254,7 @@ async def run_browser_observation_trial(
         raise ValueError("expected a bounded storage record")
     episode = _Episode(context_factory, load, storage_key, expected_value)
     loop = asyncio.get_running_loop()
-    gate = asyncio.Lock()
+    gate = checked_async_lock("cognition.browser_observation_trial")
     stopped = False
 
     async def operate(method: Callable[..., Awaitable[Any]], *args: Any) -> Any:

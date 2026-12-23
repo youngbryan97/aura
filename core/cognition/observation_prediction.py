@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,6 +18,9 @@ from core.learning.prose_observations import (
 )
 from core.learning.repeated_observations import PassageReading, infer_passages
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
+
+if TYPE_CHECKING:
+    from core.learning.active_procedure import ProcedureObservationPool
 
 _TEXT_LIMIT = 4096
 _COMPOSITION_ROUNDS = 2
@@ -240,7 +243,9 @@ def _disagreement(
     return detail
 
 
-def _candidates(observations: tuple[TaskInstance, ...], inputs: tuple[int, ...]):
+def _candidates(
+    observations: tuple[TaskInstance, ...], inputs: tuple[int, ...],
+) -> tuple[ProcedureObservationPool, list[tuple[Any, Program]]]:
     from core.learning.active_procedure import compile_observation_pool
 
     rows = tuple(dict.fromkeys([*(one.inputs for one in observations), inputs]))
