@@ -544,8 +544,17 @@ def test_an_affine_counterexample_selects_a_new_measurement_and_closes_the_predi
     combined = continue_observations(original, answer)
     assert combined is not None
     proof = predict_from_observations({"text": combined})[3]
+    # One new case settles which rule fits, and nothing has tested that rule off the first line yet.
+    assert proof["reason"] == "untested" and proof["untested_prediction"] == "8"
+    probe = proof["proposed_observation"]
+    delay, rate = map(Fraction, probe["inputs"])
+    outcome = 2 * rate + 3
+    assert probe["predictions"] == [str(outcome)]
+    combined = continue_observations(
+        combined, f"When the feed rate is {rate} and the delay is {delay}, the load is {outcome}.")
+    proof = predict_from_observations({"text": combined})[3]
     assert proof["status"] == "proved" and proof["result"] == "8"
-    assert proof["observations"] == 5
+    assert proof["observations"] == 6
 
 
 RATIONAL_QUADRATIC = (

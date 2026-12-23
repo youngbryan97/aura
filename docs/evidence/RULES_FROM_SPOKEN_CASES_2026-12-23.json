@@ -1,0 +1,117 @@
+{
+ "what": "Rules worked out from 4 to 8 cases told in ordinary sentences, by tools/check_rules_from_spoken_cases.py",
+ "measured": "2026-12-23",
+ "seeds_used_while_building": [
+  20261223,
+  20261224
+ ],
+ "seeds_counted": [
+  20261225,
+  20261226
+ ],
+ "problems_of_each_kind_per_seed": 400,
+ "before (0676e8350)": {
+  "same": {
+   "right": 473,
+   "wrong": 0,
+   "left open": 327
+  },
+  "moved": {
+   "right": 473,
+   "wrong": 0,
+   "left open": 327
+  },
+  "corrected": {
+   "right": 458,
+   "wrong": 0,
+   "left open": 342
+  },
+  "spoiled": {
+   "right": 0,
+   "wrong": 0,
+   "left open": 800
+  },
+  "no rule": {
+   "right": 0,
+   "wrong": 0,
+   "left open": 800
+  }
+ },
+ "after": {
+  "same": {
+   "right": 697,
+   "wrong": 0,
+   "left open": 103
+  },
+  "moved": {
+   "right": 709,
+   "wrong": 0,
+   "left open": 91
+  },
+  "corrected": {
+   "right": 704,
+   "wrong": 0,
+   "left open": 96
+  },
+  "spoiled": {
+   "right": 0,
+   "wrong": 0,
+   "left open": 800
+  },
+  "no rule": {
+   "right": 0,
+   "wrong": 0,
+   "left open": 800
+  }
+ },
+ "numbers that follow no rule, given straight to the solver before the change (0676e8350)": {
+  "polynomial, 1 quantity, 4 cases": "answered 200 of 200",
+  "polynomial, 2 quantities, 6 cases": "answered 195 of 200",
+  "polynomial, 3 quantities, 4 cases": "answered 200 of 200",
+  "ratio, 2 quantities, 5 cases": "answered 99 of 100",
+  "ratio, 3 quantities, 7 cases": "answered 100 of 100"
+ },
+ "hidden rules outside both families, after": {
+  "a squared and b": {
+   "right": 746,
+   "wrong": 0,
+   "left open": 4
+  },
+  "k a b and r": {
+   "right": 286,
+   "wrong": 0,
+   "left open": 464
+  },
+  "a b and a": {
+   "right": 271,
+   "wrong": 5,
+   "left open": 474
+  },
+  "the larger": {
+   "right": 43,
+   "wrong": 27,
+   "left open": 680
+  },
+  "k for each, b free past r": {
+   "right": 258,
+   "wrong": 26,
+   "left open": 466
+  },
+  "a b less b": {
+   "right": 289,
+   "wrong": 4,
+   "left open": 457
+  },
+  "steps of three": {
+   "right": 8,
+   "wrong": 12,
+   "left open": 730
+  },
+  "a squared less b squared": {
+   "right": 748,
+   "wrong": 0,
+   "left open": 2
+  }
+ },
+ "limit": "Where nothing in the cases shows a bend in the rule, she can still answer wrongly. The reply states the kind of rule she assumed."
+}

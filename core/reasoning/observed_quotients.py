@@ -108,6 +108,11 @@ def predict_observed_affine_quotient(
     if weights is not None:
         if [_dot(column, weights) for column in columns] != query_numerator or _dot(targets, weights) != prediction:
             raise ValueError("The affine quotient prediction certificate failed replay.")
+        # The last row fixes the scale of the rule and is no observation, so it stays whichever one is left out.
+        if not all(_solve_linear_system([list(column) for column in zip(*matrix[:i], *matrix[i + 1:], strict=True)],
+                                        query_numerator, len(rows)) is not None
+                   for i, weight in enumerate(weights[:-1]) if weight):
+            return {**proof, "reason": "untested", "untested_prediction": str(prediction), "witness": encoded(rule)}
         return {**proof, "status": "proved", "reason": "consensus", "result": str(prediction),
                 "witness": encoded(rule), "observation_weights": list(map(str, weights))}
 

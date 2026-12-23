@@ -21,6 +21,58 @@ def _features(point: Sequence[Fraction], terms: Sequence[tuple[int, ...]]) -> li
     return [prod((point[index] for index in term), start=Fraction(1)) for term in terms]
 
 
+def stands_without_any_one(rows: list[list[Fraction]], target: list[Fraction], weights: Sequence[Fraction]) -> bool:
+    """Whether the observations still decide the requested value with any one of them left out.
+
+    A rule with as many free numbers as there are observations fits whatever was
+    observed. MEASURED 23 December 2026 on outcomes drawn at random, which follow no
+    rule: four cases of one quantity were given a cubic, and an answer called proved,
+    200 times out of 200. One spare observation somewhere is not enough either. Where
+    most cases hold one quantity still, it tests the others and leaves that one
+    untested: ten answers in 2,400 were wrong that way.
+    """
+    return all(_solve_linear_system([list(column) for column in zip(*rows[:index], *rows[index + 1:], strict=True)],
+                                    target, len(rows) - 1) is not None
+               for index, weight in enumerate(weights) if weight) if len(rows) > 1 else False
+
+
+def _rival_with_fewer_numbers(
+    points: Sequence[tuple[Fraction, ...]], outputs: list[Fraction], query: tuple[Fraction, ...], predicted: Fraction,
+) -> tuple[tuple[int, ...], list[Fraction]] | None:
+    """One product of two quantities, scaled and shifted, that fits every observation and gives another value.
+
+    It has two numbers of its own, and a weighted sum of two or more quantities has at
+    least three. Four or five cases can lie on both.
+    """
+    if len(query) < 2:
+        return None
+    for term in combinations_with_replacement(range(len(query)), 2):
+        shape = [(), term]
+        rule = _solve_linear_system([_features(point, shape) for point in points], outputs, 2)
+        if rule is not None and _dot(_features(query, shape), rule) != predicted:
+            return term, rule
+    return None
+
+
+def _case_that_would_test(
+    matrix: list[list[Fraction]], target: list[Fraction], weights: Sequence[Fraction], coefficients: Sequence[Fraction],
+    points: Sequence[tuple[Fraction, ...]], query: tuple[Fraction, ...], terms: Sequence[tuple[int, ...]],
+) -> dict[str, Any] | None:
+    """A new case after which no single observation decides the answer, and what the rule expects of it.
+
+    Written as a sum of the observations, a case that nears the requested one
+    comes to weigh each of them as the requested one does. Each weight that must
+    not vanish is a nonzero polynomial along the way, so only a few cases fail.
+    """
+    for step in range(2, 34):
+        at = Fraction(step - 1, step)
+        probe = tuple(left + at * (right - left) for left, right in zip(points[0], query, strict=True))
+        features = _features(probe, terms)
+        if probe not in points and probe != query and stands_without_any_one([*matrix, features], target, [*weights, Fraction(0)]):
+            return {"inputs": list(map(str, probe)), "predictions": [str(_dot(features, coefficients))]}
+    return None
+
+
 def predict_observed_affine(
     *, fields: Sequence[str], rows: Sequence[tuple[Sequence[int | Fraction], int | Fraction]],
     inputs: Sequence[int | Fraction],
@@ -94,6 +146,17 @@ def _checked_prediction(
     if weights is not None:
         if [_dot(column, weights) for column in columns] != target or _dot(outputs, weights) != predicted:
             raise ValueError("The polynomial prediction certificate failed replay.")
+        if not stands_without_any_one(matrix, target, weights):
+            probe = _case_that_would_test(matrix, target, weights, coefficients, points, query, terms)
+            return {**proof, "reason": "untested", "untested_prediction": str(predicted),
+                    "coefficients": list(map(str, coefficients)),
+                    **({"proposed_observation": {"fields": proof["fields"], **probe}} if probe else {})}
+        rival = _rival_with_fewer_numbers(points, outputs, query, predicted) if degree == 1 else None
+        if rival is not None:
+            term, (shift, scale) = rival
+            return _two_rules({**proof, "terms": [*proof["terms"], list(term)], "rival_product": list(term)},
+                              [*coefficients, Fraction(0)], [shift, *([Fraction(0)] * len(query)), scale],
+                              points, query, [*terms, term], 2)
         return {**proof, "status": "proved", "reason": "consensus", "result": str(predicted),
                 "coefficients": list(map(str, coefficients)), "observation_weights": list(map(str, weights))}
 
@@ -108,6 +171,16 @@ def _checked_prediction(
                                   for row, outcome in zip(matrix, outputs, strict=True)):
         raise ValueError("The alternative polynomial rule failed replay.")
 
+    return _two_rules(proof, coefficients, alternative, points, query, terms, degree)
+
+
+def _two_rules(
+    proof: dict[str, Any], coefficients: list[Fraction], alternative: list[Fraction],
+    points: list[tuple[Fraction, ...]], query: tuple[Fraction, ...], terms: list[tuple[int, ...]], degree: int,
+) -> dict[str, Any]:
+    """Both rules, what each gives here, and a case they disagree on."""
+    target = _features(query, terms)
+    predicted, second = _dot(target, coefficients), _dot(target, alternative)
     # Along the line to the query the difference is a nonzero polynomial
     # of degree at most d. It has at most d roots, so d+1 interior rational
     # points contain a distinguishing measurement.

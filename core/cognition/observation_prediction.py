@@ -247,6 +247,19 @@ def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[st
     return asked, "an unresolved result", method, evidence
 
 
+def _case_in_words(proof: Mapping[str, Any]) -> str:
+    """The case she would like to see next, or nothing where it cannot be told the way she reads one."""
+    probe = proof.get("proposed_observation")
+    if probe is None:
+        return ""
+    pairs = tuple(zip(probe["fields"], probe["inputs"], strict=True))
+    try:
+        read_named_values(" and ".join(f"{field} is {value}" for field, value in pairs), exact_rational=True)
+    except ValueError:
+        return ""
+    return ", ".join(f"{field} = {value}" for field, value in pairs)
+
+
 def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
     from core.reasoning.observed_affine import predict_observed_polynomial
 
@@ -255,17 +268,26 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
         inputs=question.inputs,
     )
     degree = proof["degree"]
-    if proof["reason"] == "no_fit":
+    if proof["reason"] in {"no_fit", "untested"}:
         from core.reasoning.observed_quotients import predict_observed_affine_quotient
 
         polynomial = proof
-        proof = predict_observed_affine_quotient(
+        quotient = predict_observed_affine_quotient(
             fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
             inputs=question.inputs,
         )
-        proof["polynomial_obstruction"] = polynomial
-        scope = (f"Polynomial rules through degree {degree} failed the observations. "
-                 "Assuming a ratio of two affine expressions defined at every observed point and the requested point.")
+        if polynomial["reason"] == "no_fit" or quotient["status"] == "proved":
+            # A rule that some observation has tested comes before one that would have fitted anything.
+            proof = {**quotient, "polynomial_obstruction": polynomial}
+    if proof["family"] == "exact_affine_quotient":
+        failed = (f"Polynomial rules through degree {degree} failed the observations. " if polynomial["reason"] == "no_fit"
+                  else f"No observation is left to test a polynomial rule of degree {degree}. ")
+        scope = (failed + "Assuming a ratio of two affine expressions defined at every observed point "
+                 "and the requested point.")
+    elif "rival_product" in proof:
+        left, right = (question.fields[index] for index in proof["rival_product"])
+        scope = ("A constant plus a weighted sum of the measured quantities fits, and so does a constant plus a multiple of "
+                 f"“{left}” times “{right}”.")
     elif degree == 1:
         scope = "Assuming a constant plus a weighted sum of the measured quantities."
     else:
@@ -278,17 +300,16 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
         return asked, proof["result"], method, proof
     if proof["reason"] == "ambiguous":
         left, right = proof["witnesses"]
-        method = f"{scope} Two checked rules fit every observation and give {left['prediction']} and {right['prediction']} here."
-        probe = proof["proposed_observation"]
-        pairs = tuple(zip(probe["fields"], probe["inputs"], strict=True))
-        try:
-            read_named_values(" and ".join(f"{field} is {value}" for field, value in pairs),
-                              exact_rational=True)
-        except ValueError:
-            method += " The rules need another independently observed case."
-        else:
-            terms = ", ".join(f"{field} = {value}" for field, value in pairs)
-            method += f" An observation with {terms} would distinguish these two rules."
+        case = _case_in_words(proof)
+        method = (f"{scope} Two checked rules fit every observation and give {left['prediction']} and {right['prediction']} here. "
+                  + (f"An observation with {case} would distinguish these two rules." if case
+                     else "The rules need another independently observed case."))
+    elif proof["reason"] == "untested":
+        case = _case_in_words(proof)
+        method = (f"{scope} One rule of this kind fits, and it gives {proof['untested_prediction']} here. "
+                  "That rests on an observation nothing else checks, so I can't call it settled. "
+                  + (f"An observation with {case} would test it, and the rule expects "
+                     f"{proof['proposed_observation']['predictions'][0]} there." if case else "One more observed case would test it."))
     elif proof["reason"] == "no_defined_fit":
         method = f"{scope} No such ratio fits with a nonzero denominator at those points."
     else:
@@ -466,6 +487,27 @@ def _transfer(
     return asked, str(value), method, evidence
 
 
+def _what_was_read(question: _Question, text: str) -> str:
+    """How the request was understood, including any number the person took back."""
+    reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
+    if question.passage and question.passage.roles:
+        reading = (f"I read “{question.target}” as the missing measurement. "
+                   + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
+    if question.passage and question.passage.recovered_frame:
+        reading = "I assumed each unit kept its earlier meaning in the shorter question. " + reading
+    if question.passage and question.passage.correspondences:
+        pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
+        reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
+    if question.passage and question.passage.repairs:
+        changes = ", ".join(
+            f"{old} → {text[kept:end]}"
+            for begin, kept, end in question.passage.repairs
+            for old in re.findall(r"^[+−-]?[0-9]+", text[begin:kept])
+        )
+        reading = f"I used the correction {changes}. " + reading
+    return reading
+
+
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Establish consensus over the bounded grammar, then replay a witness."""
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
@@ -498,7 +540,10 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if not pool.complete:
             return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
         if not answers:
-            return asked, "an unresolved result", "No rule in the searched grammar reproduced every stated observation.", evidence
+            # The short rules are ruled out, so the rules with numbers of their own are asked next.
+            asked, result, method, proof = _predict_polynomial(question, asked, source)
+            return asked, result, _what_was_read(question, text) + method, {
+                **evidence, **proof, "short_rules": "none reproduced every stated observation"}
         if len(answers) > 1:
             return asked, "an unresolved result", _disagreement(question, viable, source, evidence), evidence
         value, program = viable[0]
@@ -508,22 +553,7 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             raise ValueError("The prediction disagrees with the exact replay.")
         evidence.update(status="proved", result=verified, witness=program.to_dict(),
                         observation_receipts=observation_checks, execution_sha256=execution)
-        reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
-        if question.passage and question.passage.roles:
-            reading = (f"I read “{question.target}” as the missing measurement. "
-                       + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
-        if question.passage and question.passage.recovered_frame:
-            reading = "I assumed each unit kept its earlier meaning in the shorter question. " + reading
-        if question.passage and question.passage.correspondences:
-            pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
-            reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
-        if question.passage and question.passage.repairs:
-            changes = ", ".join(
-                f"{old} → {text[kept:end]}"
-                for begin, kept, end in question.passage.repairs
-                for old in re.findall(r"^[+−-]?[0-9]+", text[begin:kept])
-            )
-            reading = f"I used the correction {changes}. " + reading
+        reading = _what_was_read(question, text)
         return asked, str(verified), (
             reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {verified}`. "
             f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(question.observations)} "
