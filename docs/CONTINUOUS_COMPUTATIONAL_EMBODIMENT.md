@@ -813,6 +813,20 @@ evidence from the acquisition and replay code running against a local
 browser fixture. Signed-app discovery of an unfamiliar desktop application
 remains open. [Browser workflow check](../tests/test_observed_task_learning.py)
 
+The isolated browser instrument now discovers enabled buttons and
+checkboxes from visible controls. The operator provides a fresh offline
+page and an expected storage record. Duplicate names, unsupported
+controls, and replaced elements stop acquisition. A fresh replay checks
+each observation against the recorded route. Success requires the expected
+value in browser storage after the page closes.
+
+A printer configuration trial reached its record in four actions after
+23 reset visits and 66 requested transitions. The replay confirmed one
+route while other branches remained open. The Chromium tests also cover
+a second form, a misleading success message, and a page that clears its
+record on close. [Trial runner](../tools/run_browser_observation_trial.py)
+· [Chromium checks](../tests/test_browser_observation_trials.py)
+
 A normal visible-control request now records a repeatable visibility reading
 for up to 16 discovered controls on the same window. A control still listed
 by accessibility can be measured as out of view. A missing or changed
