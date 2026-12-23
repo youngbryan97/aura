@@ -18,6 +18,7 @@ from core.runtime.structured_input import (
     analyze_prompt_shape,
     answer_surface_token_floor,
 )
+from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS as _CURRENT_SEARCH_DAYS
 from core.utils.completed_capability import make_completed_capability_evidence
 from core.utils.intent_normalization import normalize_memory_intent_text
 from interface.routes import chat_capability_inventory as _chat_capability_inventory  # noqa: E402
@@ -1191,8 +1192,6 @@ def _has_public_time_anchor(query: str) -> bool:
         "this afternoon", "this evening", "last night", "this week", "latest news",
     })
 
-
-_CURRENT_SEARCH_DAYS = 7
 
 
 async def _what_the_world_says_for_the_turn(

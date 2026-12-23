@@ -712,3 +712,14 @@ async def test_inquiry_followup_repeats_the_delivered_observation_without_a_new_
     assert route._previous_inquiry_delivery({**prior, "delivery_turn_id": ""}, "inquiry-replay") is None
     absent = {key: value for key, value in prior.items() if key != "inquiry_binding"}
     assert route._previous_inquiry_delivery(absent, "inquiry-replay") is None
+
+@pytest.mark.parametrize(("query", "dated"), [
+    ("the latest NASA science news", True), ("recent botanical reports", True),
+    ("the most recent articles on peat", True), ("newest bulletins from the port", True),
+    ("news about recent trials", False), ("reports on the latest bearings", False),
+    ("the latest version of a report", True), ("news about static pressure", False),
+])
+def test_publication_order_belongs_to_the_requested_object(query, dated):
+    from core.language.stated_window import requests_recent_subject
+
+    assert requests_recent_subject(query) is dated

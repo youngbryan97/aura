@@ -2347,6 +2347,55 @@ async def test_counted_inquiry_separates_topic_and_counts_only_read_documents(mo
     assert outcome.finalize().status.value == "partially_succeeded"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dated", [False, True])
+async def test_registered_lookup_checks_the_publication_date_before_counting_a_result(monkeypatch, dated):
+    from datetime import UTC, datetime, timedelta
+    from hashlib import sha256
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    now = datetime.now(UTC)
+
+    def document(name, **extra):
+        return {"url": "https://example.org/" + name, "title": name, "text": "An observed passage.",
+                "fetched": True, "fetched_at": now.timestamp(), "evidence_kind": "article_body",
+                "document_sha256": sha256(name.encode()).hexdigest(), **extra}
+
+    async def dispatch(name, arguments, *, extra_context, **kwargs):
+        assert arguments == {"query": "the latest port news", "num_results": 1}
+        assert extra_context["recent_days"] == 7 and extra_context["read_result_pages"]
+        documents = [document("collection", publication_collection=True, publisher_date=now.isoformat()),
+                     document("undated"), document("old", publisher_date=(now - timedelta(days=10)).isoformat()),
+                     document("future", publisher_date=(now + timedelta(hours=1)).isoformat())]
+        if dated:
+            documents.extend([document("earlier", publisher_date=(now - timedelta(days=2)).isoformat()),
+                              document("newer", publisher_date=(now - timedelta(hours=1)).isoformat())])
+        return {"ok": True, "observed_documents": documents, "results": [{"title": "Only a snippet"}]}
+
+    async def log_exchange(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        reply = await clarification.run_bound_inquiry(
+            "Search the web for the latest port news and tell me one result with its source link."
+        )
+    payload = json.loads(reply.body)
+    assert payload["status"] == ("bound_inquiry_observed" if dated else "bound_inquiry_partial")
+    assert "past 7 days" in payload["response"]
+    if dated:
+        assert "https://example.org/newer)" in payload["response"] and "Published " in payload["response"]
+    else:
+        assert "0 of 1" in payload["response"]
+    assert not any(f"https://example.org/{name})" in payload["response"]
+                   for name in ("collection", "undated", "old", "future", "earlier"))
+
+
 def test_artifact_and_speech_clauses_resolve_properties_and_reject_extra_effects():
     from core.cognition.what_each_input_is import bind_exact_literal_action
     from core.skills.notify_user import NotifyUserInput

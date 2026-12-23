@@ -735,11 +735,7 @@ class ResearchSearchPipeline:
         }
         if ctx.get("read_result_pages") is True:
             result["observed_documents"] = [
-                {
-                    "url": page.resolved_url or page.url, "title": page.title, "text": page.text[:600],
-                    "evidence_kind": "article_body", "fetched": True, "fetched_at": page.fetched_at,
-                    "document_sha256": hashlib.sha256(page.text.encode("utf-8", errors="replace")).hexdigest(),
-                }
+                {**page.observed_document(), "url": page.resolved_url or page.url, "text": page.text[:600]}
                 for page in pages
             ]
         result["result"] = result["answer"] or result["content"] or self._format_hits(hits[:num_results])
@@ -1266,10 +1262,11 @@ class ResearchSearchPipeline:
                     rendered_page = await self._fetch_page_with_browser(hit)
                 initial_page = pages.get(hit.url)
                 if (rendered_page is not None and initial_page is not None
-                        and rendered_page.resolved_url == initial_page.resolved_url):
+                        and rendered_page.resolved_url and rendered_page.resolved_url == initial_page.resolved_url):
                     return replace(rendered_page, publications=initial_page.publications,
                                    publication_feed=initial_page.publication_feed,
-                                   publication_collection=initial_page.publication_collection)
+                                   publication_collection=initial_page.publication_collection,
+                                   publisher_date=initial_page.publisher_date)
                 return rendered_page
 
             await read_in_parallel(browser_hits, rendered, self.CONCURRENT_BROWSER_READS)

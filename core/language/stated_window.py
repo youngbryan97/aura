@@ -139,3 +139,22 @@ def describe_window(seconds: float | None) -> str:
         return "the last hour" if abs(hours - 1) < 0.01 else f"the last {int(round(hours))} hours"
     days = seconds / _DAY
     return "the last day" if abs(days - 1) < 0.01 else f"the last {int(round(days))} days"
+
+DEFAULT_RECENT_WINDOW_DAYS = 7
+
+
+def requests_recent_subject(topic: str) -> bool:
+    """Identify a recency qualifier on the requested subject itself."""
+    from core.language.english_grammar import parse
+
+    if not isinstance(topic, str) or len(topic) > 2000:
+        return False
+    doc = parse(topic)
+    if doc is None or len(sentences := list(doc.sents)) != 1:
+        return False
+    head = sentences[0].root
+    if head.pos_ not in {"NOUN", "PROPN"}:
+        return False
+    return any(word.dep_ == "amod" and word.lower_ in {"latest", "recent", "newest"}
+               and all(child.lower_ == "most" for child in word.children)
+               for word in head.children)

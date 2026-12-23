@@ -19,6 +19,7 @@ from core.cognition.registered_inquiries import (
     InquiryReading,
     inquiry_query_field as _query_field,
     inquiry_registrations,
+    inquiry_publication_days,
     inquiry_requested_count,
     read_registered_inquiries,
 )
@@ -585,11 +586,13 @@ async def execute_bound_inquiry(
     }, once=True)
     route = "chat.required_search_evidence" if identity == "public_web" else "chat.bound_inquiry"
     requested = inquiry_requested_count(registration, arguments)
-    require_pages = identity == "public_web" and requested is not None
+    days = await asyncio.to_thread(inquiry_publication_days, registration, identity, arguments)
+    require_pages = identity == "public_web" and (requested is not None or days > 0)
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": route, "authorised_effect_scope": "read_only",
         "evidence_only": True, "supporting_evidence_read": True, "required_inquiry_source": identity,
         "a_person_is_waiting": True, "read_result_pages": require_pages,
+        **({"recent_days": days} if days else {}),
     })
     if not undispatched_tool_deferral(result) and tool_execution_outcome(result).startswith("unknown:"):
         return OperationOutput("The requested source could not confirm its result.", status="delivery_ambiguous")
@@ -601,7 +604,7 @@ async def execute_bound_inquiry(
                                status="inquiry_source_unverified")
 
     entries = observed_inquiry_entries(result, identity, requested or 5, arguments.get("collection", ""),
-                                       require_read_pages=require_pages)
+                                       require_read_pages=require_pages, publication_days=days)
     displayed = []
     for entry in entries:
         rendered = entry.render()
@@ -615,8 +618,10 @@ async def execute_bound_inquiry(
     complete = observation.complete and not truncated
     if requested is not None and not observation.complete:
         heading = f"{heading} · {len(entries)} of {requested} requested entries found"
+    if days:
+        heading += f" · publisher-dated within the past {days} days, newest observed first"
     text = "\n\n".join([heading, *displayed]) if entries or requested is not None else (
-        "The requested source returned no usable entries."
+        f"No publication in the past {days} days could be verified." if days else "The requested source returned no usable entries."
     )
     if truncated:
         text += "\n\nSome observed entries exceed the display budget."

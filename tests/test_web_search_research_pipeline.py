@@ -1048,7 +1048,7 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
     monkeypatch.setattr(pipeline, "_search_candidates", discover)
     result = await pipeline.search(
         "volcanic ridge weathering", num_results=3, retain=False, force_refresh=True,
-        context={"recent_days": 7, "evidence_only": True},
+        context={"recent_days": 7, "evidence_only": True, "read_result_pages": True},
     )
 
     infrastructure = [root, alternate] if feed else [root]
@@ -1067,6 +1067,10 @@ async def test_recent_search_reads_a_publishers_dated_links_and_checks_the_addre
     pages = {page["url"]: page for page in _pages_from_search(result)}
     assert pages[root + "ridge"]["evidence_kind"] == "article_body"
     assert pages[offered]["evidence_kind"] == ("publication_collection" if feed else "article_body")
+    documents = {document["url"]: document for document in result["observed_documents"]}
+    assert documents[root + "ridge"]["publisher_date"] == recent.isoformat()
+    assert documents[root + "ridge"]["listed_on"] == (alternate if feed else root)
+    assert bool(documents[offered].get("publication_collection")) is bool(feed)
     assert result["reading_coverage"]["attempted"] == 3
 
 
@@ -1092,3 +1096,24 @@ def test_publisher_date_is_bound_to_the_article_itself():
     assert inspected([own], metadata)[3] == ""
     assert inspected([], metadata)[3] == "2026-12-19T13:00:00+00:00"
     assert inspected([{"@type": "CollectionPage"}, own], metadata)[3] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("destination", ["https://example.org/report", "https://example.org/other", ""])
+async def test_rendered_page_inherits_the_publication_date_only_at_the_same_observed_address(tmp_path, monkeypatch, destination):
+    address = "https://example.org/report"
+    date = "2026-12-21T13:00:00+00:00"
+    hit = SearchHit("Harbor report", address)
+    pipeline = ResearchSearchPipeline(SearchArtifactStore(tmp_path / "research.jsonl"))
+
+    async def read_http(*args, **kwargs):
+        return SearchPage(address, hit.title, "Short reading", resolved_url=address, publisher_date=date)
+
+    async def read_rendered(*args):
+        return SearchPage(address, hit.title, "Longer reading", resolved_url=destination)
+
+    monkeypatch.setattr(pipeline, "_fetch_page", read_http)
+    monkeypatch.setattr(pipeline, "_fetch_page_with_browser", read_rendered)
+    page, = await pipeline._fetch_pages([hit], deep=True)
+    assert page.text == "Longer reading"
+    assert page.publisher_date == (date if destination == address else "")

@@ -829,6 +829,10 @@ async def _used(name: str, meta: Any, params: Mapping[str, Any], *, origin: str,
     if no_more_than:
         context["authorised_effect_scope"] = no_more_than
     if inquiry_source:
+        from core.cognition.registered_inquiries import inquiry_publication_days
+
+        if days := await asyncio.to_thread(inquiry_publication_days, meta, inquiry_source, params):
+            context["recent_days"] = days
         context.update(evidence_only=True, supporting_evidence_read=True, required_inquiry_source=inquiry_source,
                        read_result_pages=inquiry_source == "public_web")
     with as_found(name, goes_into(_its_class(meta), params)):

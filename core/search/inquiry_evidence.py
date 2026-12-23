@@ -4,10 +4,12 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
 from core.search.page_text import observed_page_passages
+from core.search.recent_pages import publication_is_recent
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +20,7 @@ class InquiryEntry:
     url: str = ""
     document_id: int | None = None
     digest: str = ""
+    publisher_date: str = ""
 
     @property
     def witness(self) -> str:
@@ -27,7 +30,8 @@ class InquiryEntry:
 
     def render(self) -> str:
         title = f"[{self.title}]({self.url})" if self.url else self.title
-        return f"**{title}** · {self.source}\n{self.excerpt}".rstrip()
+        date = f" · Published {self.publisher_date}" if self.publisher_date else ""
+        return f"**{title}** · {self.source}{date}\n{self.excerpt}".rstrip()
 
 
 def _web_address(value: Any) -> tuple[str, str] | None:
@@ -44,13 +48,20 @@ def _web_address(value: Any) -> tuple[str, str] | None:
 
 def observed_inquiry_entries(
     result: Mapping[str, Any], identity: str, limit: int, collection: str = "", *, require_read_pages: bool = False,
+    publication_days: int = 0,
 ) -> list[InquiryEntry]:
     """Keep one entry per witnessed document within the requested source."""
     if limit <= 0 or result.get("offline_fallback") is True:
         return []
+    require_read_pages = require_read_pages or (publication_days > 0 and identity == "public_web")
     rows = observed_page_passages(result.get("observed_documents")) if require_read_pages else result.get("results")
     if not isinstance(rows, list):
         return []
+    if publication_days and identity == "public_web":
+        now = datetime.now(UTC)
+        rows = [row for row in rows if not row.get("publication_collection")
+                and publication_is_recent(row.get("publisher_date", ""), days=publication_days, now=now)]
+        rows.sort(key=lambda row: datetime.fromisoformat(row["publisher_date"]), reverse=True)
     found: dict[tuple[str, str | int], InquiryEntry] = {}
     for row in rows:
         if not isinstance(row, Mapping) or not isinstance(row.get("title"), str):
@@ -68,7 +79,8 @@ def observed_inquiry_entries(
             if address is None or row.get("provenance") == "local_corpus":
                 continue
             url, host = address
-            entry = InquiryEntry(title, host, excerpt, url, digest=row["document_sha256"] if require_read_pages else "")
+            entry = InquiryEntry(title, host, excerpt, url, digest=row["document_sha256"] if require_read_pages else "",
+                                 publisher_date=row["publisher_date"] if publication_days else "")
             key = (identity, url)
         else:
             source, doc, digest = row.get("source"), row.get("doc_id"), row.get("document_digest")

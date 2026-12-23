@@ -43,6 +43,18 @@ def inquiry_query_field(registration: Any, annotation: str) -> tuple[str, str] |
     return fields[0] if len(fields) == 1 else None
 
 
+def inquiry_publication_days(registration: Any, identity: str, arguments: Mapping[str, Any]) -> int:
+    from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS, requests_recent_subject
+
+    if identity != "public_web":
+        return 0
+    for annotation in ("auraInquirySource", "auraOptionalInquirySource"):
+        query = inquiry_query_field(registration, annotation)
+        if query is not None and query[1] == identity and requests_recent_subject(arguments.get(query[0], "")):
+            return DEFAULT_RECENT_WINDOW_DAYS
+    return 0
+
+
 def inquiry_registrations(
     catalog: Mapping[str, Any], annotation: str,
 ) -> Iterator[tuple[str, Any, str, str]]:

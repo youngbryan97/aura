@@ -416,7 +416,7 @@ def _source_outcome(entries: list[InquiryEntry], wanted: int | None, *, failure:
 async def _registered_source_work(request: Request) -> CameTo | None:
     """Send explicit source reads to the same typed registry used by chat."""
     from core.cognition.invoking_herself import discoverable_skills, execute_work_inquiry
-    from core.cognition.registered_inquiries import inquiry_requested_count, read_registered_inquiries
+    from core.cognition.registered_inquiries import inquiry_publication_days, inquiry_requested_count, read_registered_inquiries
     from core.conversation.our_shared_past import SharedPastScope
     from core.runtime.tool_result_contracts import admission_retry_delay, tool_execution_outcome, undispatched_tool_deferral
 
@@ -446,8 +446,9 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     if result.get("ok", result.get("success")) is not True:
         return _source_unmet(str(result.get("error") or result.get("message") or "The source could not be read."))
     wanted = inquiry_requested_count(registration, args)
+    days = await asyncio.to_thread(inquiry_publication_days, registration, source, args)
     entries = observed_inquiry_entries(result, source, wanted or 5, args.get("collection", ""),
-                                       require_read_pages=source == "public_web")
+                                       require_read_pages=source == "public_web", publication_days=days)
     return _source_outcome(entries, wanted)
 
 

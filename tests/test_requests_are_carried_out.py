@@ -418,7 +418,7 @@ async def test_a_cold_work_catalog_preserves_material_scope_and_stays_off_the_lo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["partial", "offline", "deferred", "unconfirmed", "unowned", "attached", "registration_changed"])
+@pytest.mark.parametrize("state", ["partial", "undated", "offline", "deferred", "unconfirmed", "unowned", "attached", "registration_changed"])
 async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(monkeypatch, state):
     from unittest.mock import AsyncMock
 
@@ -450,16 +450,18 @@ async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(mo
     monkeypatch.setattr("core.skills.where_it_goes.new_to_her", admitted)
     unreachable = AsyncMock(side_effect=AssertionError("Source-bound Work reached an alternate source or the model"))
     monkeypatch.setattr(finding, "_hits", unreachable)
-    request = _request("Find two web results on `tidal energy storage`.", his=state != "unowned")
+    topic = "the latest maritime reports" if state == "undated" else "tidal energy storage"
+    request = _request(f"Find two web results on `{topic}`.", his=state != "unowned")
     if state == "attached":
         request.materials.append("uninterpreted-attachment")
     result = await find(request, lambda _: None, ask=unreachable)
     assert not result.again
     unreachable.assert_not_awaited()
-    if state in {"partial", "offline", "deferred", "unconfirmed"}:
+    if state in {"partial", "undated", "offline", "deferred", "unconfirmed"}:
         execute.assert_awaited_once()
         tool, args, context = execute.await_args.args
-        assert tool == source and args == {"query": "tidal energy storage", "num_results": 2}
+        assert tool == source and args == {"query": topic, "num_results": 2}
+        assert context.get("recent_days", 0) == (7 if state == "undated" else 0)
         assert context["read_result_pages"] is True and context["evidence_only"] is True
         assert context["required_inquiry_source"] == "public_web"
         assert context["authorised_effect_scope"] == "read_only"
