@@ -415,3 +415,10 @@ something else, 19 are put right there. Both counts are the same as before.
 
 The commit also holds the work of the other development agent up to `d0068d973`: how measured
 quantities, dates, quoted speech and withdrawn requests are read in conversation. None of it was fitted to a question of these benchmarks.
+
+One part of her had to be fitted again for this commit. Her reader of requests tells what kind of thing a person is asking for from the
+states of her own model, and its fit is kept under a key that covers the code which lays out a conversation for that model. That code
+changed. The runs were started at 11:23 on 23 December, and their own check of the first copy found the reader absent and stopped them
+before a question was asked. It was fitted again on the same 898 invented examples (`core/understanding/examples.py`), in a copy of her
+that was asked nothing. None of the examples comes from a benchmark. The last of the practice runs, at `70e7387ca`, had gone without
+this reader. The one before it had it.
