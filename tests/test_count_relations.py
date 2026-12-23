@@ -152,3 +152,29 @@ def test_a_bound_can_have_a_nonnegative_witness_outside_the_zero_free_assignment
     }
     for eq in eqs:
         assert sum(checked["assignment"][name] * weight for name, weight in eq.terms.items()) == eq.total
+
+
+def test_integral_witness_can_require_combining_two_sparse_residues():
+    eqs = [
+        CountEquation({"pallets": 257, "units": -1}, 6),
+        CountEquation({"racks": 269, "units": -1}, 6),
+        CountEquation({"spare": 1, "units": 1}, 70_000),
+        CountEquation({"stores": 1}, 8),
+    ]
+    checked = prove_count(eqs, "stores")
+    assert checked["result"] == 8
+    assert checked["assignment"] == {
+        "pallets": 269, "racks": 257, "spare": 873, "stores": 8, "units": 69_127,
+    }
+    eqs[2] = CountEquation({"spare": 1, "units": 1}, 69_000)
+    with pytest.raises(ValueError, match="could not verify"):
+        prove_count(eqs, "stores")
+
+
+def test_incompatible_residues_cannot_supply_a_count_witness():
+    with pytest.raises(ValueError, match="could not verify"):
+        prove_count([
+            CountEquation({"bins": 6, "units": -1}, 4),
+            CountEquation({"crates": 8, "units": -1}, 3),
+            CountEquation({"stores": 1}, 8),
+        ], "stores")

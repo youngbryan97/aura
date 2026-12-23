@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil, floor
+from math import ceil, floor, gcd, lcm
 
 from core.reasoning.linear_arithmetic import FarkasCertificate, LinConstraint, check_farkas
 
@@ -50,41 +50,54 @@ def _reduce(equations: Sequence[CountEquation], names: list[str]) -> dict[str, l
     return {name: rows[index] for name, index in basic.items()}
 
 
+def _whole_parameter(rows: Sequence[list[Fraction]], column: int, size: int) -> int | None:
+    lower = 0
+    upper: int | None = None
+    residue, period = 0, 1
+    for row in rows:
+        coefficient, constant = row[column], row[size]
+        if coefficient < 0:
+            lower = max(lower, ceil(constant / coefficient))
+        elif coefficient > 0:
+            limit = floor(constant / coefficient)
+            upper = limit if upper is None else min(upper, limit)
+        elif constant < 0:
+            return None
+
+        # Substitute t = residue + period*k into x = constant - coefficient*t.
+        # Integrality of x gives one exact congruence in k.
+        scale = lcm(constant.denominator, coefficient.denominator)
+        step = int(coefficient * scale)
+        offset = int(constant * scale) - step * residue
+        stride = step * period
+        common = gcd(stride, scale)
+        if offset % common:
+            return None
+        modulus = scale // common
+        if modulus > 1:
+            first = (offset // common * pow(stride // common, -1, modulus)) % modulus
+            residue += period * first
+            period *= modulus
+
+    first = lower + (residue - lower) % period
+    return first if upper is None or first <= upper else None
+
+
 def _find_assignment(basic: Mapping[str, list[Fraction]], names: list[str]) -> dict[str, Fraction]:
-    """Find a bounded nonnegative integer witness without changing the proof."""
+    """Find a nonnegative integer witness without changing the proof."""
     size = len(names)
     free = [name for name in names if name not in basic]
     model = {name: basic[name][size] if name in basic else Fraction(0) for name in names}
-
-    def whole_nonnegative(candidate: Mapping[str, Fraction]) -> bool:
-        return all(value.denominator == 1 and value >= 0 for value in candidate.values())
-
-    if whole_nonnegative(model):
+    if all(value.denominator == 1 and value >= 0 for value in model.values()):
         return model
     if len(free) == 1:
-        (free_name,) = free
-        column = names.index(free_name)
-        lower: int = 0
-        upper: int | None = None
-        # A pivot value x equals its constant minus c times the free value.
-        # Derive an exact interval before looking for an integral witness.
-        for row in basic.values():
-            coefficient, constant = row[column], row[size]
-            if coefficient < 0:
-                lower = max(lower, ceil(constant / coefficient))
-            elif coefficient > 0:
-                limit = floor(constant / coefficient)
-                upper = limit if upper is None else min(upper, limit)
-            elif constant < 0 or constant.denominator != 1:
-                break
-        else:
-            stop = lower + 128 if upper is None else min(upper + 1, lower + 128)
-            for value in range(lower, stop):
-                model[free_name] = Fraction(value)
-                for name, row in basic.items():
-                    model[name] = row[size] - row[column] * value
-                if whole_nonnegative(model):
-                    return model
+        (name,) = free
+        column = names.index(name)
+        parameter = _whole_parameter(tuple(basic.values()), column, size)
+        if parameter is not None:
+            return {name: Fraction(parameter), **{
+                pivot: row[size] - row[column] * parameter for pivot, row in basic.items()
+            }}
     raise ValueError("I could not verify a nonnegative whole count for every quantity.")
 
 
@@ -99,6 +112,8 @@ def prove_count(equations: Sequence[CountEquation], target: str) -> dict:
     if target not in basic or any(c and name != target for name, c in zip(names, basic[target][:len(names)], strict=True)):
         raise ValueError("The equalities leave the requested count undetermined.")
     model = _find_assignment(basic, names)
+    if any(value.denominator != 1 or value < 0 for value in model.values()):
+        raise ValueError("The candidate contains a count that is not a nonnegative integer.")
     for index, equation in enumerate(equations, 1):
         if sum(model[name] * k for name, k in equation.terms.items()) != equation.total:
             raise ValueError(f"The candidate counts fail the check against relation {index}.")
