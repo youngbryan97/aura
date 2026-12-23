@@ -4,11 +4,9 @@ Reading her record of finished work files a receipt, so that retelling the work 
 As any receipt it founded any claim, including work the record does not hold. It now founds a claim when some line of
 the record is the same work, judged by meaning with her encoder against a boundary measured from declared pairs.
 
-Where her encoder is not loaded (her model's worker never loads it) the read vouches as before, and her main process
-judges. Shared words were tried first and refused a true retelling: on 13 November her record held "Read connected
-Reddit state for bounded autonomous social awareness" and she said she had been "wandering through some recent
-threads on Reddit to keep my social awareness current", which shares four of its nine words. By meaning it is the same
-work (0.547 against a boundary of 0.435), and "I played a few rounds of chess online" matches no line.
+When the encoder is unavailable or cannot separate the claim, the
+record can still support a faithfully quoted line. Uncertainty about the
+phrasing does not establish an outcome.
 """
 from __future__ import annotations
 
@@ -19,7 +17,7 @@ from typing import Any
 WHAT_IT_HOLDS = "what_it_holds"
 
 #: A claim of work and a line of her record that is the same work, then a line that is other work. Where her encoder
-#: separates the two is measured from these, never chosen; in the overlap the read vouches.
+#: separates the two is measured from these. In the overlap it abstains.
 _SAME_WORK = (
     ("I spent the morning auditing a bottleneck in my runtime.",
      "- Auditing one live-runtime bottleneck and proposing a concrete repair."),
@@ -70,13 +68,18 @@ def founded_by(receipts: Iterable[Any] | None, claim: str) -> bool:
 
 
 def holds(record: Any, claim: str, *, features: Features | None = None) -> bool:
-    """Whether some line of ``record`` is the work ``claim`` says was done; True where that cannot be judged here."""
+    """Check the claim against a stated line or a positive meaning match."""
     lines = [line.strip() for line in str(record or "").splitlines() if line.strip()]
     claim = " ".join(str(claim or "").split())
     if not claim or not lines:
         return False
-    meant = _by_meaning(claim, lines, features)
-    return not meant or any(decided is not False for decided in meant)
+
+    def canonical(text: str) -> str:
+        return " ".join(text.lstrip("- ").split()).casefold().rstrip(".!?")
+
+    if any(canonical(claim) == canonical(line) for line in lines):
+        return True
+    return any(decided is True for decided in _by_meaning(claim, lines, features))
 
 
 def _by_meaning(claim: str, lines: list[str], features: Features | None) -> list[bool | None]:

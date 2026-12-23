@@ -1,8 +1,8 @@
 """A read of her own record founds a claim when the record holds that work, judged by meaning.
 
 Reading her record of finished work files a receipt so that retelling the work is founded (12 November 2026). As any
-receipt it founded any claim. It now founds a claim when a line of the record is the same work by meaning; where her
-encoder is not loaded it vouches as before, and her main process judges.
+receipt it founded any claim. It now founds a claim when a line of the record is the same work by meaning. If her
+encoder is unavailable, a verbatim line can still be reported.
 
 The case behind it, 13 November, 08:48: her record held her own reads of her email and Reddit from the hour before,
 and she retold them faithfully. Shared words, tried first, would have refused that true reply.
@@ -62,11 +62,19 @@ def test_by_meaning_work_the_record_does_not_hold_is_not_founded_by_it():
     assert not holds(HER_RECORD, "I played a few rounds of chess online.", features=_features)
 
 
-def test_where_her_encoder_is_not_loaded_the_read_vouches_as_before(monkeypatch):
+def test_where_her_encoder_is_unavailable_the_read_only_vouches_for_explicit_text(monkeypatch):
     from core.cognition import evidence_relevance
 
-    # Her model's worker never loads her encoder; her main process judges by meaning.
-    monkeypatch.setattr(evidence_relevance, "semantic_routing_ready", lambda: False)
+    monkeypatch.setattr(evidence_relevance, "vectors_if_ready", lambda _: [])
+    assert not founded_by([_read_of(HER_RECORD)], "I ran a photo export this morning.")
+    recorded = "I ran a readiness check."
+    assert founded_by([_read_of(f"- {recorded}")], recorded)
+
+
+def test_where_a_meaning_match_is_available_a_true_retelling_is_supported(monkeypatch):
+    from core.cognition import evidence_relevance
+
+    monkeypatch.setattr(evidence_relevance, "vectors_if_ready", _features)
     assert not _has_unfounded_tool_execution_claim(HER_REPLY, tool_receipts=[_read_of(HER_RECORD)])
 
 
@@ -92,10 +100,12 @@ def test_the_worker_is_handed_what_a_record_read_held(monkeypatch):
 ASKED = "Morning, Aura. I'm at work today, so it's quiet on my end. What have you been up to since you woke?"
 
 
-def test_her_learning_step_judges_with_the_turns_receipts():
+def test_her_learning_step_judges_with_the_turns_receipts(monkeypatch):
     """Judged without them her true retelling read as unfounded, and was kept for continuity but never learned from."""
+    from core.cognition import evidence_relevance
     from core.conversation.response_reliability import assess_conversation_learning_admission
 
+    monkeypatch.setattr(evidence_relevance, "vectors_if_ready", _features)
     without = assess_conversation_learning_admission(ASKED, HER_REPLY, tool_receipts=())
     assert "unfounded_tool_execution_claim" in without.reasons
     carried = assess_conversation_learning_admission(ASKED, HER_REPLY, tool_receipts=[_read_of(HER_RECORD)])
