@@ -546,3 +546,62 @@ def test_an_affine_counterexample_selects_a_new_measurement_and_closes_the_predi
     proof = predict_from_observations({"text": combined})[3]
     assert proof["status"] == "proved" and proof["result"] == "8"
     assert proof["observations"] == 5
+
+
+RATIONAL_QUADRATIC = (
+    "When the offset is -1/2, the reading is 3. "
+    "The reading is 1 when the offset is 0. "
+    "When the offset is 1, the reading is 0. "
+    "When the offset is 1.5, the reading is 1. "
+    "When the offset is 5/4, what is the reading?"
+)
+
+
+def test_rational_polynomial_degree_is_selected_by_checked_contradictions():
+    from fractions import Fraction
+    from core.cognition.observation_prediction import predict_from_observations
+    from core.reasoning.observed_affine import predict_observed_polynomial
+
+    _, _, method, proof = predict_from_observations({"text": RATIONAL_QUADRATIC})
+    assert proof["status"] == "proved" and proof["degree"] == 2
+    assert proof["result"] == "3/8" and "degree at most 2" in method
+    assert list(map(Fraction, proof["coefficients"])) == [1, -3, 2]
+    readings = [(Fraction("-1/2"), 3), (Fraction(0), 1), (Fraction(1), 0), (Fraction("3/2"), 1)]
+    contradiction, = proof["lower_degree_contradictions"]
+    assert contradiction["degree"] == 1
+    weights = tuple(map(Fraction, contradiction["weights"]))
+    assert sum(weights) == sum(w * x for w, (x, _) in zip(weights, readings)) == 0
+    assert sum(w * y for w, (_, y) in zip(weights, readings)) == 1
+    weights = tuple(map(Fraction, proof["observation_weights"]))
+    assert [sum(w * x ** power for w, (x, _) in zip(weights, readings)) for power in range(3)] == [
+        Fraction(1), Fraction(5, 4), Fraction(25, 16),
+    ]
+
+    cubic_rows = [((Fraction(i, 2),), Fraction(i, 2) ** 3) for i in range(5)]
+    result = predict_observed_polynomial(fields=("x",), rows=cubic_rows, inputs=(Fraction(3, 4),))
+    assert result["degree"] == 3 and result["result"] == "27/64"
+    assert [item["degree"] for item in result["lower_degree_contradictions"]] == [1, 2]
+
+
+def test_non_affine_rivals_produce_a_discriminating_real_input_not_a_feature_vector():
+    from fractions import Fraction
+    from math import prod
+
+    from core.reasoning.observed_affine import predict_observed_polynomial
+
+    rows = [((Fraction(i, 2), Fraction(i, 2)), Fraction(i, 2) ** 2) for i in range(4)]
+    query = (Fraction(1, 2), Fraction(3, 2))
+    proof = predict_observed_polynomial(fields=("x", "y"), rows=rows, inputs=query)
+    assert proof["degree"] == 2 and proof["reason"] == "ambiguous"
+    probe = tuple(map(Fraction, proof["proposed_observation"]["inputs"]))
+    assert probe != query and probe not in [x for x, _ in rows]
+
+    def apply(point, rule):
+        features = [prod(point[i] for i in term) for term in proof["terms"]]
+        return sum(Fraction(coef) * value for coef, value in zip(rule["coefficients"], features, strict=True))
+
+    for witness, predicted in zip(proof["witnesses"], proof["proposed_observation"]["predictions"], strict=True):
+        assert all(apply(point, witness) == output for point, output in rows)
+        assert apply(query, witness) == Fraction(witness["prediction"])
+        assert apply(probe, witness) == Fraction(predicted)
+    assert len(set(proof["proposed_observation"]["predictions"])) == 2

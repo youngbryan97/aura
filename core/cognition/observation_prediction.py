@@ -232,25 +232,39 @@ def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[st
     return asked, "an unresolved result", method, evidence
 
 
-def _predict_affine(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
-    from core.reasoning.observed_affine import predict_observed_affine
+def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
+    from core.reasoning.observed_affine import predict_observed_polynomial
 
-    proof = predict_observed_affine(
+    proof = predict_observed_polynomial(
         fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
         inputs=question.inputs,
     )
     proof["source_sha256"] = source
-    scope = "Assuming a constant plus a weighted sum of the measured quantities."
+    degree = proof["degree"]
+    if degree == 1:
+        scope = "Assuming a constant plus a weighted sum of the measured quantities."
+    elif proof["reason"] == "no_fit":
+        scope = f"The search checked rational polynomial rules through degree {degree}."
+    else:
+        scope = (f"Lower-degree polynomial rules failed the observations. "
+                 f"Assuming a polynomial of degree at most {degree}.")
     if proof["status"] == "proved":
-        method = (f"{scope} Every fitting affine rule gives {proof['result']}. "
+        method = (f"{scope} Every fitting rule in this family gives {proof['result']}. "
                   "The exact combination of the observations verifies that value.")
         return asked, proof["result"], method, proof
     if proof["reason"] == "ambiguous":
         left, right = proof["witnesses"]
         method = f"{scope} Two checked rules fit every observation and give {left['prediction']} and {right['prediction']} here."
         probe = proof["proposed_observation"]
-        terms = ", ".join(f"{field} = {value}" for field, value in zip(probe["fields"], probe["inputs"], strict=True))
-        method += f" An observation with {terms} would distinguish these two rules."
+        pairs = tuple(zip(probe["fields"], probe["inputs"], strict=True))
+        try:
+            read_named_values(" and ".join(f"{field} is {value}" for field, value in pairs),
+                              exact_rational=True)
+        except ValueError:
+            method += " The rules need another independently observed case."
+        else:
+            terms = ", ".join(f"{field} = {value}" for field, value in pairs)
+            method += f" An observation with {terms} would distinguish these two rules."
     else:
         method = f"{scope} The observations are inconsistent with that family of rules."
     return asked, "an unresolved result", method, proof
@@ -446,7 +460,7 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if type(question.observations[0].output) is bool:
             return _predict_threshold(question, asked, source)
         if type(question.inputs[0]) is Fraction or type(question.observations[0].output) is Fraction:
-            return _predict_affine(question, asked, source)
+            return _predict_polynomial(question, asked, source)
         if question.reference:
             return _transfer(question, source, evidence)
         pool, viable = _candidates(question.observations, question.inputs)

@@ -188,6 +188,22 @@ principal, and a different principal reused none. A pagehide handler
 that undid the write prevented retention. The focused browser, memory,
 finite task and chat tests passed 137 cases. Signed replay is open.
 
+The [Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/51248997007)
+on 3f7ac6c5e also passed the revised owner-scoped browser transfer,
+SQLite, and exact prose checks. This was a second-machine replay of
+repository-authored instruments. A separate headless evaluation now
+owns the resident runtime, so the new signed build has yet to run.
+
+The rational learner also derives polynomial feature spaces through
+degree three within the term budget. Exact contradictory combinations
+rule out each earlier degree. A checked row-space combination proves
+a prediction in the first consistent family. A nullspace direction
+produces a pair of incompatible rules when that prediction is open.
+Their difference along the line to the query identifies a rational
+measurement that can distinguish them. Seventy-one focused prose
+and ingress tests passed, and 370 independently generated polynomial
+examples agreed with the original laws.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
