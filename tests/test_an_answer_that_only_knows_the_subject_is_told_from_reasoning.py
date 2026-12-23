@@ -29,6 +29,13 @@ def test_the_last_line_is_read_for_one_answer(reply: str, answer: object, right:
     assert answer_given(reply, answer) is right
 
 
+@pytest.mark.parametrize("sign", ["-", "\u2212", "\u2013"])
+def test_a_minus_is_a_minus_however_it_is_typeset(sign: str) -> None:
+    assert answer_given(f"Taking the second from the first:\n{sign}12", "-12")
+    assert answer_given("-12", f"{sign}12")
+    assert not answer_given(f"{sign}12", "12") and not answer_given("12", f"{sign}12")
+
+
 def _triples(count: int = 40) -> list[dict]:
     return [
         {

@@ -34,7 +34,9 @@ def _forms(answer: Any) -> list[str]:
 
 
 def _plain(text: str) -> str:
-    text = re.sub(r"(?<=\d),(?=\d{3})", "", text.casefold())
+    # A minus is typeset as U+2212 or an en dash as often as typed as a hyphen; between two figures it is no sign.
+    text = re.sub(r"(?<![\w.])[\u2212\u2013](?=\d)", "-", text.casefold())
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
     text = re.sub(r"[^\w\s.\-]", " ", text)
     text = re.sub(r"\.(?!\d)", " ", text)
     return " ".join(word for word in text.split() if word not in {"a", "an", "the"})
