@@ -252,6 +252,28 @@ give the answer first and its source last, so the first line is read as well as 
 quotes, are not read. The answers she gives with no model at all are counted as arm C. The 200 questions of October are asked again
 beside them, and marked as practice.
 
+### SimpleQA was asked with the web open, and will be asked again
+
+This page says there is no network at answer time. On 23 December, from 03:47 to 05:48, the 300 questions of SimpleQA were asked with
+it open. Her log shows a visit to the web during 112 of them. The setting that was meant to shut the web,
+`AURA_SECURITY__INTERNAL_ONLY_MODE`, decides who may connect to her. It stops no connection of her own.
+
+It was found at 06:02, while looking for what broke four of the 300. No score had been worked out, and none has been since.
+
+* All 300 are asked again with the web shut, and that is her score on SimpleQA. The 188 that had no visit are asked again too, because
+  a page she finds for one question is kept in her library and could answer a later one. Each copy of her kept 26 to 31 such pages.
+* The first 300 answers are kept and will be published, marked as given with the web open. Their score is given beside the other, with
+  a warning: SimpleQA's questions and answers are themselves on the web.
+* They are asked after the other benchmarks of this part. Three of the four breaks came from faults that can happen with the web shut
+  as well. A name given in Japanese beside the English was read as a slip (mended in `5828178b2`). A question of fact was sent back as
+  a search. A draft that went round in circles was given no second try. The commit they are asked at is named here before the first
+  question.
+* No other benchmark went to the web. Her log shows no visit during the 359 planning puzzles, and her library is the same size after
+  them. The first copy that was asked IFBench, begun at 05:48, had the web open as well. What its log shows is added here when it ends.
+* Every copy of her begun after 06:06 has the web shut. Any connection that leaves this machine is refused inside her process and in
+  every program she starts, and the browser she drives runs under the operating system's own rule. Five ways out are tried before
+  each start, and she is not started if one of them is open.
+
 ### The planning puzzles, asked again
 
 `outside_bar/` asked her the same twelve problems of PlanBench's Blocksworld, and twelve of its disguised twin, four times: twice on 19
