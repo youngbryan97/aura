@@ -14,9 +14,9 @@ from __future__ import annotations
 from typing import Any
 
 from core.language import english_grammar
-from core.language.what_a_word_names import noun_senses_of_kind
+from core.language.what_a_word_names import an_act_of, noun_senses_of_kind
 
-__all__ = ["only_says_how_to_write_it"]
+__all__ = ["is_writing_for_the_reply", "only_says_how_to_write_it"]
 
 _OBJECT = frozenset({"dobj", "obj"})
 
@@ -86,6 +86,53 @@ def _after_its_label(document: Any) -> Any:
     if len(document) > 2 and document[1].text == ":" and document[0].pos_ in ("NOUN", "PROPN"):
         return english_grammar.parse(document[2:].text)
     return document
+
+
+def is_writing_for_the_reply(clause: str) -> bool:
+    """Whether everything ``clause`` asks to have made is new writing, with no place named for it to go: "add a postscript
+    at the end", "write a document about tides". What she writes for somebody goes in her reply unless they say where.
+
+    "Write it to a file" and "add a line to my notes" name a place, and a file is no writing, so both are False. So is a
+    clause her grammar cannot be asked about.
+    """
+    document = english_grammar.parse(clause) if clause.strip() else None
+    if document is None or clause.rstrip().endswith("?"):
+        return False
+    heads = [head for sentence in document.sents for head in (sentence.root, *sentence.root.conjuncts)]
+
+    def is_new_writing(thing: Any) -> bool:
+        return _can_be_writing(thing) and not _there_already(thing) and not _is_a_name(thing)
+
+    def goes_in_it(head: Any) -> bool:
+        if head.pos_ not in ("VERB", "AUX"):
+            # The words a request is heard in may start after its verb: "a postscript starting with P.S."
+            return is_new_writing(head)
+        things = [child for child in head.children if child.dep_ in _OBJECT]
+        return bool(things) and bool(an_act_of(head.lemma_.lower(), create=0, write=0, add=0)) and all(
+            map(is_new_writing, things)) and all(map(_is_no_other_place, head.subtree))
+
+    return all(map(goes_in_it, heads))
+
+
+def _is_no_other_place(word: Any) -> bool:
+    """False for somewhere the writing is to go that is not her reply: "to Sam", "in my notes", "on the list"."""
+    if word.dep_ != "pobj" or _is_in_her_reply(word):
+        return True
+    if word.head.lemma_ in ("to", "into", "onto"):
+        return False
+    return word.head.lemma_ not in ("in", "on", "from") or not (_there_already(word) and _can_be_writing(word) or any(
+        child.dep_ == "poss" and child.morph.get("Person") == ["1"] for child in word.children))
+
+
+def _is_in_her_reply(place: Any) -> bool:
+    """"Your response", "the end of your answer", "the end": where in her own reply, and no other thing."""
+    whole = [word for word in place.subtree if word.dep_ == "pobj" and word != place]
+    return bool(whole) and all(map(_is_in_her_reply, whole)) or _can_be_writing(place) and any(
+        child.dep_ == "poss" and child.morph.get("Person") == ["2"] for child in place.children) or not whole and place.lemma_ in _PARTS
+
+
+#: The parts any writing has. With nothing said of whose they are, they are the reply's.
+_PARTS = frozenset({"end", "beginning", "start", "top", "bottom"})
 
 
 def only_says_how_to_write_it(clause: str) -> bool:

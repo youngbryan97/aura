@@ -61,6 +61,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from core.language import english_grammar
 from core.language.typography import quotation_spans
 
 logger = logging.getLogger(__name__)
@@ -406,6 +407,29 @@ def _attribution_surface() -> Any:
     return _ATTRIBUTION_SURFACE
 
 
+def _grammar_says_not_told_of_them(sentence: str, attribution: re.Match[str]) -> bool:
+    """Whether her grammar shows that the match tells of nothing they did: "you" is not who acts there, or the act is
+    asked for or only possible.
+
+    "The moment it turns back toward you say 'bring'" has the words "you say" and tells a dog's owner what to do. "Could
+    you tell me where you saw it?" asks. Both were cut from her replies as an invented past on 23 December 2026, and one
+    of them was the third of the three points she had been asked for.
+    """
+    words = attribution.group(0).lower().split()
+    if "you" not in words or words[0] in ("i", "your"):
+        return False
+    document = english_grammar.parse(sentence)
+    if document is None:
+        return False
+    you = next((word for word in document if word.lower_ == "you" and attribution.start() <= word.idx < attribution.end()), None)
+    if you is None:
+        return False
+    if you.dep_ == "pobj" and you.head.idx < you.idx:
+        return True
+    act = you.head
+    return you.dep_ == "nsubj" and any(child.tag_ == "MD" and child.idx < you.idx for child in act.children) and sentence.rstrip().endswith("?")
+
+
 def _surface_says_not_an_attribution(sentence: str) -> bool:
     surface = _attribution_surface()
     if surface is None:
@@ -494,7 +518,7 @@ def fabricated_shared_history(
             continue
         if _WHEN_YOU_IN_THE_PRESENT_RE.search(sentence):
             continue
-        if _surface_says_not_an_attribution(sentence):
+        if _grammar_says_not_told_of_them(sentence, attribution) or _surface_says_not_an_attribution(sentence):
             continue
         content = _content_words(_attributed_span(sentence, attribution))
         if not content:

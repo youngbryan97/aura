@@ -124,6 +124,14 @@ def _lengths_not_kept(user: str, reply: str) -> list[str]:
     ]
 
 
+def _says_words_too_seldom(user: str, normalized_reply: str) -> bool:
+    """Whether a word asked for so many times is in the reply fewer times than that. "Clearly, clearly" is two."""
+    from core.language.words_a_reply_is_to_hold import how_often_words_are_to_be_said
+
+    return any(len(re.findall(rf"(?<!\w){re.escape(words)}(?!\w)", normalized_reply)) < limit.fewest
+               for words, limit in how_often_words_are_to_be_said(user) or ())
+
+
 def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[str]:
     from .response_reliability import (
         _FACT_COUNT_REQUEST_RE,
@@ -249,6 +257,8 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
         if phrase and phrase not in normalized_reply:
             reasons.append("missing_requested_phrase")
             break
+    if not closed and "missing_requested_phrase" not in reasons and _says_words_too_seldom(user, normalized_reply):
+        reasons.append("missing_requested_phrase")
     facet_evidence = evaluate_facet_coverage(reply, user)
     requested_facets = list(facet_evidence.get("requested") or [])
     satisfied_facets = set(facet_evidence.get("satisfied") or [])

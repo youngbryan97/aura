@@ -55,6 +55,7 @@ from core.cognition.what_each_input_is import (
 )
 from core.engineering.units import QuantityInput
 from core.language.english_grammar import parse
+from core.language.how_a_reply_is_to_be_written import is_writing_for_the_reply
 from core.language.pointing_at_words import Pointed, point
 from core.language.what_she_is_asked_to_do import (
     asked_clause,
@@ -296,7 +297,28 @@ def parts_of(said: str, tools: Mapping[str, type], *, points: Points = point, ba
     the reader may load."""
     if not said.strip() or len(said) > _LONGEST:
         return ()
-    return tuple(_parts(said, _ways(tools), points, bars))
+    ways = _ways(tools)
+    parts = _parts(said, ways, points, bars)
+    kept = tuple(Part(part.at, None) if part.read is not None and _is_for_her_reply(said, part, ways) else part for part in parts)
+    return kept if any(part.read is not None for part in kept) or any(part.read is None for part in parts) else ()
+
+
+def _is_for_her_reply(said: str, part: Part, ways: Sequence[_Way]) -> bool:
+    """Whether what a tool was heard in is writing for her reply: "add a postscript at the end of your response".
+
+    Only where the tool would have to ask what it is done to, and nobody has said anything of the sort. The nouns of its own
+    question say what that would be: "a line in a file" does speak of a file. On 23 December 2026 the reader took 17 of 386
+    public prompts for something a tool does, 14 of them such writing, and she asked "Which file or folder?" and answered nothing.
+    """
+    read, words = part.read, said[slice(*part.at)]
+    if read is None or not read.open:
+        return False
+    way = next((way for way in ways if (way.tool, way.action, way.selector) == (read.tool, read.action, read.selector)), None)
+    document = parse(words)
+    if way is None or document is None:
+        return False
+    wanted = {word.lemma_.lower() for name in read.open for word in parse(way.asked_for.get(name, "")) or () if word.pos_ == "NOUN"}
+    return not wanted & {word.lemma_.lower() for word in document} and is_writing_for_the_reply(words)
 
 
 def _parts(said: str, ways: Sequence[_Way], points: Points, bars: Bars) -> list[Part]:

@@ -16,9 +16,9 @@ from typing import Any
 
 from core.language import english_grammar
 from core.language.typography import quotation_spans
-from core.language.what_a_word_names import an_act_of, first_sense_is_a
+from core.language.what_a_word_names import an_act_of, degree_of, first_sense_is_a
 
-__all__ = ["words_a_reply_is_to_hold"]
+__all__ = ["how_often_words_are_to_be_said", "words_a_reply_is_to_hold"]
 
 #: The acts that put words in a reply. "Contain" is said of the reply itself: "your answer must contain".
 _PUTS_IN = frozenset({"include", "mention", "use", "contain"})
@@ -68,8 +68,33 @@ def _act_over(word: Any) -> Any | None:
     return None
 
 
-def _called_a_word(document: Any) -> list[Any]:
-    """The runs of words that follow "the word" or "the phrase" and are what it names."""
+def _only_shows(word: Any) -> bool:
+    """Whether the word is an example of what is meant: "such as", "like"."""
+    below = word
+    while below.head != below and below.pos_ not in ("VERB", "AUX"):
+        if below.dep_ == "prep" and below.lemma_ in ("as", "like"):
+            return True
+        below = below.head
+    return False
+
+
+def _is_itself_the_word(noun: Any, document: Any) -> bool:
+    """Whether what stands after "the word" is the word meant, though it is read as an act or as how something is done:
+    "the word founding less than twice", "the word unfortunately appears". In "the word appears twice" it is the act."""
+    if noun.tag_ != "NN" or noun.i + 1 >= len(document):
+        return False
+    after = document[noun.i + 1]
+    then = document[after.i + 1] if after.i + 1 < len(document) else None
+    acted = then is not None and then.pos_ in ("VERB", "AUX")
+    if after.pos_ == "VERB":
+        return acted or noun.dep_ in _OBJECT
+    # "Also", "never" and "only" say something of the act. A word made from an adjective is one that can be meant itself.
+    return after.pos_ == "ADV" and acted and after.lower_.endswith("ly") and degree_of(after.lower_[:-2]) is not None
+
+
+def _called_a_word(document: Any, *, put_in: bool = True) -> list[Any]:
+    """The runs of words that follow "the word" or "the phrase" and are what it names; with ``put_in``, only under an act
+    that puts words in a reply."""
     runs = []
     for noun in document:
         if noun.pos_ != "NOUN" or not _names_words(noun):
@@ -77,7 +102,9 @@ def _called_a_word(document: Any) -> list[Any]:
         end = noun.i + 1
         while end < len(document) and end - noun.i <= MOST_WORDS and document[end].pos_ in ("NOUN", "PROPN", "ADJ", "INTJ", "X"):
             end += 1
-        if end > noun.i + 1 and _act_over(noun) is not None:
+        if end == noun.i + 1 and _is_itself_the_word(noun, document):
+            end += 1
+        if end > noun.i + 1 and (not put_in or _act_over(noun) is not None):
             runs.append(document[noun.i + 1:end])
     return runs
 
@@ -98,6 +125,55 @@ def _all_it_has(document: Any) -> list[Any]:
     return found
 
 
+def _is_ordered(word: Any) -> bool:
+    """Whether ``word`` stands under an order, or under something said to have to be so: "use it twice", "it should appear"."""
+    return any(act.pos_ in ("VERB", "AUX") and (
+        act.tag_ in ("VB", "VBP") and not any(child.dep_ in ("nsubj", "nsubjpass") for child in act.children)
+        or any(child.tag_ == "MD" for child in act.children)) for act in (word, *word.ancestors))
+
+
+def how_often_words_are_to_be_said(request: str) -> tuple[tuple[str, Any], ...] | None:
+    """Each word or phrase the reply is to say a number of times, lower case, with the fewest and the most
+    (``Allowed``); None where her grammar cannot be asked. A word that only shows what is meant ("such as 'RUBRIC'") is none.
+
+    Until 23 December 2026 only the word was read: "use the word clearly at least 2 times" was kept by one "clearly", and
+    "less than 3 times" was broken by none. A count is of the named words nearest before it with no other count between.
+    """
+    from core.cognition.how_much_is_allowed import how_many_times
+
+    text = str(request or "")
+    document = english_grammar.parse(text) if text.strip() else None
+    if document is None:
+        return None if text.strip() else ()
+    quoted = quotation_spans(text)
+    named = [(inside[0].i, inside[-1].i, text[start + 1:end - 1]) for start, end in quoted
+             if (inside := [word for word in document if start < word.idx < end - 1 and not word.is_punct]) and len(inside) <= MOST_WORDS
+             and not _only_shows(next((word for word in inside if word.head not in inside), inside[0]))]
+    named += [(run.start, run.end - 1, run.text) for run in _called_a_word(document, put_in=False)
+              if not any(start < run.start_char < end for start, end in quoted)]
+    named.sort()
+    said: dict[str, Any] = {}
+    before = -1
+    for first, last, limit in how_many_times(document):
+        sentence = document[first].sent
+        here = [one for one in named if sentence.start <= one[0] and one[1] < sentence.end]
+        of = [one for one in here if before < one[0] and one[1] < first]
+        # "The words 'a' and 'b' twice each": the last named, and those joined to it.
+        joined = of[-1:]
+        for one in reversed(of[:-1]):
+            if any(word.pos_ not in ("CCONJ", "PUNCT") for word in document[one[1] + 1:joined[0][0]]):
+                break
+            joined.insert(0, one)
+        before = last
+        if _is_ordered(document[first]):
+            for _start, _end, words in joined:
+                key = " ".join(words.strip(" .,:;!?\"'“”‘’").lower().split())
+                # One letter is counted inside words, which is another count.
+                if len(key) > 1:
+                    said[key] = limit
+    return tuple(said.items())
+
+
 def words_a_reply_is_to_hold(request: str) -> tuple[str, ...] | None:
     """The words ``request`` wants in the reply as they stand, lower case and in order; None where her grammar cannot be
     asked."""
@@ -114,9 +190,11 @@ def words_a_reply_is_to_hold(request: str) -> tuple[str, ...] | None:
             spans.append((top, text[start + 1:end - 1]))
     spans += [(run[0], run.text) for run in (*_called_a_word(document), *_all_it_has(document))
               if not any(start < run.start_char < end for start, end in quoted)]
+    # "Use it less than twice" is kept by a reply without it.
+    may_be_left_out = {words for words, limit in how_often_words_are_to_be_said(text) or () if not limit.fewest}
     wanted = []
     for word, words in spans:
         act = _act_over(word)
         if act is not None and _asked(act) and not _ruled_out(act):
             wanted.append(" ".join(words.strip(" .,:;!?\"'“”‘’").lower().split()))
-    return tuple(dict.fromkeys(words for words in wanted if words))
+    return tuple(dict.fromkeys(words for words in wanted if words and words not in may_be_left_out))

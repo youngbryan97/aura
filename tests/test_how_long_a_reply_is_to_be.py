@@ -69,3 +69,17 @@ def test_counters_that_differ_leave_the_length_alone():
 
     # Six words by the spaces, and more by the hyphens.
     assert _lengths_not_kept("Name the tide in at most 6 words.", "A slow-moving, wind-driven, moon-led spring tide") == []
+
+
+@pytest.mark.parametrize("request_", [
+    "Give three reasons to learn to cook. Keep each under 12 words.",
+    "Name four birds. Keep every one under 12 words.",
+    "Give each reason in under 12 words.",
+    "Each must be under 12 words.",
+])
+def test_a_limit_on_each_is_not_a_limit_on_the_whole(request_):
+    assert _read(request_) == {}
+
+
+def test_a_limit_on_it_is_a_limit_on_the_whole():
+    assert _read("Keep it under 12 words.") == {"word": (0, 11)}

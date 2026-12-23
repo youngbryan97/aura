@@ -10,6 +10,7 @@ is what all of these were written after.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from fastapi.responses import JSONResponse
@@ -908,6 +909,20 @@ async def _repair_final_degraded_reply(
         return _left
 
 
+#: What a list puts before an item: a bullet, or a number with its stop.
+_LIST_MARK_RE = re.compile(r"(?m)^[ \t]*(?:[-*+\u2022]|\d{1,3}[.)])[ \t]+")
+
+
+def _says_only_what_she_said(before: str, after: str) -> bool:
+    """Whether every word of ``after`` is hers and in her order, so that only the layout changed or something was left out.
+
+    The marks and numbers a list puts before its items are layout. On 23 December 2026 her answer to "exactly 3 bullet
+    points" was laid out again with not a word added, recorded as the runtime's own text, and withheld for it.
+    """
+    hers = iter(_LIST_MARK_RE.sub("", before).split())
+    return bool(after.strip()) and all(word in hers for word in _LIST_MARK_RE.sub("", after).split())
+
+
 async def _repair_final_degraded_reply_with_provenance(
     trace: dict[str, Any],
     *,
@@ -933,7 +948,7 @@ async def _repair_final_degraded_reply_with_provenance(
             before=reply_text,
             after=repaired,
             deterministic=True,
-            authorship_effect="replaced_by_runtime",
+            authorship_effect="preserved" if _says_only_what_she_said(reply_text, repaired) else "replaced_by_runtime",
         )
     return result
 

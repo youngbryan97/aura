@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-__all__ = ["Allowed", "how_long_a_reply_is_to_be", "intervals_in", "number_said"]
+__all__ = ["Allowed", "how_long_a_reply_is_to_be", "how_many_times", "intervals_in", "number_said"]
 
 #: Prepositions of place that say which side of a number is meant, and the verb for going past one. WordNet has no opposite
 #: for them. The second value says whether the number itself is allowed.
@@ -115,9 +115,9 @@ def _leading_up_to(document: Any, first: int) -> list[Any]:
     return said
 
 
-def _allowed(document: Any, first: int, last: int, noun: Any) -> tuple[Fraction, float | Fraction] | None:
+def _allowed(document: Any, first: int, last: int, noun: Any, number: Fraction | None = None) -> tuple[Fraction, float | Fraction] | None:
     """The floor and the ceiling a single number gives, from the words before it, between it and its noun, and after."""
-    number = number_said(document[first])
+    number = number_said(document[first]) if number is None else number
     if number is None:
         return None
     for word in document[last + 1:min(len(document), max(noun.i, last) + 4)]:
@@ -156,9 +156,10 @@ def _is_of_the_whole(noun: Any) -> bool:
            for child in noun.children):
         return False
     for one in (noun, *noun.ancestors):
-        subjects = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass"}]
-        for holder in (*subjects, *([one] if one.pos_ == "NOUN" else [])):
-            if any(child.lower_ in {"each", "every", "per"} for child in holder.children):
+        # Whose length it is: what does the act, what the act is done to ("keep each under 12 words"), or what the length hangs from.
+        held = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass", "dobj"} and child != noun]
+        for holder in (*held, *([one] if one.pos_ == "NOUN" else [])):
+            if any(word.lower_ in {"each", "every", "per"} for word in (holder, *holder.children)):
                 return False
             name = holder.lemma_.lower()
             if name != noun.lemma_.lower() and (name in _WRITING_IS_COUNTED_IN or first_sense_is_a(name, "heading") or name == "line"):
@@ -214,6 +215,35 @@ def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
         if fewest <= most:
             kept.append(Allowed(name, fewest, most))
     return tuple(kept)
+
+
+#: The adverbs that are a number of times by themselves. English has these three.
+_TIMES = {"once": 1, "twice": 2, "thrice": 3}
+
+
+def how_many_times(document: Any) -> list[tuple[int, int, Allowed]]:
+    """Each count of times in ``document``: where it starts and ends, and the fewest and most it allows. "At least twice",
+    "3 to 5 times", "10 or more times". A bare "three times" is a floor: whoever asks for three is not failed by a fourth."""
+    ends = {last: (lower, upper, first) for lower, upper, first, last in intervals_in(document)}
+    found = []
+    for index, token in enumerate(document):
+        if token.lower_ in _TIMES and token.pos_ == "ADV":
+            at, noun, number = index, token, Fraction(_TIMES[token.lower_])
+        elif token.lemma_.lower() == "time" and token.pos_ == "NOUN":
+            before = next((i for i in range(index - 1, max(-1, index - 5), -1) if number_said(document[i]) is not None), None)
+            if before is None:
+                continue
+            at, noun, number = before, token, number_said(document[before])
+        else:
+            continue
+        if at in ends:
+            lower, upper, first = ends[at]
+        else:
+            lower, upper = _allowed(document, at, at, noun, number) or (number, math.inf)
+            first = at
+        if Fraction(lower).denominator == 1:
+            found.append((first, index, Allowed("time", int(lower), upper if upper == math.inf else int(upper))))
+    return found
 
 
 def _what_it_counts(document: Any, number: int) -> Any | None:
