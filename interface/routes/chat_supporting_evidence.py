@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from functools import partial
 from hashlib import sha256
 from typing import TYPE_CHECKING
@@ -19,6 +20,7 @@ from core.conversation.computable_math import (
 from core.conversation.library_answers import keep_what_her_library_says
 from core.conversation.supporting_evidence import (
     checked_specialist_observations,
+    complete_supported_reply,
     record_supporting_computation_disposition,
     record_supporting_reply_evidence,
 )
@@ -403,10 +405,22 @@ async def record_computational_support(request: str, *, allow_named: bool = True
     """Carry what she can settle without her model into the reply: what she works out, and where she works nothing out, what her
     library says."""
     await _record_what_she_works_out(request, allow_named=allow_named)
-    if allow_named and not checked_specialist_observations():
+    if allow_named and not complete_supported_reply(request):
         await _keep_what_her_procedures_answer(request)
     if allow_named and not checked_specialist_observations():
         await keep_what_her_library_says(request)
+
+
+_A_NUMBER = r"-?\d+(?:\.\d+|/0*[1-9]\d*)?"
+
+
+def _says(finding: str, answer: str) -> bool:
+    """Whether ``answer`` stands in ``finding``, and not as a piece of a longer word or number. A number may be written as
+    a fraction in one and a decimal in the other."""
+    said = answer.strip()
+    if re.fullmatch(_A_NUMBER, said):
+        return any(Fraction(one) == Fraction(said) for one in re.findall(rf"(?<![\w.,/]){_A_NUMBER}(?!\w|[.,/]\d)", finding))
+    return bool(re.search(rf"(?<!\w){re.escape(said)}(?!\w)", finding, re.IGNORECASE))
 
 
 async def _keep_what_her_procedures_answer(request: str) -> None:
@@ -414,11 +428,17 @@ async def _keep_what_her_procedures_answer(request: str) -> None:
 
     The problem may be the whole request, or stand at its head with something said after it, such as the form the answer is
     to take. Then the answer goes into the reply beside the whole request, because what is said after a problem can change it.
+
+    Another part of her may have answered a question in the request already. Then only a proof of the whole request adds to
+    it, and it is kept where the two say the same. Until 23 December 2026 her procedures were not asked at all in that case:
+    her model wrote for minutes with the answer in front of it, and the procedure's answer was sent in the end.
     """
     from core.phases.kept_procedures_in_a_turn import answer_her_proof_covers
 
     whole = request.strip()
-    ends = [len(whole), *reversed([gap.start() for gap in re.finditer(r"\n\s*\n", whole)])]
+    others = [one["observation"] for one in checked_specialist_observations() if one.get("clause_completed_by_specialist")]
+    found_already = bool(checked_specialist_observations())
+    ends = [len(whole), *(() if found_already else reversed([gap.start() for gap in re.finditer(r"\n\s*\n", whole)]))]
     try:
         async with asyncio.timeout(time_for_supporting_read(SETTLED_WITHIN_S)):
             for end in ends:
@@ -434,6 +454,9 @@ async def _keep_what_her_procedures_answer(request: str) -> None:
                            action="left the problem to the rest of the turn")
         return
     how = kept.receipt.cognitive_operations[0]
+    if not all(_says(other, kept.answer) for other in others):
+        logger.info("her procedure for %s and another part of her do not say the same; the turn goes on with both", how["family"])
+        return
     source = whole[:end].rstrip(" .!?")
     start = request.find(whole)
     record_supporting_reply_evidence(

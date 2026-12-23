@@ -155,6 +155,39 @@ async def test_what_is_said_after_a_problem_is_left_for_the_reply_with_the_answe
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("found, sent", [
+    ("It takes 5 swaps.", True), ("It takes 10/2 swaps.", True), ("It takes 6 swaps.", False), ("It takes 5.5 swaps.", False),
+    ("It takes 15 swaps.", False), ("It takes -5 swaps.", False), ("It takes 5/2 swaps.", False),
+])
+async def test_her_procedure_is_asked_when_another_part_of_her_found_something_first(her_book, monkeypatch, found, sent):
+    """The question alone was answered elsewhere, so the reply was not whole and her model wrote for minutes (23 December 2026)."""
+    from core.conversation.supporting_evidence import (
+        checked_specialist_observations,
+        complete_supported_reply,
+        record_supporting_reply_evidence,
+    )
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from interface.routes import chat_supporting_evidence as route
+
+    question = NEW.split("\n")[-1].rstrip(".")
+
+    async def another_part(request, *, allow_named):
+        record_supporting_reply_evidence(request, producer="another part of her", source=question, observed=found,
+                                         scope="Counted one by one.", evidence_roots=("a" * 64,), completes_clause=True)
+
+    async def nothing(_request):
+        return None
+
+    monkeypatch.setattr(route, "_record_what_she_works_out", another_part)
+    monkeypatch.setattr(route, "keep_what_her_library_says", nothing)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="proven", turn_id=turn.turn_id):
+        await route.record_computational_support(NEW)
+        assert complete_supported_reply(NEW).startswith("5\n\nWorked out by a procedure") is sent
+        assert len(checked_specialist_observations()) == 1 + sent
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("what", CHANGED)
 async def test_a_changed_problem_is_left_to_the_rest_of_the_turn(her_book, what):
     assert await _settled(CHANGED[what]) == ("", ())
