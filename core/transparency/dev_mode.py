@@ -282,6 +282,7 @@ class DevMode:
                     verification=verification,
                     evidence=str(result.get("evidence") or result.get("error") or ""),
                     mirror_to_turn=trace.requested_effect,
+                    executor_result=result if returned.succeeded is True else None,
                 )
             except Exception as exc:  # never let bookkeeping break a tool result
                 # The tool result stands. A receipt recorder that throws on

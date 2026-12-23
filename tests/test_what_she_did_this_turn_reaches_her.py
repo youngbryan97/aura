@@ -11,7 +11,11 @@ import asyncio
 
 import pytest
 
-from core.conversation.surface_disposition import WHAT_SHE_DID_THIS_TURN, record_tool_receipt, what_she_did_this_turn
+from core.conversation.surface_disposition import (
+    WHAT_SHE_DID_THIS_TURN,
+    record_tool_receipt,
+    what_she_did_this_turn,
+)
 from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 
 FAILED = "Skill error: ValueError: argv entries must not be empty"
@@ -237,3 +241,45 @@ def test_undispatched_call_is_not_replayed_as_a_successful_tool_message():
         returned = json.loads(her_calls_this_turn()[-1]["content"])
         assert returned == {"ok": False, "came_to": "not dispatched", "status": "not dispatched",
                             "input_dispatched": False}
+
+
+def test_an_explicit_stdout_quote_uses_the_returned_line_across_the_worker_boundary():
+    from core.conversation.response_reliability import (
+        _has_unfounded_tool_execution_claim as unfounded,
+    )
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts
+    from core.transparency.dev_mode import DevMode, TransparencyLevel
+
+    async def scenario():
+        with bind_turn_evidence_custody(session_id="s", turn_id="ran"):
+            dev = DevMode(TransparencyLevel.SILENT)
+            trace = await dev.record_tool_execution("code_repl", {"code": "print(41)"}, requested_effect=False)
+            await dev.complete_tool_execution(trace, {"ok": True, "stdout": "41\n", "stderr": ""})
+            return bounded_turn_tool_receipts()
+
+    rows = asyncio.run(scenario())
+    assert rows[0]["captured_output"] == {"stdout": "41\n", "stderr": ""}
+    assert not unfounded("I ran it.\n\nstdout: 41", tool_receipts=rows)
+    assert unfounded("I ran it.\n\nstdout: 42", tool_receipts=rows)
+    assert unfounded("stderr: 41", tool_receipts=rows)
+    assert unfounded("stdout: 4", tool_receipts=rows)
+    assert unfounded("stdout: 41", tool_receipts=[{**rows[0], "tool": "web_search"}])
+
+
+@pytest.mark.parametrize("returned", [
+    {"stdout": "41", "stdout_truncated": True},
+    {"stdout": "41", "result": {"stdout": "42"}},
+    {"stdout": "41" * 751},
+    {"stdout": 41},
+])
+def test_partial_or_conflicting_process_output_does_not_support_a_literal_quote(returned):
+    from core.conversation.response_reliability import (
+        _has_unfounded_tool_execution_claim as unfounded,
+    )
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts
+
+    with bind_turn_evidence_custody(session_id="s", turn_id="partial-output"):
+        record_tool_receipt("code_repl", ok=True, executor_result=returned)
+        rows = bounded_turn_tool_receipts()
+    assert rows[0]["captured_output"] == {"stdout": None}
+    assert unfounded("stdout: 41", tool_receipts=rows)

@@ -5297,20 +5297,36 @@ def _receipts_include(receipts: Iterable[Any] | None, pattern: re.Pattern[str]) 
     )
 
 
-def _a_run_came_back(receipts: Iterable[Any] | None) -> bool:
-    """Require a returned call from a registered execution capability."""
+def _is_executor_return(row: Any) -> bool:
     from core.skills.catalog_policy import resolve_skill_policy
 
-    for row in receipts or ():
-        if not call_returned(row):
-            continue
-        tool = str(row["tool"])
-        policy = resolve_skill_policy(tool)
-        if policy is not None and policy.authority_class == "bounded_compute":
-            return True
-        if tool == "sovereign_terminal":
-            return True
-    return False
+    if not call_returned(row):
+        return False
+    tool = str(row["tool"])
+    policy = resolve_skill_policy(tool)
+    return tool == "sovereign_terminal" or (policy is not None and policy.authority_class == "bounded_compute")
+
+
+def _a_run_came_back(receipts: Iterable[Any] | None) -> bool:
+    """Require a returned call from a registered execution capability."""
+    return any(_is_executor_return(row) for row in receipts or ())
+
+
+_CHANNEL_QUOTE = re.compile(
+    r"^[ \t]*(?P<channel>stdout|stderr)[ \t]*[:=][ \t]*(?:`(?P<inline>[^`\r\n]+)`|(?P<plain>[^\r\n`]+))$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _captured_quote_matches(rows: Iterable[Any], channel: str, quote: str) -> bool:
+    """Match a literal, labeled line to output carried by an executor."""
+    return any(
+        _is_executor_return(row)
+        and isinstance(captured := (row.get("captured_output") or {}).get(channel), str)
+        and any(line.strip() == quote for line in captured.splitlines())
+        for row in rows if isinstance(row, dict)
+        and isinstance(row.get("captured_output"), dict)
+    )
 
 
 def _a_lookup_came_back(receipts: Iterable[Any]) -> bool:
@@ -5713,6 +5729,11 @@ def _has_unfounded_tool_execution_claim(
             clause = raw[start : end if end != -1 else len(raw)]
             if not _EXECUTION_CLAIM_HEDGE_RE.search(clause):
                 return True
+
+    for claim in _CHANNEL_QUOTE.finditer(str(reply_text or "")):
+        quote = (claim["inline"] or claim["plain"]).strip()
+        if quote and not _captured_quote_matches(rows, claim["channel"].casefold(), quote):
+            return True
 
     quoted = _quotes_a_result(raw)
     if quoted and not _a_run_came_back(rows):

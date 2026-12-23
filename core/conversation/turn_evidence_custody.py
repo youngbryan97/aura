@@ -109,7 +109,7 @@ def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
     requirements are separate evidence even when the observed call is the same.
     """
     if any(one.get(field) != other.get(field) for field in (
-        "tool", "ok", "effect_observed", "input_dispatched", "not_so",
+        "tool", "ok", "effect_observed", "input_dispatched", "not_so", "captured_output",
     )):
         return False
     if tool_receipt_is_unconfirmed(one) != tool_receipt_is_unconfirmed(other):

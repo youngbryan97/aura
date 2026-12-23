@@ -50,7 +50,7 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any
 
-from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+from core.runtime.tool_result_contracts import captured_output_channels, tool_receipt_is_unconfirmed
 
 __all__ = [
     "SurfaceDisposition",
@@ -218,6 +218,7 @@ def record_tool_receipt(
     vouches_for: str = "",  # core/conversation/what_a_record_vouches_for.py
     as_made: Any = None,
     not_so: Any = (),
+    executor_result: Mapping[str, Any] | None = None,
 ) -> bool:
     """Record one structured effect under the exact active turn custody.
 
@@ -280,9 +281,11 @@ def record_tool_receipt(
             evidence=" ".join(str(evidence or "").split())[:1000],
             unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
+    channels = captured_output_channels(executor_result)
     return custody.append_receipt(
         {
             "receipt_id": uuid.uuid4().hex,
+            **({"captured_output": channels} if channels else {}),
             "tool": name[:128],
             "action": str(action or name).strip()[:128],
             "object_ref": " ".join(str(object_ref or "").split())[:500],
@@ -471,6 +474,11 @@ def bounded_turn_tool_receipts() -> list[dict[str, Any]]:
         }
         if isinstance(raw.get("input_dispatched"), bool):
             item["input_dispatched"] = raw["input_dispatched"]
+        if isinstance(channels := raw.get("captured_output"), dict):
+            item["captured_output"] = {
+                name: value if isinstance(value, str) and len(value) <= 1500 else None
+                for name, value in channels.items() if name in {"stdout", "stderr"}
+            }
         if raw.get("vouches_for"):  # it vouches only for what it read, so what it read goes too
             item.update(vouches_for=str(raw["vouches_for"])[:32], observed_content=str(raw.get("observed_content") or "")[:2000])
         if not item["receipt_id"] or not item["tool"]:

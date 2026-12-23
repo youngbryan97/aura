@@ -686,6 +686,7 @@ class _BuildsTheLivingContext:
                 input_dispatched=call.get("input_dispatched"),
                 verification=str(call.get("outcome") or "runtime capability returned a result for this turn"),
                 observed_content=observed[:2000],
+                executor_result=call.get("result"),
                 as_made={"id": str(call.get("id") or ""), "arguments": dict(call.get("args") or {}),
                          "returned": str(call.get("result") or "")},
             )

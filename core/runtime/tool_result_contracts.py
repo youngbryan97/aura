@@ -47,6 +47,27 @@ def _result_layers(result: object) -> Iterator[Mapping[str, Any]]:
         result = result.get("result")
 
 
+def captured_output_channels(result: object) -> dict[str, str | None]:
+    """Read complete process output, tracking unavailable values separately.
+
+    Only structured fields in the producing return envelope count. Conflicting
+    layers, truncation, and values beyond the custody budget remain unknown.
+    """
+    channels: dict[str, str | None] = {}
+    for layer in _result_layers(result):
+        for channel in ("stdout", "stderr"):
+            if channel not in layer:
+                continue
+            output = layer[channel]
+            captured = (output if isinstance(output, str) and len(output) <= 1500
+                        and not layer.get(f"{channel}_truncated") else None)
+            if channel in channels and channels[channel] != captured:
+                channels[channel] = None
+            else:
+                channels[channel] = captured
+    return channels
+
+
 def tool_requires_reconciliation(result: object) -> bool:
     """Read the executor's explicit uncertainty about an already attempted effect."""
     return any(layer.get("manual_reconciliation_required") is True for layer in _result_layers(result))
