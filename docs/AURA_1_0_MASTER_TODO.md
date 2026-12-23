@@ -219,6 +219,21 @@ the six source-chain checks passed, including the existing offline
 inquiry regression. Signed runtime replay remains open during the
 resident evaluation.
 
+The browser acquisition now accepts an exact visible text observation or
+a named native control's Boolean state as an alternative to a storage
+target. It uses the same typed precondition semantics and treats
+confirmed goal states as terminal for the requested task, including
+when further controls are available. The fresh replay independently
+reads the reached surface. Storage tasks still verify the record
+after page closure. Seventeen browser and registered-chat tests passed,
+including a two-step unfamiliar form, dropdown selection, unchecking a
+control, hidden and already-present targets, readback after a change,
+and owner-scoped outcome reuse across storage and visible goals.
+Both typed goal modes passed the normal registered chat path with zero
+model generations. This establishes the bounded offline instrument
+and its actual Chromium readbacks. Native desktop discovery and signed
+runtime replay remain open.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

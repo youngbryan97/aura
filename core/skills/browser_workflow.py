@@ -4,20 +4,19 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from core.cognition.surface_goal import SurfaceGoal
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.skills.base_skill import BaseSkill
 
 
-class BrowserTrialSpec(BaseModel):
+class _BrowserTrialDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     document: str = Field(min_length=1, max_length=30_000)
-    storage_key: str = Field(min_length=1, max_length=256)
-    expected_value: str = Field(max_length=4096)
     history_depth: int = Field(default=4, ge=1, le=8)
     observation_budget: int = Field(default=24, ge=1, le=64)
     transition_budget: int = Field(default=64, ge=1, le=128)
@@ -31,25 +30,37 @@ class BrowserTrialSpec(BaseModel):
         return value
 
 
+class BrowserTrialSpec(_BrowserTrialDocument):
+    storage_key: str = Field(min_length=1, max_length=256)
+    expected_value: str = Field(max_length=4096)
+
+
+class BrowserSurfaceTrialSpec(_BrowserTrialDocument):
+    surface_goal: SurfaceGoal
+
+
+_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec)
+
+
 class BrowserWorkflowInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     trial: Annotated[str, LocatedAction("learn", "in", "browser", "learn", ArgumentType.QUOTED_TEXT)] = Field(
         ..., min_length=1, max_length=60_000,
-        description="JSON containing document, storage_key, expected_value and optional trial bounds.",
+        description="JSON containing document, a storage record (storage_key and expected_value) or a surface_goal, and optional trial bounds.",
     )
 
     @field_validator("trial")
     @classmethod
     def complete_trial(cls, value: str) -> str:
-        BrowserTrialSpec.model_validate(read_json_literal(value))
+        _TRIAL.validate_python(read_json_literal(value))
         return value
 
 
 class BrowserWorkflowSkill(BaseSkill):
     name = "browser_workflow"
     description = ("Learn the controls and state transitions of a supplied offline browser document. "
-                   "Explore its native controls, discover a route to an explicitly supplied storage goal "
+                   "Explore its native controls, discover a route to an explicitly supplied storage or visible surface goal "
                    "and verify that route in a fresh isolated context.")
     input_model = BrowserWorkflowInput
     effect_scope = "sandboxed_compute"
@@ -73,15 +84,22 @@ class BrowserWorkflowSkill(BaseSkill):
         from playwright.async_api import Error as PlaywrightError
 
         params = BrowserWorkflowInput.model_validate(params)
-        spec = BrowserTrialSpec.model_validate(read_json_literal(params.trial))
+        spec = _TRIAL.validate_python(read_json_literal(params.trial))
+        if isinstance(spec, BrowserTrialSpec):
+            goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}
+            goal_identity = [spec.storage_key, spec.expected_value]
+            completion = "the requested stored record"
+        else:
+            goal_args = {"surface_goal": spec.surface_goal}
+            goal_identity = spec.surface_goal.model_dump(mode="json")
+            completion = "the requested visible surface state"
         try:
             async with open_experiment_browser() as browser:
                 async def load(page: Any) -> Any:
                     return await open_trial_document(browser, page, spec.document, source="skills.browser_workflow")
 
                 receipt = await run_browser_observation_trial(
-                    lambda: trial_context(browser), load, storage_key=spec.storage_key,
-                    expected_value=spec.expected_value, history_depth=spec.history_depth,
+                    lambda: trial_context(browser), load, **goal_args, history_depth=spec.history_depth,
                     observation_budget=spec.observation_budget, transition_budget=spec.transition_budget,
                     close_inventory=spec.close_inventory, memory=FiniteOutcomeMemory.for_conversation(),
                 )
@@ -92,14 +110,14 @@ class BrowserWorkflowSkill(BaseSkill):
         result["receipt_sha256"] = canonical_request_hash(result)
         if receipt.get("receipt_sha256") != canonical_request_hash(
             {name: value for name, value in receipt.items() if name != "receipt_sha256"}
-        ) or receipt.get("goal_sha256") != canonical_request_hash([spec.storage_key, spec.expected_value]):
+        ) or receipt.get("goal_sha256") != canonical_request_hash(goal_identity):
             return {"ok": False, "effect_verified": False, "error": "The returned trial receipt failed custody checks."}
         verified = receipt.get("status") == "verified" and receipt.get("replay", {}).get("reason") == "goal_confirmed"
         if not verified:
             return {"ok": False, "effect_verified": False, "receipt": result,
                     "error": f"The trial remains open ({receipt.get('reason', 'unknown result')})."}
         actions = receipt["replay"]["actions"]
-        text = (f"Learned a {len(actions)}-action workflow and confirmed the requested stored record "
+        text = (f"Learned a {len(actions)}-action workflow and confirmed {completion} "
                 "after replay in a fresh browser context.")
         memory = receipt.get("outcome_memory", {})
         if memory.get("reused_decisions"):

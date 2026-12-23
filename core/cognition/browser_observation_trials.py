@@ -1,8 +1,8 @@
 """Acquire and replay a bounded, isolated browser task from its visible controls.
 
 The host supplies a fresh offline trial context and a loader for one trial
-document. The task is to persist a particular record in that document's local
-storage. The page supplies no goal, selectors, script, text input or URLs.
+document. The task is to reach a host-requested observable condition. The
+page supplies no goal, selectors, script, text input or URLs.
 Coverage includes native buttons, checkboxes, radio controls and single-select controls on one surface.
 """
 from __future__ import annotations
@@ -21,6 +21,8 @@ from core.cognition.finite_trace_acquisition import (
 )
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
 from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+from core.cognition.procedure import Precondition
+from core.cognition.surface_goal import ControlStateGoal, SurfaceGoal, VisibleTextGoal
 from core.cognition.observed_task_learning import (
     ObservedTask,
     ObservedTaskEvaluation,
@@ -117,6 +119,60 @@ _READ = page_script(r"""nodes => {
 }""")
 
 
+
+# An independent read of the native surface verifies the text reached in
+# replay. The exact requested words are a value, never a selector or script.
+_CHECK_TEXT = page_script(r"""wanted => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+        const e = walker.currentNode.parentElement;
+        if (e.closest('button,select,script,style,[hidden],[inert],[aria-hidden="true"]')) continue;
+        if (!e.getClientRects().length || !e.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+            continue;
+        if (walker.currentNode.textContent.trim().replace(/\s+/g, ' ') === wanted) return true;
+    }
+    return false;
+}""")
+_CHECK_CONTROL = page_script(r"""element => {
+    if (!element.isConnected || element.closest('[hidden],[inert],[aria-hidden="true"]')) return null;
+    if (element.matches('option')) {
+        const select = element.closest('select');
+        if (!select || !select.checkVisibility({opacityProperty: true, visibilityProperty: true})
+                || getComputedStyle(element).display === 'none' || getComputedStyle(element).visibility === 'hidden')
+            return null;
+        return element.selected;
+    }
+    if (!element.getClientRects().length || !element.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+        return null;
+    if (element.matches('input[type=checkbox],input[type=radio]')) return element.checked;
+    if (element.matches('button')) {
+        const state = element.getAttribute('aria-pressed');
+        return state === 'true' ? true : state === 'false' ? false : null;
+    }
+    return null;
+}""")
+
+
+def _control_for_goal(raw: dict[str, Any], goal: ControlStateGoal) -> int | None:
+    matches = [index for index, row in enumerate(raw["rows"]) if row is not None
+               and (row[0], row[1], tuple(row[4])) == (goal.role, goal.name, goal.context)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _surface_goal_matches(raw: dict[str, Any], goal: SurfaceGoal) -> bool:
+    """Apply the shared typed precondition semantics to an observed value."""
+    if isinstance(goal, VisibleTextGoal):
+        seen = any(" ".join(text.split()) == goal.text for text in raw["fields"])
+        return Precondition("visible", "boolean", equals=True).satisfied_by({"visible": seen})
+    index = _control_for_goal(raw, goal)
+    if index is None:
+        return False
+    state = raw["rows"][index][3]
+    if goal.role == "button":
+        state = {"true": True, "false": False}.get(state)
+    return Precondition("control", "boolean", equals=goal.state).satisfied_by({"control": state})
+
+
 def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, int]]]:
     """Translate observed choices to opaque identities, never to executable strings."""
     if reason := result.get("reason"):
@@ -149,17 +205,39 @@ def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, 
 class _Episode:
     def __init__(
         self, context_factory: Callable[[], AbstractAsyncContextManager[Any]],
-        load: Callable[[Any], Awaitable[Any]], key: str, value: str,
+        load: Callable[[Any], Awaitable[Any]], key: str | None, value: str | None,
+        *, surface_goal: SurfaceGoal | None = None,
     ) -> None:
         self.factory, self.load = context_factory, load
         self.key, self.value = key, value
+        self.surface_goal = surface_goal
         self.resources = AsyncExitStack()
         self.actions: dict[str, int | tuple[int, int]] = {}
         self.context: Any = None
         self.page: Any = None
         self.changed = False
+        self.reached = False
 
     async def matches_goal(self) -> bool:
+        if self.surface_goal is not None:
+            self.check_scope()
+            goal = self.surface_goal
+            if isinstance(goal, VisibleTextGoal):
+                matched = await get_page_gateway().read(self.page, _CHECK_TEXT, goal.text, source=_SOURCE)
+            else:
+                # Re-observe identity before reading the current native state.
+                nodes = await self.page.query_selector_all(_CONTROLS)
+                raw = await get_page_gateway().read(self.page, _READ, nodes, source=_SOURCE)
+                _inventory(raw)
+                index = _control_for_goal(raw, goal)
+                if index is None:
+                    return False
+                state = await get_page_gateway().read(nodes[index], _CHECK_CONTROL, source=_SOURCE)
+                again = await get_page_gateway().read(self.page, _READ, nodes, source=_SOURCE)
+                _inventory(again)
+                matched = type(state) is bool and state == goal.state and _surface_goal_matches(again, goal)
+            self.check_scope()
+            return matched is True
         # Browser storage is independent of DOM assertions. A read after
         # page closure also catches a write undone by a pagehide handler.
         storage = await self.context.storage_state()
@@ -187,35 +265,38 @@ class _Episode:
             raise TraceReadStopped("outside_trial_document", {})
         self.address = response.url
         self.page.on("framenavigated", self._changed)
-        if await self.matches_goal():
+        sample = await self.observe()
+        if sample.reading.terminal == 1:
             raise TraceReadStopped("goal_already_present", {})
-        return await self.observe()
+        return sample
 
     def check_scope(self) -> None:
         if (self.changed or self.page.url != self.address or self.context.pages != [self.page]
                 or len(self.page.frames) != 1):
             raise TraceReadStopped("trial_surface_changed", {})
 
-    async def read(self) -> tuple[str, dict[str, int | tuple[int, int]]]:
+    async def read(self) -> tuple[str, dict[str, int | tuple[int, int]], bool]:
         self.check_scope()
         raw = await get_page_gateway().read(self.page, _READ, self.elements, source=_SOURCE)
         self.check_scope()
-        return _inventory(raw)
+        reading, actions = _inventory(raw)
+        reached = (_surface_goal_matches(raw, self.surface_goal) if self.surface_goal is not None
+                   else await self.matches_goal())
+        self.check_scope()
+        return reading, actions, reached
 
     async def observe(self) -> PublicObservation:
         if await self.page.locator(_CONTROLS).count() > 32:
             raise TraceReadStopped("too_many_controls", {})
         self.elements = await self.page.query_selector_all(_CONTROLS)
-        self.reading, self.actions = await self.read()
-        terminal = None
-        if not self.actions:
-            terminal = 1 if await self.matches_goal() else -1
+        self.reading, self.actions, self.reached = await self.read()
+        terminal = 1 if self.reached else -1 if not self.actions else None
         return PublicObservation(StateObservation(
-            observation=self.reading, legal_actions=sorted(self.actions), terminal=terminal,
+            observation=self.reading, legal_actions=sorted(self.actions) if terminal is None else [], terminal=terminal,
         ))
 
     async def attempt(self, action: str) -> tuple[bool, PublicObservation]:
-        if action not in self.actions or await self.read() != (self.reading, self.actions):
+        if self.reached or action not in self.actions or await self.read() != (self.reading, self.actions, self.reached):
             raise TraceReadStopped("stale_control", {})
         target = self.actions[action]
         if isinstance(target, tuple):
@@ -228,6 +309,10 @@ class _Episode:
 
     async def confirm(self) -> bool:
         self.check_scope()
+        if self.surface_goal is not None:
+            # A surface goal is confirmed while the fresh replay is visible.
+            # It makes no assertion about persistence after closure.
+            return await self.matches_goal()
         await self.page.close()
         return not self.changed and await self.matches_goal()
 
@@ -273,7 +358,8 @@ def _replay_success(
 async def run_browser_observation_trial(
     context_factory: Callable[[], AbstractAsyncContextManager[Any]],
     load: Callable[[Any], Awaitable[Any]],
-    *, storage_key: str, expected_value: str, observation_budget: int = 24,
+    *, storage_key: str | None = None, expected_value: str | None = None,
+    surface_goal: SurfaceGoal | None = None, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
     memory: FiniteOutcomeMemory | None = None,
 ) -> dict[str, Any]:
@@ -281,7 +367,8 @@ async def run_browser_observation_trial(
 
     The loader takes only the newly created page and returns the trial response.
     Each reset disposes the entire old context, including during policy replay.
-    The receipt attests only to the host-requested record in the isolated trial.
+    The receipt attests to the host-requested observation in the isolated trial.
+    Goal states are terminal for the task, even if the application permits more actions.
     """
     from playwright.async_api import Error as PlaywrightError
 
@@ -291,10 +378,16 @@ async def run_browser_observation_trial(
     for budget, limit in ((observation_budget, 128), (transition_budget, 512), (history_depth, 16)):
         if type(budget) is not int or not 1 <= budget <= limit:
             raise ValueError("browser trial budgets must be positive and bounded")
-    if (not isinstance(storage_key, str) or not 1 <= len(storage_key) <= 256
-            or not isinstance(expected_value, str) or len(expected_value) > 65536):
-        raise ValueError("expected a bounded storage record")
-    episode = _Episode(context_factory, load, storage_key, expected_value)
+    if surface_goal is None:
+        if (not isinstance(storage_key, str) or not 1 <= len(storage_key) <= 256
+                or not isinstance(expected_value, str) or len(expected_value) > 65536):
+            raise ValueError("expected a bounded storage record")
+        goal_identity = [storage_key, expected_value]
+    else:
+        if storage_key is not None or expected_value is not None or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal)):
+            raise ValueError("expected one admitted surface goal")
+        goal_identity = surface_goal.model_dump(mode="json")
+    episode = _Episode(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)
     loop = asyncio.get_running_loop()
     gate = checked_async_lock("cognition.browser_observation_trial")
     stopped = False
@@ -351,7 +444,9 @@ async def run_browser_observation_trial(
         stopped = True
         async with gate:
             await episode.resources.aclose()
-    result["goal_sha256"] = canonical_request_hash([storage_key, expected_value])
+    result["goal_sha256"] = canonical_request_hash(goal_identity)
+    if surface_goal is not None:
+        result["goal_observation"] = surface_goal.kind
     result["require_closed_inventory"] = close_inventory
     return {**result, "receipt_sha256": canonical_request_hash(result)}
 

@@ -375,6 +375,23 @@ def test_verified_browser_outcomes_are_reused_in_another_document_and_scoped_to_
             later = await observe("Release shipment", "release", "ready")
         assert later["outcome_memory"]["retained"] and later["outcome_memory"]["reused_decisions"] > 0
         assert first["goal_sha256"] != later["goal_sha256"]
+        # The target now belongs to the public observation channel, with no
+        # storage record or shared control name from the previous trials.
+        from core.cognition.surface_goal import VisibleTextGoal
+
+        with bind_shared_past_scope(SharedPastScope("surface", "workflow-owner", "owner")):
+            markup = (
+                "<button onclick=\"document.body.textContent='Calibration displayed'\">Present</button>"
+                "<button onclick=\"document.body.textContent='Nothing displayed'\">Dismiss</button>"
+            )
+            async with _host(tmp_path, markup) as (fresh, load, _):
+                surface = await run_browser_observation_trial(
+                    fresh, load, surface_goal=VisibleTextGoal(kind="visible_text", text="Calibration displayed"),
+                    close_inventory=True, history_depth=2,
+                    memory=finite_outcome_memory.FiniteOutcomeMemory.for_conversation(),
+                )
+            assert surface["status"] == "verified", surface["reason"]
+            assert surface["outcome_memory"]["retained"] and surface["outcome_memory"]["reused_decisions"] > 0
         with bind_shared_past_scope(SharedPastScope("other", "other-owner", "owner")):
             foreign = finite_outcome_memory.FiniteOutcomeMemory.for_conversation()
             task = ObservedTask.from_trace(FiniteTraceSpec.model_validate(later["acquisition"]["trace"]),
@@ -399,5 +416,79 @@ def test_browser_policy_is_retained_only_after_independent_goal_confirmation(tmp
                                                           close_inventory=True, memory=memory)
         assert receipt["status"] == "unresolved" and receipt["reason"] == "independent_goal_unconfirmed"
         assert not memory.retained and not (tmp_path / "classes.sqlite3").exists()
+
+    asyncio.run(run())
+
+
+def test_observable_goals_settle_on_live_controls_without_a_hidden_storage_contract(tmp_path):
+    from core.cognition.surface_goal import ControlStateGoal, VisibleTextGoal
+
+    async def run():
+        cases = [
+            ("""
+             <p id="status">Awaiting review</p>
+             <button onclick="document.querySelector('#status').textContent='Ready for dispatch';
+                              document.querySelectorAll('button')[1].disabled=false">Review</button>
+             <button disabled onclick="document.querySelector('#status').textContent='Dispatch accepted'">Dispatch</button>
+             """, VisibleTextGoal(kind="visible_text", text="Dispatch accepted"), 2),
+            ("""
+             <label>Routing channel<select>
+               <option selected>Primary</option><option>Reserve</option>
+             </select></label><button>Help</button>
+             """, ControlStateGoal(kind="control_state", role="option", name="Reserve",
+                                    context=("Routing channel",), state=True), 1),
+            ("""
+             <label><input type="checkbox" checked>Include draft</label>
+             <button>Review</button>
+             """, ControlStateGoal(kind="control_state", role="checkbox", name="Include draft", state=False), 1),
+        ]
+        for document, goal, length in cases:
+            async with _host(tmp_path, document) as (fresh, load, runs):
+                result = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=length)
+                assert result["status"] == "verified", result["reason"]
+                assert len(result["replay"]["actions"]) == length
+                assert result["goal_observation"] == goal.kind
+                assert result["goal_sha256"] == canonical_request_hash(goal.model_dump(mode="json"))
+                assert len({page.context for page in runs}) == len(runs)
+
+    asyncio.run(run())
+
+
+def test_surface_goal_does_not_count_hidden_or_preexisting_content(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        goal = VisibleTextGoal(kind="visible_text", text="Dispatch accepted")
+        for document, expected in [
+            ("<p>Dispatch accepted</p><button>Begin</button>", "goal_already_present"),
+            ("""<button onclick="document.body.innerHTML='<p style=opacity:0>Dispatch accepted</p>'">
+                    Begin</button>""", "no_bounded_winning_policy"),
+        ]:
+            async with _host(tmp_path, document) as (fresh, load, _):
+                result = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=2)
+                assert result["status"] == "unresolved" and result["reason"] == expected
+
+    asyncio.run(run())
+
+
+def test_surface_goal_requires_a_separate_current_readback(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        goal = VisibleTextGoal(kind="visible_text", text="Ready")
+        markup = """<p>Pending</p><button onclick="document.querySelector('p').textContent='Ready'">Begin</button>"""
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _Episode(fresh, load, None, None, surface_goal=goal)
+            async with episode.resources:
+                sample = await episode.reset()
+                action, = sample.reading.legal_actions
+                accepted, sample = await episode.attempt(action)
+                assert accepted and sample.reading.terminal == 1
+                assert await episode.confirm()
+                await get_page_gateway().read(
+                    runs[-1], page_script("() => { document.querySelector('p').hidden = true; }"),
+                    source="test.browser_trial",
+                )
+                assert not await episode.confirm()
 
     asyncio.run(run())

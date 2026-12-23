@@ -5796,10 +5796,11 @@ async def test_sandbox_and_its_output_are_one_governed_chat_operation(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch):
+@pytest.mark.parametrize("visible_goal", [False, True])
+async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch, visible_goal):
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
-    from core.skills.browser_workflow import BrowserTrialSpec, BrowserWorkflowSkill
+    from core.skills.browser_workflow import BrowserSurfaceTrialSpec, BrowserTrialSpec, BrowserWorkflowSkill
     from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
 
     document = (
@@ -5808,8 +5809,21 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
         "<button onclick=\"localStorage.setItem('receipt',f.value);document.body.textContent='Saved'\">Commit</button>"
     )
     # Use a compact literal JSON envelope as the direct request operand.
-    trial = json.dumps({"document": document, "storage_key": "receipt", "expected_value": "b",
-                        "history_depth": 3})
+    if visible_goal:
+        document = (
+            "<label>Format<select id='f'><option value='a'>Standard</option>"
+            "<option value='b'>Accessible</option></select></label>"
+            "<p id='state'>Pending</p>"
+            "<button onclick=\"document.querySelector('#state').textContent="
+            "f.value==='b'?'Accessible format accepted':'Review needed'\">Commit</button>"
+        )
+        trial = json.dumps({"document": document, "surface_goal": {"kind": "visible_text", "text": "Accessible format accepted"},
+                            "history_depth": 3})
+        spec = BrowserSurfaceTrialSpec
+    else:
+        trial = json.dumps({"document": document, "storage_key": "receipt", "expected_value": "b",
+                            "history_depth": 3})
+        spec = BrowserTrialSpec
     registration = _registration(BrowserWorkflowSkill, "sandboxed_compute")
     _registry(monkeypatch, registration)
     seen = []
@@ -5834,7 +5848,7 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
     result, = seen
     receipt = result["receipt"]
     assert result["effect_verified"] and receipt["trial_sha256"] == canonical_request_hash(
-        BrowserTrialSpec.model_validate_json(trial).model_dump(mode="json")
+        spec.model_validate_json(trial).model_dump(mode="json")
     )
     assert receipt["trial"]["replay"]["reason"] == "goal_confirmed"
     assert len(receipt["trial"]["replay"]["actions"]) == 2
@@ -5849,7 +5863,9 @@ def test_browser_trial_requires_an_exact_owner_supplied_document_and_goal():
 
     for trial in ('{"document":"<p>Saved</p>","storage_key":"k"}',
                   '{"document":"<p>Saved</p>","storage_key":"k","storage_key":"other","expected_value":"yes"}',
-                  '{"document":"<p>Saved</p>","storage_key":"k","expected_value":"yes","history_depth":100}'):
+                  '{"document":"<p>Saved</p>","storage_key":"k","expected_value":"yes","history_depth":100}',
+                  '{"document":"<p>Saved</p>","surface_goal":{"kind":"visible_text","text":" "}}',
+                  '{"document":"<p>Saved</p>","storage_key":"k","expected_value":"yes","surface_goal":{"kind":"visible_text","text":"Saved"}}'):
         with pytest.raises(ValueError):
             BrowserWorkflowInput(trial=trial)
 
