@@ -88,3 +88,59 @@ def test_playback_reading_requires_the_same_observed_player_and_an_owner_scope(a
     assert not together.pointed_view(held, "That scene?", at=5)
     with bind_shared_past_scope(SharedPastScope(SESSION, "ines", "guest")):
         assert not together.pointed_view(held, "That scene?", at=5)
+
+
+def _taking(together):
+    record = SimpleNamespace(about=SimpleNamespace(read_already=lambda _: ()))
+    return TakingItUp(together=together, record=record)
+
+
+def test_playback_is_scoped_at_delivery_and_never_part_of_status(activity):
+    together, held = activity
+    held.shown("private audio", 2, on_display="display contents")
+    taking = _taking(together)
+    said = "That scene?"
+    owner = SharedPastScope(SESSION, "ines", "owner", desktop_continuity=True)
+    with bind_shared_past_scope(owner):
+        taking.read(said, who=WHO, at=4)
+        assert "display contents" in taking.of_this_turn(said)
+        status = json.dumps(taking.status())
+        assert "display contents" not in status and "private audio" not in status
+        with bind_shared_past_scope(SharedPastScope(SESSION, "ines", "guest")):
+            assert not taking.of_this_turn(said)
+        assert "display contents" in taking.of_this_turn(said)
+        held.shown("later delivery", 3)
+        assert not taking.of_this_turn(said)
+    assert not taking.of_this_turn(said)
+
+
+def test_single_line_and_block_quote_are_not_the_same_reference(activity):
+    together, held = activity
+    held.shown("a boat", 2, shared=True)
+    taking = _taking(together)
+    line = "She wrote > That one?"
+    quoted = "She wrote\n> That one?"
+    taking.read(line, who=WHO, at=4)
+    assert "a boat" in taking.of_this_turn(line)
+    assert not taking.of_this_turn(quoted)
+    taking.read(quoted, who=WHO, at=5)
+    assert not taking.of_this_turn(quoted)
+
+
+@pytest.mark.asyncio
+async def test_guest_cannot_trigger_a_desktop_read_via_a_shared_activity(activity, monkeypatch):
+    from core.together import taking_it_up
+
+    together, _ = activity
+    taking = _taking(together)
+
+    async def senses():
+        return {}
+
+    async def forbidden():
+        pytest.fail("a guest triggered a desktop read")
+
+    monkeypatch.setattr(taking_it_up, "_her_senses_now", senses)
+    monkeypatch.setattr(taking_it_up, "_the_screen_now", forbidden)
+    with bind_shared_past_scope(SharedPastScope(SESSION, "ines", "guest")):
+        await taking.take_what_it_needs(taking.read("That one?", who=WHO, at=4))

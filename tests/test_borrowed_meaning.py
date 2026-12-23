@@ -82,3 +82,65 @@ def test_a_real_question_survives_its_quoted_operand():
     words = 'She asked “Why?”. What does “why” mean here?'
     state = ConversationalDynamicsEngine(scoped=True).update(words, "user", [])
     assert state.conditional_relevance_open and state.pending_question == words
+
+
+@pytest.mark.parametrize("statement", [
+    "When I say the dam, I mean the late build.",
+    "By the dam I mean the late build.",
+    "The dam is our inside joke for the late build.",
+    "The dam is shorthand for “the late build”.",
+    "When I say ‘the dam’, I mean the late build.",
+])
+def test_independent_slot_boundaries_can_replace_the_quote_marks(statement):
+    result, = read(statement)
+    assert result["links"][0]["meaning"] == "the late build"
+    assert result["mention"] == "the dam"
+    assert result["status"] == "candidate"
+
+
+@pytest.mark.parametrize("statement", [
+    "We call the queue the dam.", "The dam is like the build.",
+    "By the dam I mean the build or the packaging.",
+    "When I say the dam, I mean the build if it gets stuck.",
+    "He said the dam is shorthand for a backlog.", "By the dam I mean the build. Maybe.",
+    "By the dam I mean “the next release” unless I say otherwise.",
+    "By the dam I mean the build, just kidding.", 'By "the dam" I mean "the build" and "the queue".',
+])
+def test_bare_operands_do_not_license_unknown_boundaries_or_extra_clauses(statement):
+    assert not read(statement)
+
+
+@pytest.mark.parametrize("cue", [
+    'She said, “the dam again.”', "Someone wrote\n> the dam", "The code is `the dam`",
+    'From Alex: the dam', 'I no longer use "the dam" for "the release".',
+])
+def test_mention_belongs_to_the_current_speaker_and_is_not_a_redefinition(cue):
+    assert not read('By "the dam" I mean "the release".', cue=cue)
+
+
+def test_explicit_quoted_name_question_has_the_original_cue_offsets():
+    cue = "What did we mean by “the dam”?"
+    result, = read("By the dam I mean the release.", cue=cue)
+    a, b = result["span"]
+    assert cue[a:b] == "the dam"
+
+
+def test_withdrawal_is_pair_specific_works_mid_chain_and_can_be_reintroduced():
+    first = "By the dam I mean the queue."
+    chain = "By the queue I mean the rollout."
+    other = "By the dam I mean the backlog."
+    retract = "When I say the dam, I don’t mean the backlog."
+    unchain = 'We no longer call "the rollout" "the queue".'
+    result, = read(first, chain, other, retract, unchain)
+    assert [link["turn"] for link in result["links"]] == ["1"]
+    assert not read(other, retract)
+    assert read(other, retract, other)[0]["links"][0]["turn"] == "3"
+    assert read(first, 'She said “I no longer use the dam for the queue.”')
+
+
+def test_simultaneous_withdrawal_is_independent_of_input_order():
+    rows = [PriorStatement(str(i), "a", 5, text) for i, text in enumerate([
+        "By the dam I mean the queue.", "I no longer use the dam for the queue.",
+    ])]
+    for order in (rows, rows[::-1]):
+        assert not borrowed_readings("the dam", order, before=100)

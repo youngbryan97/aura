@@ -61,12 +61,13 @@ class TakingItUp:
         )
 
         at = time.time() if at is None else at
-        said = " ".join(str(said or "").split())
+        original = str(said or "")
+        said = " ".join(original.split())
         if not said:
             return {}
         scope = _turn_scope()
         previous = self._read_here()
-        if previous.get("said") == said and previous.get("who") == who:
+        if previous.get("_utterance") == original and previous.get("who") == who:
             return previous
         held = self._activity_for_turn(who)
         participation = joint_action_questions(said)
@@ -81,6 +82,8 @@ class TakingItUp:
             held = None
         read = {
             "said": said,
+            "_utterance": original,
+            "_audience": _audience(),
             "who": who,
             "scope": scope,
             "proposal": {"kind": kind, "source": "utterance_grammar"},
@@ -90,7 +93,10 @@ class TakingItUp:
         if held is not None:
             read["_activity"] = held
             if scope and scope[1] and scope[2] and not acts:
-                read["pointed_view"] = self._withs().pointed_view(held, said, at=at)
+                # Resolve against the original line boundaries. A Markdown
+                # quote may otherwise turn into the speaker's own gesture.
+                if view := self._withs().pointed_view(held, original, at=at):
+                    read["_point"] = (at, view)
         if participation:
             read["joint_action_spans"] = [item.action_span for item in participation]
         self._this = read
@@ -101,7 +107,7 @@ class TakingItUp:
     def _read_here(self) -> dict[str, Any]:
         scope = _turn_scope()
         read = self._turn_read.get() if scope is not None else self._this
-        return read if read and read.get("scope") == scope else {}
+        return read if read and read.get("scope") == scope and read.get("_audience") == _audience() else {}
 
     async def heard(self, said: str, *, who: str, at: float | None = None) -> dict[str, Any]:
         """Read with the local grammar off the event loop."""
@@ -153,7 +159,7 @@ class TakingItUp:
         from core.runtime.begun_early import begun
 
         read = self._read_here() if read is None else read
-        if not read or read.get("scope") != _turn_scope():
+        if not read or read.get("scope") != _turn_scope() or read.get("_audience") != _audience():
             return
         who = read["who"]
         held = read.get("_activity")
@@ -166,7 +172,7 @@ class TakingItUp:
             ]
         except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
             record_degradation("together", exc, severity="warning", action="her senses were not measured for this turn")
-        if held is None or self._withs().current(who) is not held:
+        if held is None or self._activity_for_turn(who) is not held or not _screen_allowed(held):
             return
         async def read_view() -> tuple[str, float, float]:
             began = time.time()
@@ -185,11 +191,17 @@ class TakingItUp:
         if not read or " ".join(str(said or "").split()) != read.get("said"):
             return ""
         blocks = []
-        if read.get("pointed_view") and self._activity_for_turn(read["who"]) is read.get("_activity"):
-            blocks.append(read["pointed_view"])
+        held = read.get("_activity")
+        active = held is not None and self._activity_for_turn(read["who"]) is held
+        if active and read.get("_point") and read["_utterance"] == said:
+            at, prior = read["_point"]
+            # A delayed view can supply a rival or private intervening
+            # observation. Never silently rebind to it during delivery.
+            if self._withs().pointed_view(held, said, at=at) == prior:
+                blocks.append(prior)
         if read.get("senses"):
             blocks.append("\n".join([SENSES_HEADER, *read["senses"]]))
-        if read.get("screen"):
+        if active and read.get("screen") and _screen_allowed(held):
             blocks.append(f"{SCREEN_HEADER}\n{read['screen']}")
         answer, proposal = read.get("answer"), read.get("proposal") or {}
         if not answer or proposal.get("kind") != "join":
@@ -215,8 +227,29 @@ class TakingItUp:
         return "\n\n".join(["\n".join(lines), *blocks])
 
     def status(self) -> dict[str, Any]:
-        return {"this_turn": {key: value for key, value in self._read_here().items() if key != "_activity"},
-                "withs": self._withs().status()}
+        turn = {key: value for key, value in self._read_here().items()
+                if not key.startswith("_") and key != "screen"}
+        return {"this_turn": turn, "withs": self._withs().status()}
+
+
+def _audience():
+    from core.conversation.our_shared_past import current_shared_past_scope
+
+    return current_shared_past_scope()
+
+
+def _screen_allowed(held: With) -> bool:
+    from core.runtime.principal_context import current_relational_principal, relational_principal_scope_is_bound
+
+    scope = _audience()
+    if scope is None:
+        # Unscoped local activities only. A bound participant needs
+        # independent evidence that this conversation owns the desktop.
+        return not relational_principal_scope_is_bound()
+
+    return bool(scope.includes_local_watch_history and scope.session_id == held.session_id
+                and scope.principal_id == current_relational_principal()
+                and held.who == who_it_is(scope.principal_id, ""))
 
 
 def _turn_scope() -> tuple[str, str, str] | None:

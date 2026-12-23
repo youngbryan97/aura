@@ -60,9 +60,11 @@ def fronted_preposition(act: Any, *, governor: Any | None = None) -> Any | None:
     return phrases[0] if len(phrases) == 1 else None
 
 
-def proves_nominal_operand(text: str) -> bool:
+def proves_nominal_operand(
+    text: str, *, parsers: tuple[str, ...] = (PARSER, LARGE, UNIVERSAL),
+) -> bool:
     """Check a bounded operand in grammatical positions that preserve a nominal."""
-    for parser in (PARSER, LARGE, UNIVERSAL):
+    for parser in parsers:
         for frame in ("The subject is ", "The "):
             document = parse(frame + text, parser)
             if document is None or len(tuple(document.sents)) != 1:

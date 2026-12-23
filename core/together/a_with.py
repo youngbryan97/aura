@@ -342,6 +342,7 @@ class With:
 
     def status(self, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
+        view = self.in_view(now)
         return {
             "who": self.who,
             "what": self.what,
@@ -355,7 +356,7 @@ class With:
             "remarks": self.remarks,
             "taken_up": self.taken_up,
             "in_common": sorted(key for key in self.ground if self.in_common(key)),
-            "in_view": getattr(self.in_view(now), "what", ""),
+            "in_view": view.what if view and view.shared else "",
         }
 
 

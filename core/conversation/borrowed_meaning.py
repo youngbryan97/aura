@@ -9,11 +9,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.conversation.interlocutor_identity import is_relayed_message
+from core.conversation.quoted_speech_attribution import speaker_framing
 from core.conversation.transcript_recall import PriorStatement
+from core.language.english_grammar import PARSER, proves_nominal_operand
 from core.language.typography import quotation_spans
 
 _WORD = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*")
-# Parse the shape left after replacing two balanced quotations with slots.
+# Relations with two slots. Adjacent slots require two explicit boundaries.
 _FRAMES = {
     "when i say □ i mean □": ("definition", False),
     "by □ i mean □": ("definition", False),
@@ -25,6 +28,11 @@ _FRAMES = {
     "think of □ as □": ("analogy", False),
     "□ is like □": ("analogy", False),
     "□ are like □": ("analogy", False),
+    "i no longer use □ for □": ("withdrawal", False),
+    "we no longer call □ □": ("withdrawal", True),
+    "i no longer call □ □": ("withdrawal", True),
+    "when i say □ i don't mean □": ("withdrawal", False),
+    "by □ i don't mean □": ("withdrawal", False),
 }
 _REPAIR = re.compile(r"^(?:correction|actually|sorry|no)[:,]\s*", re.I)
 
@@ -38,35 +46,73 @@ class Link:
     revision: bool
 
 
+def _operand(slot: str, quotes: list[str]) -> str:
+    if slot in {"□0", "□1"}:
+        return quotes[int(slot[-1])]
+    # Bare operands need independent grammatical boundaries. Use the
+    # ordinary parser alone so recall never loads alternate grammars.
+    if not 1 <= len(slot) <= 80 or len(slot.split()) > 6 or " ".join(_WORD.findall(slot)) != slot:
+        return ""
+    return slot if proves_nominal_operand(slot, parsers=(PARSER,)) else ""
+
+
 def _parse(turn: PriorStatement) -> Link | None:
     text = turn.passage.strip()
-    # Refuse excerpts or prefix-truncated transcript rows, including any
-    # with unseen qualifications at the end.
-    if len(turn.passage) > 400 or "…" in text or "□" in text or "\n" in text:
+    # The recent-turn query requests 401 characters to detect truncation.
+    if is_relayed_message(text) or len(turn.passage) > 400 or "…" in text or "□" in text or "\n" in text:
         return None
     repair = _REPAIR.match(text)
     if repair:
         text = text[repair.end():]
     text = text.removesuffix(".")
+    quotes = []
     spans = quotation_spans(text, include_unclosed=True)
-    if len(spans) != 2:
+    if len(spans) > 2:
         return None
-    (a, b), (c, d) = spans
-    if any(text[j - 1] != {'"': '"', "'": "'", "“": "”", "‘": "’"}[text[i]] for i, j in spans):
-        return None
-    shape = text[:a] + "□" + text[b:c].removeprefix(",") + "□" + text[d:]
-    key = " ".join(shape.casefold().split())
-    if key not in _FRAMES:
-        return None
-    kind, inverse = _FRAMES[key]
-    left, right = text[a + 1:b - 1], text[c + 1:d - 1]
-    if inverse:
-        left, right = right, left
-    if any(not 1 <= len(s) <= 80 or " ".join(_WORD.findall(s)) != s for s in (left, right)):
-        return None
-    if left.casefold() == right.casefold():
-        return None
-    return Link(turn, left, right, kind, bool(repair))
+    for a, b in spans:
+        if text[b - 1] != {'"': '"', "'": "'", "“": "”", "‘": "’"}[text[a]]:
+            return None
+        quotes.append(text[a + 1:b - 1])
+    for index, (a, b) in reversed(list(enumerate(spans))):
+        text = text[:a] + f"□{index}" + text[b:]
+    text = " ".join(text.replace("’", "'").split())
+    folded = text.lower()
+    possibilities = []
+    for shape, (kind, inverse) in _FRAMES.items():
+        prefix, separator, _ = shape.split("□")
+        if len(quotes) < 2 and (not separator.strip() or kind == "analogy"):
+            continue
+        if not folded.startswith(prefix) or separator not in folded:
+            continue
+        body = text[len(prefix):]
+        boundaries = list(re.finditer(re.escape(separator), body, re.I))
+        if len(boundaries) != 1:
+            continue
+        split = boundaries[0]
+        left = _operand(body[:split.start()].removesuffix(","), quotes)
+        right = _operand(body[split.end():], quotes)
+        if inverse:
+            left, right = right, left
+        if any(not 1 <= len(s) <= 80 or " ".join(_WORD.findall(s)) != s for s in (left, right)):
+            continue
+        if left.casefold() != right.casefold():
+            possibilities.append(Link(turn, left, right, kind, bool(repair)))
+    return possibilities[0] if len(possibilities) == 1 else None
+
+
+def _mention_surface(cue: str) -> str:
+    if is_relayed_message(cue) or _parse(PriorStatement("", "", 0, cue)) is not None:
+        return ""
+    visible = speaker_framing(cue)
+    # Quoted names are also valid objects of an explicit question about
+    # their meaning. A quotation of somebody else's speech is not.
+    spans = quotation_spans(cue)
+    if len(spans) == 1:
+        a, b = spans[0]
+        shape = cue[:a] + "□" + cue[b:]
+        if re.fullmatch(r"\s*what (?:does □ mean|did (?:i|we) mean by □)\??\s*", shape, re.I):
+            return cue
+    return visible
 
 
 def borrowed_readings(cue: str, rows: list[PriorStatement], *, before: float) -> tuple[dict, ...]:
@@ -74,21 +120,35 @@ def borrowed_readings(cue: str, rows: list[PriorStatement], *, before: float) ->
     if not cue or len(cue) > 4096:
         return ()
     links: dict[str, list[Link]] = {}
+    withdrawn: dict[tuple[str, str], float] = {}
     for row in sorted(rows, key=lambda x: x.created_at):
         if not row.turn_id or not 0 < row.created_at < before:
             continue
         edge = _parse(row)
         if edge is None:
             continue
-        values = links.setdefault(edge.label.casefold(), [])
+        name, meaning = edge.label.casefold(), edge.sense.casefold()
+        if edge.kind == "withdrawal":
+            # Remove only this correspondence, including simultaneous
+            # claims of the same meaning when their order is unknowable.
+            withdrawn[name, meaning] = row.created_at
+            if name in links:
+                links[name] = [old for old in links[name] if old.sense.casefold() != meaning]
+                if not links[name]:
+                    del links[name]
+            continue
+        if withdrawn.get((name, meaning)) == row.created_at:
+            continue
+        values = links.setdefault(name, [])
         if edge.revision:
             values[:] = [old for old in values if old.turn.created_at == row.created_at]
         values.append(edge)
     if not links:
         return ()
+    visible = _mention_surface(cue)
     mentions = []
     for name in links:
-        for hit in re.finditer(r"(?<![\w'’-])" + re.escape(name) + r"(?![\w'’-])", cue, re.I):
+        for hit in re.finditer(r"(?<![\w'’-])" + re.escape(name) + r"(?![\w'’-])", visible, re.I):
             if cue[hit.start():hit.end()].casefold() == name:
                 mentions.append((hit.span(), name))
                 if len(mentions) > 8:
