@@ -129,3 +129,11 @@ def test_words_that_only_report_a_quotation_ask_for_nothing(said):
     assert not source.allows(said.index("Ring"), said.index("Ring") + len("Ring the bell"))
     # Nor does a reading that begins inside the quotation and runs on past it.
     assert not source.allows(said.index("Ring"), len(said))
+
+
+def test_an_imagined_situation_is_worked_out_and_never_acted_on():
+    from core.cognition.quantity_remainders import read_inventory_remainder
+
+    said = "Suppose I have four ropes, each between 6 and 10 metres. If I use two of them, can I be sure at least 15 metres will remain?"
+    assert read_inventory_remainder(said).hypothetical
+    assert the_acts_asked_of_her(said) == []

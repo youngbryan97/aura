@@ -185,9 +185,9 @@ def _forbidden_before_its_reason(verb: Any) -> bool:
             and not any(c.dep_ == "mark" for c in verb.children) and _asks_her(verb, include_denied=True))
 
 
-def _acts_in(doc: Any, *, denied: bool = False) -> Iterator[Any]:
-    """The verb of each act that is asked of her, in order."""
-    source = action_source(doc.text) if not denied else None
+def _acts_in(doc: Any, *, denied: bool = False, imagined: bool = False) -> Iterator[Any]:
+    """The verb of each act that is asked of her, in order. With ``imagined``, also those she is only asked to suppose."""
+    source = action_source(doc.text) if not denied and not imagined else None
     for verb in doc:
         if verb.pos_ not in ("VERB", "AUX"):
             continue
@@ -266,6 +266,14 @@ def denied_predicates(document: Any) -> frozenset[int]:
 def directed_predicates(document: Any) -> frozenset[int]:
     """Predicates of acts directed at the listener in this dependency reading."""
     return frozenset(act.i for act in _acts_in(document))
+
+
+def suppositions_put_to_her(document: Any) -> frozenset[int]:
+    """Predicates that ask the listener to take something as so. What they describe can be worked out, and is never an act to do.
+
+    The acts of an imagined situation are withheld from whatever would do them (core/language/action_authority.py), and
+    "Suppose I have four ropes" was withheld from the arithmetic with them (23 December 2026)."""
+    return frozenset(act.i for act in _acts_in(document, imagined=True) if act.lemma_ in {"assume", "imagine", "posit", "suppose"})
 
 
 def named_direct_results(said: str, actions: Collection[str], *, only_one_act: bool = False) -> frozenset[str]:

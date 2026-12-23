@@ -189,7 +189,7 @@ def _read_handoff(sentence: Any, noun: Any, remaining: int) -> InventoryHandoff 
 def read_inventory_remainder(text: str) -> InventoryRemainder | None:
     """Require a unique per-item range, removal, and compatible remainder question."""
     from core.language.english_grammar import parse
-    from core.language.what_she_is_asked_to_do import directed_predicates
+    from core.language.what_she_is_asked_to_do import suppositions_put_to_her
 
     if len(text) > 4096 or not (document := parse(text)):
         return None
@@ -200,7 +200,7 @@ def read_inventory_remainder(text: str) -> InventoryRemainder | None:
         hypothetical = False
         if root.lemma_ in {"assume", "imagine", "posit", "suppose"} and not _is_negated(root):
             propositions = tuple(child for child in root.children if child.dep_ == "ccomp")
-            if len(propositions) != 1 or root.i not in directed_predicates(document):
+            if len(propositions) != 1 or root.i not in suppositions_put_to_her(document):
                 continue
             root, = propositions
             hypothetical = True
