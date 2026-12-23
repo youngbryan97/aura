@@ -40,6 +40,17 @@ additions in the linked ledgers and apply the execution contract to each item.
 
 ### December 23 signed chat checks
 
+The [later restart check](evidence/SIGNED_DIALOGUE_RESTART_2026-12-23.json)
+covered 21 development turns across `9617adb6d` and `7e3aecd1b`. All 14
+earlier deliveries were retrievable in the same session after restart.
+The next calculation reused eight observations and returned 8. Both search
+queries succeeded, and the follow-up recovered the exact reply on either
+side of restart. The timeout case below still needs a separate replay.
+Both workshop replies included packaging advice. The second build delivered
+two inline diagrams together after the first routed the request to image
+generation. Browser replay exposed a clipped tick. A direct comparison of
+curiosity with its historical mean came back unfinished.
+
 Across [20 turns on two signed builds](evidence/SIGNED_CHAT_TRANSFER_2026-12-23.json),
 each owner could retrieve the delivered reply. A second principal received
 HTTP 404 each time. The second build used three explicit word correspondences

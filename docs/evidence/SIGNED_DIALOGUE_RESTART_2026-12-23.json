@@ -1,0 +1,301 @@
+{
+  "date_local": "2026-12-23",
+  "scope": "Constructed development turns through the signed desktop chat API on one Mac. No scored questions. Both signatures passed deep strict verification. Null indicates an absent contract field. Completion fields are the runtime's report.",
+  "review": {
+    "session_readback": "After delivery the original session returned the same answer and key with HTTP 200. A different test session received 404. All 14 first-run results matched again after a graceful shutdown and restart. This tests session separation under one local owner.",
+    "measurements": "Independent subtraction gives 7 minus 2 = 5, 13 minus corrected 16 = -3, 21 minus 9 = 12 and after restart 16 minus 8 = 8. The last three used the earlier examples and carried the shared-rule assumption. A new session with the same final question used the language model and also gave 8. That answer had no verified measurement authority.",
+    "workflow": "The supplied offline page had two Next controls disambiguated by multiple label references. The skill reported one action and a fresh-context replay against a pressed-state and text conjunction. The live surface was not independently filmed.",
+    "workshop": "For one remaining roll the range was 5 to 7 metres and for two it was 12 to 20 metres. Both replies rejected the proposed guarantee and included packaging and labelling.",
+    "inquiry": "Both queries returned results. The original reply, immediate follow-up and follow-up after restart had identical text. No new search was needed for either follow-up. This does not measure publication freshness or factual accuracy.",
+    "calendar": "The generated response correctly distinguished the local 23rd from Christmas Eve on the 24th.",
+    "fragment": "The second answer linked the bare follow-up about individuality to the earlier question about mind. Its other self-claims are unverified. The first answer put 0.12 above 0.35. The later comparison change has offline regression coverage. A further live prompt on the second build returned generated prose marked unfinished, with a stated difference of 0.019 for displayed values 0.332 and 0.350. That case remains open.",
+    "diagrams": "The original two turns returned separate plot specifications. The combined request went to image generation on run one and the development client cancelled it. Run two returned two inline plots for the identical request. An unknown pair prompted for dimensions and a full mixed-unit problem returned gap 7/2 cm and ratio 4/9.",
+    "render": "The actual second response was replayed with the signed source tree's chat scripts and styles in isolated Chromium and WebKit pages. Both plots rendered. The SVG radii and center distance were checked against the inputs. Zero overflow measures the container only. Visual inspection showed clipping of the final x tick in the plot. These are browser replays, not a native window capture."
+  },
+  "runs": [
+    {
+      "commit": "9617adb6d1fa0ee6878055f8e89e369d89f99bb8",
+      "shell_sha256": "5d711da32a15889609bcc5b356c4931c464f5db31833d03d4c6c79a5abc9233e",
+      "launch_mode": "signed_app",
+      "source_current": true,
+      "verified": true,
+      "certification_ready": true,
+      "conversation_ready": true,
+      "integrity_blockers": [],
+      "cases": {
+        "date": {
+          "request_sha256": "04a8ab9ff0f39a91369d2171abba097e6f69653f1f4a1d61e42a7027fa559734",
+          "response_sha256": "df8f3e951d48da26a8bb0c194cf4946a6a625f6de9435cd05795b6f9b24d50b8",
+          "status": "cognitive_engine",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true
+        },
+        "four-roll": {
+          "request_sha256": "f8da132230686377d9993881015de607c76ed2b066d39c9e484623a4295a0e71",
+          "response_sha256": "8b7fd12f6b4f142b366d5458ccbb4e7d292de5bc964f3ff8970cf5778723b91b",
+          "status": "checked_composite_calculation",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "fragment-first": {
+          "request_sha256": "55031db634de9f5bd3cf156f17a34d6d9b9277eadd8c703c06b25c65de3807d6",
+          "response_sha256": "c094479b2308ca1896fcef92511012860a3ce22f276b797d42f02931af033492",
+          "status": "cognitive_engine",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true
+        },
+        "fragment-second": {
+          "request_sha256": "793aad4294e2594ac53b571765ea40b57a9c1c9f6753909b210568b976451891",
+          "response_sha256": "8ab056f80148aa909aa94d07aed2cc16d1915130921a73afa1f2f4b521bfb3b9",
+          "status": "cognitive_engine",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true
+        },
+        "measure-followup": {
+          "request_sha256": "8b2f36145f0bd8543bf4a90a251dc8ec539cf927a8ea6481630ee18e80f8f8d0",
+          "response_sha256": "dd45f92c797f6d628f063635b7c2fd76e8cbd4394846e91c46e216fb2ab4e367",
+          "status": "native_problem_checked",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "measure-source": {
+          "request_sha256": "0806b1692493b15cb4012daf9912c865ce74ccd0595f391313d3c335185e8a11",
+          "response_sha256": "c880fea8dd7ccff61d3183d75bfd5787498762e8b0499ebaa8ae6d7b171d8574",
+          "status": "native_problem_checked",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "measure-transfer": {
+          "request_sha256": "6bfbbdeecf193a0f769aab5c6c4ccbf7934f00095ba4984c7d9dc1ed35221f0d",
+          "response_sha256": "d0e7b68ec4ab0b48477d24aa56bb7791952bc257a9aa51c0e9979e18f423a5c7",
+          "status": "native_problem_checked",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "orbit": {
+          "request_sha256": "b2e6929913eaca5fa750d764159d3d6baf51323156a8cc6e1b5d8e1b3c2ba71d",
+          "response_sha256": "f8263c447d56db3401884878f29adc7f954f9061b765cf2d0d80cf5f6d7db694",
+          "status": "checked_scale_diagram",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "pair-follow": {
+          "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+          "response_sha256": "cd1a989fdc69f0b9db5b62d474e96642d0bfeec025c9682c54e5955375556c5c",
+          "status": "bound_inquiry_delivery_replayed",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "paired-replay": {
+          "request_sha256": "d817c4813a2eb3214dca0efe8e1952d652b0528d0baab10e06da9dffe2500df6",
+          "response_sha256": "cd1a989fdc69f0b9db5b62d474e96642d0bfeec025c9682c54e5955375556c5c",
+          "status": "bound_operation_group_observed",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "separation": {
+          "request_sha256": "fa066bf055c4ae6f8a23e4fd01a1ceacd0ef5dd27a9067229af5edcbe05a6a71",
+          "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "status": "cancelled_by_user",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": null,
+          "semantic_completion_satisfied": null
+        },
+        "size": {
+          "request_sha256": "d174454ad47f6fad2c19d09c769ab1e5479cfa8d369651e40962122afb6466d5",
+          "response_sha256": "0a243778725d692502091ba8985311394f2ff447b5397f57fb40cce338c8cee6",
+          "status": "checked_scale_diagram",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "two-roll": {
+          "request_sha256": "5b18d2f2ce674a706171260f8b8a482cd66e6b3aadb07999240127c92db7378e",
+          "response_sha256": "0de616dd7a099be4a1eced036b1435d308e54efe64faefd88ccc439e40e188d5",
+          "status": "checked_composite_calculation",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "visible-workflow": {
+          "request_sha256": "a7f4becd6f043ebdbad2da135b4d34a547513798265703685d8c0a819e633041",
+          "response_sha256": "32b7c36a1bb1be0de49cdda7736ca3245ea161b28ba6b237122e24b0cfdc3c9b",
+          "status": "bound_operation_observed",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        }
+      }
+    },
+    {
+      "commit": "7e3aecd1b9cc52f028e975987ada3ce6060f7479",
+      "shell_sha256": "fc24a867d4879544c9da8cbc55bbb1bf01f82c71210b57e674eb4de443332f7c",
+      "launch_mode": "signed_app",
+      "source_current": true,
+      "verified": true,
+      "certification_ready": true,
+      "conversation_ready": true,
+      "integrity_blockers": [],
+      "cases": {
+        "after-restart": {
+          "request_sha256": "843d8e201cf696f93d728759b107f140644ee7a0b4f99b5dcdd801f690b3a456",
+          "response_sha256": "27e071e54fc0dd19db3463439668e5dd1fc4ec15a1de8adfcf45b994280a2f52",
+          "status": "native_problem_checked",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "archive": {
+          "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+          "response_sha256": "cd1a989fdc69f0b9db5b62d474e96642d0bfeec025c9682c54e5955375556c5c",
+          "status": "bound_inquiry_delivery_replayed",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "known": {
+          "request_sha256": "f58b62ccfc3ac8f0fa7ca8f7112ba9a7340b06ad23e256b02ffeb31ca70ffc90",
+          "response_sha256": "8757b6707f3e67135e76df3505cc2d22308f129290a26537db269226425a5461",
+          "status": "native_problem_checked",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "scope": {
+          "request_sha256": "843d8e201cf696f93d728759b107f140644ee7a0b4f99b5dcdd801f690b3a456",
+          "response_sha256": "c486563ad62c205abf0b205034cd94a76338b362a4351eea7717873a3b869467",
+          "status": "cognitive_engine",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": true
+        },
+        "self-compare": {
+          "request_sha256": "c8d2e1355e4b33c9ede76c014079113ac8c3868829718e22010c175003e5f57f",
+          "response_sha256": "64f80245e01b68e899b2cfa6278c078d9ff19f4ca5c9fef5abf68addb1a56dfb",
+          "status": "cognitive_engine_served_unfinished",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": null,
+          "response_authority_proven": false,
+          "semantic_completion_satisfied": false
+        },
+        "separation": {
+          "request_sha256": "fa066bf055c4ae6f8a23e4fd01a1ceacd0ef5dd27a9067229af5edcbe05a6a71",
+          "response_sha256": "b46e5298c9829bbe009e721d29f5581bc192118049aa2fe1dbe98a7fcb87a51e",
+          "status": "checked_scale_diagram",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": true
+        },
+        "unknown": {
+          "request_sha256": "d2a1ddc286736a142eda89979b1de6e8731b430a81016e5ce016ed43b929c34d",
+          "response_sha256": "5c7d1f0e7f739d538909b534e6eb9989240bca8389278bd75e71aa4b9ce0ed3a",
+          "status": "scale_dimensions_needed",
+          "own": 200,
+          "other_session": 404,
+          "model_generation_used": false,
+          "response_authority_proven": true,
+          "semantic_completion_satisfied": false
+        }
+      }
+    }
+  ],
+  "render_replay": [
+    {
+      "engine": "chromium",
+      "width": 620,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    },
+    {
+      "engine": "chromium",
+      "width": 280,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    },
+    {
+      "engine": "chromium",
+      "width": 960,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    },
+    {
+      "engine": "webkit",
+      "width": 620,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    },
+    {
+      "engine": "webkit",
+      "width": 280,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    },
+    {
+      "engine": "webkit",
+      "width": 960,
+      "diagrams": 2,
+      "diameter_ratio": 0.27270444200282534,
+      "separation_in_earth_radii": 60.335897033432744,
+      "overflow": 0
+    }
+  ]
+}
