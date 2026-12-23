@@ -894,7 +894,13 @@ def _looks_like_code_body(text: Any) -> bool:
     return code_like_lines / len(lines) >= threshold
 
 
-def _has_incomplete_code_response(text: Any) -> bool:
+def _has_incomplete_code_response(text: Any, *, generation_stop_reason: Any = "") -> bool:
+    """Whether this is code that stops partway.
+
+    Where her model ended the reply itself, only a closed block of code can say so, by its own last line. The rest goes by
+    how the lines look, and lines that end in commas or open with "for" and "if" are found in verse and in lists too. LIVE 23
+    December 2026: a finished reply of 888 characters was taken for unfinished code, and the person got no answer.
+    """
     from .response_reliability import (
         _FENCED_BLOCK_RE,
     )
@@ -902,10 +908,13 @@ def _has_incomplete_code_response(text: Any) -> bool:
     raw = str(text or "").strip()
     if not raw:
         return False
-    if raw.count("```") % 2:
+    ended_by_the_model = her_model_ended_it(generation_stop_reason)
+    if raw.count("```") % 2 and not ended_by_the_model:
         return True
 
     blocks = list(_FENCED_BLOCK_RE.finditer(raw))
+    if ended_by_the_model and not blocks:
+        return False
     bodies = [block.group("body") or "" for block in blocks] if blocks else [raw]
     for body in bodies:
         if not _looks_like_code_body(body):

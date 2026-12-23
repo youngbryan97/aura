@@ -6574,7 +6574,7 @@ def _model_text_integrity_reasons(
             reasons.append(internal_task_reason)
         if _GENERIC_ASSISTANT_RE.search(raw):
             reasons.append("generic_assistant_language")
-        if _has_incomplete_code_response(raw):
+        if _has_incomplete_code_response(raw, generation_stop_reason=generation_stop_reason):
             reasons.append("incomplete_code_response")
         return reasons
 
