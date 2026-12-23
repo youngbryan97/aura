@@ -111,6 +111,19 @@ def test_october_is_asked_from_the_half_nobody_opened_unless_its_own_questions_a
         arm._to_ask(Namespace(**{**asking, "ids": tmp_path / "ids"}))
 
 
+def test_a_question_asked_because_it_was_asked_before_is_marked_and_left_out_of_the_score(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(arm, "every_request", lambda: _cases(6))
+    named = tmp_path / "ids"
+    named.write_text("math500-1\nbbeh-4\n")
+    args = Namespace(output=tmp_path, math=2, ifbench=0, bbeh_per_task=0, earlier=[], ids=named)
+    asked = arm._to_ask(args)
+    assert {case["id"]: case["half"] for case in asked} == {"math500-1": arm.AGAIN, "bbeh-4": arm.AGAIN}
+    assert all("half" not in case for case in arm._to_ask(Namespace(**{**vars(args), "ids": None})))
+    named.write_text("math500-9")
+    with pytest.raises(SystemExit):
+        arm._to_ask(args)
+
+
 def test_a_planning_problem_is_unseen_only_where_it_was_never_asked_and_any_plan_that_works_is_right(monkeypatch, tmp_path):
     """Two blocks to be swapped over. A longer plan than the benchmark's own is as right, and one that breaks a rule is wrong."""
     from outside_bar import planbench

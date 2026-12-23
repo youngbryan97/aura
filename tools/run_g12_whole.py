@@ -6,13 +6,15 @@ a hash of each request's own id, fixed before any is asked: a run stopped early 
 
     run_g12_whole.py ask --output DIR [--math N] [--ifbench N] [--bbeh-per-task N] [--base URL]
     run_g12_whole.py ask --output DIR --earlier simpleqa=100 musr=40 [--ids FILE]
+    run_g12_whole.py ask --output DIR --ids FILE
     run_g12_whole.py score --output DIR --alone-math DIR --alone-bbeh DIR [--grader DIR]
 
 A row is written once. One that broke is moved to ``broken/`` by ``--again ID --because COMMIT``, which keeps it beside the
 commit that repaired what broke it, and the request is asked again.
 
 ``--earlier`` asks the benchmarks October measured instead, from the half that was never opened. ``--ids`` names questions of the
-other half, the ones October asked, to be asked again and marked as practice.
+other half, the ones October asked, to be asked again and marked as practice. Without ``--earlier`` it names questions of the three
+benchmarks themselves that she was asked before this. They were not picked by the hash, so they are marked and the score leaves them out.
 """
 
 from __future__ import annotations
@@ -95,6 +97,8 @@ ASKED_BEFORE = Path(__file__).with_name("g12_planning_asked_before.json")
 #: The same puzzles made new for a run (tools/new_planning_puzzles.py), so that nobody can have met them.
 NEW_PLANNING = tuple(f"{name}_new" for name in PLANNING)
 EARLIER = (*HALVED, *PLANNING, *NEW_PLANNING)
+#: How a question of the three benchmarks is marked when it is asked because she was asked it before, and not because of its place.
+AGAIN = "asked before"
 
 
 def earlier_requests(names: Iterable[str], part: str) -> list[dict[str, Any]]:
@@ -251,6 +255,12 @@ def _row_path(output: Path, case: dict[str, Any]) -> Path:
 
 
 def _to_ask(args: argparse.Namespace) -> list[dict[str, Any]]:
+    if not args.earlier and args.ids:
+        wanted = set(args.ids.read_text(encoding="utf-8").split())
+        named = [{**case, "half": AGAIN} for case in every_request() if case["id"] in wanted]
+        if missing := wanted - {case["id"] for case in named}:
+            raise SystemExit(f"{len(missing)} of those ids are in none of the three benchmarks")
+        return sorted(named, key=_place)
     if not args.earlier:
         return chosen(every_request(), math=args.math, ifbench=args.ifbench, bbeh_per_task=args.bbeh_per_task)
     most = {name: int(count) for name, count in (one.split("=", 1) for one in args.earlier)}
@@ -320,6 +330,7 @@ def score(args: argparse.Namespace) -> int:
     before = asked_before()
     result: dict[str, Any] = {}
     rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((output / "rows").glob("*.json"))]
+    rows = [row for row in rows if row.get("half") != AGAIN]
     for benchmark, (directory, key) in alone.items():
         hers = {}
         for row in rows:
@@ -380,7 +391,7 @@ def main() -> int:
     asking.add_argument("--ifbench", type=int, default=100)
     asking.add_argument("--bbeh-per-task", type=int, default=2)
     asking.add_argument("--earlier", nargs="*", default=[], metavar="NAME=N", help=f"October's benchmarks: {', '.join(EARLIER)}")
-    asking.add_argument("--ids", type=Path, help="with --earlier: these questions of the practice half")
+    asking.add_argument("--ids", type=Path, help="these questions, which she was asked before")
     asking.add_argument("--base", default="http://127.0.0.1:8123")
     asking.add_argument("--commit", required=True, help="the commit the copy being asked was started from")
     asking.add_argument("--again", nargs="*", default=[], help="ids of rows that broke, to be asked again")
