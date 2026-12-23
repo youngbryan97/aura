@@ -239,15 +239,24 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
         fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
         inputs=question.inputs,
     )
-    proof["source_sha256"] = source
     degree = proof["degree"]
-    if degree == 1:
+    if proof["reason"] == "no_fit":
+        from core.reasoning.observed_quotients import predict_observed_affine_quotient
+
+        polynomial = proof
+        proof = predict_observed_affine_quotient(
+            fields=question.fields, rows=tuple((row.inputs, row.output) for row in question.observations),
+            inputs=question.inputs,
+        )
+        proof["polynomial_obstruction"] = polynomial
+        scope = (f"Polynomial rules through degree {degree} failed the observations. "
+                 "Assuming a ratio of two affine expressions defined at every observed point and the requested point.")
+    elif degree == 1:
         scope = "Assuming a constant plus a weighted sum of the measured quantities."
-    elif proof["reason"] == "no_fit":
-        scope = f"The search checked rational polynomial rules through degree {degree}."
     else:
         scope = (f"Lower-degree polynomial rules failed the observations. "
                  f"Assuming a polynomial of degree at most {degree}.")
+    proof["source_sha256"] = source
     if proof["status"] == "proved":
         method = (f"{scope} Every fitting rule in this family gives {proof['result']}. "
                   "The exact combination of the observations verifies that value.")
@@ -265,6 +274,8 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
         else:
             terms = ", ".join(f"{field} = {value}" for field, value in pairs)
             method += f" An observation with {terms} would distinguish these two rules."
+    elif proof["reason"] == "no_defined_fit":
+        method = f"{scope} No such ratio fits with a nonzero denominator at those points."
     else:
         method = f"{scope} The observations are inconsistent with that family of rules."
     return asked, "an unresolved result", method, proof

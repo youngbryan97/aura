@@ -234,6 +234,19 @@ model generations. This establishes the bounded offline instrument
 and its actual Chromium readbacks. Native desktop discovery and signed
 runtime replay remain open.
 
+The numeric observation reader can now check ratios of affine expressions
+after refuting the supported polynomial families. It normalizes the
+denominator at the requested point. Linear equations establish agreement
+or produce rival rules, and explicit nonzero obligations prevent a
+singular denominator from satisfying a measurement. An independently
+checked row-space certificate establishes the result or a contradiction.
+When fitting ratios disagree, the cross-product and denominator root
+bounds identify a rational measurement that can distinguish them.
+Seventy-six focused prose and native-ingress tests passed. Another 160
+generated laws across one to four measured dimensions agreed with
+the generating functions and independent checks of the certificates.
+The claim is conditional on the stated mathematical family and domain.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

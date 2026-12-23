@@ -605,3 +605,92 @@ def test_non_affine_rivals_produce_a_discriminating_real_input_not_a_feature_vec
         assert apply(query, witness) == Fraction(witness["prediction"])
         assert apply(probe, witness) == Fraction(predicted)
     assert len(set(proof["proposed_observation"]["predictions"])) == 2
+
+
+RATIONAL_RECIPROCAL = (
+    "When the resistance is 0, the output is 1/2. "
+    "When the resistance is 1, the output is 1/3. "
+    "When the resistance is 2, the output is 1/4. "
+    "When the resistance is 3, the output is 1/5. "
+    "When the resistance is 4, the output is 1/6. "
+    "When the resistance is 1/2, what is the output?"
+)
+
+
+def test_rational_quotient_is_grounded_when_the_checked_polynomials_fail():
+    from fractions import Fraction
+    from core.cognition.observation_prediction import predict_from_observations
+
+    _, result, method, proof = predict_from_observations({"text": RATIONAL_RECIPROCAL})
+    assert result == "2/5" and proof["status"] == "proved"
+    assert proof["family"] == "exact_affine_quotient"
+    assert proof["polynomial_obstruction"]["reason"] == "no_fit"
+    assert "defined at every observed point" in method
+    witness = proof["witness"]
+    n, d = (tuple(map(Fraction, witness[key])) for key in ("numerator", "denominator"))
+    assert d[0] + d[1] / 2 == 1
+    assert all((n[0] + n[1] * x) / (d[0] + d[1] * x) == Fraction(1, x + 2) for x in range(5))
+
+    # The row weights certify the numerator at the normalized query.
+    rows = [[Fraction(1), Fraction(x), -Fraction(1, x + 2), -Fraction(x, x + 2)] for x in range(5)]
+    rows.append([0, 0, 1, Fraction(1, 2)])
+    weights = tuple(map(Fraction, proof["observation_weights"]))
+    assert [sum(w * row[i] for w, row in zip(weights, rows, strict=True)) for i in range(4)] == [1, Fraction(1, 2), 0, 0]
+    assert weights[-1] == Fraction(2, 5)
+
+
+def test_quotient_singularities_are_not_silently_treated_as_fitting_cases():
+    from fractions import Fraction
+    from core.reasoning.observed_quotients import predict_observed_affine_quotient
+
+    rows = [((i,), Fraction(1, i + 2)) for i in range(5)]
+    proof = predict_observed_affine_quotient(fields=("x",), rows=rows, inputs=(-2,))
+    assert proof["reason"] == "no_defined_fit" and "contradiction_weights" in proof
+    coefficients = [[1, i, -y, -i * y] for (i,), y in rows] + [[0, 0, 1, -2]]
+    weights = tuple(map(Fraction, proof["contradiction_weights"]))
+    assert all(sum(w * row[col] for w, row in zip(weights, coefficients, strict=True)) == 0 for col in range(4))
+    assert weights[-1] == 1
+    broken = [((0,), 1), ((0,), 2)]
+    proof = predict_observed_affine_quotient(fields=("x",), rows=broken, inputs=(1,))
+    assert proof["reason"] == "no_defined_fit" and proof["singular_observation"] in (0, 1)
+    weights = tuple(map(Fraction, proof["singularity_weights"]))
+    assert [sum(w * row[col] for w, row in zip(weights, [[1, 0, -1, 0], [1, 0, -2, 0], [0, 0, 1, 1]], strict=True))
+            for col in range(4)] == [0, 0, 1, 0]
+    assert weights[-1] == 0
+
+
+def test_underdetermined_quotients_offer_a_valid_distinguishing_measurement():
+    from fractions import Fraction
+    from core.reasoning.observed_quotients import predict_observed_affine_quotient
+
+    rows = [((x, x), Fraction(1, x + 2)) for x in range(5)]
+    query = (Fraction(1, 2), Fraction(3, 2))
+    proof = predict_observed_affine_quotient(fields=("first", "second"), rows=rows, inputs=query)
+    assert proof["reason"] == "ambiguous"
+    probe = tuple(map(Fraction, proof["proposed_observation"]["inputs"]))
+
+    def evaluate(point, rule):
+        terms = [1, *point]
+        nums, dens = (tuple(map(Fraction, rule[name])) for name in ("numerator", "denominator"))
+        return sum(x * y for x, y in zip(terms, nums, strict=True)) / sum(x * y for x, y in zip(terms, dens, strict=True))
+
+    assert probe != query and probe not in [point for point, _ in rows]
+    for witness, projected in zip(proof["witnesses"], proof["proposed_observation"]["predictions"], strict=True):
+        assert all(evaluate(point, witness) == y for point, y in rows)
+        assert evaluate(query, witness) == Fraction(witness["prediction"])
+        assert evaluate(probe, witness) == Fraction(projected)
+    assert len(set(proof["proposed_observation"]["predictions"])) == 2
+
+
+def test_quotient_proof_extends_to_interactions_between_unfamiliar_measurements():
+    from fractions import Fraction
+    from itertools import product
+    from core.reasoning.observed_quotients import predict_observed_affine_quotient
+
+    def law(x, y):
+        return Fraction(3 + 2 * x - y) / Fraction(4 + x + 2 * y)
+
+    rows = [((x, y), law(x, y)) for x, y in product(range(4), repeat=2)]
+    query = (Fraction(1, 2), Fraction(3, 4))
+    proof = predict_observed_affine_quotient(fields=("depth", "delay"), rows=rows, inputs=query)
+    assert proof["status"] == "proved" and Fraction(proof["result"]) == law(*query)
