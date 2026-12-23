@@ -133,9 +133,11 @@ class InquiryResultCount:
     topic_aliases: frozenset[str] = frozenset()
     delivery_to_caller: str | None = None
     presentation: str | None = None
+    addressed_delivery_aliases: frozenset[str] = frozenset()
+    provides_source_link: bool = False
 
     def __post_init__(self) -> None:
-        names = (self.unit, self.topic_relation, *self.unit_aliases, *self.topic_aliases)
+        names = (self.unit, self.topic_relation, *self.unit_aliases, *self.topic_aliases, *self.addressed_delivery_aliases)
         names += tuple(verb for verb in (self.delivery, self.delivery_to_caller, self.presentation) if verb is not None)
         if any(not term.isalpha() or term != term.casefold() for term in names):
             raise ValueError("a result limit needs an exact unit and topic relation")
@@ -147,7 +149,10 @@ class InquiryResultCount:
         return word == self.topic_relation or word in self.topic_aliases
 
     def delivers(self, predicate: str) -> bool:
-        return predicate in (self.delivery, self.delivery_to_caller, self.presentation)
+        return predicate in (self.delivery, self.delivery_to_caller, self.presentation) or self.addressed_to_caller(predicate)
+
+    def addressed_to_caller(self, predicate: str) -> bool:
+        return predicate == self.delivery_to_caller or predicate in self.addressed_delivery_aliases
 
 
 @dataclass(frozen=True, slots=True)

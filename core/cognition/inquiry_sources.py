@@ -228,7 +228,7 @@ def _requested_result_count(
         return None
     name, info, rule = fields[0]
     audience: set[int] = set()
-    if delivery and root.lemma_ in (rule.delivery_to_caller, rule.presentation):
+    if delivery and (rule.addressed_to_caller(root.lemma_) or root.lemma_ == rule.presentation):
         recipients = [
             ({word.i}, word) for word in root.children if word.dep_ in {"dative", "iobj"} and word.pos_ == "PRON"
         ]
@@ -237,7 +237,7 @@ def _requested_result_count(
             if edge.dep_ in {"prep", "dative"} and edge.lemma_ == "to"
             for word in edge.children if word.dep_ == "pobj" and word.pos_ == "PRON"
         )
-        if len(recipients) > 1 or (not recipients and root.lemma_ == rule.delivery_to_caller):
+        if len(recipients) > 1 or (not recipients and rule.addressed_to_caller(root.lemma_)):
             return None
         if recipients:
             (audience, recipient), = recipients
@@ -1301,6 +1301,36 @@ def _inquiry_delivery_setting(
     return None
 
 
+def _delivered_source_link(form: type, root: Any, count: int) -> set[int]:
+    """Bind the result's own address when the source always supplies one."""
+    rules = [rule for info in form.model_fields.values() for rule in info.metadata
+             if isinstance(rule, InquiryResultCount) and rule.delivers(root.lemma_) and rule.provides_source_link]
+    if len(rules) != 1:
+        return set()
+    rule, = rules
+    results = [word for word in root.children
+               if word.dep_ in {"dobj", "obj"} and rule.names_unit(word.lemma_)]
+    if len(results) != 1:
+        return set()
+    result, = results
+    prepositions = [word for head in (result, root) for word in head.children
+                    if word.dep_ == "prep" and word.lemma_ == "with"]
+    if len(prepositions) != 1:
+        return set()
+    edge, = prepositions
+    objects = tuple(edge.children)
+    if len(objects) != 1 or objects[0].dep_ != "pobj" or objects[0].lemma_ != "link":
+        return set()
+    link, = objects
+    possessive = "its" if count == 1 else "their"
+    if not any(word.dep_ == "poss" and word.lower_ == possessive for word in link.children):
+        return set()
+    if any(tuple(word.children) or (word.dep_, word.lower_) not in {("poss", possessive), ("compound", "source")}
+           for word in link.children):
+        return set()
+    return {edge.i, *(word.i for word in link.subtree)}
+
+
 def _read_delivery_clause(form: type, document: Any, clause: tuple[Any, ...]) -> str | dict[str, Any] | None:
     requested = requested_predicates(document)
     predicates = [word for word in clause if word.i in requested]
@@ -1319,6 +1349,7 @@ def _read_delivery_clause(form: type, document: Any, clause: tuple[Any, ...]) ->
         name, value, count_terms = count
         settings[name] = value
         covered.update(count_terms)
+        covered.update(_delivered_source_link(form, root, value))
     if any(word.i not in covered and not (word.is_space or word.is_punct) for word in clause):
         return None
     return settings

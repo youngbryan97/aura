@@ -637,3 +637,27 @@ def test_interrogative_reattachment_keeps_the_count_source_and_question_span():
         EnhancedWebSearchSkill, WebSearchInput, f"Find 6 web results on {topic} and then email them", scope=scope,
     )
     assert arguments is None
+
+
+def test_delivering_results_with_source_links_uses_the_registered_output_contract():
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    requests = [
+        ("Search the web for the latest NASA science news and tell me one result with its source link.",
+         "the latest NASA science news", 1),
+        ("Search the web for satellite mapping and give me two articles with their links.",
+         "satellite mapping", 2),
+    ]
+    for request, topic, count in requests:
+        result, problem = bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, request, scope=scope)
+        assert not problem
+        assert result == {"query": topic, "num_results": count}
+
+    for change in ("tell them", "send me", "tell me one result with my link", "tell me one result with its price"):
+        request = requests[0][0].split(" and ")[0] + " and " + (
+            change if "one result" in change else change + " one result with its source link"
+        )
+        result, _ = bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, request, scope=scope)
+        assert result is None
