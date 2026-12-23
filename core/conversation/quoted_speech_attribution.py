@@ -72,6 +72,12 @@ def _visible(text: str) -> str:
     return _masked(text, (match.span() for match in _LITERAL.finditer(text)))
 
 
+def speaker_framing(text: str) -> str:
+    """Keep speaker context outside quotations and code at its original offsets."""
+    outside = _visible(text)
+    return _masked(outside, quotation_spans(outside, include_unclosed=True))
+
+
 def _sentence_spans(text: str, quotes: tuple[tuple[int, int], ...]) -> tuple[tuple[int, int], ...]:
     spans = []
     start = 0

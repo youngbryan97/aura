@@ -143,7 +143,6 @@ _FRAME_PATTERNS: Dict[str, List[re.Pattern]] = {
     ],
     "playful": [
         re.compile(r'\b(lol|lmao|haha|hehe|💀|😂|ngl|bruh|got \'em|bro|dude)\b', re.IGNORECASE),
-        re.compile(r'(!{2,}|\?{2,}|\.{3,}|\bwait\b)', re.IGNORECASE),
     ],
     "excited": [
         re.compile(r'(!{1,})', re.IGNORECASE),
@@ -174,10 +173,6 @@ _REGISTER_CUES: Dict[str, List[str]] = {
 # Humor signal detection
 _HUMOR_PATTERNS: Dict[str, re.Pattern] = {
     "hyperbole": re.compile(r'\b(literally|absolutely|completely|in hell|i am DEAD|worst.*ever|kill me)\b', re.IGNORECASE),
-    "understatement": re.compile(r'\b(not (great|ideal|good|amazing)|a bit|slightly|kind of rough)\b', re.IGNORECASE),
-    "absurdist": re.compile(r'\b(wait|hold on|actually|think about it|hear me out)\b', re.IGNORECASE),
-    "callback": re.compile(r'\b(remember when|like (before|earlier|when)|same one|speaking of)\b', re.IGNORECASE),
-    "punchline": re.compile(r'\b(anyway|so yeah|the thing is|and that\'s|turns out)\b', re.IGNORECASE),
 }
 
 
@@ -279,8 +274,14 @@ class ConversationalDynamicsEngine:
         state.floor_state = "open"  # User just spoke, floor is now open
         state.turns_since_user_spoke = 0
 
+        # Quoted material can still be the topic or an operand. Its question
+        # marks, affect and register belong to the quoted speaker.
+        from core.conversation.quoted_speech_attribution import speaker_framing
+
+        own = speaker_framing(message).strip()
+
         # 2. Classify speech act and illocutionary intent
-        speech_act, illocutionary = self._classify_speech_act(message)
+        speech_act, illocutionary = self._classify_speech_act(own)
         state.last_speech_act = speech_act
         state.illocutionary_intent = illocutionary
 
@@ -294,7 +295,7 @@ class ConversationalDynamicsEngine:
             state.pending_question = None
 
         # 4. Detect emotional frame
-        frame, intensity = self._detect_emotional_frame(message)
+        frame, intensity = self._detect_emotional_frame(own)
         state.partner_frame = frame
         state.partner_intensity = intensity
 
@@ -308,15 +309,15 @@ class ConversationalDynamicsEngine:
             state.partner_trajectory = "stable"
 
         # 5. Register detection
-        state.register = self._detect_register(message)
-        state.accommodation_cues = self._extract_accommodation_cues(message)
+        state.register = self._detect_register(own)
+        state.accommodation_cues = self._extract_accommodation_cues(own)
         state.in_group_active = state.register in ("casual", "intimate", "playful")
 
         # 6. Humor detection
-        humor_type = self._detect_humor(message)
+        humor_type = self._detect_humor(own)
         state.humor_frame_active = humor_type is not None
         state.humor_type = humor_type
-        state.escalation_invited = humor_type in ("hyperbole", "absurdist") or frame == "playful"
+        state.escalation_invited = bool(humor_type and frame == "playful" and speech_act == "joke")
 
         # 7. Topic tracking
         keywords = self._extract_keywords(message)
@@ -347,14 +348,14 @@ class ConversationalDynamicsEngine:
                 anchor.is_resolved = True
 
         # 8. Open thread detection
-        self._detect_open_threads(message, speech_act, state)
+        self._detect_open_threads(own, speech_act, state)
 
         # 9. Multi-message stream detection — check if message is very short
         # (single words or fragments suggest more is coming)
         state.multi_message_stream = len(message.split()) <= 2 and not message.endswith("?")
 
         # 10. Epistemic stance
-        state.partner_epistemic_mode = self._detect_epistemic_mode(message)
+        state.partner_epistemic_mode = self._detect_epistemic_mode(own)
 
         # 11. Face threat assessment
         state.challenge_is_face_threat = state.partner_intensity > 0.6 and state.partner_frame in ("serious", "vulnerable")
@@ -463,9 +464,6 @@ class ConversationalDynamicsEngine:
         for humor_type, pattern in _HUMOR_PATTERNS.items():
             if pattern.search(message):
                 return humor_type
-        # Letter elongation = performative humor/emphasis
-        if re.search(r'(.)\1{2,}', message):
-            return "hyperbole"
         return None
 
     def _extract_keywords(self, message: str) -> List[str]:

@@ -104,7 +104,9 @@ def may_read_local_watch_history() -> bool:
     return scope is None or scope.includes_local_watch_history
 
 
-def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[str], list[str], str]:
+def _what_they_said(
+    scope: SharedPastScope, now: float, cue: str,
+) -> tuple[list[str], list[str], str, tuple[dict, ...]]:
     try:
         from core.conversation.persistence import get_persistence
 
@@ -114,11 +116,11 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
         recent = store.prior_statements(scope.session_id, before=now, limit=MOST_TURNS, **reader_options)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
         logger.debug("what the person said could not be read: %s", exc)
-        return [], [], ""
+        return [], [], "", ()
     # The uncued read uses the same scope and time cutoff. If that index
     # returned nothing, a corpus-wide full-text scan cannot find admissible speech.
     if not recent:
-        return [], [], ""
+        return [], [], "", ()
     related = []
     earlier_passages_pending = False
     if cue:
@@ -150,8 +152,16 @@ def _what_they_said(scope: SharedPastScope, now: float, cue: str) -> tuple[list[
         quote = json.dumps(content[:MOST_OF_A_TURN] + ("…" if len(content) > MOST_OF_A_TURN else ""), ensure_ascii=False)
         return f"[{at_utc} · turn {turn.turn_id}] {quote}" if cite else f"[{at_utc}] {quote}"
 
+    from core.conversation.borrowed_meaning import borrowed_readings
+
+    # A shared desktop may span earlier sessions. Private vocabulary belongs
+    # to this conversation alone. Never parse snippets from the search index.
+    links = borrowed_readings(
+        cue, [row for row in recent if row.session_id == scope.session_id and row.created_at >= now - SAID_WITHIN_S],
+        before=now,
+    )
     passages = sorted(related, key=lambda turn: (turn.created_at, turn.turn_id))
-    return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages], coverage
+    return [describe(turn, cite=False) for turn in dated], [describe(turn, cite=True) for turn in passages], coverage, links
 
 
 #: What ``describe`` writes for something the person said earlier: when, its turn where it is cited, and their words.
@@ -208,6 +218,7 @@ def _packed(lines: list[str], *, head: str, items: int) -> list[str]:
 class SharedPastRead:
     grounding: tuple[str, ...] = ()
     transcript_evidence: str = ""
+    reference_candidates: tuple[dict, ...] = ()
 
 
 def read_our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> SharedPastRead:
@@ -216,17 +227,23 @@ def read_our_shared_past(scope: SharedPastScope, *, now: float | None = None, cu
         return SharedPastRead()
     now = time.time() if now is None else now
     watched = list(dict.fromkeys(_what_they_watched())) if scope.includes_local_watch_history else []
-    said, related, coverage = _what_they_said(scope, min(now, scope.admitted_at), cue)
+    said, related, coverage, links = _what_they_said(scope, min(now, scope.admitted_at), cue)
     excerpt_heading = "Dated excerpts in chronological order from this transcript: "
     if coverage:
         excerpt_heading = f"{coverage}\n{excerpt_heading}"
+    if links:
+        data = json.dumps(links, ensure_ascii=True, separators=(",", ":"))
+        if len(data) <= ITEM_CHARS // 2:
+            heading = "Possible references to the speaker’s earlier words. Intent and permission remain open."
+            coverage = f"{heading}\n{data}\n{coverage}".strip()
+            excerpt_heading = f"{coverage}\nDated excerpts in chronological order from this transcript: "
     excerpts = _packed(related, head=excerpt_heading, items=1)
     transcript = excerpts[0].strip() if excerpts else coverage
     return SharedPastRead((
         *_packed(watched, head="What we watched together: ", items=1),
         *((transcript,) if transcript else ()),
         *_packed(said, head="Earlier dated statements from this conversation: ", items=ITEMS - 1 - bool(transcript)),
-    ), transcript)
+    ), transcript, links)
 
 
 def our_shared_past(scope: SharedPastScope, *, now: float | None = None, cue: str = "") -> list[str]:
