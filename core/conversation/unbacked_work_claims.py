@@ -115,6 +115,29 @@ def _is_set_as_a_title(line: str) -> bool:
         word.is_alpha and word.text.islower() and word.pos_ in ("NOUN", "PROPN", "VERB", "ADJ", "ADV") for word in read)
 
 
+def _labels_reckoning(opening: str) -> bool:
+    """Whether the opening is a label over some reckoning on the page: "Subtracting the first equation from the second",
+    "We are adding two numbers in base 13".
+
+    A label promises nothing. "I'll", "I'm" and "let me" do, and are never read here. Every verb has to be one that can be done with quantities
+    alone, read with its particle, and all it speaks of has to be something a calculation can hold. "Emailing the report" fails on
+    both, and so does a word the dictionary does not have. Read from her grammar and WordNet.
+    """
+    from core.conversation.escaped_controls import drawn_maths_spans
+    from core.language.english_grammar import parse
+    from core.language.what_a_word_names import can_be_in_a_sum, can_be_reckoning
+
+    for start, end in reversed(drawn_maths_spans(opening)):
+        opening = opening[:start] + "5" + opening[end:]
+    said = parse(re.sub(r"[*_`]+", "", opening))
+    if said is None or any(word.tag_ == "MD" or word.lower_ in ("i", "me") or word.lemma_.lower() in ("let", "go") for word in said):
+        return False
+    acts = [" ".join([word.lemma_, *(child.lower_ for child in word.children if child.dep_ == "prt")]) for word in said if word.pos_ == "VERB"]
+    named = [word.lemma_ for word in said if word.pos_ in ("NOUN", "PROPN") and word.dep_ not in ("compound", "poss", "nmod")]
+    somebody = any(word.pos_ == "PRON" and word.morph.get("Person") == ["2"] or word.morph.get("Gender") in (["Masc"], ["Fem"]) for word in said)
+    return bool(acts) and not somebody and all(map(can_be_reckoning, acts)) and all(map(can_be_in_a_sum, named))
+
+
 def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int, int], ...]) -> bool:
     """Whether what stands at ``start`` is a part of the page and no announcement: an equation, or the title of a
     section that has its section under it.
@@ -175,8 +198,10 @@ def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tup
     if not after:
         return False
     first, last = min(after)
-    return (introduces_equation(draft[start:colon if colon is not None else end], draft[first:last])
-            and bool(draft[max(last, end):].strip(" \n*_|")))
+    if not draft[max(last, end):].strip(" \n*_|"):
+        return False
+    opening = draft[start:colon if colon is not None else end]
+    return _labels_reckoning(opening) or introduces_equation(opening, draft[first:last])
 
 
 def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:

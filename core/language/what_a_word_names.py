@@ -37,15 +37,15 @@ from __future__ import annotations
 
 import functools
 import logging
-import re
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "leaves_it_the_kind_it_was", "name_one_thing",
+__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "leaves_it_the_kind_it_was", "name_one_thing",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
@@ -569,6 +569,55 @@ def only_of_the_mind(verb: str) -> bool | None:
     if verbs is None or not senses:
         return None
     return all(verbs.data[at:at + 16].split()[1] in _OF_THE_MIND for at in senses)
+
+
+#: Its files for verbs of change, thought and perception.
+_OF_RECKONING = frozenset({b"30", b"31", b"39"})
+
+
+@functools.lru_cache(maxsize=4096)
+def can_be_reckoning(verb: str) -> bool | None:
+    """Whether ``verb`` can be done with quantities alone: one of the three senses it is most often met in is of thought, perception or
+    change, or it is "use" or a way of putting one thing for another. Not where its first sense passes something on or makes a plan: "subtract", "compare" and "expand" can;
+    "email", "submit", "upload", "run" and "schedule" cannot. None where WordNet does not have it."""
+    verbs = _verbs()
+    senses = verbs.senses("_".join(verb.lower().split())) if verbs is not None else []
+    if verbs is None or not senses:
+        return None
+    elsewhere = frozenset(verbs.senses("communicate")[:2] + verbs.senses("send")[:1] + verbs.senses("transfer")[:3] + verbs.senses("plan")[:2])
+    if _has_ancestor(verbs, senses[0], elsewhere):
+        return False
+    thought = frozenset(verbs.senses("think")[:3])
+    return bool(an_act_of(verb, most=0, use=0) or an_act_of(verb, most=1, exchange=0)) or any(
+        verbs.data[at:at + 16].split()[1] in _OF_RECKONING or _has_ancestor(verbs, at, thought) for at in senses[:3])
+
+
+#: What a calculation is made of, by the noun it is found under, the mathematical ones last; and what is measured and yet belongs to
+#: somebody's days or money.
+_IN_A_SUM = ("quantity", "measure", "magnitude", "sequence", "shape", "mathematical_statement", "mathematical_process", "mathematical_notation",
+             "mathematical_relation", "pure_mathematics", "algorithm")
+_OF_A_LIFE = ("possession", "time_period", "time_unit", "money")
+#: What is said, written, kept or met with.
+_APART_FROM_IT = ("message", "meeting", "social_group")
+_KEPT_SOMEWHERE = ("written_communication", "record", "database")
+
+
+@functools.lru_cache(maxsize=4096)
+def can_be_in_a_sum(noun: str) -> bool | None:
+    """Whether ``noun`` can name part of a calculation. "Term", "root" and "remainder" can; "report", "budget", "tomorrow" and "log" cannot.
+
+    One of its senses has to be an amount, a shape, a sequence or something of mathematics, and not one of money or of the calendar.
+    Unless it is first of all mathematical, it may not be most often met as a message or a group of people, nor ever be a document
+    or a record. None where WordNet does not have it."""
+    nouns = _nouns()
+    senses = nouns.senses("_".join(noun.lower().split())) if nouns is not None else []
+    if nouns is None or not senses:
+        return None
+    if any(is_a(senses[0], kind) for kind in _IN_A_SUM[5:]):
+        return True
+    counted = any(is_a(at, kind) for at in senses for kind in _IN_A_SUM if not any(is_a(at, other) for other in _OF_A_LIFE))
+    kept = any(is_a(at, kind) for at in senses for kind in _KEPT_SOMEWHERE if not is_a(at, "mathematical_notation"))
+    return counted and not kept and not any(is_a(senses[0], kind) for kind in _APART_FROM_IT)
 
 
 @functools.lru_cache(maxsize=16384)

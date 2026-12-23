@@ -91,3 +91,37 @@ def test_an_equation_or_heading_cannot_certify_an_unrelated_operation(claim):
 ])
 def test_the_same_arithmetic_step_can_be_verified_on_the_page(step):
     assert not unbacked_work_claims(step)
+
+
+@pytest.mark.parametrize("label", [
+    "Subtracting the first equation from the second:",
+    "Adding the coefficients:",
+    "Computing each term:",
+    "Using the first two terms:",
+    "Breaking it down:",
+    "Testing the nearest squares:",
+    "Substituting the values:",
+    "We are adding two negative base-13 numbers:",
+])
+def test_a_label_over_reckoning_stays_with_the_work_under_it(label):
+    """23 December 2026: of 3,200 finished answers to closed questions, 109 lost lines like these, two of them with a whole table."""
+    assert not unbacked_work_claims(f"{label}\n\n$$2x = 6$$\n\nSo $x = 3$.")
+
+
+@pytest.mark.parametrize("claim", [
+    "Emailing the report:",
+    "Uploading the values:",
+    "Submitting the equations:",
+    "Checking the logs:",
+    "Looking up the constant online:",
+    "Using the calculator:",
+    "Increasing the budget:",
+    "Trying again tomorrow:",
+    "Asking her for the number:",
+    "I'll change the date:",
+    "I'm reading the meter:",
+    "Let me check the calendar:",
+    "Subtracting 2 and sending it:",
+])
+def test_a_label_over_work_done_elsewhere_is_still_a_claim(claim):
+    assert unbacked_work_claims(f"{claim}\n\n$$2x = 6$$\n\nSo $x = 3$.")
