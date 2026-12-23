@@ -53,17 +53,35 @@ def _anonymous_source(world: FiniteObservationWorld, proof: Mapping[str, Any]) -
     return FiniteOutcomeSource(world=anonymous, receipt=certificate)
 
 
+def finite_outcome_scope() -> str:
+    """Use the authenticated principal and surface of the current conversation."""
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    scope = current_shared_past_scope()
+    if scope is None:
+        return ""
+    if not scope.principal_id or not scope.principal_surface:
+        return "unresolved"
+    return canonical_request_hash({"surface": scope.principal_surface, "principal": scope.principal_id})
+
+
 class FiniteOutcomeMemory:
     """One worker's access to a bounded, shared library. No effect or execution authority."""
 
-    def __init__(self, path: Path | None = None) -> None:
+    def __init__(self, path: Path | None = None, *, scope: str | None = None) -> None:
         self.store = FloorPolicyMemory(path or state_root() / "data" / "finite_outcome_classes.sqlite3")
-        scope = os.environ.get("AURA_FINITE_OUTCOME_SCOPE", "")
+        scope = os.environ.get("AURA_FINITE_OUTCOME_SCOPE", "") if scope is None else scope
         self._family = f"{_FAMILY}:{scope}" if scope else _FAMILY
         self._retention_allowed = scope != "unresolved"
         self.reused_decisions = 0
         self.rejected = 0
         self.retained = False
+
+    @classmethod
+    def for_conversation(cls) -> FiniteOutcomeMemory | None:
+        scope = finite_outcome_scope()
+        return cls(scope=scope) if scope and scope != "unresolved" else None
 
     def boundary(self, world: FiniteObservationWorld, partition: Mapping[str, int]) -> dict[int, Outcome]:
         """Recheck sources, match structure, then lift only matching decisions into this task."""

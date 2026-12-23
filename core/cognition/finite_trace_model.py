@@ -233,6 +233,7 @@ def _action_evidence(
 
 def learn_finite_trace(
     spec: FiniteTraceSpec, *, inspected_controls: Collection[str] = (), memory: FiniteOutcomeMemory | None = None,
+    retain_outcomes: bool = True,
 ) -> dict[str, Any]:
     """Compile deterministic observations and independently enumerated outcomes."""
     retained = spec.prior_certificate
@@ -371,7 +372,7 @@ def learn_finite_trace(
         if retained is not None and recheck_finite_abstraction(world, retained):
             result.update(abstraction=retained, reuse="rechecked")
         else:
-            result["abstraction"] = abstract_finite_world(world, memory=memory)
+            result["abstraction"] = abstract_finite_world(world, memory=memory, retain_outcomes=retain_outcomes)
             if retained is not None:
                 result["reuse"] = "recomputed"
         result["world"] = world.model_dump(mode="json")

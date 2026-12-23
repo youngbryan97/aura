@@ -20,6 +20,7 @@ from core.cognition.finite_trace_acquisition import (
     acquire_public_history,
 )
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
+from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 from core.cognition.observed_task_learning import (
     ObservedTask,
     ObservedTaskEvaluation,
@@ -274,6 +275,7 @@ async def run_browser_observation_trial(
     load: Callable[[Any], Awaitable[Any]],
     *, storage_key: str, expected_value: str, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
+    memory: FiniteOutcomeMemory | None = None,
 ) -> dict[str, Any]:
     """Use trial_context(ExperimentBrowser(...)) and open_trial as host ports.
 
@@ -324,15 +326,21 @@ async def run_browser_observation_trial(
         def confirm() -> bool:
             return call(episode.confirm)
 
+        task = None
         try:
             if acquisition["model"]["status"] == "proved":
-                task = ObservedTask.from_trace(trace)
+                task = ObservedTask.from_trace(trace, memory=memory, retain_outcomes=False)
                 replay = replay_observed_task(task, port, confirm, max_actions=history_depth)
             else:
                 replay = _replay_success(trace, acquisition, port, confirm, history_depth)
         except TraceReadStopped as exc:
             return {"status": "unresolved", "reason": str(exc), "acquisition": acquisition}
-        return {"status": replay["status"], "reason": replay["reason"], "acquisition": acquisition, "replay": replay}
+        outcome = {"status": replay["status"], "reason": replay["reason"], "acquisition": acquisition, "replay": replay}
+        if memory is not None and task is not None:
+            if replay["status"] == "verified" and replay["reason"] == "goal_confirmed":
+                memory.keep(task.world, task.certificate)
+            outcome["outcome_memory"] = {"retained": memory.retained, "reused_decisions": memory.reused_decisions}
+        return outcome
 
     try:
         async with asyncio.timeout(60):

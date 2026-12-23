@@ -320,7 +320,7 @@ def _receipt(
 
 
 def abstract_finite_world(
-    world: FiniteObservationWorld, *, memory: FiniteOutcomeMemory | None = None,
+    world: FiniteObservationWorld, *, memory: FiniteOutcomeMemory | None = None, retain_outcomes: bool = True,
 ) -> dict[str, Any]:
     """Refine a partition, independently check its transitions, and solve its quotient."""
     from core.cognition.what_a_small_world_comes_to import worked_out_by_number
@@ -341,7 +341,7 @@ def abstract_finite_world(
             raise ValueError("the quotient did not settle on the declared transition model")
         outcomes = list(zip(map(int, solved.forced), map(int, solved.turns), strict=True))
     receipt = _receipt(snapshot, partition, outcomes, _checked_policy(quotient, partition, outcomes))
-    if memory is not None:
+    if memory is not None and retain_outcomes:
         memory.keep(snapshot, receipt)
     return receipt
 

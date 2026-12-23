@@ -36,9 +36,10 @@ class ObservedTask:
     _environment_resolvers: frozenset[str] = frozenset()
 
     @classmethod
-    def from_trace(cls, trace: FiniteTraceSpec, *, memory: FiniteOutcomeMemory | None = None) -> ObservedTask:
+    def from_trace(cls, trace: FiniteTraceSpec, *, memory: FiniteOutcomeMemory | None = None,
+                   retain_outcomes: bool = True) -> ObservedTask:
         snapshot = trace.model_copy(deep=True)
-        result = learn_finite_trace(snapshot, memory=memory)
+        result = learn_finite_trace(snapshot, memory=memory, retain_outcomes=retain_outcomes)
         if result["status"] != "proved":
             raise ValueError("task learning requires a closed observed trace")
         world = FiniteObservationWorld.model_validate(result["world"])

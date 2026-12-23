@@ -68,6 +68,7 @@ class BrowserWorkflowSkill(BaseSkill):
 
     async def execute(self, params: BrowserWorkflowInput, context: dict[str, Any]) -> dict[str, Any]:
         from core.cognition.browser_observation_trials import run_browser_observation_trial
+        from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
         from core.making.experiment_browser import open_experiment_browser, open_trial_document, trial_context
         from playwright.async_api import Error as PlaywrightError
 
@@ -82,7 +83,7 @@ class BrowserWorkflowSkill(BaseSkill):
                     lambda: trial_context(browser), load, storage_key=spec.storage_key,
                     expected_value=spec.expected_value, history_depth=spec.history_depth,
                     observation_budget=spec.observation_budget, transition_budget=spec.transition_budget,
-                    close_inventory=spec.close_inventory,
+                    close_inventory=spec.close_inventory, memory=FiniteOutcomeMemory.for_conversation(),
                 )
         except (OSError, PlaywrightError, TimeoutError) as exc:
             return {"ok": False, "effect_verified": False, "error": f"Browser trial unavailable ({type(exc).__name__})."}
@@ -98,5 +99,12 @@ class BrowserWorkflowSkill(BaseSkill):
             return {"ok": False, "effect_verified": False, "receipt": result,
                     "error": f"The trial remains open ({receipt.get('reason', 'unknown result')})."}
         actions = receipt["replay"]["actions"]
+        text = (f"Learned a {len(actions)}-action workflow and confirmed the requested stored record "
+                "after replay in a fresh browser context.")
+        memory = receipt.get("outcome_memory", {})
+        if memory.get("reused_decisions"):
+            text += f" Reused {memory['reused_decisions']} checked decision classes from earlier tasks."
+        if memory.get("retained"):
+            text += " Saved the verified outcome classes for future tasks."
         return {"ok": True, "effect_verified": True, "receipt": result,
-                "message": f"Learned a {len(actions)}-action workflow and confirmed the requested stored record after replay in a fresh browser context. Receipt {result['receipt_sha256']}."}
+                "message": f"{text} Receipt {result['receipt_sha256']}."}

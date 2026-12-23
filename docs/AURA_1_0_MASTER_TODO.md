@@ -174,6 +174,20 @@ The browser and effect-owner suite passed 28 tests. The related maker
 and browser subset passed 24 tests with one skip. The trial remains
 limited to an explicitly supplied offline instrument and storage goal.
 
+The registered browser workflow capability accepts a complete, explicitly
+supplied trial document and observable storage goal. It explores only
+the isolated document's native controls. Its bound owner-chat test
+completed the workflow through the normal capability response path,
+using the real Chromium instrument with zero model generations.
+The outcome includes a digest of the admitted trial and its observed
+receipt. Closed models can consult the principal's existing anonymous
+outcome classes when choosing the checked replay policy. New classes
+are retained only after independent goal confirmation. Two different
+browser documents reused decision classes within the same authenticated
+principal, and a different principal reused none. A pagehide handler
+that undid the write prevented retention. The focused browser, memory,
+finite task and chat tests passed 137 cases. Signed replay is open.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)
