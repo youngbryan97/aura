@@ -143,6 +143,11 @@ _DRIFT_PATTERNS = [
 _DRIFT_RE = re.compile("|".join(f"(?:{p})" for p in _DRIFT_PATTERNS), flags=re.IGNORECASE | re.MULTILINE)
 
 
+#: How many times over a round may come again where what is written has reason to repeat itself.
+_PATIENCE = 8
+_WORD_OR_MARK = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)*|[^\w\s]|_")
+
+
 # ── The Sentinel ────────────────────────────────────────────────────────
 
 class TokenSentinel:
@@ -215,6 +220,10 @@ class TokenSentinel:
         self._steering_hooks = steering_hooks or []
         self._boundary_context = boundary_context
         self._prompt = str(prompt or "")
+        asked = _WORD_OR_MARK.findall(self._prompt.lower())
+        self._asked_words = " " + " ".join(one for one in asked if one[0].isalnum()) + " "
+        self._asked_marks = " " + " ".join(asked) + " "
+        self._most_named = max((int(one) for one in asked if one.isdecimal() and len(one) < 5), default=0)
         self._generation_purpose = str(generation_purpose or "unspecified")
         self._user_surface = bool(user_surface)
         self._affect_expected = bool(affect_expected)
@@ -340,7 +349,7 @@ class TokenSentinel:
 
         # Only scan the tail of the token buffer to bound compute cost. A map of forty equal rows and a table of zeros
         # are programs, so what a machine reads is held to eight times the repeats.
-        patience = 8 if self._read_by_a_machine else 1
+        patience = _PATIENCE if self._read_by_a_machine else 1
         scan_window = min(200 * patience, n_tokens)
         tail = self._tokens[-scan_window:]
         tail_len = len(tail)
@@ -379,6 +388,9 @@ class TokenSentinel:
                     threshold = 4
                 threshold *= patience
 
+            if repeats >= threshold and self._was_asked_to_say_again(seq_str):
+                threshold = max(threshold * _PATIENCE, threshold + self._most_named)
+                repeats = self._rounds_of(seq)
             if repeats >= threshold:
                 logger.warning(
                     "SENTINEL: Generative loop detected; aborting sequence %r "
@@ -407,6 +419,31 @@ class TokenSentinel:
                     clean_prefix=clean.rstrip(),
                 )
         return InterventionSignal(type=InterventionType.NONE)
+
+    def _rounds_of(self, seq: list[str]) -> int:
+        """How many times running the tokens so far end on ``seq``."""
+        size, rounds = len(seq), 1
+        while self._tokens[max(0, len(self._tokens) - (rounds + 1) * size):len(self._tokens) - rounds * size] == seq:
+            rounds += 1
+        return rounds
+
+    def _was_asked_to_say_again(self, unit: str) -> bool:
+        """Whether what comes round again stands word for word in the request: "write this line ten times". LIVE 23 December
+        2026 a line she was asked for ten times was stopped at the sixth, nine tries running, and nothing of hers was sent."""
+        # The round may begin inside a word, so the words are read from the middle of three rounds.
+        rounds = _WORD_OR_MARK.findall((unit * 3).lower())
+        words = [one for one in rounds if one[0].isalnum()] or rounds
+        if len(words) == 1 and words[0] not in self._asked_words:
+            # Said with nothing between, "hahaha" is one word made of another.
+            whole = words[0]
+            size = next(n for n in range(1, len(whole) + 1) if whole.startswith(whole[n:]))
+            return any(f" {whole[at:at + size]} " in self._asked_words for at in range(size) if at + size <= len(whole))
+        size = len(words) // 3
+        said = words[size:2 * size] if size else words
+        size = next((n for n in range(1, len(said) + 1) if said == (said * 2)[n:n + len(said)]), 0)
+        return size > 0 and any(
+            " " + " ".join(said[at:size] + said[:at]) + " " in (self._asked_words if said[0][0].isalnum() else self._asked_marks)
+            for at in range(size))
 
     def _reply(self) -> str:
         """What the person will read: with native thinking, what follows the channel's close."""

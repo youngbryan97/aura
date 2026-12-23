@@ -1452,12 +1452,13 @@ def split_native_thinking_generation(
         reasoning, surface = _the_thoughts_own_end(reasoning, surface)
         return NativeThinkingChannels(reasoning, surface, True)
 
-    if not native_thinking:
+    # A template that leaves the channel to the model has it write the opening tag itself. LIVE 23 December 2026 a small
+    # model opened it so, ran out of tokens in it, and 399 characters of its working were sent as her reply.
+    if not native_thinking and not text.lstrip().startswith("<think>"):
         return NativeThinkingChannels("", text, True)
 
-    if boundary < 0:
-        reasoning = text.removeprefix("<think>").lstrip("\r\n")
-        return NativeThinkingChannels(reasoning, "", False)
+    reasoning = text.lstrip().removeprefix("<think>").lstrip("\r\n")
+    return NativeThinkingChannels(reasoning, "", False)
 
 
 #: A reply that opens by going on with a sentence: a lowercase word, or a comma, a colon, a closing bracket or a dash.

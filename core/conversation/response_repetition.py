@@ -12,6 +12,26 @@ from collections import Counter
 from typing import Any
 
 
+def _said_once(request: str, reply_text: Any) -> str:
+    """The reply with each line, sentence or single word that stands whole in the request kept the first time only: "write
+    this line ten times" is answered by the line ten times over, and what is read for a loop is the rest."""
+    text, at = str(reply_text or ""), 0
+    asked = " " + " ".join(re.findall(r"\w+(?:'\w+)*", request.lower())) + " "
+    seen: set[str] = set()
+    kept = ""
+    for end in [match.end() for match in re.finditer(r"(?<=[.!?,;])\s+|\n+", text)] + [len(text)]:
+        piece, at = text[at:end], end
+        words = re.findall(r"\w+(?:'\w+)*", re.sub(r"^\s*(?:[-*+]|\d{1,3}[.)])\s+", "", piece).lower())
+        said = words[0] if len(set(words)) == 1 else " ".join(words)
+        if said and f" {said} " in asked:
+            if said in seen:
+                continue
+            seen.add(said)
+            piece = piece if len(words) == len(said.split()) else said
+        kept += piece
+    return kept
+
+
 def _phrase_loop_reason(user_message: Any, reply_text: Any) -> str:
     from .response_reliability import (
         _LOW_INFORMATION_LOOP_RE,
@@ -39,6 +59,8 @@ def _phrase_loop_reason(user_message: Any, reply_text: Any) -> str:
     if "i don't get it" in reply and "i get it" in reply:
         return "self_contradictory_loop"
 
+    reply_text = _said_once(user, reply_text)
+    reply = _normalize(reply_text)
     words = _WORD_RE.findall(reply)
     if len(words) < 8:
         return ""

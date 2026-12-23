@@ -9185,7 +9185,7 @@ def _mlx_worker_loop(
                                         check_interval=8, affect_interval=16,
                                         native_thinking=native_thinking,
                                         substrate_mem=substrate_mem,
-                                        steering_hooks=_active_steering_hooks(engine),
+                                        steering_hooks=_active_steering_hooks(engine), prompt=_surface_validation_prompt(job),
                                         affect_expected=(
                                             _affect_expected
                                             and _safe_float(

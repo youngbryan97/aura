@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from core.brain.llm.mlx_worker import _ontology_retry_permitted
 from core.brain.llm.token_sentinel import InterventionType, TokenSentinel
 
@@ -220,3 +222,34 @@ def test_the_same_claims_in_the_reply_still_stop_it():
 def test_a_loop_in_her_reasoning_is_still_a_loop():
     _sentinel, signals = _feed_all("again " * 200, native_thinking=True)
     assert any(signal.type == InterventionType.ABORT_LOOP for signal in signals)
+
+
+FERNS = "I will water the ferns."
+
+
+def _stopped_at(request: str, pieces: list[str]) -> int | None:
+    sentinel = TokenSentinel(check_interval=8, affect_interval=9999, prompt=request)
+    for at, piece in enumerate(pieces, 1):
+        if sentinel.feed(piece).type is InterventionType.ABORT_LOOP:
+            return at
+    return None
+
+
+@pytest.mark.parametrize(("request_text", "pieces"), [
+    (f'Write the sentence "{FERNS}" exactly ten times, one to a line.', ["I", " will", " water", " the", " fern", "s", ".", "\n"] * 10),
+    ("Say the word banana 200 times, separated by commas.", [" banana", ","] * 200),
+    ("Write 'ha' forty times without spaces.", ["h", *["aha"] * 19, "a"]),
+    ("Draw a 10 by 10 grid of the letter X.", [*["X", " "] * 10, "\n"] * 10),
+])
+def test_what_she_was_asked_to_say_again_is_not_a_loop(request_text: str, pieces: list[str]) -> None:
+    assert _stopped_at(request_text, pieces) is None
+
+
+@pytest.mark.parametrize(("request_text", "pieces"), [
+    ("How should I care for a fern?", ["I", " will", " water", " the", " fern", "s", ".", "\n"] * 10),
+    ("Write 900 words on rail travel in Peru.", [" The", " railway", " was", " built", " and"] * 40),
+    (f'Write "{FERNS}" ten times.', ["I", " will", " water", " the", " fern", "s", ".", "\n"] * 400),
+    ("", [" banana", ","] * 60),
+])
+def test_a_loop_nobody_asked_for_is_still_stopped(request_text: str, pieces: list[str]) -> None:
+    assert _stopped_at(request_text, pieces) is not None

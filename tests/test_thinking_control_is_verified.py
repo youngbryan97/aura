@@ -401,3 +401,15 @@ def test_the_end_of_a_thought_closed_mid_sentence_is_not_said():
                   "I should point at the\n</think>\nstructural move here."):
         before = whole.split("</think>")[1].lstrip("\r\n")
         assert split_native_thinking_generation(whole, native_thinking=True).surface == before
+
+
+@pytest.mark.parametrize("written", ["<think>\nOkay, the user wants me to", "\n<think>\nThey ask for ten lines. First,"])
+def test_a_channel_the_model_opens_itself_and_leaves_open_is_not_her_reply(written: str) -> None:
+    channels = split_native_thinking_generation(written, native_thinking=False)
+    assert channels.surface == "" and channels.boundary_closed is False
+    assert "<think>" not in channels.reasoning and channels.reasoning
+
+
+def test_a_reply_that_only_speaks_of_the_tag_is_her_reply() -> None:
+    said = "The <think> tag opens a private channel."
+    assert split_native_thinking_generation(said, native_thinking=False).surface == said
