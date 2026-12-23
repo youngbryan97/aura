@@ -16,6 +16,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
+from core.epistemics.what_her_record_refutes import prewarm_reader
 from core.kernel.turn_door import USER_ORIGINS
 from core.subject.conditions import CONDITIONS
 
@@ -25,7 +26,7 @@ __all__ = ["CannotHearError", "hear_in_advance", "lines_people_say", "read_in_ad
 
 
 class CannotHearError(RuntimeError):
-    """What people say in this run cannot be read, so the run is not one of her with people."""
+    """What people say in this run cannot be read or weighed, so the run is not one of her with people."""
 
 
 def lines_people_say(runtime: Any, *more: str) -> tuple[str, ...]:
@@ -61,11 +62,18 @@ def read_in_advance(lines: Iterable[str]) -> dict[str, Any]:
 
 
 async def hear_in_advance(lines: Iterable[str]) -> dict[str, Any]:
-    """`read_in_advance` for a run that is starting on an event loop. Raises where any line went unread.
+    """`read_in_advance` for a run that is starting on an event loop. Raises where any line went unread, or where the
+    model she weighs one statement against another with is not up.
 
     Her encoder does not load on a loop's own thread: it answers nothing and
     loads beside it. Asked from there, as this was until 16:00 on 22 December
     2026, a run read none of its lines, said so once in its log, and went on.
+
+    That model loads the first time a turn needs it, and a turn's phase has a
+    limit on the machine's clock. The same evening the phase that decides what a
+    message asks for ran past 12 s while it loaded, in 4 of 18 runs, all on a busy
+    machine. In the other 14 she took that turn for a request about code, and in
+    those four she did not. It is up before the first turn now, so no turn waits.
     """
     heard = await asyncio.to_thread(read_in_advance, tuple(lines))
     if heard["read"] < heard["lines"]:
@@ -73,4 +81,6 @@ async def hear_in_advance(lines: Iterable[str]) -> dict[str, Any]:
             f"{heard['lines'] - heard['read']} of {heard['lines']} things said in this run could not be read: "
             "her encoder is not here, or another process holds the model lane"
         )
+    if not await asyncio.to_thread(prewarm_reader):
+        raise CannotHearError("the model she weighs statements with is not here, or there is no room for it now")
     return heard

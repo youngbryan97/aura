@@ -73,6 +73,9 @@ include_rules = [
     # live turns use, and what a line claims she feels, read on its own
     # (what_is_said.py).
     "+core.self.recognition",
+    # The model she weighs one statement against another with, up before a run
+    # starts so no turn's phase is cut off waiting for it (what_is_said.py).
+    "+core.epistemics.what_her_record_refutes",
     # Her habits: the driver's acts go on the record as hers, and a habit
     # that has done worse than her weighing is discounted on drive alone.
     "+core.agency.habits_are_hers",

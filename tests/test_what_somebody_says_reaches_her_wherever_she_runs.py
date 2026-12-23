@@ -131,8 +131,20 @@ def test_a_run_that_starts_on_a_loop_waits_for_the_encoder_and_hears(monkeypatch
         (np.ones((1, engine.VECTOR_DIM), dtype=np.float32), np.ones(1, dtype=np.float32)) for _text in texts])
     monkeypatch.setattr("core.memory.embedding_runtime.acquire_shared_embedding_engine", lambda owner: nullcontext(engine))
     monkeypatch.setattr(vectors, "_HELD", {})
+    came_up: list[bool] = []
+    monkeypatch.setattr("core.subject.what_is_said.prewarm_reader", lambda: came_up.append(True) or True)
     heard = asyncio.run(hear_in_advance(("My sister died this morning.", "What time is it?")))
     assert heard["read"] == heard["lines"] == 2
+    assert came_up == [True], "the model she weighs statements with is up before the first turn"
+
+
+def test_a_run_does_not_begin_while_a_model_a_turn_needs_is_not_up(monkeypatch) -> None:
+    """It loaded inside a turn, and on a busy machine the turn's phase was cut off waiting for it."""
+    monkeypatch.setattr(vectors, "hold_query_vectors", lambda texts, task: len(set(texts)))
+    monkeypatch.setattr(vectors, "her_query_vector", lambda text, task: np.ones(4, dtype=np.float32))
+    monkeypatch.setattr("core.subject.what_is_said.prewarm_reader", lambda: False)
+    with pytest.raises(CannotHearError, match="weighs statements"):
+        asyncio.run(hear_in_advance(("What time is it?",)))
 
 
 def test_a_run_that_cannot_hear_does_not_go_on(monkeypatch) -> None:
