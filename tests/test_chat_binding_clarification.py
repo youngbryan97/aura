@@ -5944,3 +5944,51 @@ async def test_pair_of_singular_topics_reaches_governed_group_without_weakening_
         (web.name, "public_web", {"num_results": 1, "query": "polar ice loss", "require_uncached": True}),
         (web.name, "public_web", {"num_results": 1, "query": "tidal energy"}),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", [True, False])
+async def test_only_the_delivered_search_group_is_replayed_with_its_shortfalls(monkeypatch, timeout):
+    from hashlib import sha256
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes import chat_inquiry_clarification, chat_memory_state, chat_preflight
+    from interface.routes import chat_registered_binding as route
+    from interface.routes.chat_http_shapes import OperationOutput
+
+    _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
+    searched = []
+    logs = []
+
+    async def execute(clause, reading, **kwargs):
+        searched.append(clause)
+        if len(searched) == 1 and timeout:
+            raise TimeoutError()
+        return OperationOutput("Read " + reading.arguments["query"], True, status="bound_inquiry_observed")
+
+    async def log(said, text, **kwargs):
+        logs.append((text, kwargs["exchange_metadata"]))
+
+    monkeypatch.setattr(route, "execute_bound_operation", execute)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    asked = ("Find one fresh result on the web about ‘polar ice loss’. "
+             "Find one result on the web about tidal energy.")
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        result = await route.run_registered_binding(asked)
+    text, metadata = logs[0]
+    assert text == json.loads(result.body)["response"]
+    assert "tidal energy" in text and ("allotted time" in text) == timeout
+    saved = metadata["inquiry_binding"]
+    assert set(saved) == {"observation_delivery"}
+    assert saved["observation_delivery"]["status"] == ("bound_inquiry_partial" if timeout else "bound_inquiry_observed")
+    prior = stamp_runtime_payload(dict(metadata, session_id="session", exchange_id="e", delivery_turn_id="original",
+                                       aura=text, delivered_response_sha256=sha256(text.encode()).hexdigest()))
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", AsyncMock(return_value=[prior]))
+    with _owned_turn("second"), bind_turn(TurnOutcome()):
+        follow = await route.run_registered_binding("What did you find?")
+    body = json.loads(follow.body)
+    assert body["response"] == text and body["status"] == "bound_inquiry_delivery_replayed"
+    assert body["live_turn_contract"]["semantic_completion_satisfied"] is (not timeout)
+    assert not chat_inquiry_clarification._restore_inquiry(prior, "session")
+    assert len(searched) == 2 and len(logs) == 2

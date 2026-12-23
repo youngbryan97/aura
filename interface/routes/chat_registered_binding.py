@@ -529,7 +529,24 @@ async def _execute_operation_group(
     text = "\n\n".join(lines)
     status = "bound_operation_group_observed"
     record_response_path(status, model_generation=False)
-    await chat_preflight._log_exchange(said, text, session_id=scope.session_id, record_experience=False)
+    # Replay a delivered group as one observation, including a timeout or
+    # shortfall alongside the surviving results. No member's arguments are
+    # retained as a binding for a future dispatch.
+    metadata = None
+    if (readings and len(text) <= 13_000 and all(
+            isinstance(item, _OperationReading) and item.inquiry_source and changes_nothing(item)
+            for _, item in members
+    ) and all(output.approval is None for output in outputs)):
+        metadata = {"inquiry_binding": {"observation_delivery": {
+            "status": "bound_inquiry_observed" if complete else "bound_inquiry_partial",
+            "answer_sha256": sha256(text.encode()).hexdigest(),
+            "member_statuses": [output.status for output in outputs],
+            "requested": len(members),
+        }}}
+    await chat_preflight._log_exchange(
+        said, text, session_id=scope.session_id, record_experience=False,
+        **({"exchange_metadata": metadata} if metadata else {}),
+    )
     approval = outputs[-1].approval if outputs else None
     return observed_capability_response(said, text, status=status, complete=complete, approval=approval)
 
