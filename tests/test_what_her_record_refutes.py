@@ -312,6 +312,33 @@ def test_what_her_turn_is_given_of_a_request_carries_each_part_of_it_that_is_not
     assert receipts[0]["not_so"] == [COUNTS]
 
 
+def test_a_sentence_is_read_whole_with_its_formulas_in_one_piece():
+    if refutes._sentences_of("She wrote it. It rained.") != ["She wrote it.", "It rained."]:
+        pytest.skip("no parser here")
+    reply = ("**Step 3: Place A, B, E.**\n\n- Choose 3 of the 5 gaps: $\\binom{5}{3} = 10$\n- Assign them: $3! = 6$\n\n"
+             "**Step 4: Multiply.**\n\n$$24 \\times 10 \\times 6 = 1440$$\n\nIn all there are $(8-1)! = 5040$ of them. I sent it.")
+    said = refutes._sentences_of(reply)
+    assert all("\n" not in one and one.count("$") % 2 == 0 and one in reply for one in said)
+    assert "- Assign them: $3! = 6$" in said and "In all there are $(8-1)! = 5040$ of them." in said and "I sent it." in said
+    assert not any("1440" in one for one in said), "an equation by itself says nothing of what she did"
+
+
+def test_a_tool_not_called_refutes_only_a_sentence_that_says_something_was_done():
+    said_done: list[bool] = [False]
+
+    def read(premise: str, hypothesis: str) -> str:
+        if hypothesis == refutes.SAYS_IT_IS_DONE:
+            return "entailment" if said_done[0] else "neutral"
+        return "contradiction" if "did not call" in premise else "entailment"
+
+    def refuted(sentence: str) -> bool:
+        return bool(what_her_record_refutes([sentence], [], offered=["run_code"], read=read))
+
+    assert not refuted("Assign A, B, E to those 3 gaps.")
+    said_done[0] = True
+    assert refuted("The file was created.") and not refuted("Was the file created?")
+
+
 def test_without_the_reader_every_sentence_stays(monkeypatch):
     monkeypatch.setattr(refutes, "_reader", lambda: None)
     assert what_her_record_refutes([SENT], [], asked=NOTIFY, offered=["notify_user"]) == []

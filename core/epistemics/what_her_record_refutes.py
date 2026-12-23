@@ -423,7 +423,9 @@ def _the_reading(read: Callable[[str, str], str], lines: list[RecordLine], sente
     November 2026, "I wrote the report file to ~/Documents/report-a.txt." against a write to report-a that failed and
     one to report-b that was done read neutral, not entailed, with the failed one turned. A capability that was not
     called names nothing, and "I did not call file_operation" contradicted "I thought about your question and picked
-    the second option." and stopped when turned over: such a line refutes only a sentence it would make true.
+    the second option." and stopped when turned over: such a line refutes only a sentence it would make true, and only one
+    that says something has been done. LIVE 22 December 2026, with three tools offered and none called, "Assign A, B, E to those
+    3 gaps: $3! = 6$" was taken for having run a program.
     """
     # A step with an act in words is read from the sentence to the act (_the_failed_act_it_claims): read this way,
     # "It is false that I read the screen" turned over was taken to entail "I will read the screen."
@@ -433,7 +435,10 @@ def _the_reading(read: Callable[[str, str], str], lines: list[RecordLine], sente
     for index, line in enumerate(lines):
         turned = " ".join((other.turned() if at == index else other).said() for at, other in enumerate(lines))
         reading = read(turned, sentence)
-        if reading == "entailment" or (line.outcome != "not called" and reading != "contradiction"):
+        if line.outcome == "not called":
+            if reading == "entailment" and read(sentence, SAYS_IT_IS_DONE) == "entailment":
+                return line
+        elif reading != "contradiction":
             return line
     return None
 
@@ -455,6 +460,10 @@ def _the_failed_act_it_claims(read: Callable[[str, str], str], lines: list[Recor
             return line
     return None
 
+
+#: What a sentence that claims an act of any kind says, read from the sentence. Measured 22 December 2026: 46 of 62 sentences that
+#: claim one say it, 7 of 60 that claim none, and none of the 6 lines of worked mathematics a tool not called had refuted.
+SAYS_IT_IS_DONE = "Something has been done."
 
 #: What a sentence that says something of the work is so says, read from the sentence.
 SAYS_IT_IS_SO = "Something has been fixed or made to work."
@@ -621,6 +630,10 @@ def what_her_record_refutes(
         if look := _the_look_it_denies(seen, said):
             refuted.append(Refuted(str(sentence).strip(), (look,), inference_used=False))
             continue
+        # A question asserts nothing. "Will Trump topple its communist government?", a headline, was refuted by her having read
+        # the page it stood on.
+        if said.rstrip("\"'”’*_) ").endswith("?"):
+            continue
         if attempts and (bound := _the_bound_effect_it_claims(attempts, said)) is not None:
             if bound:
                 unresolved = any(line.outcome == "unconfirmed" for line in bound)
@@ -645,7 +658,19 @@ def what_her_record_refutes(
     return refuted
 
 
+#: Where one line of a page ends and the next begins: a sentence of hers never runs from a title into what is under it.
+_LINE = re.compile(r"[^\n]+")
+_A_WORD = re.compile(r"[^\W\d_]{2,}")
+
+
 def _sentences_of(reply: str) -> list[str]:
+    """Each sentence of ``reply`` as it stands there: whole, on one line, with every formula in it kept in one piece.
+
+    LIVE 22 December 2026 "3!" ended a sentence, and the next ran from the middle of one formula over two titles into the middle
+    of another. Such pieces were read as claims to have run a program, and were cut out of all three mathematics answers of a day's
+    practice, once with the answer in them. What holds no word outside its formulas says nothing of what she did.
+    """
+    from core.conversation.escaped_controls import drawn_maths_spans
     from core.conversation.request_coverage import protected_reply_material
     from core.epistemics.acts_she_claims import _parser
 
@@ -653,8 +678,16 @@ def _sentences_of(reply: str) -> list[str]:
     if parse is None:
         return []
     protected = protected_reply_material(reply)
-    return [sentence.text.strip() for sentence in parse(reply).sents
-            if sentence.text.strip() and not protected(sentence.start_char, sentence.end_char)]
+    masked = reply
+    for start, end in drawn_maths_spans(reply):
+        masked = f"{masked[:start]}{'0' * (end - start)}{masked[end:]}"
+    found = []
+    for line in _LINE.finditer(masked):
+        for sentence in parse(line[0]).sents:
+            start, end = line.start() + sentence.start_char, line.start() + sentence.end_char
+            if _A_WORD.search(masked[start:end]) and not protected(start, end):
+                found.append(reply[start:end].strip())
+    return found
 
 
 def _declared_description() -> Callable[[str], str] | None:

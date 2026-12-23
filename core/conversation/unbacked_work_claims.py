@@ -111,6 +111,33 @@ def _is_worked_where_it_stands(sentence: str) -> bool:
     return bool(claims) and all(claim["valid"] for claim in claims)
 
 
+def _without(text: str, spans: tuple[tuple[int, int], ...]) -> str:
+    for start, end in reversed(spans):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
+def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tuple[int, int], ...]) -> bool:
+    """Whether the sentence leads into mathematics, after its colon or in the block under it, and the reply goes on from there.
+
+    "I'll write both equations in standard form:" with the equations under it has done what it says. LIVE 22 December 2026 that
+    line, and "Substituting $a = 23/2$ back into Equation 2:", were taken out of a right answer. With nothing after the
+    mathematics, "I'll solve this: $x^2 - 5x + 6 = 0$" has solved nothing.
+    """
+    inside = [(low, high) for low, high in maths if start <= low < end]
+    colon = next((at for at in range(start, end) if draft[at] == ":" and not any(low <= at < high for low, high in inside)), None)
+    after = [high for low, high in inside if colon is not None and low > colon]
+    if not after:
+        rest = draft[end:]
+        if colon is None and not re.match(r"[ \t*_]*(?:\n|$)", rest):
+            return False
+        under = _BLOCK.search(rest)
+        if under is None or under[0].startswith(("```", "~~~")):
+            return False
+        after = [high for low, high in maths if low < end + under.end() and end + under.start() < high]
+    return bool(after) and bool(draft[max(min(after), end):].strip(" \n*_|"))
+
+
 def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:
     """Whether the sentence speaks of the writing from outside: "I will email it to him" with nothing before it that "it"
     could be, or "I am saving the letter". "This letter" is the letter speaking of itself."""
@@ -214,9 +241,12 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                          and (offset < high or draft.startswith(("$$", "\\["), low))), offset)
             sentence = draft[start:ends].rstrip()
             spoken = re.sub(r"^[\s*_#-]+", "", sentence)
+            if not re.search(r"[^\W\d_]{2,}", _without(spoken, drawn_maths_spans(spoken))):
+                continue
             if (acts_she_announces(fold_typography(spoken), include_progress=True)
                     and not _announces_nothing(draft, start, start + len(sentence), maths)
-                    and not _is_worked_where_it_stands(sentence)):
+                    and not _is_worked_where_it_stands(sentence)
+                    and not _is_worked_in_mathematics(draft, start, start + len(sentence), maths)):
                 claims.append(UnbackedWorkClaim(
                     sentence, "An authored announcement carries no admitted operation or pending job.",
                     "unbacked_execution_promise", start, start + len(sentence),

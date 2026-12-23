@@ -102,6 +102,13 @@ def test_a_surface_that_draws_none_gets_plain_characters() -> None:
     "# Finding the Remainder\n\n17 divided by 4 is 4 with 1 left over.",
     "**Checking all options:**\n\n- Rectangle: no, it is not closed.\n- Pentagon: yes.",
     "# Finding the Remainder\n\n## Setting up\n\nTake 17 and 4. The remainder is 1.",
+    # Each of these was taken out of a right answer, or out of somebody's day, on 22 December 2026.
+    "I'll write both equations in standard form ($Ax + By = C$):\n\n**Equation 1:** $3x + 2y = 8$\n\nBoth say the same line.",
+    "Substituting $a = 4$ back into Equation 2:\n$$b = 2 \\cdot 4$$\n\nSo $b = 8$.",
+    "Setting them equal: $2n = 6$\n\nThe solution is $n = 3$.",
+    "I'll use the order of operations.\n\n**Step 1: Powers**\n$$3^4 = 81$$\n\nThe answer is 81.",
+    "Ann's day:\n9am-1pm: waiting at the airport.\n1pm-4pm: free.\nShe could have gone from 1pm to 4pm.",
+    "- $2(19) = 38$\n- $1 = 1$\n\nThe sum is 39.",
 ])
 def test_a_part_of_the_page_is_no_promise(answer: str) -> None:
     assert not unbacked_work_claims(answer)
@@ -111,7 +118,7 @@ def test_a_part_of_the_page_is_no_promise(answer: str) -> None:
 @pytest.mark.parametrize("promise", [
     "I'll calculate `53 * 296`.", "Searching now.", "# Searching now", "## Running the tests\n\n```text\npytest\n```",
     "I'll run the command:\n```text\nls\n```", "I will run the test suite. $x = 2$ is settled.",
-    "I'll solve this: $x^2 - 5x + 6 = 0$", "# Searching now\n\n## Running the tests", "**Searching now**", "**Running the tests:**\n```text\npytest\n```",
+    "I'll solve this: $x^2 - 5x + 6 = 0$", "I'll solve this:\n$$x^2 - 5x + 6 = 0$$", "# Searching now\n\n## Running the tests", "**Searching now**", "**Running the tests:**\n```text\npytest\n```",
 ])
 def test_a_promise_with_nothing_behind_it_is_still_found(promise: str) -> None:
     assert unbacked_work_claims(promise)
@@ -120,6 +127,6 @@ def test_a_promise_with_nothing_behind_it_is_still_found(promise: str) -> None:
 @pytest.mark.skipif(_parser() is None, reason="needs her parser")
 def test_a_line_taken_out_leaves_the_equation_after_it_whole() -> None:
     equation = "$$\\frac{-229 \\times 780 \\times 5}{2} = -446550$$"
-    draft = f"Computing the full product:\n{equation}\n\nThat is the answer."
+    draft = f"That is the plan. Computing the full product:\n{equation}"
     assert unbacked_work_claims(draft), "the line itself is still read as it was"
     assert all(claim.end <= draft.index(equation) and claim.sentence in draft for claim in unbacked_work_claims(draft))

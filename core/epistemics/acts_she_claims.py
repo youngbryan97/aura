@@ -215,6 +215,15 @@ def _is_what_a_clause_before_it_says(verb: Any) -> bool:
             and any(child.dep_ in ("nsubj", "nsubjpass") and not _hers(child) for child in links.children))
 
 
+def _is_what_its_label_says(verb: Any) -> bool:
+    """Whether a label with a colon stands before the verb on its line: "9am-1pm: waiting at the airport" is said of that time.
+
+    22 December 2026: of 110 saved answers to puzzles, 24 lost lines of somebody's day this way, as work she had announced."""
+    before = verb.doc[:verb.i].text_with_ws.rsplit("\n", 1)[-1]
+    label, colon, _between = before.rpartition(":")
+    return bool(colon) and any(letter.isalnum() for letter in label)
+
+
 def _in_progress(verb: Any) -> bool:
     if verb.tag_ != "VBG" or verb.dep_ != "ROOT" or _done_in_the_saying(verb):
         return False
@@ -224,7 +233,7 @@ def _in_progress(verb: Any) -> bool:
         return len(helpers) == 1 and helpers[0].lemma_ == "be" and helpers[0].tag_ == "VBP"
     # A subjectless, standalone present-participle clause is the speaker's
     # progress report. A gerund naming an activity has a different root.
-    return not subject and not helpers and not _is_what_a_clause_before_it_says(verb)
+    return not subject and not helpers and not _is_what_a_clause_before_it_says(verb) and not _is_what_its_label_says(verb)
 
 
 def _contingent(verb: Any) -> bool:
