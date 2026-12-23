@@ -328,8 +328,11 @@ def _still_contradicts_the_runtime(
             unsupported_self_specification,
         )
 
+        from core.self.reading_comparison import reconcile_comparisons
+
         return bool(
-            unsupported_self_specification(text)
+            reconcile_comparisons(text, user_message)[1]
+            or unsupported_self_specification(text)
             or fabricated_self_metrics(text, request_context=user_message)
             or _readings_of_hers_denied(text, user_message)[0]
         )

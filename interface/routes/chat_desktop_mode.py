@@ -428,6 +428,19 @@ async def _reanswer_when_the_runtime_contradicts_her(
         # note in her voice. Bryan, 14 November 2026, of the bracketed line the
         # runtime added under her reply: "ideally just make the correction vs
         # putting it in a note".
+        from core.self.reading_comparison import reconcile_comparisons
+
+        paired, metrics = reconcile_comparisons(text, user_message)
+        if metrics:
+            if isinstance(turn_trace, dict):
+                _append_turn_text_mutation(
+                    turn_trace, stage="chat.self_comparison_correction",
+                    method="same_observation_comparison",
+                    reasons=[f"historical_comparison:{metric}" for metric in metrics],
+                    before=text, after=paired, deterministic=True,
+                    authorship_effect="augmented_by_runtime",
+                )
+            text = reply_text = paired
         denied, about_her = _readings_of_hers_denied(text, user_message)
         if denied:
             corrected, figures = with_her_readings_in_place(text, about_her=about_her)

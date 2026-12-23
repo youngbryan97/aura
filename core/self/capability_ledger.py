@@ -983,7 +983,9 @@ def _mentions_of_her_readings(reply: str, about_her: bool | None = None) -> list
     # value was checked against the soma RESERVE and correctly-reported numbers
     # were flagged as fabrications — the exact confusion this registry exists
     # to end, reproduced inside the guard that polices it.
-    claimed_spans: list[tuple[int, int]] = []
+    from core.self.reading_comparison import comparison_spans
+
+    claimed_spans = comparison_spans(text)
     candidates = sorted(
         (
             (alias, metric, value)
