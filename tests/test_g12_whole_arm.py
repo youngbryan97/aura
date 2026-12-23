@@ -64,13 +64,28 @@ def test_the_record_a_reply_carries_says_how_it_ended() -> None:
     assert receipt["generation_stop_reason"] == "eos" and receipt["ended_by_the_model"] is True
 
 
+ASKING = {"math": 0, "ifbench": 0, "bbeh_per_task": 0, "base": "", "commit": "abc", "earlier": [], "ids": None, "again": [],
+          "because": "", "stop_after": 3, "at_most": None, "asked_already": 0}
+
+
+def test_a_copy_is_asked_so_many_and_each_row_says_how_many_it_could_remember(tmp_path, monkeypatch) -> None:
+    """LIVE 23 December 2026: what one practice question said was kept as a fact about the person and came with the later ones."""
+    cases = [{"benchmark": "math500", "id": str(at), "group": "", "truth": "4", "request": f"{at}?"} for at in range(5)]
+    monkeypatch.setattr(arm, "every_request", lambda: cases)
+    monkeypatch.setattr(arm, "her_reply", lambda *_: ANSWERED)
+    args = {**ASKING, "output": tmp_path, "math": 5, "at_most": 2}
+    assert [arm.ask(Namespace(**args)) for _ in range(3)] == [arm.MORE_TO_ASK, arm.MORE_TO_ASK, 0]
+    assert arm.ask(Namespace(**args)) == 0, "nothing is left, and nothing is asked twice"
+    rows = [json.loads(path.read_text()) for path in (tmp_path / "rows").glob("*.json")]
+    assert sorted(row["asked_before_it"] for row in rows) == [0, 0, 0, 1, 1] and len({row["id"] for row in rows}) == 5
+
+
 def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) -> None:
     replies = {"1?": [{"error": "OSError: refused"}, ANSWERED], "2?": [ANSWERED]}
     cases = [{"benchmark": "math500", "id": at, "group": "", "truth": "4", "request": f"{at}?"} for at in ("1", "2")]
     monkeypatch.setattr(arm, "every_request", lambda: cases)
     monkeypatch.setattr(arm, "her_reply", lambda _base, request, _session: replies[request].pop(0))
-    args = Namespace(output=tmp_path, math=2, ifbench=0, bbeh_per_task=0, base="", commit="abc", earlier=[], ids=None, again=[], because="",
-                     stop_after=3)
+    args = Namespace(**{**ASKING, "output": tmp_path, "math": 2})
     assert arm.ask(args) == 0
     with pytest.raises(SystemExit):
         arm.ask(Namespace(**{**vars(args), "again": ["2"], "because": "def"}))

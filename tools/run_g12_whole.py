@@ -55,6 +55,8 @@ AS_HER_WINDOW = {"Content-Type": "application/json", "X-Aura-Surface": "desktop-
 #: room for the rest of the turn. The runner itself waits a little longer than it says.
 WILL_WAIT = 2400
 RUNNER_WAITS = 2700
+#: How a command ends that asked as many as it was allowed and left some.
+MORE_TO_ASK = 4
 #: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
 NO_ANSWER_OF_HERS = frozenset({"failed", "failed_closed", "fallback", "startup_reply"})
 #: How a generation stops when something outside it stopped it.
@@ -295,13 +297,15 @@ def ask(args: argparse.Namespace) -> int:
     pending = [case for case in cases if not _row_path(output, case).exists()]
     print(json.dumps({"requests": len(cases), "pending": len(pending)}), flush=True)
     in_a_row = 0
-    for done, case in enumerate(pending, 1):
+    for done, case in enumerate(pending[:args.at_most], 1):
         began = time.time()
         try:
             payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}")
         except (OSError, TimeoutError, ValueError) as exc:
             payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         row = {**{key: case[key] for key in ("benchmark", "id", "group", "half") if key in case}, "source_commit": args.commit, "began": began,
+               # How many of the run's questions this copy of her had been asked before this one, and so could remember.
+               "asked_before_it": args.asked_already + done - 1,
                "seconds": round(time.time() - began, 1), "request_sha256": hashlib.sha256(case["request"].encode()).hexdigest(),
                "reply": str(payload.get("response") or ""), "broke": what_broke(payload), "payload": payload}
         path = _row_path(output, case)
@@ -314,7 +318,7 @@ def ask(args: argparse.Namespace) -> int:
         if in_a_row >= args.stop_after:
             print(json.dumps({"stopped": f"{in_a_row} in a row broke"}), flush=True)
             return 3
-    return 0
+    return MORE_TO_ASK if args.at_most is not None and len(pending) > args.at_most else 0
 
 
 def score(args: argparse.Namespace) -> int:
@@ -396,6 +400,9 @@ def main() -> int:
     asking.add_argument("--commit", required=True, help="the commit the copy being asked was started from")
     asking.add_argument("--again", nargs="*", default=[], help="ids of rows that broke, to be asked again")
     asking.add_argument("--because", default="", help="the commit that repaired what broke them")
+    asking.add_argument("--at-most", type=int, help=f"ask this many and end with {MORE_TO_ASK} where more are left, so that a copy "
+                        "of her that remembers none of them can be asked the next")
+    asking.add_argument("--asked-already", type=int, default=0, help="questions this copy was asked by an earlier command")
     asking.add_argument("--stop-after", type=int, default=3, help="breaks in a row that end the run")
     scoring = parts.add_parser("score")
     scoring.add_argument("--output", type=Path, required=True)
