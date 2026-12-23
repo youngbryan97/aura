@@ -87,6 +87,7 @@ class FloorGameResult:
     observed_prefix: tuple[int, ...] = ()
     symmetry_reused_rows: int = 0
     component_reuses: int = 0
+    conditional_reuses: int = 0
 
     def next_action(self, observed_prefix: Sequence[int]) -> tuple[str, int] | None:
         """Apply the proved policy after a sequence of actual legal choices."""
@@ -120,6 +121,7 @@ class _Factor:
     values: dict[_FactorKey, int]
     representatives: PayoffRepresentatives | None = None
     evaluate: Callable[[tuple[int, ...]], int] | None = None
+    multiplicity: int = 1
 
     def read(self, row: tuple[int, ...], *, meter: _Meter) -> int:
         key = self.representatives.key(row, meter=meter) if self.representatives is not None else row
@@ -230,7 +232,7 @@ def solve_factored_floor_game(
     rules: dict[int, FloorDecisionRule] = {}
     independent_choices: dict[int, int] = {}
     payoff_evaluations = abstract_factors = reduction_rows = symmetry_reused_rows = component_reuses = 0
-    table_entries = peak_table_entries = largest_separator = total = 0
+    table_entries = peak_table_entries = largest_separator = total = conditional_reuses = 0
 
     def reserve(entries: int) -> None:
         nonlocal table_entries, peak_table_entries
@@ -239,14 +241,15 @@ def solve_factored_floor_game(
         table_entries += entries
         peak_table_entries = max(peak_table_entries, table_entries)
 
-    def store(factor: _Factor) -> None:
+    def store(factor: _Factor) -> _Factor | int:
         nonlocal total, table_entries
         first = next(iter(factor.values.values()))
         if all(value == first for value in factor.values.values()):
             total = meter.check_value(total + first)
             table_entries -= len(factor.values)
-        else:
-            buckets[factor.positions[-1]].append(factor)
+            return first
+        buckets[factor.positions[-1]].append(factor)
+        return factor
 
     def rows(positions: tuple[int, ...]) -> Iterable[tuple[int, ...]]:
         return itertools.product(*(_ordered(domains[position]) for position in positions))
@@ -477,10 +480,11 @@ def solve_factored_floor_game(
                 candidates[indices[0]] = (kind, profile)
         repeated = Counter(candidates.values())
 
-        def component_identity(indices: Sequence[int]) -> tuple | None:
+        def component_identity(indices: Sequence[int], *, leaf: bool = False) -> tuple | None:
             axes = tuple(reversed(indices))
             variable_scope = tuple(names[index] for index in axes)
-            terms = [term for index in indices for term, _, _ in scheduled.get(index, ())]
+            owners = indices[:1] if leaf else indices
+            terms = [term for index in owners for term, _, _ in scheduled.get(index, ())]
             if not terms:
                 return None
             # Include fixed observations that the component actually reads
@@ -518,8 +522,42 @@ def solve_factored_floor_game(
                 component_reuses += 1
                 continue
             before = total
+            # A decision made last in every term where it occurs
+            # can be eliminated conditional on *every* earlier input. If
+            # another leaf has the very same boundary and computation, reuse
+            # this conditional table and policy. The boundary is eliminated
+            # later, exactly once, after summing all its contributions.
+            leaf_shapes = {}
+            for index in indices:
+                owned = scheduled.get(index)
+                if owned and uses[names[index]] == len(owned):
+                    boundary = tuple(sorted({p for _, _, positions in owned for p in positions if p != index}))
+                    if boundary:
+                        leaf_shapes[index] = boundary, decisions[index].objective, sizes[index], len(owned)
+            occurrences = Counter(leaf_shapes.values())
+            reduced: dict[tuple, tuple[int, _Factor | int]] = {}
             for index in indices:
                 phase = f"reading payoffs for {names[index]}"
+                leaf_key = None
+                kind = leaf_shapes.get(index)
+                if kind and occurrences[kind] > 1 and not buckets[index]:
+                    identity = component_identity((index, *reversed(kind[0])), leaf=True)
+                    if identity is not None:
+                        leaf_key = kind[0], identity
+                if leaf_key is not None and (prior_leaf := reduced.get(leaf_key)) is not None:
+                    prior_index, contribution = prior_leaf
+                    prior_rule = rules[prior_index]
+                    meter.step(1 + len(prior_rule.observes))
+                    reserve(len(prior_rule.choices))
+                    rules[index] = FloorDecisionRule(names[index], prior_rule.observes, prior_rule.choices)
+                    if isinstance(contribution, _Factor):
+                        contribution.multiplicity += 1
+                    else:
+                        total = meter.check_value(total + contribution)
+                    conditional_reuses += 1
+                    scheduled.pop(index)
+                    continue
+                before_materializing = total
                 for term, needed, positions in scheduled.pop(index, ()):
                     result = materialize(term, needed, positions)
                     if result is not None:
@@ -548,13 +586,15 @@ def solve_factored_floor_game(
                     assignment = dict(zip(earlier, row, strict=True))
                     options = _ordered(domains[index])
 
-                    def scored() -> Iterable[tuple[int, int]]:
+                    def scored(options=options, assignment=assignment, bucket=bucket, index=index) -> Iterable[tuple[int, int]]:
                         nonlocal reduction_rows
                         for action in options:
                             meter.step(len(bucket))
                             assignment[index] = action
-                            amount = sum(factor.read(tuple(assignment[p] for p in factor.positions), meter=meter)
-                                         for factor in bucket)
+                            amount = sum(
+                                factor.multiplicity * factor.read(tuple(assignment[p] for p in factor.positions), meter=meter)
+                                for factor in bucket
+                            )
                             reduction_rows += 1
                             yield meter.check_value(amount), action
 
@@ -564,7 +604,12 @@ def solve_factored_floor_game(
                     if factor.representatives is not None:
                         symmetry_reused_rows += math.prod(sizes[position] for position in factor.positions) - len(factor.values)
                 bucket.clear()
-                store(_Factor(earlier, values))
+                total_before_reduction = total
+                # If materialization sent a constant straight to total,
+                # this table alone would not represent the full contribution.
+                contribution = store(_Factor(earlier, values))
+                if leaf_key is not None and total_before_reduction == before_materializing:
+                    reduced[leaf_key] = (index, contribution)
                 observes = tuple(names[position] for position in earlier)
                 first = next(iter(picked.values()))
                 if all(value == first for value in picked.values()):
@@ -581,11 +626,11 @@ def solve_factored_floor_game(
     except (FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return FloorGameResult(None, (), leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
                                peak_table_entries, largest_separator, f"{phase}: {exc}", decisions, payoff, observed_prefix,
-                               symmetry_reused_rows, component_reuses)
+                               symmetry_reused_rows, component_reuses, conditional_reuses)
     policy = tuple(rules[index] for index in range(origin, len(decisions)))
     return FloorGameResult(total, policy, leaves, payoff_evaluations, abstract_factors, reduction_rows, meter.used,
                            peak_table_entries, largest_separator, None, decisions, payoff, observed_prefix,
-                           symmetry_reused_rows, component_reuses)
+                           symmetry_reused_rows, component_reuses, conditional_reuses)
 
 
 
