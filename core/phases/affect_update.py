@@ -6,6 +6,7 @@ import math
 import time
 from typing import TYPE_CHECKING, Any
 
+from core.affect.what_she_made_of_it import felt_into
 from core.health.degraded_events import get_unified_failure_state
 from core.kernel.bridge import Phase
 from core.phases.affect_appraisal import TurnAppraisal
@@ -453,6 +454,8 @@ class AffectUpdatePhase(Phase):
         # what she expected, whose doing that was, whether she can do anything
         # about it, and who is here. See core/affect/appraisal.py.
         await self.appraisal.feel_in_turn(state, affect, company=_addressed(state))
+        # And what her interior appraisal of it came to; core/affect/what_she_made_of_it.py.
+        felt_into(affect, fold=self._fold_substrate_into_emotions, bump=bump_emotion, gain=PERCEPT_GAIN)
         state.world.trim_percepts()
 
         # 3.5. Conversation Feedback — close the loop from discourse state → affect

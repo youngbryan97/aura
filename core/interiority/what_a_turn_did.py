@@ -56,6 +56,7 @@ from typing import Any
 from core.interiority.event import InteriorEvent
 from core.interiority.evidence import measured
 from core.interiority.text_features import statistics
+from core.runtime.service_access import optional_service
 
 logger = logging.getLogger("Aura.Interiority.TurnReading")
 
@@ -92,6 +93,8 @@ SHIPPED_HEAD = Path(__file__).parent / "assets" / "turn_reader_v1" / "turn_reade
 SHIPPED_SHA256 = "05d180dee6fe1d820e70b4e0e4a76a8ee1875021d7eb44ccca7448cd3d040cb6"
 #: The embedding instruction the reader was trained under (core/memory/embedding_model.py).
 TASK = "feeling_in_a_message"
+#: What a message to her is about, in the ledger: the answer she last gave.
+HER_LAST_ANSWER = "her_last_answer"
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,11 @@ class TurnReading:
     def warmth(self) -> float:
         """How much warmth toward somebody was expressed, from 0 to 1."""
         return min(1.0, self._mass(WARM))
+
+    @property
+    def hostility(self) -> float:
+        """How much hostility was expressed, from 0 to 1."""
+        return min(1.0, self._mass(HOSTILE))
 
     @property
     def hostile_share(self) -> float:
@@ -249,16 +257,16 @@ def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *,
     notes = ledger.notes
     observations = dict(event.observations)
     if reading.corrected_her:
-        pointed = replace(event, object="her_last_answer")
-        notes.note_goal_delta("her_last_answer", -1.0)
+        pointed = replace(event, object=HER_LAST_ANSWER)
+        notes.note_goal_delta(HER_LAST_ANSWER, -1.0)
         notes.note_attribution(pointed.event_id, own=1.0, other=0.0, circumstance=0.0)
         return pointed
     valence = reading.valence
     if valence is None:
         return event
     if reading.addressed_to_her and abs(valence) > 0.0:
-        pointed = replace(event, object="her_last_answer")
-        notes.note_goal_delta("her_last_answer", valence)
+        pointed = replace(event, object=HER_LAST_ANSWER)
+        notes.note_goal_delta(HER_LAST_ANSWER, valence)
         if valence < 0.0:
             other = reading.hostile_share
             notes.note_attribution(pointed.event_id, own=1.0 - other, other=other, circumstance=0.0)
@@ -277,5 +285,22 @@ def note_what_it_did(ledger: Any, event: InteriorEvent, reading: TurnReading, *,
     return pointed
 
 
-__all__ = ["DISTRESS", "HEAD_RELATIVE", "head_path", "HOSTILE", "JUDGING", "LABELS", "NEGATIVE", "POSITIVE", "SHIPPED_HEAD",
-           "TASK", "TurnReader", "TurnReading", "WARM", "her_turn_reader", "note_what_it_did", "read_turn"]
+def note_who_they_are_to_her(ledger: Any, event: InteriorEvent, reading: TurnReading, *, person: str) -> None:
+    """Write a message into the record of what its sender is to her, by the warmth and hostility it showed her.
+
+    Her stakes read that record as a bond (core/interiority/stakes.py), so this
+    is how news about somebody comes to matter more than news about anybody.
+    """
+    attachments = getattr(optional_service("phenomenal_engine", default=None), "attachments", None)
+    if attachments is None or not person or not reading.read:
+        return
+    to_her = float(reading.addressed_to_her)
+    attachments.heard(
+        person, evidence_id=event.event_id, warmth=to_her * reading.warmth, hostility=to_her * reading.hostility,
+        care=ledger.notes.care(person),
+    )
+
+
+__all__ = ["DISTRESS", "HEAD_RELATIVE", "HER_LAST_ANSWER", "head_path", "HOSTILE", "JUDGING", "LABELS", "NEGATIVE", "POSITIVE", "SHIPPED_HEAD",
+           "TASK", "TurnReader", "TurnReading", "WARM", "her_turn_reader", "note_what_it_did",
+           "note_who_they_are_to_her", "read_turn"]

@@ -7001,22 +7001,22 @@ async def api_chat(
                 in_request_reading(),
             ):
                 tools_available = _chat_desktop_repair._runtime_tool_governance_available()
+                reason = ("authority, capability, and Will services admitted" if tools_available
+                          else "tool-governance spine was not ready at turn ingress")
                 for capability in ("web", "desktop", "files"):
-                    record_turn_capability_availability(
-                        capability,
-                        available=tools_available,
-                        reason=(
-                            "authority, capability, and Will services admitted"
-                            if tools_available
-                            else "tool-governance spine was not ready at turn ingress"
-                        ),
-                    )
+                    record_turn_capability_availability(capability, available=tools_available, reason=reason)
                 from core.brain.llm_health_router_gate_owners import a_turn_is_live
                 from core.runtime.begun_early import in_a_turn
 
                 preview_channel = (
                     request.headers.get("X-Aura-Reply-Preview", "")
                     if not request_profile.get("conversation_only") else ""
+                )
+                from core.kernel.turn_door import appraise_beside_the_reply
+
+                appraise_beside_the_reply(
+                    _chat_delivery._authenticated_chat_principal(request), visible_user_message,
+                    earlier=_chat_memory_state._recent_completed_conversation_exchanges,
                 )
                 with reply_as_it_forms(preview_channel), a_turn_is_live(f"typed:{exact_turn_id}"), in_a_turn():
                     _turn = await _api_chat_turn(body, request)

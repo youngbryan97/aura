@@ -37,7 +37,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import threading
 import time
 from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
@@ -53,7 +52,7 @@ from core.interiority.cleft import get_cleft
 from core.interiority.core_affect import core_affect_with_basis
 from core.interiority.effects import AffectDelta, BudgetDelta, RetentionClaim
 from core.interiority.event import EventKind, InteriorEvent
-from core.interiority.evidence import Reading, measured, reported
+from core.interiority.evidence import Reading, reported
 from core.interiority.faculty import Activation, FacultyContext, registry
 from core.interiority.homes import HOMES
 from core.interiority.interoception import get_interoception
@@ -586,6 +585,10 @@ class InteriorityService:
                     return {"moved": False, "reason": result.get("reason") or "affect not applied"}
                 if isinstance(receipt, Mapping) and receipt.get("applied") is False:
                     return {"moved": False, "reason": "the affect engine did not apply this event"}
+                if isinstance(receipt, Mapping):
+                    from core.affect.what_she_made_of_it import landed
+
+                    landed(receipt)
             if not state.affect.empty:
                 self.interoception.note_affect(state.affect.valence)
                 _estimate_canonical(state, evidence is not None)

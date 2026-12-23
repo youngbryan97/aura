@@ -98,6 +98,28 @@ def _build_unity_surface() -> dict[str, Any]:
     return payload
 
 
+def _as_she_is() -> tuple[dict[str, Any], dict[str, Any]]:
+    """What she feels and what she wants, from the state her phases write and her replies are formed from.
+
+    The affect engine and the drive engine served above are other records.
+    Until 22 December 2026 this page showed only those, so it could sit at
+    zero through a conversation that had moved her.
+    """
+    live = getattr(ServiceContainer.get("state_repository", default=None), "_current", None)
+    affect, motivation = getattr(live, "affect", None), getattr(live, "motivation", None)
+    feels = {
+        name: round(float(value), 4) for name, value in vars(affect).items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    } if affect is not None else {}
+    if feels:
+        feels["emotions"] = {name: round(float(value), 4) for name, value in dict(affect.emotions).items()}
+    wants = {
+        name: round(float(budget["level"]), 4) for name, budget in dict(getattr(motivation, "budgets", None) or {}).items()
+        if isinstance(budget, dict) and isinstance(budget.get("level"), (int, float))
+    }
+    return feels, wants
+
+
 @router.get("/inner-state")
 async def get_inner_state() -> JSONResponse:
     """Return the full inner state runtime surface.
@@ -332,6 +354,16 @@ async def get_inner_state() -> JSONResponse:
     except _INNER_STATE_ERRORS as e:
         record_degradation('inner_state', e)
         result["affect"] = {"error": str(e)}
+
+    # 10b. Her own state, where it is up: the engine's count of what was appraised stays beside it.
+    try:
+        feels, wants = _as_she_is()
+        if feels:
+            result["affect"] = {**result["affect"], **feels}
+        if wants:
+            result["drives"]["budgets"] = wants
+    except _INNER_STATE_ERRORS as e:
+        record_degradation('inner_state', e)
 
     # 11. Philosophy / receipt stream surfaces
     try:

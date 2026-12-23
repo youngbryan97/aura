@@ -3,7 +3,7 @@ from typing import Dict, Optional
 
 from .active_inference import GenerativeModel
 from .affective_core import AffectiveCore
-from .attachment import AttachmentSystem, AttachmentState
+from .attachment import AttachmentState, AttachmentSystem, get_attachments
 from .global_workspace import GlobalWorkspace, Coalition
 from .phenomenal_field import PhenomenalField
 from .types import RuntimeBody, Event, ExperienceState, AttachmentEvent
@@ -23,13 +23,17 @@ class PhenomenalEngine:
         self.affect = AffectiveCore()
         self.field = PhenomenalField()
         self.workspace = GlobalWorkspace()
-        self.attachments = AttachmentSystem()
         self.last_state: Optional[ExperienceState] = None
         # Self-model → phenomenal signals (agency/embodiment/continuity/presence).
         # SelfAwareness sets these; step() blends them into the body so the self-model's
         # sense of itself actually modulates the phenomenal inference — a real
         # self↔experience loop, not a no-op bridge.
         self._self_signals: Dict[str, float] = {}
+
+    @property
+    def attachments(self) -> AttachmentSystem:
+        """The one record of what people are to her, whichever engine is asked."""
+        return get_attachments()
 
     def record_attachment(self, event: AttachmentEvent) -> AttachmentState:
         return self.attachments.record(event)

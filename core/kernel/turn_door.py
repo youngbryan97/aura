@@ -26,13 +26,17 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from core.runtime.capability_turn import begin_capability_turn
 
+_APPRAISED = "interior_appraisal"
+
 __all__ = [
     "USER_ORIGINS",
     "admit_message",
+    "appraise_beside_the_reply",
     "appraise_the_turn",
     "bind_objective",
     "clear_last_turn",
@@ -164,35 +168,93 @@ def observe_the_person(state: Any, person: str, message: str, *, observed_at: fl
     return social
 
 
+def _first_appraisal_of_this_turn() -> bool:
+    """A chat turn that falls back to the orchestrator comes through this door twice. Only the first is a new event."""
+    from core.runtime.turn_outcome import AlreadyFinalized, current_turn
+
+    turn = current_turn()
+    if turn is None:
+        return True
+    if any(row["kind"] == _APPRAISED for row in turn.receipts()):
+        return False
+    try:
+        turn.record_receipt(_APPRAISED)
+    except AlreadyFinalized:
+        pass  # the reply went out first, and what was said still happened to her
+    return True
+
+
 async def appraise_the_turn(person: str, message: str, *, observed_at: float, history: list | None = None) -> None:
     """What a person's turn did, read and landed on the parts of her that feel it.
 
     Her reader says what they expressed and whether it was to her, that is
     noted in the ledger her appraisal is computed from, and the appraisal's
-    effects are delivered. Both paths call this: the desktop's incoming path
-    beside the reply, the subject driver inside the turn. Until 22 December
+    effects are delivered. Every path calls this: the chat route and the
+    orchestrator's incoming path beside the reply, the subject driver inside the turn. Until 22 December
     2026 the driver appraised a turn nothing had read, so in every campaign
     what somebody said could not matter to her. With no reader or no encoder
     the turn is appraised unread, as it is live.
     """
     from core.interiority.service import get_interiority
     from core.interiority.text_features import a_person_said
-    from core.interiority.what_a_turn_did import TASK, her_turn_reader, note_what_it_did, read_turn
+    from core.interiority.what_a_turn_did import (
+        HER_LAST_ANSWER,
+        TASK,
+        her_turn_reader,
+        note_what_it_did,
+        note_who_they_are_to_her,
+        read_turn,
+    )
     from core.learning.examples_she_meets import a_person_answered
     from core.memory.embedding_runtime import her_query_vector
 
+    if not _first_appraisal_of_this_turn():
+        return
     service = get_interiority()
     event = a_person_said(person, message, at=observed_at)
     reader = her_turn_reader()
     if reader is not None:
         request, reply = exchange_before(history or [], message)
         corrected = bool(request and reply and a_person_answered(request, reply, message))
+        if reply:
+            # She made it, so how it is taken is at stake for her: thanks, blame and a correction are all pointed at it.
+            service.ledger.making.work(HER_LAST_ANSWER, "the answer she last gave")
         # Read in a thread: an embedding is not work for the loop.
         reading = await asyncio.to_thread(
             read_turn, message, reader=reader, embed=lambda text: her_query_vector(text, TASK), corrected_her=corrected,
         )
         event = note_what_it_did(service.ledger, event, reading, person=person)
+        note_who_they_are_to_her(service.ledger, event, reading, person=person)
     await service.apply(service.tick(event))
+
+
+def appraise_beside_the_reply(
+    person: str, message: str, *, earlier: Callable[..., Awaitable[list[dict[str, Any]]]],
+) -> None:
+    """Start the appraisal of a message that came over HTTP. It is not on the answering path: no reply waits for it.
+
+    Until 22 December 2026 only the orchestrator's incoming path appraised, and
+    her window does not use that path: after ten messages to a fresh copy of
+    her, `/api/inner-state` counted no appraisal at all. ``earlier`` is the
+    chat route's reader of the last finished exchanges of this conversation.
+    """
+    from core.runtime.errors import record_degradation
+    from core.utils.task_tracker import get_task_tracker
+
+    observed_at = time.time()
+
+    async def appraise() -> None:
+        try:
+            history = []
+            for exchange in await earlier(current_user_message=message, limit=1):
+                history += [{"role": "user", "content": str(exchange.get("user") or "")},
+                            {"role": "assistant", "content": str(exchange.get("aura") or "")}]
+            await appraise_the_turn(person, message, observed_at=observed_at, history=history)
+        except (ImportError, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            record_degradation("interior_appraisal", exc, action="answered the turn without appraising it")
+
+    if message.strip():
+        get_task_tracker().track(appraise(), name="interior_turn_reading")
 
 
 def _read_alone(text: str) -> Any:
