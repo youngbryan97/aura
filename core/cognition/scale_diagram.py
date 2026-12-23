@@ -10,7 +10,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.cognition.scale_reading import length_scale, read_named_scale
+from core.cognition.scale_reading import length_scale, read_named_scale, requested_scale_views
 
 _MAGNITUDE = r"[0-9]+(?:[./][0-9]+)?"
 type _ScaleNumber = Annotated[str, Field(min_length=1, max_length=64, pattern=f"^{_MAGNITUDE}$")]
@@ -148,32 +148,40 @@ def might_continue_scale_diagram(said: str) -> bool:
     return bool(_ORBIT_CONTINUATION.fullmatch(text) or _CORRECTION.fullmatch(text))
 
 
-def earth_moon_view(said: str, previous: Sequence[tuple[str, str]] = ()) -> str | None:
-    """Resolve the physical comparison, with orbit follow-ups tied to people's own turns."""
-    text = " ".join(said.split())
+def _reference_view(text: str) -> str | None:
     if _EARTH_MOON_SIZE.fullmatch(text):
         return "size"
     if _EARTH_MOON_DISTANCE.fullmatch(text):
         return "distance"
+    request = requested_scale_views(text)
+    if request and {name.casefold() for name in request.pair} == {"earth", "moon"}:
+        return "both" if request.show_separation else "size"
+    return None
+
+
+def earth_moon_view(said: str, previous: Sequence[tuple[str, str]] = ()) -> str | None:
+    """Resolve the physical comparison, with follow-ups tied to people's own turns."""
+    text = " ".join(said.split())
+    if view := _reference_view(text):
+        return view
     if _CORRECTION.fullmatch(text) and previous and "aura-plot" not in previous[-1][1]:
         text = " ".join(previous[-1][0].split())
-        if _EARTH_MOON_DISTANCE.fullmatch(text):
-            return "distance"
-        if _EARTH_MOON_SIZE.fullmatch(text):
-            return "size"
+        if view := _reference_view(text):
+            return view
         previous = previous[:-1]
     if (_ORBIT_CONTINUATION.fullmatch(text) and previous
-            and (_EARTH_MOON_SIZE.fullmatch(" ".join(previous[-1][0].split()))
-                 or _EARTH_MOON_DISTANCE.fullmatch(" ".join(previous[-1][0].split())))
+            and _reference_view(" ".join(previous[-1][0].split()))
             and re.search(r"\borbit[- ]scale\b", previous[-1][1], re.IGNORECASE)):
         return "distance"
     return None
 
 
 def earth_moon_diagram(view: str) -> tuple[str, dict]:
+    if view not in {"size", "distance", "both"}:
+        raise ValueError("Choose one physical view.")
     earth, moon = Fraction(6371), Fraction("1737.4")
     separation = Fraction(384400)
-    orbit = view == "distance"
+    orbit = view in {"distance", "both"}
     displayed = separation if orbit else earth + moon + 2400
     plot = scale_comparison_plot(
         ("Earth", "Moon"), (earth, moon), displayed, unit="km",
@@ -188,6 +196,10 @@ def earth_moon_diagram(view: str) -> tuple[str, dict]:
         f"The Moon is **{ratio:.1f}% as wide** as Earth. Their approximate diameters are "
         f"**{float(2 * moon):,.1f} km** and **{2 * earth.numerator:,} km**, respectively."
     )
+    overview = None
+    if view == "both":
+        _, overview = earth_moon_diagram("size")
+        explanation += f"\n\n```aura-plot\n{json.dumps(overview, separators=(',', ':'))}\n```\n\n"
     if orbit:
         gap = separation - earth - moon
         explanation += (
@@ -201,4 +213,4 @@ def earth_moon_diagram(view: str) -> tuple[str, dict]:
         "\n\n[NASA size comparison](https://science.nasa.gov/moon/by-the-numbers/)"
         " · [NASA lunar distance and mean lunar radius](https://science.nasa.gov/wp-content/uploads/2023/05/ladee-press-kit-08292013.pdf#page=6)"
     )
-    return explanation, plot
+    return explanation, {"views": [overview, plot]} if overview else plot

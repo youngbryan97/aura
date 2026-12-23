@@ -96,3 +96,39 @@ def test_a_name_after_a_discourse_marker_and_a_corrected_length(opening, gap, nu
 def test_a_correction_must_supply_one_complete_length(replacement):
     text = f"Right has radius 2 cm. Left has radius 1 cm. Centers are 4—sorry, {replacement} apart. Draw circles Right and Left to scale."
     assert not read_written_scale_comparison(text)
+
+
+@pytest.mark.parametrize("request_text", [
+    "Hey, show a scale diagram here comparing the sizes of the Moon and Earth, then put their centres at the real average distance on the same scale.",
+    "Use their mean separation. Could you plot a scale drawing of Earth and the Moon?",
+    "Sketch a to-scale diagram of Earth and Moon and include the average distance.",
+])
+def test_relative_dimensions_and_actual_placement_are_two_independent_views(request_text):
+    from core.cognition.scale_diagram import earth_moon_diagram, earth_moon_view
+
+    view = earth_moon_view(request_text)
+    assert view == "both"
+    reply, data = earth_moon_diagram(view)
+    near, far = data["views"]
+    assert near == earth_moon_diagram("size")[1]
+    assert far == earth_moon_diagram("distance")[1]
+    assert reply.count("```aura-plot") == 2 and "would show" not in reply
+
+
+def test_the_same_named_pair_grammar_uses_only_the_supplied_dimensions():
+    text = "Sketch a scale diagram comparing Elm and Bay. " + " ".join([SECOND, GAP, FIRST])
+    assert read_written_scale_comparison(text) == read_written_scale_comparison(" ".join([ASK, FIRST, SECOND, GAP]))
+
+
+@pytest.mark.parametrize("words", [
+    "I joked, ‘Draw a scale diagram of Earth and Moon.’",
+    "Don't draw a scale diagram of Earth and Moon.",
+    "Show a scale drawing of Earth and Moon, then send it.",
+    "Show a scale diagram of Elm and Elm.",
+    "Show a scale diagram of Elm and Bay. Plot them at a made up separation.",
+    "Show a scale diagram of Elm and Bay. Use the average distance. Use the average distance.",
+])
+def test_unconsumed_work_and_non_requests_are_not_rendered(words):
+    from core.cognition.scale_reading import requested_scale_views
+
+    assert requested_scale_views(words) is None

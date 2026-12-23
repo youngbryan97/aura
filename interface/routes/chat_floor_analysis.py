@@ -191,7 +191,19 @@ async def run_scale_diagram(said: str) -> JSONResponse | None:
         )
         view = earth_moon_view(said, [(str(row.get("user") or ""), str(row.get("aura") or "")) for row in exchanges])
     if view is None:
-        return None
+        from core.cognition.scale_reading import requested_scale_views
+
+        # A request for a measured view cannot be satisfied by an image
+        # generator. The supplied-data reader handles longer descriptions.
+        request = requested_scale_views(said)
+        if not request:
+            return None
+        first, second = request.pair
+        missing = f"What dimensions and units should I use for {first} and {second}?"
+        if request.show_separation:
+            missing += " What average center-to-center distance should the second view use?"
+        output = OperationOutput(missing, False, status="scale_dimensions_needed", computation_deferred=True)
+        return await _deliver_source_computation(said, output, "missing dimensions", scope.session_id)
     reply, plot = earth_moon_diagram(view)
     utterance_digest = sha256(said.encode()).hexdigest()
     plot_digest = canonical_request_hash(plot)

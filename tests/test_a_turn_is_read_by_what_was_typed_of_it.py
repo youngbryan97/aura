@@ -343,3 +343,32 @@ async def test_a_search_without_an_article_delivers_the_observation_before_gener
     assert "No article text was confirmed" in payload["response"]
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("pair", "checked"), [("the Moon and Earth", True), ("Elm and Bay", False)])
+async def test_scale_model_uses_the_dimensions_or_asks_for_them_before_any_effect(chat, monkeypatch, pair, checked):
+    from core.conversation.request_coverage import markdown_fences
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("A quantitative diagram may not fall through to creative generation or desktop effects.")
+
+    monkeypatch.setattr(chat, "_run_cognitive_engine_chat_turn", forbidden)
+    monkeypatch.setattr(chat, "_lifted_apply_desktop_objective_chokepoint", forbidden)
+    message = (f"Show a scale diagram here comparing the sizes of {pair}, "
+               "then put their centres at the real average distance on the same scale.")
+    response = await chat.api_chat(
+        chat.ChatRequest(message=message, session_id="linked-views"), _sent("two-views"), None, None,
+    )
+    payload = json.loads(response.body)
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is checked
+    plots = [json.loads(f.body) for f in markdown_fences(payload["response"]) if f.info == "aura-plot"]
+    if checked:
+        assert payload["status"] == "checked_scale_diagram"
+        assert len(plots) == 2
+        assert [s["radius"] for s in plots[0]["series"]] == [6371, 1737.4]
+        assert plots[1]["series"][1]["points"] == [[384400, 0]]
+    else:
+        assert payload["status"] == "scale_dimensions_needed"
+        assert not plots and pair in payload["response"] and "center-to-center" in payload["response"]

@@ -16,6 +16,60 @@ _ASK = re.compile(
     rf"(?:(?:the )?{_DISC}s (?P<first>{_NAME}) and (?P<second>{_NAME})|"
     rf"{_PAIR} as {_DISC}s|(?:the |these |both |those )?(?:two )?{_DISC}s|them) to scale", re.I | re.ASCII,
 )
+_REQUEST = r"(?:please )?(?:(?:can|could|would) you )?(?:draw|plot|show|model|sketch|make) (?:me )?"
+_DIAGRAM = re.compile(
+    rf"{_REQUEST}(?:(?:a |the )?(?:to[- ])?scale (?:diagram|drawing|model|plot) "
+    rf"(?:(?:here|in (?:the )?chat) )?(?:of|showing|comparing) (?:the (?:sizes|diameters) of )?|"
+    rf"(?:the )?(?:relative )?(?:sizes|diameters) of )"
+    rf"(?:the )?(?P<left>{_NAME}) (?:and|vs|with) (?:the )?(?P<right>{_NAME})"
+    r"(?: side by side)?(?: to scale)?(?: here| in (?:the )?chat)?", re.I | re.ASCII,
+)
+_PLACE = re.compile(
+    r"(?:(?:put|place|set|draw|show|plot) (?:their |the )?cent(?:er|re)s (?:at|using) |"
+    r"(?:show|use|include|plot|draw) )"
+    r"(?:their |the )?(?:real |actual )?(?:mean|average) (?:cent(?:er|re)[ -]to[ -]cent(?:er|re) )?"
+    r"(?:separation|distance|spacing)(?: apart)?(?: (?:on|at|using) the same scale| to scale)?",
+    re.I | re.ASCII,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ScaleViews:
+    pair: tuple[str, str]
+    show_separation: bool
+
+
+def requested_scale_views(text: str) -> ScaleViews | None:
+    """A named size comparison and, optionally, a separate distance view.
+
+    No dimensions or source of facts are implied by this syntax. A caller
+    must resolve the pair against known dimensions or ask for missing data.
+    """
+    if len(text) > 1024 or "scale" not in text.casefold():
+        return None
+    clauses = formal_clauses(text, limit=2)
+    if not clauses or any(c.repairs for c in clauses):
+        return None
+    parts = [part for clause in clauses for part in re.split(
+        r",? (?:and then|then|and(?= (?:put|place|set|include|use|show|draw|plot) )) ", clause.words,
+        flags=re.I,
+    )]
+    if len(parts) > 2:
+        return None
+    pair = None
+    distance = False
+    for part in parts:
+        if match := _DIAGRAM.fullmatch(part):
+            if pair or match["left"].casefold() == match["right"].casefold():
+                return None
+            pair = (match["left"], match["right"])
+        elif not distance and _PLACE.fullmatch(part):
+            distance = True
+        else:
+            return None
+    return ScaleViews(pair, distance) if pair else None
+
+
 _NUMBER = r"(?P<number>[0-9]{1,20}(?:[./][0-9]{1,20})?) ?(?P<unit>[A-Za-zµμ]{1,14})"
 _SUBJECT = rf"(?:(?P<disc>{_DISC}) )?(?P<name>{_NAME})"
 _PROPERTY = r"(?P<property>radius|diameter)"
@@ -64,7 +118,7 @@ def read_named_scale(text: str) -> dict | None:
     sizes: dict[str, Size] = {}
     for clause in clauses:
         words = clause.words
-        if ask := _ASK.fullmatch(words):
+        if ask := _ASK.fullmatch(words) or _DIAGRAM.fullmatch(words):
             if request or clause.repairs:
                 return None
             request = ask
@@ -94,8 +148,8 @@ def read_named_scale(text: str) -> dict | None:
     if distance.groupdict().get("left"):
         if {distance["left"].casefold(), distance["right"].casefold()} != sizes.keys():
             return None
-    if request["first"] or request["left"]:
-        keys = ((request["first"] or request["left"]).casefold(), (request["second"] or request["right"]).casefold())
+    if first := request.groupdict().get("first") or request["left"]:
+        keys = (first.casefold(), (request.groupdict().get("second") or request["right"]).casefold())
         if set(keys) != sizes.keys():
             return None
     else:
