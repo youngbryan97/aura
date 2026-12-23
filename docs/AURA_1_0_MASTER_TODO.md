@@ -64,6 +64,23 @@ replay. The repair in `0cfd7d8e2` still needs a signed check.
 These checks used constructed cases in isolated processes. The signed
 builds above predate the changes.
 
+- At `89cb359cd`, a direct question for a named current reading and
+  its earlier mean reached the settled instrument with generation disabled.
+  A stale reading left the request open. The comparison used the displayed
+  precision and reported a difference consistent with the two shown values.
+  [Comparison checks](../tests/test_reading_comparison.py)
+- At `6408a92fd`, both browsers replayed the signed reply at 280, 620,
+  and 960 pixels. The two diagrams preserved the radius ratio and the
+  measured separation. Readable diameter and gap labels replaced the
+  small axes on the scale views. Generic plot tests checked that long
+  tick labels stayed inside the viewport.
+  [Browser checks](../tests/test_conversation_visuals.py)
+- A short revision such as “What if 11 losses instead?” changed one named
+  input in the previous checked question. The source observations and
+  outcome stayed the same. The signed runtime was reserved for the scored
+  evaluation during this development check.
+  [Revision checks](../tests/test_observation_prediction.py)
+
 - At `717e7f224` the [transfer tests](../tests/test_measurement_transfer.py)
   varied the order of observations, the names of the quantities and where
   the question appeared. The same source rule survived 48 combinations.

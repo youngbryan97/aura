@@ -245,6 +245,8 @@ async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_tr
         (f"{SOURCE} {SOURCE_QUESTION}", "5"),
         (f"{first}. {DESTINATION} {second}.", "-3"),
         ("21 gains. 9 losses. How many points?", "12"),
+        ("What if 11 losses instead?", "10"),
+        ("Wait, 23 gains instead.", "12"),
     ):
         request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
                                   client=SimpleNamespace(host="test"))
@@ -253,8 +255,16 @@ async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_tr
         assert reply["status"] == "native_problem_checked", (text, reply)
         assert reply["live_turn_contract"]["model_generation_used"] is False
         assert f"yielded {expected}." in reply["response"]
+        if "instead" in text:
+            assert "previous question" in reply["response"]
 
     source, = histories[0]
+    revision_history = histories[-1]
+    assert original(revision_history, "What if 12 gains instead?", session_id)
+    unproved = deepcopy(revision_history)
+    unproved[-1].pop("answer_provenance")
+    assert original(unproved, "What if 12 gains instead?", session_id) is None
+    assert original(revision_history, "What if 12 gains instead?", "other-session") is None
     assert chat_floor_analysis._checked_observation_source(source)
     transfer = f"{NEW} {DESTINATION}"
     assert original([source], transfer, session_id)

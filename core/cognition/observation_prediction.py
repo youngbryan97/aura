@@ -622,10 +622,85 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         return asked, "an unresolved result", str(exc)[:240], evidence
 
 
+_REVISION_PREFIX = re.compile(r"^(?:what if(?: we had)?|same (?:except(?: for)?|with)) ")
+_REVISED_VALUE = re.compile(r"(?P<value>[+-]?[0-9]{1,10}) (?P<role>.+)")
+
+
+def read_input_revision(said: str) -> tuple[str, int] | None:
+    """Read a single counterfactual value, with its role and revision marker."""
+    from core.language.formal_clauses import formal_clauses
+
+    if not 0 < len(said) <= 240 or re.search(r'["“”‘’\x60<>]', said):
+        return None
+    clauses = formal_clauses(said, limit=1)
+    if not clauses:
+        return None
+    clause, = clauses
+    words = clause.words.casefold().removeprefix("wait, ")
+    lead = _REVISION_PREFIX.match(words)
+    rest = words[lead.end():] if lead else words
+    statement = rest.removesuffix(" instead")
+    if not lead and statement == rest:
+        return None
+    if (quantity := _REVISED_VALUE.fullmatch(statement)) and valid_label(quantity["role"]):
+        return quantity["role"], int(quantity["value"])
+    try:
+        values = read_named_values(statement)
+    except ValueError:
+        return None
+    if len(values) == 1:
+        (role, value), = values.items()
+        if type(value) is int:
+            return role, value
+    return None
+
+
+def _revise_question(previous: str, before: _Question, role: str, value: int) -> str | None:
+    """Replace the question's numeric operand and independently read it back."""
+    reading = before.passage
+    if reading is None or reading.question_span is None or not reading.units:
+        return None
+    names = {role}
+    names.update(name for alias, name, _, _ in reading.correspondences if alias == role)
+    columns = [column for column in reading.input_columns if reading.units[column] in names]
+    if len(columns) != 1 or reading.units[reading.target_column] in names:
+        return None
+    column, = columns
+    index = reading.input_columns.index(column)
+    start, stop = reading.spans[-1][column]
+    lo, hi = reading.question_span
+    if not lo <= start < stop <= hi:
+        return None
+    supplied = previous[start:stop].replace("−", "-")
+    if not re.fullmatch(r"[+-]?[0-9]{1,10}", supplied) or int(supplied) != before.inputs[index]:
+        return None
+    # An earlier correction to this operand belongs to the earlier utterance.
+    # Keep its old text in the transcript and supersede the full repair here.
+    start = next((begin for begin, kept, end in reading.repairs if (kept, end) == (start, stop)), start)
+    if start < lo:
+        return None
+    combined = previous[:start] + str(value) + previous[stop:]
+    if read_observation_prediction(combined) is None:
+        return None
+    after = _read_question(combined)
+    if after.passage is None or (
+        before.observations, before.fields, before.target, before.reference,
+        reading.input_columns, reading.target_column, reading.units,
+    ) != (
+        after.observations, after.fields, after.target, after.reference,
+        after.passage.input_columns, after.passage.target_column, after.passage.units,
+    ):
+        return None
+    expected = (*before.inputs[:index], value, *before.inputs[index + 1:])
+    return combined if after.inputs == expected else None
+
+
 def potential_observation_followup(said: str) -> bool:
     """Limit history reads to questions with values or potential measurements."""
     if not 0 < len(said) <= _TEXT_LIMIT or not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
         return False
+    if read_input_revision(said) is not None:
+        return True
     questions = said.count("?")
     if questions == 1:
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+", said, re.I))
@@ -661,7 +736,9 @@ def _same_source_rows(before: _Question, examples: str) -> bool:
     )
 
 
-def continue_observations(previous: str, said: str, *, allow_new_frame: bool = True) -> str | None:
+def continue_observations(
+    previous: str, said: str, *, allow_new_frame: bool = True, allow_input_revision: bool = False,
+) -> str | None:
     """Rebind the next case to the earlier *supplied* data, never a prediction.
 
     For a bare observation, only a reply giving the requested distinguishing
@@ -670,6 +747,8 @@ def continue_observations(previous: str, said: str, *, allow_new_frame: bool = T
     if not potential_observation_followup(said) or read_observation_prediction(previous) is None:
         return None
     before = _read_question(previous)
+    if revision := read_input_revision(said):
+        return _revise_question(previous, before, *revision) if allow_input_revision else None
     count = before.passage.sentences_per_case if before.passage else 1
     if before.passage and before.passage.question_span:
         start, stop = before.passage.question_span

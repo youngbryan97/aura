@@ -258,7 +258,7 @@ def _continued_prediction(
 
     # The nearest complete source anchors a contiguous series of questions.
     # An intervening turn cannot be skipped to find a more convenient answer.
-    latest = []
+    latest: list[dict[str, Any]] = []
     seen = set()
     for item in reversed(exchanges):
         if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
@@ -267,19 +267,25 @@ def _continued_prediction(
             return None
         seen.add(exchange_id)
         text = item["user"]
-        latest.append((exchange_id, text))
+        latest.append(item)
         if read_observation_prediction(text) is None:
             continue
         combined = text
         checked = _checked_observation_source(item)
-        for question in [*(content for _, content in reversed(latest[:-1])), said]:
-            combined = continue_observations(combined, question, allow_new_frame=checked)
+        prior_checked = checked
+        prior_exchanges = list(reversed(latest[:-1]))
+        for exchange in [*prior_exchanges, {"user": said}]:
+            combined = continue_observations(
+                combined, exchange["user"], allow_new_frame=checked, allow_input_revision=prior_checked,
+            )
             if combined is None:
                 return None
+            prior_checked = checked and _checked_observation_source(exchange)
         notation = read_native_request(combined)
         if notation is None or json.loads(notation)["backend"] != "prediction from observations":
             return None
-        return notation, canonical_request_hash({"session": session, "sources": list(reversed(latest))})
+        sources = [(entry["exchange_id"], entry["user"]) for entry in reversed(latest)]
+        return notation, canonical_request_hash({"session": session, "sources": sources})
     return None
 
 
@@ -303,8 +309,9 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     if scope is None:
         return None
     reference = ""
+    revision = None
     if notation is None and allow_named:
-        from core.cognition.observation_prediction import potential_observation_followup
+        from core.cognition.observation_prediction import potential_observation_followup, read_input_revision
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
@@ -316,6 +323,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
             continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
             if continuation is not None:
                 notation, reference = continuation
+                if carry is _continued_prediction:
+                    revision = read_input_revision(said)
     if notation is None:
         return None
     result = await _work_observed_native_problem(
@@ -325,7 +334,13 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         return None
     if placed:
         result = replace(result, text=f"{result.text}\n\n{placed}")
-    return await _deliver_source_computation(said, result, "the supplied problem", scope.session_id)
+    source = "the supplied problem"
+    if revision is not None:
+        role, value = revision
+        note = f"I used {value} for “{role}” in the previous question and kept the same observations."
+        result = replace(result, text=f"{note} {result.text}")
+        source = "the supplied revision and the earlier measured question"
+    return await _deliver_source_computation(said, result, source, scope.session_id)
 
 
 async def run_attached_native_problem(said: str, supplied: list[str]) -> JSONResponse | None:

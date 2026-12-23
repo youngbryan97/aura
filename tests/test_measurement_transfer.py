@@ -184,3 +184,31 @@ def test_a_checked_source_can_be_reused_without_its_old_prediction(position):
     result = predict_from_observations({"text": again})
     assert result[1] == "12" and result[3]["source_artifact"] == proof["source_artifact"]
     assert continue_observations(combined, "The gauge shows 1 points for 8 gains and 7 losses. " + next_query) is None
+
+
+
+@pytest.mark.parametrize(("revision", "expected"), [
+    ("What if 11 losses instead?", 2),
+    ("Wait, 19 gains instead.", 3),
+    ("same except for 4 losses?", 9),
+    ("What if the losses were 12?", 1),
+    ("What if 10—sorry, 11 losses instead?", 2),
+    ("11 looses instead?", None),
+    ("11 losses", None),
+    ("“What if 11 losses instead?”", None),
+    ("What if 11 points instead?", None),
+    ("What if 11 losses and 12 gains instead?", None),
+    ("What if 11 losses instead? Also publish the result.", None),
+])
+def test_revision_changes_one_operand_without_changing_the_evidence(revision, expected):
+    assert continue_observations(TRANSFERRED_MEASUREMENTS, revision) is None
+    amended = continue_observations(TRANSFERRED_MEASUREMENTS, revision, allow_input_revision=True)
+    if expected is None:
+        assert amended is None
+        return
+    assert amended and amended.startswith(f"{SOURCE} {NEW} ")
+    before = predict_from_observations({"text": TRANSFERRED_MEASUREMENTS})[3]
+    result = predict_from_observations({"text": amended})
+    assert result[1] == str(expected)
+    assert result[3]["source_artifact"] == before["source_artifact"]
+    assert passes_required_replay("prediction from observations", {"text": amended}, result)
