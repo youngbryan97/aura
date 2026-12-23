@@ -89,10 +89,11 @@ _PAGE_TEXT = re.compile(
     r"(?:shows?|displays?)\s+|(?:show|display)\s+)(?P<text>@+)", re.IGNORECASE,
 )
 _CONTROL = re.compile(
-    r"(?:the\s+)?(?:(?P<role1>checkbox|radio(?:\s+button)?|option|button)\s+(?:labeled\s+|named\s+)?"
-    r"(?P<name1>@+)|(?P<name2>@+)\s+(?P<role2>checkbox|radio(?:\s+button)?|option|button))"
+    r"(?:the\s+)?(?:(?P<role1>check\s*box|radio(?:\s+button)?|option|button)\s+(?:labelled\s+|labeled\s+|named\s+)?"
+    r"(?P<name1>@+)|(?P<name2>@+)\s+(?P<role2>check\s*box|radio(?:\s+button)?|option|button))"
     r"(?:\s+(?:under|in)\s+(?P<group>@+))?\s+"
-    r"(?:is|should\s+be|must\s+be)\s+(?P<negation>not\s+)?(?P<state>[a-z]+)", re.IGNORECASE,
+    r"(?:(?P<negative_is>isn't)\s+|is\s+(?P<not_is>not\s+)?|"
+    r"(?:should|must)(?P<negative_modal>n't|\s+not)?\s+be\s+)(?P<state>[a-z]+)", re.IGNORECASE,
 )
 _CONTROL_STATES = {
     "checkbox": {"checked": True, "unchecked": False, "on": True, "off": False},
@@ -106,7 +107,7 @@ def read_surface_goal(text: str) -> VisibleTextGoal | ControlStateGoal | AllSurf
     """Bind every clause and literal before checking any visible surface."""
     from core.language.typography import quotation_spans
 
-    if not 0 < len(text) <= 4096 or "@" in text:
+    if not 0 < len(text) <= 4096:
         raise ValueError("The surface goal needs a bounded description.")
     quotes = quotation_spans(text)
     if not quotes:
@@ -115,7 +116,7 @@ def read_surface_goal(text: str) -> VisibleTextGoal | ControlStateGoal | AllSurf
     masked = list(text)
     for start, end in quotes:
         masked[start:end] = "@" * (end - start)
-    grammar = "".join(masked).rstrip().removesuffix(".")
+    grammar = "".join(masked).replace("’", "'").rstrip().removesuffix(".")
     # Split only outside literal spans. Preserve offsets into the supplied
     # words so a conjunction in a label cannot be read as a new condition.
     found = []
@@ -138,14 +139,16 @@ def read_surface_goal(text: str) -> VisibleTextGoal | ControlStateGoal | AllSurf
         if match := _PAGE_TEXT.fullmatch(phrase):
             condition = VisibleTextGoal(kind="visible_text", text=take(match, "text"))
         elif match := _CONTROL.fullmatch(phrase):
-            role = (match["role1"] or match["role2"]).lower().split()[0]
+            role_words = (match["role1"] or match["role2"]).lower().split()
+            role = "checkbox" if role_words == ["check", "box"] else role_words[0]
             state = _CONTROL_STATES[role].get(match["state"].lower())
             if state is None:
                 raise ValueError("That state cannot be read for the named type of control.")
+            negative = any(match[part] for part in ("negative_is", "not_is", "negative_modal"))
             condition = ControlStateGoal(
                 kind="control_state", role=role, name=take(match, "name1" if match["name1"] else "name2"),
                 context=(take(match, "group"),) if match["group"] else (),
-                state=not state if match["negation"] else state,
+                state=not state if negative else state,
             )
         else:
             raise ValueError("Each goal clause must specify visible text or one named control state.")

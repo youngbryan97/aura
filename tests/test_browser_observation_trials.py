@@ -611,6 +611,8 @@ def test_a_label_change_cancels_its_old_action_before_dispatch(tmp_path):
 @pytest.mark.parametrize("words", [
     'The page should display “Saved or queued” and the checkbox named “Print and archive” in “Options” is not checked.',
     'The “Print and archive” checkbox under “Options” must be unchecked; show “Saved or queued”.',
+    'The check box labelled “Print and archive” in “Options” must not be checked and the page should show “Saved or queued”.',
+    'The “Print and archive” check box in “Options” shouldn’t be checked and show “Saved or queued”.',
 ])
 def test_worded_goals_preserve_literal_words_and_control_polarity(words):
     from core.cognition.surface_goal import read_surface_goal
@@ -628,6 +630,8 @@ def test_worded_goals_preserve_literal_words_and_control_polarity(words):
     'If the page shows “Draft”, open it.',
     'Show “Ready” or “Pending”.',
     'Show “Ready” and send the report.',
+    'Show @.',
+    'Show @“Ready”.',
     'Show “Ready” and then display “Accepted”.',
     'The “Format” option is pressed.',
     'The “Print” checkbox is checked and the “Print” checkbox is not checked.',
@@ -639,3 +643,8 @@ def test_goal_words_cannot_admit_actions_conflicts_or_partial_readings(words):
 
     with pytest.raises(ValueError):
         read_surface_goal(words)
+
+def test_punctuation_inside_a_goal_literal_preserves_the_value():
+    from core.cognition.surface_goal import read_surface_goal
+
+    assert read_surface_goal('Display “Saved @ home; ready.”').text == "Saved @ home; ready."
