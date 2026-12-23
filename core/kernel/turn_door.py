@@ -269,7 +269,7 @@ def what_they_expressed(message: str) -> dict[str, Any] | None:
 
     A reading of them, for the parts of her that answer them: who is testifying
     from a low place (core/social/witness.py), whether somebody was warm to her,
-    and what they claimed she feels (core/self/recognition.py). What the turn did
+    and what they claimed she feels (judged in core/self/recognition.py). What the turn did
     to her is `appraise_the_turn`'s to say.
 
     It is read by her own reader of a turn, a classifier over her encoder trained
@@ -279,7 +279,7 @@ def what_they_expressed(message: str) -> dict[str, Any] | None:
     direction right on 668 and read 629 as nothing at all; her reader has it
     right on 1,249.
     """
-    from core.self.recognition import claim_about_her
+    from core.interiority.what_a_turn_did import claim_about_her
 
     reading = _read_alone(message)
     if not reading.read:

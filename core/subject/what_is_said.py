@@ -43,9 +43,8 @@ def read_in_advance(lines: Iterable[str]) -> dict[str, Any]:
 
     Two processes of one campaign with different digests heard different things.
     """
-    from core.interiority.what_a_turn_did import TASK, her_turn_reader
+    from core.interiority.what_a_turn_did import TASK, claims_about_her, her_turn_reader
     from core.memory.embedding_runtime import her_query_vector, hold_query_vectors
-    from core.self.recognition import claims_about_her
 
     lines = tuple(lines)
     # What somebody says she feels is read on its own as well (core/kernel/turn_door.py, what_they_expressed).

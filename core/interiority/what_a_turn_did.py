@@ -192,6 +192,32 @@ class TurnReading:
         return min(1.0, self._own_mass(DISTRESS))
 
 
+def claims_about_her(text: str) -> tuple[str, ...]:
+    """What a message says she is like, each as she would say it herself; empty when it says nothing about her.
+
+    "You sounded upset" is read as "I sounded upset", the form her reader of
+    feelings was taught on. Until 22 December 2026 this was a pattern of eight
+    verbs. It took "if you are tired we can stop" for a claim, and "you have
+    just become very sad" for none.
+    """
+    return tuple(one.as_theirs for one in said_of_you(str(text or "")))
+
+
+def claim_about_her(text: str, valence_of: Callable[[str], float | None]) -> float | None:
+    """The valence of what somebody just said she is feeling, or None.
+
+    None covers three different things and they are all the same answer here:
+    nobody said anything about her, the claim could not be read, or nothing
+    read it. ``valence_of`` reads the claim on its own, so the tone of the
+    rest of the message does not become the claim.
+    """
+    for said in claims_about_her(text):
+        value = valence_of(said)
+        if value is not None:
+            return max(-1.0, min(1.0, float(value)))
+    return None
+
+
 class TurnReader:
     """A linear multi-label head over her embedding of a message, as trained by tools/train_turn_reader.py."""
 
@@ -354,5 +380,5 @@ def note_who_they_are_to_her(ledger: Any, event: InteriorEvent, reading: TurnRea
 
 
 __all__ = ["DISTRESS", "HEAD_RELATIVE", "HER_LAST_ANSWER", "head_path", "HOSTILE", "JUDGING", "LABELS", "NEGATIVE", "POSITIVE", "SHIPPED_HEAD",
-           "TASK", "TurnReader", "TurnReading", "WARM", "her_turn_reader", "note_what_it_did",
+           "TASK", "TurnReader", "TurnReading", "WARM", "claim_about_her", "claims_about_her", "her_turn_reader", "note_what_it_did",
            "note_who_they_are_to_her", "read_turn"]

@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import pytest
 
+from core.interiority.what_a_turn_did import claim_about_her
 from core.self.recognition import (
     MIN_PAIRS,
     Recognition,
     RecognitionLedger,
     cared_for,
-    claim_about_her,
 )
 
 
