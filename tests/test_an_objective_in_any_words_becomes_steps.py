@@ -348,9 +348,37 @@ def test_a_second_clause_can_bind_the_same_ability_to_its_own_operand(monkeypatc
 
     catalog = {"reference": skill("reference", "Look up facts in a reference.", Reference)}
     first, second = "Look up the depth of the lake", "look up the height of the ridge"
+    monkeypatch.setattr(joined, "_declared_topic_reader", lambda *_: None)
     planned(monkeypatch, ("reference", first), less_sure=[("reference", second)])
     result = joined.steps_worked_out(f"{first} and {second}.", catalog)
     assert result is not None and not result.still_open
     assert [step.arguments for step in result.steps] == [
         {"query": "the depth of the lake"}, {"query": "the height of the ridge"},
     ]
+
+
+def test_new_readers_can_claim_an_affirmative_operation_from_their_schema(monkeypatch):
+    from typing import Annotated
+
+    from core.runtime.argument_types import InquiryContent
+
+    class ReferenceQuery(BaseModel):
+        topic: Annotated[str, InquiryContent(topic_particles=frozenset({("dig", "up")}))]
+
+    class Reference:
+        input_model = ReferenceQuery
+
+    catalog = {"index": skill("index", "Find an entry in the reference index.", Reference)}
+    catalog["index"].schema_def = ReferenceQuery.model_json_schema()
+    first, second = "Dig up the archive date", "dig up the collection title"
+    monkeypatch.setattr(planner, "worked_out", lambda *_args, **_kwargs: pytest.fail("no ranking is needed"))
+    found = joined.steps_worked_out(f"{first} and {second}.", catalog)
+    assert found is not None and not found.still_open
+    assert [step.arguments for step in found.steps] == [
+        {"topic": "the archive date"}, {"topic": "the collection title"},
+    ]
+    assert joined._declared_topic_reader("Do not dig up the archive date.", catalog) is None
+    assert joined._declared_topic_reader("Dig up its archive date.", catalog) is None
+    other = skill("other", "Find an entry in a different index.", Reference)
+    other.schema_def = ReferenceQuery.model_json_schema()
+    assert joined._declared_topic_reader(first, {**catalog, "other": other}) is None

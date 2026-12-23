@@ -164,6 +164,55 @@ def _gives(name: str, registration: Any) -> frozenset[str]:
     return declared | named_in_its_code(_the_class(registration)) | frozenset(what_each_has_given().get(name) or ())
 
 
+def _declared_topic_reader(words: str, catalog: Mapping[str, Any]) -> str | None:
+    """Find an unambiguous, affirmatively requested inquiry in the registered schemas."""
+    from core.cognition.invoking_herself import _can_stay_within, registered_argument_schema
+    from core.cognition.what_each_input_is import _read_as_asked, inquiry_scope_gap
+    from core.language.questions_in_full import points_back
+    from core.language.what_she_is_asked_to_do import denied_predicates, requested_predicates
+
+    read, _ = _read_as_asked(words)
+    if read is None or len(sentences := tuple(read.sents)) != 1 or denied_predicates(read):
+        return None
+    root = sentences[0].root
+    if (requested_predicates(read) != {root.i} or root.i + 2 >= sentences[0].end
+            or root.tag_ != "VB"):
+        return None
+    subject_reference = any(
+        word.pos_ in {"PRON", "DET"} and word.dep_ != "expl"
+        and (word.dep_ == "poss" or "3" in word.morph.get("Person") or "Dem" in word.morph.get("PronType"))
+        for word in read[root.i + 2:sentences[0].end]
+    )
+    if subject_reference or any(not expletive for _start, _end, expletive in points_back(words)) or inquiry_scope_gap(words):
+        return None
+    particle = read[root.i + 1]
+    pair = (root.lemma_.casefold(), particle.text.casefold())
+    matches = []
+    for name, registration in catalog.items():
+        if not getattr(registration, "enabled", True):
+            continue
+        schema = registered_argument_schema(registration)
+        properties = schema.get("properties") if isinstance(schema, Mapping) else None
+        if not isinstance(properties, Mapping):
+            continue
+        for field in properties.values():
+            if not isinstance(field, Mapping):
+                continue
+            phrases = field.get("auraInquiryTopicParticles")
+            if isinstance(phrases, (tuple, list)) and any(
+                isinstance(entry, (tuple, list)) and tuple(entry) == pair for entry in phrases
+            ):
+                matches.append((name, field))
+    if len(matches) != 1:
+        return None
+    ((name, field),) = matches
+    if {"auraInquirySource", "auraOptionalInquirySource"} & field.keys():
+        # Source-qualified requests belong to the reader that knows where the
+        # query will be sent. A grammatical match cannot admit that delivery.
+        return None
+    return name if _can_stay_within(catalog[name], "read_only") else None
+
+
 def _asked_of_it(info: Any, words: str) -> tuple[str, tuple[int, int]] | None:
     """What ``words`` ask to have looked up, where the input takes that: what follows the act it declares ("look up"), or the
     question they ask. One about her or whoever asks it is in no reference."""
@@ -316,7 +365,13 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                  for (words, _at, _after), out in zip(parts, came_to_nothing, strict=True)]
         formal = [bool(solver) and (native_directive_input(words) is not None or floor_problem_from_message(words) is not None)
                   for words, _at, _after in parts]
-        settled = [len(readings) == 1 or solved for readings, solved in zip(exact, formal, strict=True)]
+        declared = [
+            _declared_topic_reader(words, catalog)
+            if not readings and not solved and not omitted else None
+            for (words, _at, _after), readings, solved, omitted in zip(parts, exact, formal, came_to_nothing, strict=True)
+        ]
+        settled = [len(readings) == 1 or solved or tool is not None
+                   for readings, solved, tool in zip(exact, formal, declared, strict=True)]
         left_out = {solver, *(tool for _used_for, tool in without)} if without else ()
         purposes = {name: str(getattr(one, "description", "") or "") for name, one in catalog.items() if name not in left_out}
         planned = [] if all(settled) else worked_out(said, purposes, called_for=CALLED_FOR, down_to=WHERE_IT_FITS)
@@ -349,6 +404,8 @@ def _worked_out(said: str, spoken: str, catalog: Mapping[str, Any], solver: str,
                         asks = reading.pending.question if reading.pending is not None else reading.gap
                         raise _Open(asks or f"What is needed for: {words}")
                     mine.append(Given(reading.name, words, reading.arguments))
+                elif (tool := declared[place]) is not None:
+                    mine.append(_filled(tool, catalog[tool], words, steps, catalog, local))
                 else:
                     # A question put in full asks more of what the part before was about, so it goes first to what that went to.
                     on = words not in spoken or bool(whom[place])
