@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 import urllib.error
@@ -126,7 +127,8 @@ def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
 
     October's rule for SimpleQA reads the last line, where her model alone put its answer. The whole of her can put the answer first
     and its source after it, so the first line is read as well. The lines between them are what she quotes, and are not read. The second
-    reading also takes a number written as a word, and a shorter form of a name or a date that leaves out no number.
+    reading also takes a number written as a word, a span of years with its second written short ("1903–04" for "1903 to 1904"), and a
+    shorter form of a name or a date that leaves out no number.
     """
     from tools.run_general_reasoning import correct
     from tools.run_knowledge_with_corpus import _words, grade
@@ -144,12 +146,12 @@ def earlier_right(benchmark: str, reply: str, truth: Any) -> dict[str, bool]:
     lines = [line.strip() for line in reply.splitlines() if line.strip()]
     ends = list(dict.fromkeys((lines[0], lines[-1]))) if lines else []
     strict = any(grade(line, truth) == "correct" for line in ends)
-    need = {_NUMBERS.get(word, word) for word in _words(truth)}
-    said = [{_NUMBERS.get(word, word) for word in _words(line)} for line in ends]
+    need, *said = ({_NUMBERS.get(word, word) for word in _words(_YEARS.sub(r"\1\2 \1\3", str(one)))} for one in (truth, *ends))
     shorter = any(one and (need <= one or one <= need and {w for w in need if w[0].isdigit()} <= one) for one in said)
     return {"right": strict, "right_on_a_second_reading": strict or shorter}
 
 
+_YEARS = re.compile(r"(?<![\d-])([12]\d)(\d\d)\s?[-–/]\s?(\d\d)(?![\d/-])")
 _NUMBERS = {word: str(value) for value, word in enumerate((
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen "
     "nineteen twenty").split())}

@@ -88,6 +88,9 @@ def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) ->
     # What she only quotes is no answer of hers, and a date without its day is a shorter answer that leaves a number out.
     ("Town Hall Square\n\n“It stands before the Town Hall in 1998.”\n\n“Raekoja plats”", "1998", False, False),
     ("May 2023\n\n“In May 2023 they left.”\n\n“Hillsong”", "May 10 2023", False, False),
+    ("1903–04\n\n“He was its president during 1903–04.”\n\n“William B. Ittner”", "1903 to 1904", False, True),
+    ("1903-05", "1903 to 1904", False, False),
+    ("2010-12-05", "2010 to 2012", False, False),
     ("", "1779", False, False),
 ])
 def test_a_short_answer_is_read_where_she_puts_it(reply: str, truth: str, strict: bool, second: bool) -> None:
