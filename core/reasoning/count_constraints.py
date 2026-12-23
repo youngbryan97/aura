@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+from math import ceil, floor
 
 from core.reasoning.linear_arithmetic import FarkasCertificate, LinConstraint, check_farkas
 
@@ -49,6 +50,44 @@ def _reduce(equations: Sequence[CountEquation], names: list[str]) -> dict[str, l
     return {name: rows[index] for name, index in basic.items()}
 
 
+def _find_assignment(basic: Mapping[str, list[Fraction]], names: list[str]) -> dict[str, Fraction]:
+    """Find a bounded nonnegative integer witness without changing the proof."""
+    size = len(names)
+    free = [name for name in names if name not in basic]
+    model = {name: basic[name][size] if name in basic else Fraction(0) for name in names}
+
+    def whole_nonnegative(candidate: Mapping[str, Fraction]) -> bool:
+        return all(value.denominator == 1 and value >= 0 for value in candidate.values())
+
+    if whole_nonnegative(model):
+        return model
+    if len(free) == 1:
+        (free_name,) = free
+        column = names.index(free_name)
+        lower: int = 0
+        upper: int | None = None
+        # A pivot value x equals its constant minus c times the free value.
+        # Derive an exact interval before looking for an integral witness.
+        for row in basic.values():
+            coefficient, constant = row[column], row[size]
+            if coefficient < 0:
+                lower = max(lower, ceil(constant / coefficient))
+            elif coefficient > 0:
+                limit = floor(constant / coefficient)
+                upper = limit if upper is None else min(upper, limit)
+            elif constant < 0 or constant.denominator != 1:
+                break
+        else:
+            stop = lower + 128 if upper is None else min(upper + 1, lower + 128)
+            for value in range(lower, stop):
+                model[free_name] = Fraction(value)
+                for name, row in basic.items():
+                    model[name] = row[size] - row[column] * value
+                if whole_nonnegative(model):
+                    return model
+    raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+
+
 def prove_count(equations: Sequence[CountEquation], target: str) -> dict:
     """Return an integer assignment and both checked bounds, or leave open."""
     names = sorted({name for equation in equations for name in equation.terms})
@@ -59,11 +98,7 @@ def prove_count(equations: Sequence[CountEquation], target: str) -> dict:
     basic = _reduce(equations, names)
     if target not in basic or any(c and name != target for name, c in zip(names, basic[target][:len(names)], strict=True)):
         raise ValueError("The equalities leave the requested count undetermined.")
-    # Free variables are set to zero only to look for a witness. Failure
-    # here is not a proof that no nonnegative integer assignment exists.
-    model = {name: basic[name][len(names)] if name in basic else Fraction(0) for name in names}
-    if any(value.denominator != 1 or value < 0 for value in model.values()):
-        raise ValueError("I could not verify a nonnegative whole count for every quantity.")
+    model = _find_assignment(basic, names)
     for index, equation in enumerate(equations, 1):
         if sum(model[name] * k for name, k in equation.terms.items()) != equation.total:
             raise ValueError(f"The candidate counts fail the check against relation {index}.")

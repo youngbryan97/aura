@@ -137,3 +137,18 @@ def test_expose_the_scope_of_the_equations():
     assert solve_count_relations({"text": EMBEDDED})[3]["dependencies"] == {
         "contacts": ["chips", "count"], "chips": ["strips", "count"],
     }
+
+
+def test_a_bound_can_have_a_nonnegative_witness_outside_the_zero_free_assignment():
+    eqs = [
+        CountEquation({"boards": 1, "pins": -1}, -10_000_000),
+        CountEquation({"blocks": 2, "pins": -1}, -9_999_999),
+        CountEquation({"shelves": 1, "boards": -1, "pins": 1}, 10_000_008),
+    ]
+    checked = prove_count(eqs, "shelves")
+    assert checked["result"] == 8
+    assert checked["assignment"] == {
+        "boards": 1, "blocks": 1, "pins": 10_000_001, "shelves": 8,
+    }
+    for eq in eqs:
+        assert sum(checked["assignment"][name] * weight for name, weight in eq.terms.items()) == eq.total
