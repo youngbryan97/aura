@@ -37,7 +37,15 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 
+from core.conversation.a_piece_asked_for import said_beside_the_piece
+from core.conversation.here_and_now import (
+    WhatWasRaised,
+    is_of_a_kind,
+    is_put_elsewhere,
+    is_supposed,
+)
 from core.conversation.request_coverage import protected_reply_material
+from core.conversation.turn_evidence_custody import turn_grounding_evidence
 from core.runtime.errors import record_degradation
 from core.utils.text_after_removal import without_spans
 
@@ -110,7 +118,7 @@ _STATED_PART_RE = re.compile(
 _PHANTOM_PERCEPTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
-            r"(?:^|(?<=[.!?;,—-]\s))[^.!?]*\b(?:ambient|light)\s+sensors?\b[^.!?]*[.!?]?",
+            r"(?:^|(?<=[.!?;,—-]\s))[^.!?]*\b(?P<core>(?:ambient|light)\s+(?P<thing>sensors?))\b[^.!?]*[.!?]?",
             re.IGNORECASE,
         ),
         "claimed a light sensor reading",
@@ -122,9 +130,9 @@ _PHANTOM_PERCEPTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         # would be the same error in the other direction — a guard that fights
         # right answers is worse than no guard.
         re.compile(
-            r"(?:^|(?<=[.!?;,—-]\s))[^.!?]*\b(?:the light outside|"
-            r"it(?:'s| is)\s+(?:sunny|raining|snowing|overcast|cloudy)|"
-            r"clouds? (?:are )?gathering|the sky (?:is|looks))\b[^.!?]*[.!?]?",
+            r"(?:^|(?<=[.!?;,—-]\s))[^.!?]*\b(?P<core>the (?P<light>light) outside|"
+            r"it(?:'s| is)\s+(?P<weather>sunny|raining|snowing|overcast|cloudy)|"
+            r"(?P<clouds>clouds?) (?:are )?gathering|the (?P<sky>sky) (?:is|looks))\b[^.!?]*[.!?]?",
             re.IGNORECASE,
         ),
         "described weather it has no reading for",
@@ -242,13 +250,28 @@ def _part_matches_clock(part: str, hour: int) -> bool:
     return hour >= start or hour < end  # wraps midnight
 
 
-def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> GroundedReply:
+def _in_the_piece(text: str, request: str, match: re.Match[str]) -> bool:
+    """Whether the claim stands inside a piece of writing she was asked for."""
+    return bool(request.strip()) and not said_beside_the_piece(text, request, [match[0].strip()])
+
+
+def _is_not_claimed(text: str, request: str, match: re.Match[str], raised: WhatWasRaised) -> bool:
+    """Whether what is said of the weather, or of a sensor, is no claim to have seen it: it is supposed, the person raised it,
+    she read it on this turn, or it stands in a piece of writing."""
+    thing = next(value for name, value in match.groupdict().items() if name != "core" and value)
+    return (is_of_a_kind(text, match.start("core")) or is_supposed(text, *match.span("core")) or raised.named(thing) or raised.was_given(thing)
+            or _in_the_piece(text, request, match))
+
+
+def verify_grounded_claims(reply: str, *, now: datetime | None = None, request: str = "") -> GroundedReply:
     """Reconcile a user-facing reply with what this runtime can measure.
 
     Conservative on purpose. It corrects a stated clock time, corrects a stated
     part of day, and removes claims to instruments that do not exist. It leaves
     a time that is being discussed rather than asserted, it leaves a correct
     statement alone, and it never invents a claim that was not already there.
+    What is said of another place or time, and what stands in a piece of
+    writing asked for in ``request``, is none of its business.
     """
     text = str(reply or "")
     if not text.strip():
@@ -267,9 +290,10 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
     corrections: list[str] = []
 
     protected = protected_reply_material(text, quote_overlap=True)
+    raised = WhatWasRaised(request, lambda: "\n".join(turn_grounding_evidence()))
 
     def _fix_time(match: re.Match[str]) -> str:
-        if protected(*match.span()):
+        if protected(*match.span()) or raised.told_a_time() or is_put_elsewhere(text, *match.span()) or _in_the_piece(text, request, match):
             return match[0]
         stated = match.group("time")
         apart = _minutes_apart(stated, stamp)
@@ -283,10 +307,10 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
     protected = protected_reply_material(text, quote_overlap=True)
 
     def _fix_part(match: re.Match[str]) -> str:
-        if protected(*match.span()):
-            return match[0]
         part = match.group("part")
-        if _part_matches_clock(part, stamp.hour):
+        if protected(*match.span()) or _part_matches_clock(part, stamp.hour):
+            return match.group(0)
+        if is_put_elsewhere(text, *match.span()) or raised.told_a_time() or _in_the_piece(text, request, match):
             return match.group(0)
         truth = _part_of_day(stamp.hour)
         corrections.append(f"stated part of day {part!r} -> {truth!r}")
@@ -296,7 +320,8 @@ def verify_grounded_claims(reply: str, *, now: datetime | None = None) -> Ground
 
     for pattern, reason in _PHANTOM_PERCEPTION_PATTERNS:
         protected = protected_reply_material(text, quote_overlap=True)
-        spans = [match.span() for match in pattern.finditer(text) if not protected(*match.span())]
+        spans = [match.span() for match in pattern.finditer(text)
+                 if not protected(*match.span()) and not _is_not_claimed(text, request, match, raised)]
         if spans:
             corrections.append(reason)
             text = without_spans(text, spans)

@@ -125,11 +125,26 @@ def _is_only_in_it(word: Any, things: list[Any]) -> bool:
     return False
 
 
+def _is_under_another_act(start: int, act: Any, things: list[Any]) -> bool:
+    """"Write a poem and include the word 'river'": the quotation that starts here is what the second act is done with. Where
+    that act writes or says it, "write a note and say 'buy milk'", it is what is to be written, and so it is where it is put in
+    a thing that only holds words, "make a note and put 'buy milk' in it". It is read from the word before the quotation, since
+    a line quoted whole has a grammar of its own."""
+    before = [word for word in act.doc if word.idx < start and not word.is_punct]
+    if not before:
+        return False
+    joined = [one for one in (before[-1], *before[-1].ancestors) if one.dep_ == "conj" and one.pos_ == "VERB" and act in one.ancestors]
+    a_piece = _writes(act) and any(_made_of_words(thing) and not _holds_words(thing) for thing in things)
+    return any(not _writes(one) and not an_act_of(one.lemma_.lower(), most=0, state=0) and (a_piece or not _puts_there(one))
+               for one in joined)
+
+
 def _given(act: Any, things: list[Any], quoted: tuple[tuple[int, int], ...]) -> bool:
     """Whether the words are in the request or are said to come from somewhere."""
     for word in act.subtree:
-        if (any(start <= word.idx < end for start, end in quoted) and not word.is_quote and not _names_something(word, act)
-                and not _is_only_in_it(word, things)):
+        held = next((start for start, end in quoted if start <= word.idx < end), None)
+        if (held is not None and not word.is_quote and not _names_something(word, act) and not _is_only_in_it(word, things)
+                and not _is_under_another_act(held, act, things)):
             return True
     for thing in (act, *things):
         for child in thing.children:

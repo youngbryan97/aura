@@ -249,3 +249,23 @@ def test_a_folder_is_made_without_a_writer():
     asked = "Please create a folder named 'Tide Tables' in my Documents folder."
     assert not DesktopTaskSkill._objective_needs_authored_content(asked)
     assert [step.action for step in DesktopTaskSkill()._derive_steps_from_objective(asked, {})] == ["create_folder"]
+
+
+@pytest.mark.parametrize("request_text", [
+    'Write an essay about a snowfall, and include the line "well, blow me down".',
+    'Write a poem about rain and include the word "river".',
+    'Write a song and use the word "harbour" twice.',
+    'Write a letter to Ines and end with the phrase "until May".',
+])
+def test_a_line_the_piece_is_to_have_is_not_the_piece(request_text: str) -> None:
+    assert leaves_her_words_to_supply(request_text) is True
+
+
+@pytest.mark.parametrize("request_text", [
+    'Create a file and put "hello" in it.',
+    'Make a note and add the line "buy milk".',
+    'Write a note and say "buy milk".',
+    'Create a reminder and add "call home".',
+])
+def test_words_put_in_a_note_or_a_file_are_all_of_it(request_text: str) -> None:
+    assert leaves_her_words_to_supply(request_text) is False

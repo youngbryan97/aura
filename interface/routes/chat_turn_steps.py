@@ -174,6 +174,7 @@ def _check_the_grounded_claims(
     _final_reply: Any,
     _live_turn_trace: Any,
     _qualified_exact_delivery: Any,
+    request: str = "",
 ) -> Any:
     """Hold the final reply's claims against what grounds them.
 
@@ -193,7 +194,7 @@ def _check_the_grounded_claims(
         from core.conversation.grounded_claim_guard import verify_grounded_claims
 
         _grounded = (
-            verify_grounded_claims(_final_reply)
+            verify_grounded_claims(_final_reply, request=request)
             if not _qualified_exact_delivery
             else None
         )

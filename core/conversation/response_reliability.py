@@ -49,6 +49,7 @@ from typing import Any
 from core.brain.llm.latent_cortex.output_quality import (
     evaluate_facet_coverage,  # noqa: F401  (read at call time by the lifted module)
 )
+from core.conversation.a_piece_asked_for import said_beside_the_piece
 from core.conversation.arithmetic_check import (
     ARITHMETIC_NUMBER_RE,
     arithmetic_answer_matches,
@@ -64,6 +65,7 @@ from core.conversation.request_coverage import gives_the_answer_asked_for, unans
 from core.conversation.requested_reply_shape import reply_scope_text
 from core.conversation.what_a_record_vouches_for import call_returned, founded_by
 from core.conversation.word_markers import names_any
+from core.dialogue import shared_history
 from core.dialogue.referents import borrowed_first_person_spans
 from core.dialogue.shared_history import has_fabricated_shared_history
 from core.language.discourse_commitments import (
@@ -135,14 +137,15 @@ def shared_history_violations(reply_text: str, user_message: str) -> list[str]:
         turn_sensory_evidence,
         turn_transcript,
     )
-    from core.dialogue.shared_history import fabricated_shared_history
 
     dialogue = turn_transcript() or ()
     recent_user_messages = tuple(row["content"] for row in dialogue if row["role"] == "user")
     observations = turn_sensory_evidence()
     grounding = [*turn_grounding_evidence(), *(_what_she_perceived(observations[-1]) if observations else ())]
-    return fabricated_shared_history(reply_text, visible_user_request(user_message), recent_user_messages,
-                                     grounding=grounding)
+    request = visible_user_request(user_message)
+    return said_beside_the_piece(
+        reply_text, request, shared_history.fabricated_shared_history(
+            reply_text, request, recent_user_messages, grounding=grounding))
 
 
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z']*")
@@ -7497,20 +7500,16 @@ def _assess_user_facing_reply(
     grounding = [*(grounding or ()), *_what_she_perceived(sensory_evidence)]
     if has_fabricated_shared_history(
         raw, user_message, recent_messages, grounding=grounding
-    ):
+    ) and (invented := said_beside_the_piece(raw, visible_user_request(user_message), shared_history.fabricated_shared_history(
+        raw, user_message, recent_messages, grounding=grounding,
+    ))):
         reasons.append("fabricated_shared_history")
         # What was refused, and against how much, so a refusal can be checked: LIVE 7 November 2026 her answer to
         # "So what did you think of all three?" was refused twice and neither the sentence nor its grounding was kept.
-        try:
-            from core.dialogue.shared_history import fabricated_shared_history
-
-            logger.warning(
-                "fabricated_shared_history: %r (grounding: %d items, %d chars)",
-                [one[:200] for one in fabricated_shared_history(raw, user_message, recent_messages, grounding=grounding)][:3],
-                len(list(grounding or ())), sum(len(str(g)) for g in (grounding or ())),
-            )
-        except (ImportError, RuntimeError, TypeError, ValueError) as exc:
-            logger.info("fabricated_shared_history: its sentences could not be listed (%s)", exc)
+        logger.warning(
+            "fabricated_shared_history: %r (grounding: %d items, %d chars)", [one[:200] for one in invented][:3],
+            len(grounding), sum(len(str(g)) for g in grounding),
+        )
     if recent_messages and borrowed_first_person_spans(
         raw, [*recent_messages, user_message]
     ):

@@ -1,0 +1,83 @@
+"""What stands inside a piece of writing she was asked for, and what she says beside it.
+
+The "I" of a letter is whoever signs it, the evening of a song is the song's, and it may rain in a story. LIVE 21 December
+2026 "I am writing to apply for the analyst role" was taken out of a cover letter as work she had not done, and on 23
+December lines of a piece she was asked for were taken out as a past she had made up with the person. The checks of what she
+says of herself, of the two of them and of this moment read what is hers: a lead-in that ends on a colon, what comes after
+the rule under the piece, and a sentence before or after it that speaks of it.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+
+from core.conversation.request_coverage import markdown_fences
+
+__all__ = ["BLOCK", "ThePiece", "said_beside_the_piece", "the_piece_asked_for"]
+
+#: A line of marks that ends one part of a page.
+_RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
+BLOCK = re.compile(r"\S(?:.*\S)?(?:\n[ \t]*\S.*)*")
+
+
+def _points_at_it(sentence: str, before: str, called: frozenset[str]) -> bool:
+    """Whether the sentence speaks of the writing from outside: "I will email it to him" with nothing before it that "it"
+    could be, or "I am saving the letter". "This letter" is the letter speaking of itself."""
+    from core.language.english_grammar import parse
+
+    said, earlier = parse(sentence), parse(before) if before.strip() else ()
+    if said is None or earlier is None:
+        return True
+    named = any(word.pos_ in ("NOUN", "PROPN") for word in earlier)
+    for word in said:
+        if word.lemma_.lower() in called and word.dep_ != "compound":
+            if not any(child.lower_ in ("this", "my") for child in word.children):
+                return True
+        if word.pos_ == "PRON" and word.lower_ in ("it", "this", "that", "them", "these", "those") and word.dep_ in (
+                "dobj", "obj", "pobj", "dative") and not named:
+            return True
+        named = named or word.pos_ in ("NOUN", "PROPN")
+    return False
+
+
+class ThePiece:
+    """A draft that holds a piece of writing she was asked for; ``called`` is what the request calls it."""
+
+    def __init__(self, draft: str, called: frozenset[str]) -> None:
+        self._draft, self._called = draft, called
+        self._blocks = [match.span() for match in BLOCK.finditer(draft) if not _RULE.fullmatch(match[0])]
+        self._ruled = max((match.end() for match in _RULE.finditer(draft)), default=None)
+
+    def is_beside(self, start: int, sentence: str, hers_whole: Callable[[int, int], bool] | None = None) -> bool:
+        """Whether the sentence at ``start`` is hers and no part of the piece. ``hers_whole`` says of an opening or a closing
+        block that all of it is hers."""
+        draft, blocks = self._draft, self._blocks
+        at = next((n for n, (low, high) in enumerate(blocks) if low <= start < high), None)
+        if at is None:
+            return True
+        low, high = blocks[at]
+        if at == 0 and len(blocks) > 1 and draft[low:high].rstrip("* ").endswith(":"):
+            return True
+        if at not in (0, len(blocks) - 1):
+            return False
+        if len(blocks) > 1 and hers_whole is not None and hers_whole(low, high):
+            return True
+        return (self._ruled is not None and at > 0 and self._ruled <= low) or _points_at_it(sentence, draft[low:start], self._called)
+
+
+def the_piece_asked_for(draft: str, request: str) -> ThePiece | None:
+    """The draft as a piece of writing asked for in ``request``. None where none was, where it cannot be read, and where the
+    piece is a block of code: what is written around that is hers."""
+    from core.language.whose_words import what_she_is_to_write
+
+    if any(True for _ in markdown_fences(draft)):
+        return None
+    called = what_she_is_to_write(request) if request.strip() else None
+    return None if called is None else ThePiece(draft, called)
+
+
+def said_beside_the_piece(draft: str, request: str, sentences: Iterable[str]) -> list[str]:
+    """Those of ``sentences`` of the draft that she says herself."""
+    said = list(sentences)
+    piece = the_piece_asked_for(draft, request) if said else None
+    return said if piece is None else [one for one in said if (at := draft.find(one)) < 0 or piece.is_beside(at, one)]
