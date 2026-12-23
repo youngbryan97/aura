@@ -281,6 +281,14 @@ The two-source Work request reached generic research and its completion
 was still open when the test instance closed for scored evaluations.
 [Signed evidence](evidence/SIGNED_OBSERVED_REASONING_AND_SURFACE_2026-12-23.json)
 
+Work now binds multiple exact inquiry clauses before generic research.
+Each read keeps its own source, count and freshness settings. When a
+source returns fewer confirmed documents than requested, the partial
+entries remain visible and a dependent read waits. An independent
+read still completes. The focused tests passed 148 cases, including a
+real local collection and an injected web retrieval response. Signed
+replay of the Work correction awaits the scored runs.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

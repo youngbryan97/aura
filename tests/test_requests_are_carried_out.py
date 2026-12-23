@@ -482,6 +482,60 @@ async def test_work_uses_the_registered_web_reader_and_counts_witnessed_pages(mo
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("sequential", "fulfilled"), [(False, False), (True, False), (True, True)])
+async def test_work_composes_registered_sources_and_requires_checked_prerequisites(
+    monkeypatch, tmp_path, sequential, fulfilled,
+):
+    from unittest.mock import AsyncMock
+
+    from core.cognition import invoking_herself
+    from core.knowledge.local_corpus import LocalCorpusStore
+    from core.skills.local_reference import LocalReferenceSearchSkill
+    from core.skills.web_search import EnhancedWebSearchSkill
+
+    store = LocalCorpusStore(tmp_path / "work-corpus.sqlite3")
+    store.add_documents([("Moraine soil", "Glacial sediment forms the ridge.", "Field Survey"),
+                         ("Other evidence", "Glacial sediment at a second site.", "Other Survey")])
+    monkeypatch.setattr("core.knowledge.local_corpus.get_local_corpus_store", lambda: store)
+    catalog = {skill.name: SimpleNamespace(name=skill.name, enabled=True, effect_scope="read_only",
+                                          input_model=skill.input_model, schema_def=skill.input_model.model_json_schema(),
+                                          skill_class=skill)
+               for skill in (EnhancedWebSearchSkill, LocalReferenceSearchSkill)}
+
+    async def execute(tool, args, context):
+        assert context["evidence_only"] and context["authorised_effect_scope"] == "read_only"
+        if tool == "local_reference_search":
+            assert args == {"query": "glacial sediment", "collection": "Field Survey", "limit": 1}
+            assert context["required_inquiry_source"] == "local_corpus"
+            return await LocalReferenceSearchSkill().execute(args, context)
+        assert context["required_inquiry_source"] == "public_web"
+        assert args == {"query": "tidal energy storage", "num_results": 2, "require_uncached": True}
+        assert context["read_result_pages"] is True
+        first = {"url": "https://example.org/tidal", "title": "Tidal report", "text": "A measured reservoir.",
+                 "document_sha256": "a" * 64, "fetched_at": 1000.0, "fetched": True, "evidence_kind": "article_body"}
+        second = {**first, "title": "Second report", "url": "https://example.org/reservoir"}
+        return {"ok": True, "observed_documents": [first, second] if fulfilled else [first]}
+
+    executed = AsyncMock(side_effect=execute)
+    monkeypatch.setattr(invoking_herself, "_engine", lambda: SimpleNamespace(skills=catalog, execute=executed))
+    monkeypatch.setattr("core.skills.where_it_goes.new_to_her", AsyncMock(return_value=()))
+    alternate = AsyncMock(side_effect=AssertionError("The named source request entered generic research"))
+    monkeypatch.setattr(finding, "_hits", alternate)
+    next_part = "Then find" if sequential else "Find"
+    request = _request("Find two fresh results on the web about ‘tidal energy storage’. "
+                       f"{next_part} one entry in the Field Survey collection on ‘glacial sediment’.", his=True)
+    result = await find(request, lambda _: None, ask=alternate)
+    alternate.assert_not_awaited()
+    local_runs = fulfilled or not sequential
+    assert executed.await_count == 1 + local_runs, result
+    assert "Tidal report" in result.made["told"]
+    assert ("Moraine soil" in result.made["told"]) is local_runs
+    assert "Other evidence" not in result.made["told"]
+    assert ("Its prerequisite did not deliver" in result.made["told"]) is not local_runs
+    assert {part.stands for part in result.parts} == ({"met"} if fulfilled else {"met", "unmet"})
+
+
+@pytest.mark.asyncio
 async def test_work_search_deadline_releases_a_stalled_provider_and_keeps_verified_entries(monkeypatch):
     completed = asyncio.Event()
 

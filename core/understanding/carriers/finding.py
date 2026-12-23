@@ -16,7 +16,7 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
@@ -28,6 +28,9 @@ from core.understanding.carrying_out import CameTo, Tell
 from core.understanding.her_model_between_turns import ask as _ask
 from core.understanding.requests_of_her import Part, Request
 from core.understanding.workbench import this_work
+
+if TYPE_CHECKING:
+    from core.cognition.registered_inquiries import InquiryReading
 
 logger = logging.getLogger("Aura.Understanding.Finding")
 
@@ -413,31 +416,17 @@ def _source_outcome(entries: list[InquiryEntry], wanted: int | None, *, failure:
                   "links": [entry.url for entry in entries if entry.url]}, why, again=False)
 
 
-async def _registered_source_work(request: Request) -> CameTo | None:
-    """Send explicit source reads to the same typed registry used by chat."""
-    from core.cognition.invoking_herself import discoverable_skills, execute_work_inquiry
-    from core.cognition.registered_inquiries import inquiry_publication_days, inquiry_requested_count, read_registered_inquiries
-    from core.conversation.our_shared_past import SharedPastScope
+async def _read_registered_work_part(clause: str, reading: InquiryReading,
+                                    *, owner_admitted: bool) -> CameTo:
+    from core.cognition.invoking_herself import execute_work_inquiry
+    from core.cognition.registered_inquiries import inquiry_publication_days, inquiry_requested_count
     from core.runtime.tool_result_contracts import admission_retry_delay, tool_execution_outcome, undispatched_tool_deferral
 
-    conversation = request.conversation if request.his else ""
-    catalog = await asyncio.to_thread(discoverable_skills)
-    if not catalog:
-        return await asyncio.to_thread(_local_reference_work, request, conversation)
-    scope = SharedPastScope(conversation, "authenticated-local-owner", "owner") if conversation else None
-    readings = await asyncio.to_thread(read_registered_inquiries, request.whole, catalog,
-                                       include_default_source=False, scope=scope)
-    if not readings:
-        return None
-    if len(readings) != 1:
-        return _source_unmet("Which source should Aura use for this request?")
-    capability, registration, source, args, gap = readings[0]
-    if args is None or scope is None:
+    capability, registration, source, args, gap = reading
+    if args is None or not owner_admitted:
         why = gap if isinstance(gap, str) else gap.question
         return _source_unmet(why or "This saved request has no owner admission for the source.")
-    if request.materials or request.theirs:
-        return _source_unmet(_MATERIAL_SCOPE_QUESTION)
-    result = await execute_work_inquiry(capability, registration, source, args, objective=request.whole)
+    result = await execute_work_inquiry(capability, registration, source, args, objective=clause)
     if isinstance(result, Mapping) and undispatched_tool_deferral(result):
         return CameTo("read the requested source", [Part("Read the requested source", "unknown", "The runtime deferred this read.")],
                       came_to="The runtime deferred this read.", again=False, retry_after_s=admission_retry_delay(result))
@@ -450,6 +439,72 @@ async def _registered_source_work(request: Request) -> CameTo | None:
     entries = observed_inquiry_entries(result, source, wanted or 5, args.get("collection", ""),
                                        require_read_pages=source == "public_web", publication_days=days)
     return _source_outcome(entries, wanted)
+
+
+async def _registered_source_work(request: Request) -> CameTo | None:
+    """Carry exact source reads through Work without a model reinterpretation."""
+    from core.cognition.inquiry_sources import share_inquiry_sources
+    from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
+    from core.cognition.operation_requests import OperationClauses, operation_clauses
+    from core.cognition.registered_inquiries import read_registered_inquiries
+    from core.cognition.what_each_input_is import share_held_observations
+    from core.conversation.our_shared_past import SharedPastScope
+
+    conversation = request.conversation if request.his else ""
+    catalog = await asyncio.to_thread(discoverable_skills)
+    if not catalog:
+        return await asyncio.to_thread(_local_reference_work, request, conversation)
+    scope = SharedPastScope(conversation, "authenticated-local-owner", "owner") if conversation else None
+
+    said = request.whole
+
+    def bind() -> tuple[OperationClauses | None, tuple[list[InquiryReading], ...]]:
+        with share_registered_argument_schemas(), share_held_observations(), share_inquiry_sources():
+            whole = read_registered_inquiries(said, catalog, include_default_source=False, scope=scope)
+            if (any(reading[3] is not None for reading in whole) or len(said) > 4096
+                    or not (clauses := operation_clauses(said)) or clauses.denied):
+                return None, (whole,)
+            readings = tuple(read_registered_inquiries(part, catalog, include_default_source=False, scope=scope)
+                             for part in clauses.parts)
+            return (clauses, readings) if any(readings) else (None, (whole,))
+
+    clauses, readings = await asyncio.to_thread(bind)
+    if not any(readings):
+        return None
+    if request.materials or request.theirs:
+        return _source_unmet(_MATERIAL_SCOPE_QUESTION)
+
+    async def perform(clause: str, interpretations: Sequence[InquiryReading]) -> CameTo:
+        if not interpretations:
+            return _source_unmet("This part does not bind to a unique registered inquiry.")
+        if len(interpretations) > 1:
+            return _source_unmet("Which source should Aura use for this request?")
+        return await _read_registered_work_part(clause, interpretations[0], owner_admitted=scope is not None)
+
+    if clauses is None:
+        return await perform(said, readings[0])
+
+    outcomes: list[CameTo] = []
+    complete: list[bool] = []
+    for index, (clause, interpretations) in enumerate(zip(clauses.parts, readings, strict=True)):
+        if all(complete[prior] for prior in clauses.dependencies(index)):
+            outcome = await perform(clause, interpretations)
+        else:
+            outcome = _source_unmet("Its prerequisite did not deliver a verified result.")
+        outcomes.append(outcome)
+        complete.append(bool(outcome.parts) and all(part.stands == "met" for part in outcome.parts))
+
+    links = list(dict.fromkeys(link for outcome in outcomes for link in outcome.made.get("links", [])))
+    details = []
+    parts = []
+    for index, (clause, outcome) in enumerate(zip(clauses.parts, outcomes, strict=True), start=1):
+        details.append(f"{index}. {clause}\n\n{outcome.made.get('told') or outcome.came_to}")
+        parts.extend(Part(f"{index}. {part.what}", part.stands, part.shown_by) for part in outcome.parts)
+    count = sum(complete)
+    delays = [outcome.retry_after_s for outcome in outcomes if outcome.retry_after_s is not None]
+    retry = max(delays) if len(delays) == len(outcomes) else None
+    return CameTo("read the requested sources", parts, {"told": "\n\n".join(details), "links": links},
+                  f"{count} of {len(complete)} source requests verified.", again=False, retry_after_s=retry)
 
 
 async def find(request: Request, tell: Tell, *, ask: Any = None) -> CameTo:
