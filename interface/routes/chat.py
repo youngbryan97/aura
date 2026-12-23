@@ -8356,8 +8356,11 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             response_path: str = "",
         ) -> dict[str, Any] | None:
             metadata: dict[str, Any] = {}
+            from core.conversation.supporting_evidence import delivered_inquiry
             from core.conversation.turn_evidence_custody import turn_work_subjects
 
+            if inquiry := delivered_inquiry(_semantic_user_message, answer_text):
+                metadata["inquiry_binding"] = inquiry
             if len(subjects := turn_work_subjects()) == 1:
                 metadata["work_subject_id"] = subjects[0]
             from interface.routes.chat_work_beside import UNDER_WAY

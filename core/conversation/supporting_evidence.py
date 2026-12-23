@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
+from core.conversation.inquiry_delivery import PARTIAL, inquiry_excerpt
 from core.conversation.turn_evidence_custody import (
     current_turn_evidence_custody,
     record_turn_grounding,
@@ -129,7 +130,7 @@ def has_supporting_reply_evidence() -> bool:
 
 def record_source_reading_for_question(
     request: str, source: str, question_at: int, *, ordinal: int, status: str, complete: bool, text: str,
-    question_end: int | None = None,
+    question_end: int | None = None, inquiry_count: int = 0,
 ) -> None:
     """Keep source text in private turn custody and log only its digest. The question runs to the request's end, or to
     ``question_end`` where what was carried out came after it."""
@@ -140,18 +141,38 @@ def record_source_reading_for_question(
         return
     complete = complete and bool(text)
     observation_sha256 = None
-    if complete:
-        observation = f"Reading {ordinal} ({source}) returned this material.\n{text}"
+    partial = inquiry_count and status == PARTIAL and bool(text)
+    if complete or partial:
+        if inquiry_count:
+            text = redact_text(text, patterns=CREDENTIAL_PATTERNS)[0]
+        coverage = "partial material" if partial else "this material"
+        observation = f"Reading {ordinal} ({source}) returned {coverage}.\n{text}"
         digest = sha256(observation.encode()).hexdigest()
-        complete = custody.keep_bound_source_text(digest, observation)
-        observation_sha256 = digest if complete else None
+        if custody.keep_bound_source_text(digest, observation):
+            observation_sha256 = digest
+        complete = bool(complete and not partial and observation_sha256)
     turn.record_receipt(_SOURCE_READING_KIND, {
         "request_sha256": sha256(request.encode()).hexdigest(),
         "source_sha256": sha256(source.encode()).hexdigest(),
         "question_at": question_at, "ordinal": ordinal, "status": status, "complete": complete,
         **({"question_end": question_end} if question_end is not None else {}),
         "observation_sha256": observation_sha256,
+        **({"inquiry_count": inquiry_count, "inquiry_length": len(text)} if inquiry_count else {}),
     }, once=True)
+
+
+def _inquiry_rows(request: str) -> tuple[dict, ...]:
+    rows = _supporting_observations(_SOURCE_READING_KIND)
+    if not rows or not all(item.get("inquiry_count") for item in rows) or not question_after_bound_sources(request):
+        return ()
+    digest = sha256(request.encode()).hexdigest()
+    return tuple(item for item in rows if item["request_sha256"] == digest)
+
+
+def delivered_inquiry(request: str, reply: str) -> dict:
+    """Only record a contiguous source section still present at delivery."""
+    excerpt = inquiry_excerpt(_inquiry_rows(request))
+    return excerpt.binding(reply) if excerpt else {}
 
 
 def _source_reading_status(item: dict) -> str:
@@ -483,7 +504,7 @@ def fenced_specialist_findings(request: str) -> str:
     digest = sha256(request.encode()).hexdigest()
     custody = current_turn_evidence_custody()
     readings = "\n\n".join(
-        (custody.bound_source_text(item["observation_sha256"]) if custody is not None and item["complete"] else "")
+        (custody.bound_source_text(item["observation_sha256"]) if custody is not None and item.get("observation_sha256") else "")
         or _source_reading_status({**item, "complete": False})
         for item in _supporting_observations(_SOURCE_READING_KIND) if item["request_sha256"] == digest
     )
@@ -701,17 +722,27 @@ def source_findings_for_delivery(request: str, reply: str) -> tuple[str, bool]:
     known = [item["observation"] for item in findings]
     if search := public_search_gap(request):
         known.append(search)
+    excerpt = None
     if question_after_bound_sources(request):
         if _unexecuted_source_effect_packet(reply):
             return reply, True
         known.extend(item["observation"] for item in observations if item.get("producer") == "source_computation")
         if gaps := supporting_reply_dispositions(request):
             known.append(gaps)
-        known.extend(_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
-                     if item["request_sha256"] == digest and not item["complete"])
+        if rows := _inquiry_rows(request):
+            from core.conversation.response_reliability_requests import requested_output_contract
+
+            if not requested_output_contract(request).needs_validation:
+                excerpt = inquiry_excerpt(rows)
+        if not excerpt:
+            known.extend(_source_reading_status(item) for item in _supporting_observations(_SOURCE_READING_KIND)
+                         if item["request_sha256"] == digest and not item["complete"])
     reply = _reconcile_remainder_guarantee(reply, findings)
     rendered = tuple(dict.fromkeys(text for text in known if text and text not in reply))
-    return ("\n\n".join(filter(None, (*rendered, reply))) if rendered else reply), False
+    result = "\n\n".join(filter(None, (*rendered, reply))) if rendered else reply
+    if excerpt and result.strip() and excerpt.text not in result:
+        result = f"{excerpt.text}\n\n{result}"
+    return result, False
 
 
 def _unexecuted_source_effect_packet(reply: str) -> bool:

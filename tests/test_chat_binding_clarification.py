@@ -5992,3 +5992,107 @@ async def test_only_the_delivered_search_group_is_replayed_with_its_shortfalls(m
     assert body["live_turn_contract"]["semantic_completion_satisfied"] is (not timeout)
     assert not chat_inquiry_clarification._restore_inquiry(prior, "session")
     assert len(searched) == 2 and len(logs) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shortfall", ["", "timeout", "partial"])
+async def test_followup_recovers_only_readings_delivered_beside_an_explanation(monkeypatch, shortfall):
+    from hashlib import sha256
+
+    from core.conversation.supporting_evidence import (
+        delivered_inquiry, fenced_specialist_findings, question_after_bound_sources, source_findings_for_delivery,
+    )
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes import chat_inquiry_clarification, chat_memory_state, chat_preflight
+    from interface.routes import chat_registered_binding as route
+    from interface.routes.chat_http_shapes import OperationOutput
+
+    _registry(monkeypatch, _registration(EnhancedWebSearchSkill))
+    searched = []
+    logs = []
+
+    async def execute(clause, reading, **kwargs):
+        searched.append(clause)
+        if len(searched) == 1:
+            if shortfall == "timeout":
+                raise TimeoutError()
+            if shortfall:
+                return OperationOutput("Only 1 of 2 readings survived.", False, status="bound_inquiry_partial")
+        return OperationOutput("Read " + reading.arguments["query"], True, status="bound_inquiry_observed")
+
+    async def log(said, text, **kwargs):
+        logs.append((text, kwargs["exchange_metadata"]))
+
+    monkeypatch.setattr(route, "execute_bound_operation", execute)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", log)
+    question = "What makes these topics different?"
+    asked = ("Find one fresh result on the web about ‘polar ice loss’. "
+             "Find one result on the web about tidal energy. " + question)
+    explanation = "One concerns ice and the other concerns energy."
+    with _owned_turn(), bind_turn(TurnOutcome("original")):
+        assert await route.run_registered_binding(asked) is None
+        assert len(searched) == 2
+        assert question_after_bound_sources(asked) == question
+        evidence = fenced_specialist_findings(asked)
+        assert "Read tidal energy" in evidence
+        assert ("Only 1 of 2" in evidence) == (shortfall == "partial")
+        text, packet = source_findings_for_delivery(asked, explanation)
+        assert not packet and text.endswith(explanation)
+        assert "**Search 1**" in text and "**Search 2**" in text
+        assert ("Only 1 of 2" in text) == (shortfall == "partial")
+        assert ("timed out" in text) == (shortfall == "timeout")
+        assert source_findings_for_delivery(asked, text)[0] == text
+        binding = delivered_inquiry(asked, text)
+        assert binding and "tidal" not in str(binding)
+        assert not delivered_inquiry(asked, text.replace("tidal", "wind"))
+        assert not delivered_inquiry(asked + "!", text)
+        assert not delivered_inquiry(asked, explanation)
+    assert not delivered_inquiry(asked, text)
+    saved = binding["observation_delivery"]
+    block = text[:saved["excerpt_end"]]
+    assert "Read tidal energy" in block and explanation not in block
+
+    def prior(answer, receipt):
+        return stamp_runtime_payload(dict(inquiry_binding=receipt, session_id="session", exchange_id="e",
+                                          delivery_turn_id="original", aura=answer,
+                                          delivered_response_sha256=sha256(answer.encode()).hexdigest()))
+
+    recover = chat_inquiry_clarification._previous_inquiry_delivery
+    assert not recover(prior(text, binding), "other")
+    assert not recover(prior(text + ".", binding), "session")
+    for key, bad in (("excerpt_sha256", "bad"), ("excerpt_end", 2), ("requested", 3), ("member_statuses", ["unknown", "timeout"])):
+        assert not recover(prior(text, {"observation_delivery": dict(saved, **{key: bad})}), "session")
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges",
+                        AsyncMock(return_value=[prior(text, binding)]))
+    with _owned_turn("second"), bind_turn(TurnOutcome("second")):
+        follow = await route.run_registered_binding("What did you find?")
+    body = json.loads(follow.body)
+    assert body["response"] == block and body["status"] == "bound_inquiry_delivery_replayed"
+    assert body["live_turn_contract"]["semantic_completion_satisfied"] is (not shortfall)
+    replayed = prior(block, logs[-1][1]["inquiry_binding"])
+    assert recover(replayed, "session")[0] == block
+    assert not chat_inquiry_clarification._restore_inquiry(replayed, "session")
+    assert len(searched) == 2 and len(logs) == 1
+
+
+@pytest.mark.parametrize("issue", ["local", "incomplete", "shape", "conflict"])
+def test_inquiry_excerpt_is_withheld_without_one_complete_public_delivery(issue):
+    from core.conversation.supporting_evidence import (
+        delivered_inquiry, record_source_reading_for_question, source_findings_for_delivery,
+    )
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+
+    said = "Read two sources. What changed?"
+    if issue == "shape":
+        said += " Answer in exactly five words."
+    with _owned_turn(), bind_turn(TurnOutcome("original")):
+        for ordinal in (1, 2):
+            record_source_reading_for_question(
+                said, "source", said.index("What") + int(issue == "conflict" and ordinal == 1),
+                ordinal=ordinal, status="bound_inquiry_observed", complete=True, text="Source material",
+                inquiry_count={"local": 0, "incomplete": 3}.get(issue, 2),
+            )
+        text, packet = source_findings_for_delivery(said, "These results are very different.")
+        assert not packet and "Source material" not in text
+        assert not delivered_inquiry(said, text)

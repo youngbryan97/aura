@@ -487,6 +487,10 @@ async def _execute_operation_group(
     done = len(outputs) == len(members) and all(output.status in RETURNED and output.approval is None for output, reading
                                                 in zip(outputs, readings, strict=True) if not changes_nothing(reading))
     # An act that did not come off, or waits for a yes, is told now. Nothing is answered as if it had been done.
+    pure_inquiry = bool(readings and all(
+        isinstance(item, _OperationReading) and item.inquiry_source and changes_nothing(item)
+        for _, item in members
+    ) and all(output.approval is None for output in outputs))
     if question_at is not None and done:
         for index, (consumer, member) in enumerate(members):
             output = outputs[index] if index < len(outputs) else OperationOutput(
@@ -508,7 +512,8 @@ async def _execute_operation_group(
                 )
 
                 record_source_reading_for_question(said, consumer, question_at, question_end=question_end, ordinal=index + 1,
-                                                   status=output.status, complete=output.complete, text=output.text)
+                                                   status=output.status, complete=output.complete, text=output.text,
+                                                   inquiry_count=len(members) if pure_inquiry else 0)
                 if not changes_nothing(member) and (at := said.find(consumer)) >= 0:
                     # What was done is told in the words it came back with, whatever her reply goes on to say.
                     record_supporting_reply_evidence(
@@ -533,10 +538,7 @@ async def _execute_operation_group(
     # shortfall alongside the surviving results. No member's arguments are
     # retained as a binding for a future dispatch.
     metadata = None
-    if (readings and len(text) <= 13_000 and all(
-            isinstance(item, _OperationReading) and item.inquiry_source and changes_nothing(item)
-            for _, item in members
-    ) and all(output.approval is None for output in outputs)):
+    if pure_inquiry and len(text) <= 13_000:
         metadata = {"inquiry_binding": {"observation_delivery": {
             "status": "bound_inquiry_observed" if complete else "bound_inquiry_partial",
             "answer_sha256": sha256(text.encode()).hexdigest(),

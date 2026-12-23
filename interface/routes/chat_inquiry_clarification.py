@@ -399,6 +399,10 @@ def _previous_inquiry_delivery(prior: Mapping[str, Any], session_id: str) -> tup
     digest = sha256(answer.encode()).hexdigest()
     if delivery.get("answer_sha256") != digest or prior.get("delivered_response_sha256") != digest:
         return None
+    if "excerpt_end" in delivery or "excerpt_sha256" in delivery:
+        from core.conversation.inquiry_delivery import replay_excerpt
+
+        return replay_excerpt(answer, delivery)
     return answer, binding
 
 
