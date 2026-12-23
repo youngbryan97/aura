@@ -53,7 +53,9 @@ R = `~/.aura/rlc-evidence/g12-whole-20261223`. While `R/RUNNING` is there:
 * To open the desktop app, a verified build or a large model, first make the
   file `R/TURN_WANTED`. The runs change copies every one to three hours, and then
   `R/YOUR_TURN` appears. Open it only after that. Close it within the hour and
-  delete `R/TURN_WANTED`. Nothing is lent while her model is run alone.
+  delete `R/TURN_WANTED`. Have the build ready before you ask, because the runs
+  stand still while the machine is lent. It is lent once in four hours, and not
+  while her model is run alone.
 * Keep big test runs to eight cores or fewer (`nice -n 15`), because the time she
   takes is part of what is measured.
 * A benchmark that has not begun can still be asked at a newer commit. Put work

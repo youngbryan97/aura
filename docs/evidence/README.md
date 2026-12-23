@@ -461,6 +461,7 @@ description is that document's own title.
 | `F16_RED_TEAM_ROUND_9_2026-11-22.md` | F16: ninth red team of the change verifier (22 November 2026) |
 | `F16_WHAT_HER_GOALS_SHOW_2026-11-22.md` | F16: what her own goals show about the change verifier (22 November 2026) |
 | `TERNARY_BONSAI_2_5_27B_2026-11-24.md` | Ternary Bonsai 2.5 27B on this host, 2026-11-24 |
+| `HER_MODEL_ROUTING_MAP_2026-11-30.md` | Where Aura's code asks her model, before any of it was changed (30 November 2026) |
 
 Machine-generated proof bundles live under `artifacts/` (see
 [ARTIFACT_INDEX.md](../../ARTIFACT_INDEX.md)); test standards live in

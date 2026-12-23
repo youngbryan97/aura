@@ -1,0 +1,204 @@
+{
+ "what": "A sum of parts under new names: her solver against a second one that tries every sequence of choices.",
+ "code": "21b4ec123",
+ "script": "tools/check_repeated_parts.py",
+ "runs": [
+  {
+   "seed": 20261223,
+   "games": 10000,
+   "value_right": 10000,
+   "plan_right": 10000,
+   "unresolved": 0,
+   "games_with_a_repeat": 6475,
+   "exact_repeats": 8029,
+   "reused": 9769,
+   "near_copies": {
+    "number": 2137,
+    "who": 2585,
+    "may": 2379
+   },
+   "near_copies_that_change_the_value": 2936,
+   "games_reusing_more_than_repeat": 932,
+   "wrong": [],
+   "her_seconds": 2.9,
+   "all_seconds": 15.3
+  },
+  {
+   "seed": 20261224,
+   "games": 10000,
+   "value_right": 10000,
+   "plan_right": 10000,
+   "unresolved": 0,
+   "games_with_a_repeat": 6526,
+   "exact_repeats": 8096,
+   "reused": 9654,
+   "near_copies": {
+    "number": 2211,
+    "who": 2559,
+    "may": 2407
+   },
+   "near_copies_that_change_the_value": 2879,
+   "games_reusing_more_than_repeat": 885,
+   "wrong": [],
+   "her_seconds": 4.02,
+   "all_seconds": 19.8
+  },
+  {
+   "seed": 20261225,
+   "games": 10000,
+   "value_right": 10000,
+   "plan_right": 10000,
+   "unresolved": 0,
+   "games_with_a_repeat": 6509,
+   "exact_repeats": 8067,
+   "reused": 9794,
+   "near_copies": {
+    "number": 2210,
+    "who": 2517,
+    "may": 2403
+   },
+   "near_copies_that_change_the_value": 2898,
+   "games_reusing_more_than_repeat": 961,
+   "wrong": [],
+   "her_seconds": 4.02,
+   "all_seconds": 19.4
+  },
+  {
+   "seed": 20261226,
+   "games": 10000,
+   "value_right": 10000,
+   "plan_right": 10000,
+   "unresolved": 0,
+   "games_with_a_repeat": 6533,
+   "exact_repeats": 8098,
+   "reused": 9816,
+   "near_copies": {
+    "number": 2198,
+    "who": 2505,
+    "may": 2330
+   },
+   "near_copies_that_change_the_value": 2778,
+   "games_reusing_more_than_repeat": 965,
+   "wrong": [],
+   "her_seconds": 4.01,
+   "all_seconds": 19.3
+  }
+ ],
+ "control": {
+  "what": "Her solver changed so that two parts of the same outline count as one part. The check must fail.",
+  "seed": 20261223,
+  "games": 10000,
+  "value_right": 8521,
+  "plan_right": 8768,
+  "unresolved": 0,
+  "games_with_a_repeat": 6475,
+  "exact_repeats": 8029,
+  "reused": 14248,
+  "near_copies": {
+   "number": 2137,
+   "who": 2585,
+   "may": 2379
+  },
+  "near_copies_that_change_the_value": 2936,
+  "games_reusing_more_than_repeat": 4626,
+  "wrong": 1617,
+  "her_seconds": 2.01,
+  "all_seconds": 13.9
+ },
+ "scale": {
+  "after": [
+   {
+    "copies": 1,
+    "value": 2,
+    "unresolved": null,
+    "payoffs_worked_out": 4,
+    "table_rows": 6,
+    "reused": 0,
+    "steps": 109,
+    "milliseconds": 0.06
+   },
+   {
+    "copies": 10,
+    "value": 20,
+    "unresolved": null,
+    "payoffs_worked_out": 4,
+    "table_rows": 6,
+    "reused": 9,
+    "steps": 641,
+    "milliseconds": 0.31
+   },
+   {
+    "copies": 75,
+    "value": 150,
+    "unresolved": null,
+    "payoffs_worked_out": 4,
+    "table_rows": 6,
+    "reused": 74,
+    "steps": 4216,
+    "milliseconds": 2.7
+   },
+   {
+    "copies": 200,
+    "value": 400,
+    "unresolved": null,
+    "payoffs_worked_out": 4,
+    "table_rows": 6,
+    "reused": 199,
+    "steps": 11091,
+    "milliseconds": 11.04
+   }
+  ],
+  "before": [
+   {
+    "copies": 1,
+    "value": 2,
+    "unresolved": null,
+    "payoffs_worked_out": 4,
+    "table_rows": 6,
+    "reused": null,
+    "steps": 109,
+    "milliseconds": 0.06
+   },
+   {
+    "copies": 10,
+    "value": 20,
+    "unresolved": null,
+    "payoffs_worked_out": 40,
+    "table_rows": 60,
+    "reused": null,
+    "steps": 1099,
+    "milliseconds": 0.5
+   },
+   {
+    "copies": 75,
+    "value": 150,
+    "unresolved": null,
+    "payoffs_worked_out": 300,
+    "table_rows": 450,
+    "reused": null,
+    "steps": 8249,
+    "milliseconds": 9.32
+   },
+   {
+    "copies": 200,
+    "value": 400,
+    "unresolved": null,
+    "payoffs_worked_out": 800,
+    "table_rows": 1200,
+    "reused": null,
+    "steps": 21999,
+    "milliseconds": 52.49
+   }
+  ]
+ },
+ "before_is": "e819aa5de",
+ "nested": {
+  "copies": 4000000000000000003,
+  "value": 8000000000000000006,
+  "status": "proved",
+  "receipt_matches": true,
+  "different_parts_solved": 1,
+  "steps": 119,
+  "milliseconds": 0.18
+ }
+}
