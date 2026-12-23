@@ -225,11 +225,21 @@ _FOUND_QUESTION = re.compile(
     # She learns, finds or reads; a source says or shows. "What did you say?"
     # asks her to repeat herself, not what a lookup found.
     r"(?:you\s+(?:learn(?:ed|t)?|find|found|read|discover(?:ed)?)"
-    r"|(?:it|they|the\s+\w+(?:\s+\w+)?)\s+(?:say|said|show|showed|find|found))"
-    r"(?:\s+(?:from|about|in|on)\s+(?:it|that|this|there|them|him|her|the\s+\w+(?:\s+\w+)?))?"
+    r"|(?:it|they|(?P<source>the\s+\w+(?:\s+\w+)?))\s+(?:say|said|show|showed|find|found))"
+    r"(?:\s+(?:from|about|in|on)\s+(?:it|that|this|there|them|him|her|(?P<topic>the\s+\w+(?:\s+\w+)?)))?"
     r"[\s?.!]*$",
     re.IGNORECASE,
 )
+
+
+def asks_to_repeat_findings(text: str) -> bool:
+    """Only an unqualified reference can ask for the entire last delivery.
+
+    A named topic or document requires resolving which observation it means.
+    It may also introduce a different subject that was never searched.
+    """
+    match = _FOUND_QUESTION.fullmatch(text)
+    return bool(match and not match["source"] and not match["topic"])
 
 
 #: A question about how she knows what she just said: how sure she is, where

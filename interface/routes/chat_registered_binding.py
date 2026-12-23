@@ -538,13 +538,12 @@ async def _execute_operation_group(
     # shortfall alongside the surviving results. No member's arguments are
     # retained as a binding for a future dispatch.
     metadata = None
-    if pure_inquiry and len(text) <= 13_000:
-        metadata = {"inquiry_binding": {"observation_delivery": {
-            "status": "bound_inquiry_observed" if complete else "bound_inquiry_partial",
-            "answer_sha256": sha256(text.encode()).hexdigest(),
-            "member_statuses": [output.status for output in outputs],
-            "requested": len(members),
-        }}}
+    if pure_inquiry:
+        from core.conversation.inquiry_delivery import group_binding
+
+        statuses = tuple(output.status for output in outputs) + ("operation_not_reached",) * (len(members) - len(outputs))
+        if binding := group_binding(text, statuses):
+            metadata = {"inquiry_binding": binding}
     await chat_preflight._log_exchange(
         said, text, session_id=scope.session_id, record_experience=False,
         **({"exchange_metadata": metadata} if metadata else {}),

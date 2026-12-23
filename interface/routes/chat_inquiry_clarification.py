@@ -403,6 +403,12 @@ def _previous_inquiry_delivery(prior: Mapping[str, Any], session_id: str) -> tup
         from core.conversation.inquiry_delivery import replay_excerpt
 
         return replay_excerpt(answer, delivery)
+    if "member_statuses" in delivery or "requested" in delivery:
+        from core.conversation.inquiry_delivery import valid_group
+
+        return (answer, binding) if valid_group(answer, binding) else None
+    if not binding.get("capability") or not isinstance(binding.get("binding"), dict):
+        return None
     return answer, binding
 
 
@@ -412,7 +418,7 @@ async def run_bound_inquiry(
     """Run a source-bound read before other interpreting or response paths."""
     from core.cognition.inquiry_sources import points_back_to_an_inquiry
     from core.conversation.runtime_notice import the_runtimes_notice
-    from core.language.search_request import asks_what_was_found, read_search_request
+    from core.language.search_request import asks_to_repeat_findings, read_search_request
     from core.runtime.turn_outcome import current_turn
     from core.verify.turn_receipt import record_response_path
     from interface.routes import chat_memory_state, chat_no_reply, chat_preflight
@@ -439,7 +445,7 @@ async def run_bound_inquiry(
 
     if bound is None:
         bound = await asyncio.to_thread(_bound_inquiries, said)
-    if not bound and await asyncio.to_thread(asks_what_was_found, said, grammar_only=True):
+    if not bound and asks_to_repeat_findings(said):
         recent = await chat_memory_state._recent_completed_conversation_exchanges(
             current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
         )
@@ -599,11 +605,17 @@ async def execute_bound_inquiry(
         "a_person_is_waiting": True, "read_result_pages": require_pages,
         **({"recent_days": days} if days else {}),
     })
-    if not undispatched_tool_deferral(result) and tool_execution_outcome(result).startswith("unknown:"):
+    outcome = tool_execution_outcome(result)
+    if not undispatched_tool_deferral(result) and outcome.startswith("unknown:"):
         return OperationOutput("The requested source could not confirm its result.", status="delivery_ambiguous")
-    if result.get("ok", result.get("success")) is not True:
-        return OperationOutput(str(result.get("error") or result.get("message") or "The source could not be read."),
-                               status=str(result.get("status") or "inquiry_unverified"))
+    if (result.get("status") == "replay_effect_intercepted" and result.get("ok") is False
+            and not result.get("input_dispatched")):
+        return OperationOutput("The read was intercepted before execution.", status="replay_effect_intercepted")
+    if result.get("status") == "approval_required":
+        return OperationOutput("The source requires approval before it can be read.", status="approval_required")
+    if (outcome.startswith(("error:", "denied:")) or result.get("ok", result.get("success")) is not True
+            or result.get("success", True) is not True):
+        return OperationOutput("The source could not be read.", status="inquiry_unverified")
     if identity == "public_web" and result.get("offline_fallback") is True:
         return OperationOutput("The web search did not return results from the requested source.",
                                status="inquiry_source_unverified")

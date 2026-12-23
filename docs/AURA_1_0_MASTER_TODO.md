@@ -48,6 +48,31 @@ to calculate 72, then 99 after one input changed. It asked whether to include
 out. The follow-up restated that gap through the model without a verified
 replay. The repair in `0cfd7d8e2` still needs a signed check.
 
+### December 23 development checks after the signed runs
+
+These checks used constructed cases in isolated processes. The signed
+builds above predate the changes.
+
+- At `717e7f224` the [transfer tests](../tests/test_measurement_transfer.py)
+  varied the order of observations, the names of the quantities and where
+  the question appeared. The same source rule survived 48 combinations.
+  The owner chat route returned the result with generation disabled.
+  The tests give the system numerical observations and a question.
+  They leave ordinary prose with no recognizable measurements open.
+- At `141f1503e` the [decision tests](../tests/test_observed_choices.py)
+  used explicit statements of who observes what. Changing who goes first
+  changed the result. At `82c076358` the [reuse tests](../tests/test_conditional_floor_reuse.py)
+  checked when the response to an earlier choice can be used again.
+  Neither test establishes unrestricted composition.
+- At `7bf9d9860` a chart could use named measurements scattered across
+  sentences. At `283480755` delivery checks used the local date to catch
+  a wrong claim about the present day. The fixes in `afe4e72c3` and
+  `f19fb7e02` check the actual operation and the speaker who requested it
+  before allowing a claim of work.
+- At `99baf83ce` a follow-up could repeat the delivered search excerpt
+  without repeating a separate explanation. At `d0068d973` a partial
+  search kept the whole turn incomplete even when the explanation passed.
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its
