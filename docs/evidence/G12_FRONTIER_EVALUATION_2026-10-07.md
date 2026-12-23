@@ -287,6 +287,15 @@ reading as well. October's rule reads MMLU-Pro by the words "answer is (C)", whi
 letter in "answer is **(C)**". The second reading takes bold marks out first and allows a colon. It can take a mark away as well as
 give one, since the last answer in the reply is the one that counts. Both are given, and October's is the headline.
 
+### Which of IFBench's two counts is the score
+
+Added on 23 December at 05:00, with no IFBench question asked of the whole of her and no IFBench reply of either side graded: AllenAI's
+grader gives two counts, and the page above did not say which is ours. The headline is the loose one, prompt by prompt, because that
+is the one IFBench's authors report. There an instruction counts as followed where the reply follows it as it stands, or with its
+first line, its last line or its asterisks taken away, and a reply is right where all of its instructions are followed. The strict
+count, on the reply as it stands, is given beside it. Both sides are marked by the
+same copy of the grader (`1c40f0c`). It gave the same marks four times out of four on the answers its authors ship.
+
 ### The order
 
 1. The whole of her, on what counts for the headlines, the quickest first: the planning puzzles, SimpleQA, IFBench, MATH-500, BBEH Mini,
