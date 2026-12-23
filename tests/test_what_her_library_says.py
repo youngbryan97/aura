@@ -58,6 +58,28 @@ def test_the_answer_is_words_of_the_article_with_the_sentence_they_stand_in():
     assert first.sure > second.sure
 
 
+@pytest.mark.parametrize(("passage", "answer"), [
+    ("He was president of the St. Louis Chapter of the American Institute of Architects from 1893 to 1895.", "1893 to 1895"),
+    ("He designed schools. Harry Belafonte Jr. was born on March 1, 1927, at Lying-in Hospital in Harlem.", "March 1, 1927"),
+    ("Voters in the U.S. approved a $98.4 million bond in 2000. It paid for a new school.", "$98.4 million"),
+])
+def test_a_sentence_is_not_cut_at_a_full_stop_that_ends_no_sentence(passage, answer):
+    first = library.answers_among("What was it?", [("A title", passage)], [_at(f"A title: {passage}", answer, 20.0)])[0]
+    assert first.words == answer and first.sentence in passage
+    assert first.sentence.startswith(("He was president", "Harry Belafonte", "Voters in")) and first.sentence.endswith(("1895.", "Harlem.", "2000."))
+
+
+def test_an_answer_that_runs_over_such_a_full_stop_is_still_an_answer():
+    passage = "The prize was worth 400 U.S. dollars that year. It was not given again."
+    first = library.answers_among("How much was the prize?", [("Prize", passage)], [_at(f"Prize: {passage}", "400 U.S. dollars", 20.0)])[0]
+    assert (first.words, first.sentence) == ("400 U.S. dollars", "The prize was worth 400 U.S. dollars that year.")
+
+
+def test_without_a_parser_a_sentence_is_cut_at_its_full_stops(monkeypatch):
+    monkeypatch.setattr("core.language.english_grammar.parse", lambda text, name=None: None)
+    assert library._whole("It was small. He died in 1779. It rained.", "He died in 1779.") == "He died in 1779."
+
+
 def test_words_the_question_says_itself_are_no_answer():
     places = [("San Martín Palace", "The San Martín Palace is in Buenos Aires.")]
     read = [_at("San Martín Palace: " + places[0][1], "San Martín Palace", 25.0)]

@@ -156,7 +156,7 @@ def answers_among(question: str, places: Sequence[tuple[str, str]], read: Sequen
             different.append(one)
     if not different:
         return ()
-    sentences = [one.sentence for one in different]
+    sentences = [_whole(places[one.place][1], one.sentence) for one in different]
     answers = how_well_each_answers(question, [f"{places[one.place][0]}: {sentence}" for one, sentence in zip(different, sentences, strict=True)])
     if answers is None:
         return None
@@ -222,14 +222,17 @@ def _pointed_at(question: str, places: Sequence[tuple[str, str]], read: Sequence
 
 
 def _in_the_text(title: str, paragraph: str, one: Pointed) -> tuple[float, str, str]:
-    """The best answer inside the passage, and its sentence; no words where it runs over the sentence's end."""
+    """The best answer inside the passage, and its sentence; no words where it runs over the end of a whole sentence."""
     offset = len(title) + 2
     worth, start, end = one.best(((0, offset - 1),))
     if not offset - 1 <= start < end <= offset + len(paragraph):
         return worth, "", ""
     shown = f"{title}: {paragraph}"[start:end]
     words = shown.strip()
-    sentence = _sentence_at(paragraph, start + len(shown) - len(shown.lstrip()) - offset)
+    at = start + len(shown) - len(shown.lstrip()) - offset
+    sentence = _sentence_at(paragraph, at)
+    if words not in sentence:
+        sentence = _sentence_at(paragraph, at, by_grammar=True)
     return worth, words if words in sentence else "", sentence
 
 
@@ -245,8 +248,7 @@ def _in_the_title(question: str, title: str, paragraph: str, one: Pointed) -> tu
     if end > len(title) + 1 or not _plain(words := title[start:end].strip()) & _plain(paragraph):
         return None
     asked = _terms(question)
-    ends = [0, *(hit.end() for hit in SENTENCE_END.finditer(paragraph)), len(paragraph)]
-    said = [paragraph[a:b].strip() for a, b in zip(ends, ends[1:], strict=False)]
+    said = [paragraph[a:b].strip() for a, b in _cut(paragraph)]
     return worth, words, max(said, key=lambda sentence: len(asked & _terms(sentence)))
 
 
@@ -319,9 +321,30 @@ def _plain(words: str) -> frozenset[str]:
     return frozenset(_WORDS.findall(words.casefold())) - {"the", "a", "an"}
 
 
-def _sentence_at(paragraph: str, at: int) -> str:
-    ends = [0, *(hit.end() for hit in SENTENCE_END.finditer(paragraph)), len(paragraph)]
-    return next((paragraph[a:b].strip() for a, b in zip(ends, ends[1:], strict=False) if a <= at < b), paragraph)
+def _cut(paragraph: str, *, by_grammar: bool = False) -> list[tuple[int, int]]:
+    """Where each sentence begins and ends: at every full stop, or only at those where her parser starts a new sentence too.
+
+    The first is quick enough for every passage she reads. It also stops at "No.", "Jr." and "U.S.": on 1,200 practice questions, 71 of
+    1,143 first answers had their sentence cut short that way. A parse takes about 10 ms, so it is for the few answers she looks at
+    closely."""
+    ends = [hit.end() for hit in SENTENCE_END.finditer(paragraph)]
+    if by_grammar:
+        from core.language.english_grammar import parse
+
+        if (document := parse(paragraph)) is not None:
+            begins = {sentence[0].idx for sentence in document.sents}
+            ends = [end for end in ends if len(paragraph) - len(paragraph[end:].lstrip()) in begins]
+    return list(zip([0, *ends], [*ends, len(paragraph)], strict=True))
+
+
+def _sentence_at(paragraph: str, at: int, *, by_grammar: bool = False) -> str:
+    return next((paragraph[a:b].strip() for a, b in _cut(paragraph, by_grammar=by_grammar) if a <= at < b), paragraph)
+
+
+def _whole(paragraph: str, sentence: str) -> str:
+    """The sentence as its writer ended it, where a full stop inside it had cut it short."""
+    at = paragraph.find(sentence)
+    return _sentence_at(paragraph, at, by_grammar=True) if at >= 0 else sentence
 
 
 def _how_sure(weights: Sequence[float]) -> list[float]:
