@@ -60,7 +60,7 @@ from core.conversation.escaped_controls import has_escaped_whitespace_artifact
 from core.conversation.local_calendar import conflicts_with_local_calendar
 from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
 from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
-from core.conversation.request_coverage import gives_a_closed_answer, unanswered_question_parts
+from core.conversation.request_coverage import gives_the_answer_asked_for, unanswered_question_parts
 from core.conversation.requested_reply_shape import reply_scope_text
 from core.conversation.what_a_record_vouches_for import call_returned, founded_by
 from core.conversation.word_markers import names_any
@@ -7566,7 +7566,7 @@ def _assess_user_facing_reply(
     # to apply, and the contract that pinned it is already parsed here.
     pinned_to_a_fragment = bool(  # or a closed request answered closed: "Tea" to "tea or coffee? only that word"
         (requested_output_contract(user_message).word_max or _COVERAGE_EXEMPT_WORDS + 1) <= _COVERAGE_EXEMPT_WORDS
-        or gives_a_closed_answer(user_message, raw)
+        or gives_the_answer_asked_for(user_message, raw)
     )
     if (
         not exact_reply
@@ -7686,7 +7686,7 @@ def _assess_operational_status_reply(exact_reply, memory_pin_confirmation, opera
         if not (
             _has_self_reflection_substance(raw)
             or _has_operational_status_substance(user_message, raw)
-            or _reports_measured_self_state(raw) or gives_a_closed_answer(user_message, raw)
+            or _reports_measured_self_state(raw) or gives_the_answer_asked_for(user_message, raw)
         ):
             reasons.append("off_topic_self_reflection_reply")
         if _missing_requested_self_process_coverage(user_message, raw):
@@ -7743,7 +7743,7 @@ def _assess_operational_status_reply(exact_reply, memory_pin_confirmation, opera
         # that do.
         if _LOW_SIGNAL_REASSURANCE_RE.match(raw) and not (_explicit_brevity_requested(
             user_message  # "No" to "answer yes or no" is the answer, not a placeholder
-        ) or gives_a_closed_answer(user_message, raw)):
+        ) or gives_the_answer_asked_for(user_message, raw)):
             reasons.append("too_short_for_user_turn")
         elif not any(mark.isalnum() for mark in raw):
             # Content, not length. Live 2026-08-10, after the word-count floors

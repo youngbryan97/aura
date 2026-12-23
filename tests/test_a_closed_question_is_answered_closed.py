@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.conversation.a_yes_or_a_no import gives_the_answer_asked_for
 from core.conversation.closed_answer import asks_for_a_closed_answer, gives_a_closed_answer
 from core.conversation.request_coverage import unanswered_question_parts
 from core.conversation.response_reliability import assess_user_facing_reply
@@ -129,3 +130,29 @@ def test_her_own_committed_reply_is_not_marked(monkeypatch):
     state = _state([{"role": "assistant", "content": "No"}])
     assert not _marked_fixed(state, "No")
     assert _cortex_answered([{"user_facing": True, "endpoint": "cortex"}], "No", state, LONGER)
+
+
+@pytest.mark.parametrize("question", [
+    "Is a tomato a berry? Answer with one of the following options: yes/no/maybe. Do not give any explanation.",
+    "Here is a claim: ice floats on water. Respond with 'Yes' if it holds and 'No' if it does not.",
+    "Determine whether the premise entails the claim. Premise: Every cat in the barn is grey. Claim: The barn has a grey cat.",
+    "Question: did the ferry leave before noon? Context: The ferry left at 10:40. Answer:",
+    "I put the kettle on at 3. It takes ten minutes. Is it done at quarter past?",
+    "Did the man who sold the boat keep the oars? He sold the boat with everything in it.",
+])
+def test_a_yes_is_the_answer_where_a_yes_or_a_no_is_all_that_is_asked(question: str) -> None:
+    """LIVE 23 December 2026: she thought a question through, answered in one word, and was refused twice as too short."""
+    assert gives_the_answer_asked_for(question, "Yes.") and gives_the_answer_asked_for(question, "no")
+    assert "too_short_for_user_turn" not in assess_user_facing_reply(question, "Yes.").reasons
+    # Only a yes or a no answers it: another placeholder, or a question put back, is checked as before.
+    assert not gives_the_answer_asked_for(question, "Okay.") and not gives_the_answer_asked_for(question, "Is it?")
+
+
+@pytest.mark.parametrize("question", [
+    "Is this right, and why? 7 times 8 is 54.", "Is it made of lead or iron?", "Can you open the garage door?",
+    "Do you ever get lonely?", "He said yes, then she said no. Summarise it.", "Is ice lighter than water? Explain.",
+    "Tell me whether it rained and how much.", "How do I fix a leaking tap?", "Is there a way to fix it, and what does it cost?",
+])
+def test_a_bare_yes_is_still_a_placeholder_where_more_is_asked(question: str) -> None:
+    assert not gives_the_answer_asked_for(question, "Yes.")
+    assert "too_short_for_user_turn" in assess_user_facing_reply(question, "Yes.").reasons

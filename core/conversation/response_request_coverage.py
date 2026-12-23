@@ -181,8 +181,8 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     # experiment could not read a report she had not placed. This is a
     # shortfall, never a hard failure: the prose is still an answer, and the
     # person sees that the placement they asked for is missing from it.
+    from .a_yes_or_a_no import gives_the_answer_asked_for
     from .asked_scale import answers_the_scale_it_was_asked_for, asks_for_a_rating
-    from .closed_answer import gives_a_closed_answer
     from .response_reliability_requests import _counted_answer_parts
 
     if asks_for_a_rating(user) and not answers_the_scale_it_was_asked_for(user, reply):
@@ -252,7 +252,7 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     if _FOLLOWUP_QUESTION_REQUEST_RE.search(user) and "?" not in reply:
         reasons.append("missing_requested_followup_question")
     normalized_reply = _normalize(reply)
-    closed = gives_a_closed_answer(user, reply)
+    closed = gives_the_answer_asked_for(user, reply)
     for phrase in () if closed else _requested_required_phrases(user):
         if phrase and phrase not in normalized_reply:
             reasons.append("missing_requested_phrase")

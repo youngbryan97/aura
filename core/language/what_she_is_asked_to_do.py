@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,7 +32,7 @@ from core.language.typography import quotation_spans
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
 __all__ = ["JointActionQuestion", "act_named_in", "asks_her_of_an_act", "her_act_named_by_a_noun", "puts_a_question", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
-           "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
+           "a_yes_or_no_answers", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
 
@@ -834,6 +834,87 @@ def _independent_questions(sentence: Any) -> list[str]:
             parts[owner].append(token)
     return ["".join(token.text_with_ws for token in parts[root.i]).strip(" ,;?") + "?"
             for root in sorted(roots, key=lambda token: parts[token.i][0].i)]
+
+
+def _turned_round_for_a_yes_or_no(sentence: Any) -> Any | None:
+    """What the sentence puts after its helper verb, as a yes-or-no question does: "ferry" in "did the ferry leave". None
+    where it is no such question.
+
+    One that opens on a finite helper and ends in a question mark is one however the rest was parsed: "Do penguins live at
+    the pole?" was read as a noun with an adverb. A label may stand before it ("Question: did the ferry leave?").
+    """
+    if sentence.text.rstrip().endswith("?"):
+        for token in sentence:
+            opens = token.i == sentence.start or token.nbor(-1).lower_ in (":", "\n")
+            if opens and token.pos_ == "AUX" and token.tag_ in (*_TENSED, "MD") and token.i + 1 < sentence.end:
+                return token.nbor()
+    root = sentence.root
+    subject = next((c for c in root.children if c.dep_ in ("nsubj", "nsubjpass", "expl", "csubj")), None)
+    if subject is not None and (root.pos_ == "AUX" and root.i < subject.i or any(
+            c.dep_ in ("aux", "auxpass") and c.i < subject.i for c in root.children)):
+        return subject
+    return None
+
+
+def _asks_openly(word: Any) -> bool:
+    """Whether a question word asks for something itself: "why did it", "tell me what it is", "right, and why?". In "the
+    man who left" and "when the bell rang" it only joins a clause on."""
+    if word.tag_ not in _QUESTION_WORD_TAGS:
+        return False
+    verb = next((t for t in (word, *word.ancestors) if t.pos_ in ("VERB", "AUX")), None)
+    return verb is None or verb.dep_ not in ("relcl", "advcl", "acl")
+
+
+def _names_yes_and_no(tokens: Iterable[Any]) -> bool:
+    """Whether a yes and a no are named as answers: "yes/no/maybe", "'Yes' if it holds and 'No' if not". The no of "no
+    explanation" belongs to its noun, and that of "no longer" to its adverb."""
+    words = {t.lower_ for t in tokens if t.lower_ == "yes" or t.lower_ == "no" and t.dep_ != "det" and not (
+        t.i + 1 < len(t.doc) and t.nbor().tag_ in ("RBR", "JJR", "NN", "NNS"))}
+    return len(words) == 2
+
+
+def a_yes_or_no_answers(text: str) -> bool:
+    """Whether a yes or a no is the whole of what ``text`` asks for.
+
+    It is where the only thing asked is a question that turns its verb round, or whether something holds, or where a yes and
+    a no are named as the answers. It is not where a question word asks for more ("is it, and why?"), where an act is asked
+    for beside it, where the choice is another ("is it lead or iron?"), where it asks for the thing ("is there anything I
+    should know?"), or where she is asked about herself: that is talk, and a bare yes is little to say. False where the
+    text cannot be read.
+    """
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return False
+    quoted = quotation_spans(words)
+
+    def spoken(token: Any) -> bool:
+        return not any(start <= token.idx < stop for start, stop in quoted)
+
+    acts = {verb.i: verb for verb in _acts_in(doc)}
+    answered = False
+    for sentence in doc.sents:
+        named = _names_yes_and_no(sentence)
+        answered = answered or named
+        if named or not spoken(sentence.root):
+            continue
+        if any(spoken(token) and _asks_openly(token) for token in sentence):
+            return False
+        asked = [verb for at, verb in acts.items() if sentence.start <= at < sentence.end and spoken(verb)]
+        if any(not any(c.dep_ == "ccomp" and any(m.dep_ == "mark" and m.lower_ == "whether" for m in c.children)
+                       for c in verb.children) for verb in asked):
+            return False
+        if asked:
+            answered = True
+        elif (of := _turned_round_for_a_yes_or_no(sentence)) is not None:
+            if _the_addressee(of) or any(
+                    t.pos_ == "CCONJ" and t.lower_ == "or"
+                    # "Is there anything I should know?" asks for the thing.
+                    or t.pos_ == "PRON" and t.tag_ == "NN" and any(c.dep_ == "relcl" for c in t.children)
+                    for t in sentence):
+                return False
+            answered = True
+    return answered
 
 
 def _points_back(sentence: Any) -> bool:

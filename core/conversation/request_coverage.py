@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from core.conversation.closed_answer import gives_a_closed_answer
+from core.conversation.a_yes_or_a_no import gives_the_answer_asked_for
 from core.conversation.left_unanswered import left_out
 from core.conversation.requested_reply_shape import (
     is_reply_shape_constraint_segment,
@@ -1301,7 +1301,7 @@ def unanswered_question_parts(
     # So has the word, number, or yes or no a closed request asked for: "No" to
     # "would your answer be longer than 40 words? Answer yes or no" answers the
     # question, and the quoted question before it only framed it.
-    if gives_a_closed_answer(getattr(contract, "closed_request", ""), body):
+    if gives_the_answer_asked_for(getattr(contract, "closed_request", "") or " ".join(map(str, segments)), body):
         return []
 
     answered = coverage_tokens(body)
