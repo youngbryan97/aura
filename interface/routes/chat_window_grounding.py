@@ -15,6 +15,7 @@ from core.agency.measure_window_transitions import (
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+from core.language.action_authority import action_source
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.executors import run_blocking_io
@@ -53,6 +54,14 @@ def _window_request(said: str) -> dict | None:
     if match["positions"]:
         result["discover_positions"] = True
     return result
+
+
+def may_ask_for_an_act(said: str) -> bool:
+    """Whether a turn the owner typed can ask for something to be done.
+
+    A window request written out as JSON has every word between quotation marks, and none of it is anybody else's speech.
+    Its schema says what it is. Any other text answers to the rule for quoted and imagined words."""
+    return action_source(said).allows(0, len(said)) or _window_request(said) is not None
 
 
 async def run_window_grounding(said: str) -> JSONResponse | None:

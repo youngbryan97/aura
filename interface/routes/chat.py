@@ -8002,9 +8002,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         if (self_description := await run_bound_self_description(_semantic_user_message)) is not None:
             return self_description
 
-    from core.language.action_authority import action_source
+    from interface.routes.chat_window_grounding import may_ask_for_an_act, run_window_grounding
 
-    _whole_act = bool(_typed_by_them) and action_source(_semantic_user_message).allows(0, len(_semantic_user_message))
+    _whole_act = bool(_typed_by_them) and may_ask_for_an_act(_semantic_user_message)
     if (_owner_text_turn and not body.pasted and floor_input is None and calculation is None
             and (_whole_act or body.binding_reply_to is not None)):
         from core.cognition.what_each_input_is import share_held_observations
@@ -8019,8 +8019,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     delivery_session=_chat_delivery._chat_turn_session_key(request, body),
                 )
             if not body.attachments:
-                from interface.routes.chat_window_grounding import run_window_grounding
-
                 if (grounded_window := await run_window_grounding(_semantic_user_message)) is not None:
                     return grounded_window
             if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:

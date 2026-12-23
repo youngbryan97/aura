@@ -137,3 +137,14 @@ def test_an_imagined_situation_is_worked_out_and_never_acted_on():
     said = "Suppose I have four ropes, each between 6 and 10 metres. If I use two of them, can I be sure at least 15 metres will remain?"
     assert read_inventory_remainder(said).hypothetical
     assert the_acts_asked_of_her(said) == []
+
+
+def test_only_a_window_request_written_out_as_json_asks_in_quotation_marks():
+    import json
+
+    from interface.routes.chat_window_grounding import may_ask_for_an_act
+
+    assert may_ask_for_an_act(json.dumps({"schema": "aura.window_grounding.v1", "application": "Mixer"}))
+    for said in (json.dumps({"schema": "aura.other.v1", "application": "Mixer"}), json.dumps({"note": "Open Notes."}),
+                 json.dumps(["Open Notes."]), '"Open Notes."', "Suppose I asked you to open Notes."):
+        assert not may_ask_for_an_act(said), said
