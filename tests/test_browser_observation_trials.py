@@ -429,7 +429,9 @@ def test_observable_goals_settle_on_live_controls_without_a_hidden_storage_contr
              <p id="status">Awaiting review</p>
              <button onclick="document.querySelector('#status').textContent='Ready for dispatch';
                               document.querySelectorAll('button')[1].disabled=false">Review</button>
-             <button disabled onclick="document.querySelector('#status').textContent='Dispatch accepted'">Dispatch</button>
+             <button disabled onclick="document.querySelector('#status').innerHTML='Dispatch <strong>accepted</strong>'">
+                 Dispatch
+             </button>
              """, VisibleTextGoal(kind="visible_text", text="Dispatch accepted"), 2),
             ("""
              <label>Routing channel<select>
@@ -462,6 +464,13 @@ def test_surface_goal_does_not_count_hidden_or_preexisting_content(tmp_path):
         for document, expected in [
             ("<p>Dispatch accepted</p><button>Begin</button>", "goal_already_present"),
             ("""<button onclick="document.body.innerHTML='<p style=opacity:0>Dispatch accepted</p>'">
+                    Begin</button>""", "no_bounded_winning_policy"),
+            ("""<p>Pending</p><button onclick="document.querySelector('p').innerHTML='Not <em>Dispatch accepted</em>'; this.disabled=true">
+                    Begin</button>""", "no_bounded_winning_policy"),
+            ("""<p>Pending</p><button onclick="document.querySelector('p').innerHTML='Dispatch<br>accepted'; this.disabled=true">
+                    Begin</button>""", "no_bounded_winning_policy"),
+            ("""<div id=field>Pending</div><button
+                   onclick="document.querySelector('#field').innerHTML='<div>Dispatch</div><div>accepted</div>'; this.disabled=true">
                     Begin</button>""", "no_bounded_winning_policy"),
         ]:
             async with _host(tmp_path, document) as (fresh, load, _):

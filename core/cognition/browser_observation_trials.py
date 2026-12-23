@@ -66,17 +66,60 @@ _READ = page_script(r"""nodes => {
             '[role]:not([role="status"],[role="alert"],[role="heading"],[role="main"],[role="group"],[role="region"])'))
             return fail('incomplete_control_inventory');
     }
-    const fields = [];
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-        const e = walker.currentNode.parentElement;
-        if (!e.closest('button,select,script,style') && visible(e)) {
-            const text = walker.currentNode.textContent.trim();
-            if (text) fields.push(text);
-        }
-    }
-    if (fields.join(' ').length > 4096) return fail('surface_too_large');
     const normalized = text => (text || '').trim().replace(/\s+/g, ' ');
+    const fields = [];
+    let phrase = '', count = 0, characters = 0;
+    const range = document.createRange();
+    const finishPhrase = () => {
+        const value = normalized(phrase);
+        if (value) fields.push(value);
+        phrase = '';
+    };
+    const readText = (node, keepLines = false, depth = 0) => {
+        if (++count > 4096 || depth > 96) return false;
+        if (node.nodeType === Node.TEXT_NODE) {
+            const value = node.data;
+            if (value.trim()) {
+                range.selectNodeContents(node);
+                if (!Array.from(range.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) return true;
+            }
+            characters += value.length;
+            if (characters > 8192) return false;
+            if (!keepLines) {
+                phrase += value;
+            } else {
+                const lines = value.split(/\r\n|\n|\r/);
+                lines.forEach((line, index) => {
+                    if (index) finishPhrase();
+                    phrase += line;
+                });
+            }
+            return true;
+        }
+        if (!(node instanceof Element)) return true;
+        if (node.matches('script,style,template,noscript,title,desc,defs,[hidden],[inert],[aria-hidden="true"]'))
+            return true;
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0
+            || style.contentVisibility === 'hidden') return true;
+        if (node.matches('br,hr,button,input,select')) {
+            finishPhrase();
+            return true;
+        }
+        // Formatting a word does not create another field. Block boundaries,
+        // controls and explicit line breaks cannot create text by adjacency.
+        const separate = node.matches('svg,math') || (style.display !== 'inline' && style.display !== 'contents');
+        if (separate) finishPhrase();
+        const linesPreserved = /^(?:pre|break-spaces)/.test(style.whiteSpace);
+        for (const child of node.childNodes) {
+            if (!readText(child, linesPreserved, depth + 1)) return false;
+        }
+        if (separate) finishPhrase();
+        return true;
+    };
+    if (!readText(document.body)) return fail('surface_too_large');
+    finishPhrase();
+    if (fields.join(' ').length > 4096) return fail('surface_too_large');
     const ids = new Map();
     for (const e of all) {
         if (e.id) ids.set(e.id, ids.has(e.id) ? null : e);
