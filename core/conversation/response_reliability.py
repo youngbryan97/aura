@@ -6722,7 +6722,7 @@ def _model_text_integrity_reasons(
         reasons.append("unexpected_cjk_intrusion")
     if user_facing and _has_surface_nonsense_drift(prompt, raw):
         reasons.append("surface_nonsense_drift")
-    if user_facing and _has_function_word_starvation(raw):
+    if user_facing and _has_function_word_starvation(raw, prompt):
         reasons.append("function_word_starvation")
     if user_facing and disclaims_delivered_evidence(raw):
         # Disclaiming evidence in hand is the mirror of claiming evidence

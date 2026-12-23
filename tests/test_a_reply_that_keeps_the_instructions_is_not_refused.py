@@ -89,6 +89,23 @@ def test_small_words_are_counted_in_english_only():
     assert _has_function_word_starvation(" ".join(["harbour market crate fisher morning gull river bridge stone lamp"] * 4))
 
 
+HOLDERS = ("Ann, Ben, Cleo, Dev and Esme each hold one thing: Ann has the green scarf, Ben has the copper kettle, Cleo has the paper "
+           "lantern, Dev has the walnut box, and Esme has the silver whistle. Ann and Ben swap. Then Cleo and Dev swap. Who has what?")
+
+
+@pytest.mark.skipif(not is_a_word("the"), reason="this system has no word list")
+def test_a_list_of_who_holds_what_is_not_a_run_of_words():
+    """LIVE 23 December 2026: a finished answer was thrown away for being mostly the names it was asked about."""
+    held = ["Ann: green scarf, Ben: copper kettle, Cleo: paper lantern, Dev: walnut box, Esme: silver whistle.",
+            "Ann: copper kettle, Ben: green scarf, Cleo: paper lantern, Dev: walnut box, Esme: silver whistle.",
+            "Ann: copper kettle, Ben: green scarf, Cleo: walnut box, Dev: paper lantern, Esme: silver whistle."]
+    reply = (f"I follow each trade carefully, step by step.\n\n(0) Beginning. {held[0]}\n\n(1) First trade done. {held[1]}"
+             f"\n\n(2) Second trade done. {held[2]}\n\n(3) Final list. {held[2]}")
+    assert _has_function_word_starvation(reply) and not _has_function_word_starvation(reply, HOLDERS)
+    scrambled = " ".join(["kettle Ann whistle walnut Dev copper lantern Esme scarf Ben silver paper Cleo box green swap"] * 3)
+    assert _has_function_word_starvation(scrambled, HOLDERS)
+
+
 CHOICES = "Is the kettle larger than the pan? Choose one: 'My answer is yes.', 'My answer is no.', 'My answer is unsure.'"
 
 

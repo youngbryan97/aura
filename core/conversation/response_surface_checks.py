@@ -492,7 +492,14 @@ def _looks_like_structured_output(body: str) -> bool:
     return False
 
 
-def _has_function_word_starvation(reply_text: Any) -> bool:
+def _has_function_word_starvation(reply_text: Any, asked: Any = "") -> bool:
+    """Whether a reply is a run of words with hardly any of the small ones that make a sentence.
+
+    ``asked`` is the request it answers. A reply that follows who holds which book is mostly the names and titles it was
+    given, line after line, and what she says of them is a sentence like any other. So where enough of the reply is in words
+    the request does not have, those are judged by themselves. LIVE 23 December 2026 a finished answer of 7,412 tokens
+    was thrown away for its names and written again: 5 of 12 right answers to such questions would have been.
+    """
     from core.language.what_a_watcher_hears import in_her_own_words
     from core.language.words_of_the_language import is_a_word
 
@@ -514,8 +521,10 @@ def _has_function_word_starvation(reply_text: Any) -> bool:
     words = [word.lower() for word in _PROSE_WORD_RE.findall(prose)]
     if len(words) < _MIN_PROSE_WORDS_FOR_FUNCTION_TEST:
         return False
-    ratio = sum(1 for word in words if word in _FUNCTION_WORDS) / len(words)
-    if ratio >= _MIN_FUNCTION_WORD_RATIO:
+    given = set(map(str.lower, _PROSE_WORD_RE.findall(str(asked or ""))))
+    own = [word for word in words if word in _FUNCTION_WORDS or word not in given]
+    said = own if len(own) >= _MIN_PROSE_WORDS_FOR_FUNCTION_TEST else words
+    if sum(word in _FUNCTION_WORDS for word in said) / len(said) >= _MIN_FUNCTION_WORD_RATIO:
         return False
     # The small words counted are English ones, and a reply in German has its own. English short of them is still mostly
     # English words. Where the system has no word list, the count stands.
