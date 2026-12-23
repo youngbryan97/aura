@@ -38,7 +38,8 @@ pytestmark = pytest.mark.unit
 
 SEEING = "I can see Chrome, VS Code and Notepad++ on your screen."
 ACTING = "I opened Chrome for you."
-RECEIPT = ({"tool": "computer_use", "ok": True},)
+RECEIPT = ({"tool": "computer_use", "action": "open_app", "object_ref": "Chrome",
+            "ok": True, "effect_observed": True},)
 
 
 @pytest.fixture

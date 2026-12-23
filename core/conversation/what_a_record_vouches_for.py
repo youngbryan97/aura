@@ -12,7 +12,7 @@ work (0.547 against a boundary of 0.435), and "I played a few rounds of chess on
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 #: A receipt carrying this as ``vouches_for`` founds only claims about its ``observed_content``.
@@ -47,22 +47,26 @@ Features = Callable[[Iterable[str]], list[list[float]]]
 _BOUNDARY: dict[Any, Any] = {}
 
 
-def founded_by(receipts: Iterable[Any] | None, claim: str) -> bool:
-    """Whether this turn's receipts vouch for ``claim``.
+def call_returned(receipt: Any) -> bool:
+    """Accept a terminal return from custody, with explicit non-dispatch taking precedence."""
+    from core.runtime.recorded_action import recorded_action
 
-    A receipt of work done this turn vouches for any claim, as before: it can found work no sentence check sees into,
-    and destroying a true reply is the worse error. A receipt from reading a record vouches only for what it read. A
-    receipt that says its work came back failed vouches for nothing: LIVE 17 November 2026 a refused run founded "I ran
-    it — here's what actually printed".
-    """
-    for receipt in receipts or ():
-        if isinstance(receipt, dict) and receipt.get("ok") is False:
-            continue
-        if not isinstance(receipt, dict) or receipt.get("vouches_for") != WHAT_IT_HOLDS:
-            return True
-        if holds(receipt.get("observed_content"), claim):
-            return True
-    return False
+    return (
+        isinstance(receipt, Mapping)
+        and bool(receipt.get("tool"))
+        and receipt.get("ok") is True
+        and recorded_action(dict(receipt), True).succeeded is True
+    )
+
+
+def founded_by(receipts: Iterable[Any] | None, claim: str) -> bool:
+    """Look for historical evidence of this claim in the work record."""
+    return any(
+        call_returned(receipt)
+        and receipt.get("vouches_for") == WHAT_IT_HOLDS
+        and holds(receipt.get("observed_content"), claim)
+        for receipt in receipts or ()
+    )
 
 
 def holds(record: Any, claim: str, *, features: Features | None = None) -> bool:

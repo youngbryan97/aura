@@ -45,11 +45,31 @@ def test_a_run_that_came_back_founds_the_claim():
 def test_a_receipt_that_came_back_failed_founds_no_claim_of_work():
     failed = {"tool": "computer_use", "action": "open_app", "object_ref": "Chrome", "ok": False}
     assert not founded_by((failed,), "I opened Chrome for you.")
-    assert founded_by(({**failed, "ok": True},), "I opened Chrome for you.")
+    assert not founded_by(({**failed, "ok": True},), "I opened Chrome for you.")
     assert _has_unfounded_tool_execution_claim("I opened Chrome for you.", tool_receipts=(failed,))
-    assert not _has_unfounded_tool_execution_claim("I opened Chrome for you.", tool_receipts=({**failed, "ok": True},))
+    assert not _has_unfounded_tool_execution_claim("I opened Chrome for you.", tool_receipts=({**failed, "ok": True, "effect_observed": True},))
 
 
-def test_a_receipt_that_does_not_say_how_it_came_back_still_founds_as_before():
-    """Receipts from older writers carry no outcome; only one that says it failed is set aside."""
-    assert founded_by(({"tool": "computer_use"},), "I opened Chrome for you.")
+def test_a_receipt_without_a_terminal_outcome_is_insufficient():
+    assert not founded_by(({"tool": "computer_use"},), "I opened Chrome for you.")
+
+def test_claims_need_independent_support_even_when_the_reply_quotes_real_output():
+    rows = [_A_RUN]
+    assert _has_unfounded_tool_execution_claim(
+        "I ran it. It printed 4. I opened Chrome for you.", tool_receipts=rows
+    )
+    rows.append({"tool": "desktop_task", "action": "open_app", "object_ref": "Safari",
+                 "ok": True, "effect_observed": True})
+    assert _has_unfounded_tool_execution_claim("I opened Chrome for you.", tool_receipts=rows)
+    assert not _has_unfounded_tool_execution_claim("I opened Safari for you.", tool_receipts=rows)
+
+
+@pytest.mark.parametrize("receipt", [
+    {"tool": "web_search", "action": "execute", "ok": True},
+    {**_A_RUN, "ok": "true"},
+    {**_A_RUN, "input_dispatched": False},
+    {**_A_RUN, "verification": "unknown:lost"},
+    {**_A_RUN, "result": {"status": "queued"}},
+])
+def test_unrelated_and_nonterminal_receipts_never_vouch_for_stdout(receipt):
+    assert _has_unfounded_tool_execution_claim(RAN_IT, tool_receipts=[receipt])

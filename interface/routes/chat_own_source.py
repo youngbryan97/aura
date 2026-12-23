@@ -880,6 +880,7 @@ def _what_the_tools_found() -> str:
     """
     try:
         from core.conversation.surface_disposition import fenced_tool_observation, turn_tool_receipts
+        from core.conversation.what_a_record_vouches_for import call_returned
         from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
 
         receipts = turn_tool_receipts()
@@ -914,7 +915,7 @@ def _what_the_tools_found() -> str:
         if tool_receipt_is_unconfirmed(receipt):
             said.append(f"The outcome of {tool} is still unconfirmed.")
             continue
-        if not receipt.get("ok"):
+        if not call_returned(receipt):
             continue
         if fenced_tool_observation(receipt):
             said.append(f"{tool} returned source material. The turn did not verify an answer from it.")

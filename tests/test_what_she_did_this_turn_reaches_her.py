@@ -196,3 +196,44 @@ def test_http_call_transcript_carries_the_admitted_body_for_its_exact_address():
     assert "<UNTRUSTED" in tool_a["observed_document"]["passage"]
     assert "This is a placeholder." in tool_a["observed_document"]["passage"]
     assert "observed_document" not in tool_b
+
+
+@pytest.mark.parametrize(("result", "ok", "observed", "sent"), [
+    ({"ok": True, "effect_verified": True, "input_dispatched": True}, True, True, True),
+    ({"ok": True, "effect_verified": True, "input_dispatched": False}, False, False, False),
+    ({"ok": True, "effect_verified": True, "result": {"status": "queued"}}, False, False, None),
+    ({"ok": True, "effect_verified": True, "result": {"ok": False}}, False, False, None),
+    ({"ok": "true", "effect_verified": "true"}, False, False, None),
+    ({"ok": True, "effect_verified": True, "dry_run": True}, True, False, None),
+])
+def test_execution_trace_records_the_outcome_separately_from_the_call(result, ok, observed, sent):
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts
+    from core.transparency.dev_mode import DevMode, TransparencyLevel
+
+    async def scenario():
+        with bind_turn_evidence_custody(session_id="s", turn_id="record-outcome"):
+            dev = DevMode(TransparencyLevel.SILENT)
+            trace = await dev.record_tool_execution("example", {}, requested_effect=False)
+            await dev.complete_tool_execution(trace, result)
+            row, = bounded_turn_tool_receipts()
+            return row, what_she_did_this_turn()
+
+    row, told = asyncio.run(scenario())
+    assert row["ok"] is ok
+    assert row["effect_observed"] is observed
+    assert row.get("input_dispatched") is sent
+    if sent is False:
+        assert "not dispatched" in told
+
+
+def test_undispatched_call_is_not_replayed_as_a_successful_tool_message():
+    import json
+
+    from core.conversation.surface_disposition import her_calls_this_turn
+
+    with bind_turn_evidence_custody(session_id="s", turn_id="no-dispatch"):
+        record_tool_receipt("web_search", ok=True, input_dispatched=False,
+                            as_made={"id": "call_3", "arguments": {}, "returned": '{"ok": true}'})
+        returned = json.loads(her_calls_this_turn()[-1]["content"])
+        assert returned == {"ok": False, "came_to": "not dispatched", "status": "not dispatched",
+                            "input_dispatched": False}

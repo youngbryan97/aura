@@ -74,10 +74,10 @@ def test_with_no_receipt_at_all_the_claim_is_unfounded():
     assert _has_unfounded_tool_execution_claim(HER_REPLY, tool_receipts=[])
 
 
-def test_a_receipt_of_work_this_turn_still_founds_any_claim():
+def test_an_unrelated_receipt_does_not_found_a_claim():
     work = {"receipt_id": "r2", "tool": "web_search", "action": "execute", "ok": True}
-    assert founded_by([work, _read_of("- Nothing like it.")], "I booked you a table for dinner.")
-    assert founded_by(["a receipt that is not a row"], "I checked my email.")
+    assert not founded_by([work], "I booked you a table for dinner.")
+    assert not founded_by(["a receipt that is not a row"], "I checked my email.")
 
 
 def test_the_worker_is_handed_what_a_record_read_held(monkeypatch):

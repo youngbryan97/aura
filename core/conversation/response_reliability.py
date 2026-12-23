@@ -42,7 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -61,7 +61,7 @@ from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
 from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import gives_a_closed_answer, unanswered_question_parts
 from core.conversation.requested_reply_shape import reply_scope_text
-from core.conversation.what_a_record_vouches_for import founded_by
+from core.conversation.what_a_record_vouches_for import call_returned, founded_by
 from core.conversation.word_markers import names_any
 from core.dialogue.referents import borrowed_first_person_spans
 from core.dialogue.shared_history import has_fabricated_shared_history
@@ -5201,8 +5201,18 @@ def _has_unfounded_voice_intrusion(
 # sentences. Hedged phrasing is still excluded by _EXECUTION_CLAIM_HEDGE_RE.
 _TOOL_EXECUTION_CLAIM_RE = re.compile(
     r"(?:"
+    # Retrieval is execution too.  "I looked it up" used to pass because the
+    # detector recognized only the mechanics (ran/invoked/called), letting an
+    # unrelated older search receipt become a plausible story about this turn.
+    r"(?P<lookup>\bi\s+(?:actually\s+)?(?:just\s+)?(?:"
+    r"looked\s+(?:it|that|this|the\s+answer)\s+up"
+    r"|searched(?:\s+(?:the\s+)?(?:web|internet)|\s+online)?"
+    r"|checked\s+(?:the\s+)?(?:web|internet|online)"
+    r"|used\s+(?:a\s+)?(?:web\s+search|search\s+tool)"
+    r"|ran\s+(?:a|the)\s+(?:web\s+)?search"
+    r")\b)"
     # First-person past execution.
-    r"\bi\s+(?:just\s+)?(?:ran|executed|invoked)\b"
+    r"|\bi\s+(?:just\s+)?(?:ran|executed|invoked)\b"
     r"|\bi(?:'ve|\s+have)\s+(?:just\s+)?(?:run|executed|invoked)\b"
     # Calling something a name is not invoking a tool. Require a callable
     # object or an explicit execution noun before treating "called" as proof.
@@ -5212,18 +5222,9 @@ _TOOL_EXECUTION_CLAIM_RE = re.compile(
     r"|`?[A-Za-z_]\w*(?:\.\w+)+\s*\("
     r"|`?[A-Za-z_]\w*\s*\("
     r")"
-    # Retrieval is execution too.  "I looked it up" used to pass because the
-    # detector recognized only the mechanics (ran/invoked/called), letting an
-    # unrelated older search receipt become a plausible story about this turn.
-    r"|\bi\s+(?:actually\s+)?(?:just\s+)?(?:"
-    r"looked\s+(?:it|that|this|the\s+answer)\s+up"
-    r"|searched(?:\s+(?:the\s+)?(?:web|internet)|\s+online)?"
-    r"|checked\s+(?:the\s+)?(?:web|internet|online)"
-    r"|used\s+(?:a\s+)?(?:web\s+search|search\s+tool)"
-    r")\b"
     # Reporting the act in progress, at the start of a clause.
-    r"|(?:^|[.!?:\n]\s*)(?:so\s+|ok(?:ay)?,?\s+)?(?:running|executing|invoking)\s+"
-    r"(?:the|this|that|your|a|an|it)\b"
+    r"|(?P<progress>(?:^|[.!?:\n]\s*)(?:so\s+|ok(?:ay)?,?\s+)?(?:running|executing|invoking)\s+"
+    r"(?:the|this|that|your|a|an|it)\b)"
     # Presenting a result as obtained.
     #
     # "output:" is not here, and the reason is written four lines below for
@@ -5239,8 +5240,8 @@ _TOOL_EXECUTION_CLAIM_RE = re.compile(
     # `_quotes_a_result` asks. "stdout" stays: it names a channel, and nobody
     # writes it by accident.
     r"|\bstdout:\s*\S"
-    r"|\bhere(?:'s|\s+is)\s+what\s+i\s+(?:got|got back|received)\b"
-    r"|\bhere(?:'s|\s+is)\s+the\s+(?:actual\s+)?(?:output|result)\b"
+    r"|(?P<output_lead>\bhere(?:'s|\s+is)\s+(?:what\s+i\s+(?:got back|got|received)"
+    r"|the\s+(?:actual\s+)?(?:output|result))\b)"
     r"|\bit\s+printed\b"
     # "the result is X" is how anyone states a conclusion — "the result is
     # 19/66" ends an ordinary probability derivation. Bare, it made this an
@@ -5257,12 +5258,12 @@ _TOOL_EXECUTION_CLAIM_RE = re.compile(
     # shortest-path result) and does not establish that Aura ran a tool. The
     # live fabrication that motivated this check named the calls explicitly:
     # "os.getpid() returned 23756" and "os.cpu_count() returned 4".
-    r"|(?:\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\([^\n)]{0,160}\)"
+    r"|(?P<execution_result>(?:\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\([^\n)]{0,160}\)"
     r"|\b(?:python|script|command|program|query|tool|shell|repl|interpreter|sandbox))"
     r"\s+returned\s+(?:[-+]?\d|['\"])"
     # Attributing numbers or output to an executor.
     r"|\b(?:those|these)\s+(?:numbers|values|results)\s+are\s+from\b"
-    r"|\b(?:from|in|via)\s+(?:the\s+)?(?:sandbox|repl|interpreter|shell)\b"
+    r"|\b(?:from|in|via)\s+(?:the\s+)?(?:sandbox|repl|interpreter|shell)\b)"
     r")",
     re.IGNORECASE,
 )
@@ -5279,60 +5280,86 @@ _TOOL_EXECUTION_CLAIM_RE = re.compile(
 #: the turn was enough to launder a fabricated interpreter session.
 #:
 #: The camera branch never had this hole because its evidence is TYPED — a
-#: camera claim needs camera evidence. That is the invariant, and it is not
-#: specific to cameras: evidence may only vouch for what it could itself have
-#: produced. Quoted output is where the invariant is absolute, because output
-#: has exactly one possible source. Anything named for running things is one
-#: of those sources, so a surface added tomorrow needs no entry here.
-_EXECUTOR_SURFACE_RE = re.compile(
-    r"(?:repl|sandbox|terminal|shell|bash|zsh|interpreter|python|exec|eval|"
-    r"run(?:ner|time)?|script|code|coding|compile|subprocess|notebook|query)",
-    re.IGNORECASE,
-)
-
-#: Evidence that something looked at the display.
+#: camera claim needs camera evidence. Computation similarly requires a
+#: returned execution receipt, and a mutation requires an observed effect.
 _OBSERVER_SURFACE_RE = re.compile(
-    r"(?:screen|screenshot|display|desktop|window|vision|observe|capture|look)",
+    r"\b(?:screen|screenshot|display|vision|capture)\b",
     re.IGNORECASE,
 )
-
-
-def _receipt_describes_itself_as(receipt: Any, pattern: re.Pattern[str]) -> bool:
-    """Read what a receipt is evidence OF, from how the tool named itself."""
-    if isinstance(receipt, Mapping):
-        described = " ".join(
-            str(receipt.get(field, "") or "")
-            for field in ("tool", "action", "object_ref", "verification")
-        )
-    else:
-        described = " ".join(
-            str(getattr(receipt, field, "") or "")
-            for field in ("tool", "name", "action", "object_ref", "verification")
-        ).strip() or str(receipt or "")
-    # Tool names are identifiers: `code_repl` carries its modality in a word
-    # the pattern only reaches once the joiner is a space.
-    return bool(pattern.search(described.replace("_", " ").replace(".", " ")))
 
 
 def _receipts_include(receipts: Iterable[Any] | None, pattern: re.Pattern[str]) -> bool:
-    return any(_receipt_describes_itself_as(row, pattern) for row in (receipts or ()))
+    return any(
+        call_returned(row)
+        and row.get("effect_observed") is True
+        and pattern.search(" ".join(str(row.get(field) or "").replace("_", " ") for field in ("tool", "action")))
+        for row in receipts or ()
+    )
 
 
 def _a_run_came_back(receipts: Iterable[Any] | None) -> bool:
-    """Whether something ran this turn and came back ok: what founds a result quoted as having come from a run.
+    """Require a returned call from a registered execution capability."""
+    from core.skills.catalog_policy import resolve_skill_policy
 
-    Read from what the receipt's tool and action say it did, never from what it was pointed at. LIVE 17 November 2026
-    "I ran it — here's what actually printed" was founded by a code_repl run that came back refused, and by the same
-    reading a search for something about Python, or the file her code was saved to, would have founded it too.
-    """
     for row in receipts or ():
-        ok = row.get("ok") if isinstance(row, Mapping) else getattr(row, "ok", None)
-        if ok is not True:
+        if not call_returned(row):
             continue
-        said = (" ".join(str(row.get(field, "") or "") for field in ("tool", "action")) if isinstance(row, Mapping)
-                else " ".join(str(getattr(row, field, "") or "") for field in ("tool", "name", "action")))
-        if _EXECUTOR_SURFACE_RE.search(said.replace("_", " ").replace(".", " ")):
+        tool = str(row["tool"])
+        policy = resolve_skill_policy(tool)
+        if policy is not None and policy.authority_class == "bounded_compute":
             return True
+        if tool == "sovereign_terminal":
+            return True
+    return False
+
+
+def _a_lookup_came_back(receipts: Iterable[Any]) -> bool:
+    """A lookup needs a retrieval receipt, irrespective of the tool's transport action."""
+    return any(
+        call_returned(row)
+        and row["tool"] in {"web_search", "search_web", "grounded_search", "free_search", "local_reference_search"}
+        for row in receipts
+    )
+
+
+def _completed_effect_matches(receipts: Iterable[Any], clause: str) -> bool:
+    """Bind the reported act and object to a postcondition receipt."""
+    from core.epistemics.effect_registry import effect_spec
+    from core.epistemics.turn_effects import receipt_verifies_effect
+    from core.skills.file_operation_effects import FILE_OPERATION_CONTRACTS, FileEdit
+
+    def normalized(value: Any) -> str:
+        return " ".join(str(value or "").casefold().split()).replace("`", "")
+
+    claim = normalized(clause).rstrip(".!")
+    for row in receipts:
+        if not call_returned(row) or row.get("effect_observed") is not True or not receipt_verifies_effect(row):
+            continue
+        obj = normalized(row.get("object_ref"))
+        if not obj:
+            continue
+        action = str(row.get("action") or "")
+        spec = effect_spec(action)
+        if row.get("tool") == "file_operation":
+            contract = FILE_OPERATION_CONTRACTS.get(action)
+            if contract is not None and contract.edit != FileEdit.NONE:
+                spec = effect_spec("write_text_file")
+        if spec is None or not spec.changes_world or not spec.render_phrase:
+            continue
+        if claim in {
+            f"i {spec.render_phrase} {obj}", f"i {spec.render_phrase} {obj} for you",
+            f"i've {spec.render_phrase} {obj}", f"i have {spec.render_phrase} {obj}",
+        }:
+            return True
+        # File reports can use a filename instead of the known full path. A
+        # claim containing its own path must agree with the entire path.
+        if spec.action == "write_text_file":
+            named = re.search(_FILE_ARTIFACT_PATTERN, claim)
+            if named is not None and named[0] in {obj, obj.rsplit("/", 1)[-1]}:
+                lead = claim[:named.start()].rstrip()
+                if lead in {"i saved", "i saved it as", "i wrote", "i wrote the file to", "i've saved"}:
+                    # A separate destination or action requires its own binding.
+                    return claim[named.end():].strip() in {"", "for you"}
     return False
 
 
@@ -5657,12 +5684,13 @@ def _has_unfounded_tool_execution_claim(
     # destroyed an ACCURATE description of Bryan's screen — he could see it
     # himself and knew she was right. Nothing observes an ACTION into
     # existence, though, so "I opened Chrome" still needs a receipt.
+    rows = tuple(tool_receipts or ())
     match = _SCREEN_PERCEPTION_CLAIM_RE.search(raw)
     if match:
         supported = bool(
             _screen_perception_is_live()
             or _typed_sensory_evidence_is_live(sensory_evidence, "screen")
-            or _receipts_include(tool_receipts, _OBSERVER_SURFACE_RE)
+            or _receipts_include(rows, _OBSERVER_SURFACE_RE)
         )
         if not supported:
             start = max(0, raw.rfind(".", 0, match.start()) + 1)
@@ -5686,40 +5714,45 @@ def _has_unfounded_tool_execution_claim(
             if not _EXECUTION_CLAIM_HEDGE_RE.search(clause):
                 return True
 
-    # Quoting a result is its own entry condition. It was only a refinement
-    # INSIDE this branch, so a reply that quoted an output without also
-    # matching one of the older execution phrasings left before the check
-    # that exists for it — which is how "The code executed successfully, and
-    # the output is: 5" passed with nothing dispatched.
-    match = (
-        _DESKTOP_ACTION_CLAIM_RE.search(raw)
-        or _TOOL_EXECUTION_CLAIM_RE.search(raw)
-        or _quotes_a_result(raw)
+    quoted = _quotes_a_result(raw)
+    if quoted and not _a_run_came_back(rows):
+        start = max(0, raw.rfind("\n", 0, quoted.start()) + 1, raw.rfind(". ", 0, quoted.start()) + 1)
+        end = raw.find(". ", quoted.end())
+        if not _EXECUTION_CLAIM_HEDGE_RE.search(raw[start:end if end != -1 else len(raw)]):
+            return True
+
+    reports_execution = quoted or any(
+        match.group("execution_result") for match in _TOOL_EXECUTION_CLAIM_RE.finditer(raw)
     )
-    if not match:
-        # Nothing the patterns know. A phrasing they have seen before but
-        # never enumerated still counts, one sentence at a time.
-        for sentence in re.split(r"(?<=[.!?])\s+|\n", raw):
-            if _ACTION_CLAIM_MATCHER.decide_without_waiting(sentence) is True:
-                return not founded_by(tool_receipts, sentence)
-        return False
-    # Only the sentence carrying the claim decides whether it was hedged, and
-    # only evidence of the same kind can vouch for it;
-    # a "would" elsewhere in a long reply says nothing about this clause.
-    start = max(0, raw.rfind(".", 0, match.start()) + 1)
-    end = raw.find(".", match.end())
-    clause = raw[start : end if end != -1 else len(raw)]
-    _ACTION_CLAIM_MATCHER.observe(clause, holds=True)
-    # A quoted result had a producer or it was written by the model. Any other execution claim is
-    # founded by any receipt of work, which can stand for work unseen here; a read of her own record
-    # founds only what the record holds. Destroying a true reply is the worse error.
-    if _quotes_a_result(raw):
-        if not _a_run_came_back(tool_receipts):
-            return not _EXECUTION_CLAIM_HEDGE_RE.search(clause)
-        return False
-    if founded_by(tool_receipts, clause):
-        return False
-    return not _EXECUTION_CLAIM_HEDGE_RE.search(clause)
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", raw):
+        if not sentence or sentence.endswith("?") or _EXECUTION_CLAIM_HEDGE_RE.search(sentence):
+            continue
+        if _DESKTOP_ACTION_CLAIM_RE.search(sentence):
+            _ACTION_CLAIM_MATCHER.observe(sentence, holds=True)
+            if not _completed_effect_matches(rows, sentence):
+                return True
+            # A supported mutation cannot vouch for a lookup or run also
+            # asserted in the same sentence.
+        matches = tuple(_TOOL_EXECUTION_CLAIM_RE.finditer(sentence))
+        for match in matches:
+            if match.group("lookup"):
+                if not _a_lookup_came_back(rows):
+                    return True
+            elif (_quotes_a_result(sentence)
+                  or match.group("execution_result")
+                  or (reports_execution and match.group("output_lead"))
+                  or (reports_execution and match.group("progress")
+                      and _EXECUTION_CONTEXT_RE.search(sentence[match.end():]))):
+                if not _a_run_came_back(rows):
+                    return True
+            elif not founded_by(rows, sentence):
+                return True
+        if not matches and not _DESKTOP_ACTION_CLAIM_RE.search(sentence) and not _quotes_a_result(sentence):
+            if _ACTION_CLAIM_MATCHER.decide_without_waiting(sentence) is True and not (
+                _completed_effect_matches(rows, sentence) or founded_by(rows, sentence)
+            ):
+                return True
+    return False
 
 
 #: Words a sentence cannot end on: the model was mid-clause when it ran out.

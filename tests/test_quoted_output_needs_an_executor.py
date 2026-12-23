@@ -51,15 +51,12 @@ def test_quoted_output_with_no_receipts_at_all_is_unfounded():
     assert _has_unfounded_tool_execution_claim(FABRICATED)
 
 
-def test_executors_are_recognised_by_what_they_are_named_for():
-    """No table of tool names, so a surface added tomorrow needs no edit here."""
+def test_registered_executors_provide_their_result():
+    """The producer must have a compute capability in the catalog."""
     for tool in (
         "code_repl",
         "internal_sandbox",
-        "secure_sandbox",
         "sovereign_terminal",
-        "active_coding",
-        "fluid_executor",
     ):
         receipt = [{"tool": tool, "action": "run", "object_ref": "", "ok": True}]
         assert not _has_unfounded_tool_execution_claim(
@@ -77,8 +74,9 @@ def test_a_true_desktop_action_keeps_the_permissive_reading():
     desktop = [
         {
             "tool": "desktop_task",
-            "action": "desktop_open",
-            "object_ref": "Google Chrome",
+            "action": "open_app",
+            "effect_observed": True,
+            "object_ref": "Chrome",
             "ok": True,
         }
     ]

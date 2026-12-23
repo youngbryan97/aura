@@ -275,8 +275,8 @@ def record_tool_receipt(
         _mirror_effect_onto_the_turn(
             f"tool:{name}:{str(action or name).strip()[:64]}",
             str(action or name).strip()[:128],
-            ok=bool(ok),
-            effect_observed=bool(effect_observed),
+            ok=ok is True and input_dispatched is not False,
+            effect_observed=effect_observed is True,
             evidence=" ".join(str(evidence or "").split())[:1000],
             unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
@@ -286,8 +286,8 @@ def record_tool_receipt(
             "tool": name[:128],
             "action": str(action or name).strip()[:128],
             "object_ref": " ".join(str(object_ref or "").split())[:500],
-            "ok": bool(ok),
-            "effect_observed": bool(effect_observed),
+            "ok": ok is True,
+            "effect_observed": effect_observed is True,
             **({"input_dispatched": input_dispatched} if isinstance(input_dispatched, bool) else {}),
             "verification": " ".join(str(verification or "").split())[:160],
             "evidence": " ".join(str(evidence or "").split())[:1000],
@@ -339,7 +339,12 @@ def _this_turns_receipts() -> list[tuple[tuple[str, str, str, str, str], dict[st
         action = str(receipt.get("action") or "")
         if action in {"", tool} and tool in with_steps and not receipt.get("object_ref"):
             continue
-        status = "unconfirmed" if tool_receipt_is_unconfirmed(receipt) else "done" if receipt.get("ok") else "failed"
+        if receipt.get("input_dispatched") is False:
+            status = "not dispatched"
+        elif tool_receipt_is_unconfirmed(receipt):
+            status = "unconfirmed"
+        else:
+            status = "done" if receipt.get("ok") is True else "failed"
         key = (tool, "" if action == tool else action, str(receipt.get("object_ref") or ""), status, came_to)
         kept.append((key, receipt))
     return kept
@@ -425,9 +430,11 @@ def her_calls_this_turn() -> list[dict[str, Any]]:
         made = next((receipt["as_made"] for receipt in receipts if receipt.get("as_made")), None)
         arguments = {name: value for name, value in (("action", action), ("object", object_ref)) if value}
         result: dict[str, Any] = {"ok": status == "done", "came_to": came_to or status}
-        if status == "unconfirmed":
+        if status in {"unconfirmed", "not dispatched"}:
             result["status"] = status
-            if made:
+            if status == "not dispatched":
+                result["input_dispatched"] = False
+            elif made:
                 result["returned"] = str(made["returned"])
         if (made is None and tool == "http_request" and status == "done"
                 and (source := documents.get(object_ref)) is not None):
@@ -440,7 +447,7 @@ def her_calls_this_turn() -> list[dict[str, Any]]:
         messages.append({"role": "assistant", "content": "", "tool_calls": [
             {"id": call_id, "type": "function",
              "function": {"name": tool, "arguments": dict(made["arguments"]) if made else arguments}}]})
-        content = str(made["returned"]) if made and status != "unconfirmed" else json.dumps(result, ensure_ascii=False)
+        content = str(made["returned"]) if made and status not in {"unconfirmed", "not dispatched"} else json.dumps(result, ensure_ascii=False)
         messages.append({"role": "tool", "tool_call_id": call_id, "name": tool, "content": content})
     return messages
 
@@ -458,10 +465,12 @@ def bounded_turn_tool_receipts() -> list[dict[str, Any]]:
             "tool": str(raw.get("tool") or "").strip()[:128],
             "action": str(raw.get("action") or "").strip()[:128],
             "object_ref": str(raw.get("object_ref") or "").strip()[:500],
-            "ok": bool(raw.get("ok")),
-            "effect_observed": bool(raw.get("effect_observed")),
+            "ok": raw.get("ok") is True,
+            "effect_observed": raw.get("effect_observed") is True,
             "verification": str(raw.get("verification") or "").strip()[:160],
         }
+        if isinstance(raw.get("input_dispatched"), bool):
+            item["input_dispatched"] = raw["input_dispatched"]
         if raw.get("vouches_for"):  # it vouches only for what it read, so what it read goes too
             item.update(vouches_for=str(raw["vouches_for"])[:32], observed_content=str(raw.get("observed_content") or "")[:2000])
         if not item["receipt_id"] or not item["tool"]:

@@ -217,3 +217,12 @@ def test_the_envelope_is_stripped_wherever_the_receipt_came_from() -> None:
     assert _readable_result("") == ""
     # Something that only looks like JSON is left alone rather than lost.
     assert _readable_result("{not really json}") == "{not really json}"
+
+
+def test_report_ignores_an_ok_envelope_that_never_dispatched(monkeypatch):
+    monkeypatch.setattr(
+        "core.conversation.surface_disposition.turn_tool_receipts",
+        lambda: ({"tool": "web_search", "ok": True, "input_dispatched": False,
+                  "observed_content": "No results were returned"},),
+    )
+    assert not _what_the_tools_found()

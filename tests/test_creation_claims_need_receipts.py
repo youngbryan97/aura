@@ -38,8 +38,8 @@ def test_a_completion_claim_without_a_receipt_is_unfounded(reply: str) -> None:
     assert _has_unfounded_tool_execution_claim(reply, tool_receipts=())
 
 
-def test_a_receipt_founds_the_same_claim() -> None:
-    assert not _has_unfounded_tool_execution_claim(
+def test_a_bare_scheduler_return_does_not_prove_the_reminder() -> None:
+    assert _has_unfounded_tool_execution_claim(
         "I've set a reminder for 20 minutes to check the oven.",
         tool_receipts=({"ok": True, "tool": "scheduler"},),
     )

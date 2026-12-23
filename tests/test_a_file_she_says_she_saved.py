@@ -54,9 +54,10 @@ def test_the_claim_needs_a_receipt() -> None:
         _has_unfounded_tool_execution_claim as unfounded,
     )
 
-    reply = "I saved it as sitting_timer.html in your Downloads folder."
+    reply = "I saved /tmp/sitting_timer.html."
     assert unfounded(reply, tool_receipts=()) is True
     assert (
-        unfounded(reply, tool_receipts=({"tool": "file_operation", "action": "write"},))
+        unfounded(reply, tool_receipts=({"tool": "file_operation", "action": "write", "ok": True,
+                                          "effect_observed": True, "object_ref": "/tmp/sitting_timer.html"},))
         is False
     )

@@ -209,19 +209,27 @@ class DevMode:
                 exc,
             )
 
-        from core.runtime.tool_result_contracts import tool_result_is_deferred
+        from core.runtime.recorded_action import recorded_action
+        from core.runtime.tool_result_contracts import (
+            observed_input_dispatch,
+            tool_execution_outcome,
+            tool_result_is_deferred,
+        )
 
         deferred = tool_result_is_deferred(result)
+        returned = recorded_action(result, result.get("ok"))
+        outcome = tool_execution_outcome(result)
+        dispatched = observed_input_dispatch(result)
         trace.status = (
             "deferred"
             if deferred
-            else ("succeeded" if result.get("ok", False) else "failed")
+            else ("succeeded" if returned.succeeded is True else "failed")
         )
         trace.result = result
         trace.execution_time_ms = execution_time_ms
         trace.error = (
             None
-            if deferred or result.get("ok")
+            if deferred or returned.succeeded is True
             else str(result.get("error") or result.get("reason") or "execution_failed")
         )
 
@@ -247,19 +255,31 @@ class DevMode:
                 # "requested_effect_observed_but_unconfirmed" (live 13 and 16 November 2026, and 17 November at 01:59
                 # after a ring drawn in 0.03 s).
                 steps = [step for step in result.get("receipts") or () if isinstance(step, dict)]
-                effect_observed = bool(
-                    result.get("effect_verified")
-                    or result.get("postcondition_verified")
-                    or result.get("verification") in {"observed", "verified", "postcondition_verified"}
-                    or (steps and all(step.get("effect_verified") is True for step in steps))
+                effect_observed = (
+                    returned.succeeded is True
+                    and result.get("simulated") is not True
+                    and result.get("dry_run") is not True
+                    and not result.get("already_true_at_the_start")
+                    and (
+                        result.get("effect_verified") is True
+                        or result.get("postcondition_verified") is True
+                        or result.get("verification") in ("observed", "verified", "postcondition_verified")
+                        or (bool(steps) and all(step.get("effect_verified") is True for step in steps))
+                    )
                 )
+                verification = str(result.get("verification") or "tool_result")
+                if outcome.startswith("unknown:"):
+                    verification = outcome
+                elif returned.succeeded is None and result.get("ok") is True:
+                    verification = "unconfirmed"
                 record_tool_receipt(
                     trace.tool_name,
                     action=str(result.get("action") or trace.tool_name),
                     object_ref=object_ref,
-                    ok=bool(result.get("ok", False)),
+                    ok=returned.succeeded is True,
                     effect_observed=effect_observed,
-                    verification=str(result.get("verification") or "tool_result"),
+                    input_dispatched=dispatched,
+                    verification=verification,
                     evidence=str(result.get("evidence") or result.get("error") or ""),
                     mirror_to_turn=trace.requested_effect,
                 )
