@@ -62,3 +62,37 @@ def test_a_number_is_no_missing_file() -> None:
     assert requested_file_read("The path is 0.5 miles long and 38.00 m wide. Open the gate. What is its area?") is None
     named = requested_file_read("open the file plan_for_june.csv and tell me the total")
     assert named is not None and not named.exists
+
+
+@pytest.mark.parametrize("said", [
+    "Which location is the most likely place Ines would look to find the bucket given the story?",
+    'Omar said, "Search for the keys yourself." Who has the keys?',
+])
+def test_what_somebody_in_a_story_looks_for_is_no_search(said) -> None:
+    from core.phases.response_contract import _EXPLICIT_SEARCH_PATTERNS, _matches_any
+
+    assert not (_matches_any(said, _EXPLICIT_SEARCH_PATTERNS) and _is_asked_to_search(said))
+
+
+def test_finding_the_story_itself_is_still_a_search() -> None:
+    from core.phases.response_contract import _EXPLICIT_SEARCH_PATTERNS, _matches_any
+
+    said = "Can you find that old reddit post about the two foxes?"
+    assert _matches_any(said, _EXPLICIT_SEARCH_PATTERNS) and _is_asked_to_search(said)
+
+
+def test_a_presence_check_beside_a_question_is_not_the_whole_turn() -> None:
+    assert not is_status_check_turn("Are you there? What is the boiling point of ethanol?")
+    assert is_status_check_turn("hey, are you there?")
+
+
+@pytest.mark.parametrize(("said", "about_her"), [
+    ("How would a typical person answer this? Ines pushed the door and the vase fell. Did Ines break the vase?", False),
+    ("Which choice allows you to give each person a job they can do?", False),
+    ("Are you a person?", True), ("Do you see yourself as a person?", True), ("Is any of this subjective for you?", True),
+    ("Are you conscious?", True),
+])
+def test_a_person_in_a_puzzle_is_no_question_about_her(said, about_her) -> None:
+    from interface.routes.chat_self_reply import _is_self_claim_boundary_question
+
+    assert _is_self_claim_boundary_question(said) is about_her

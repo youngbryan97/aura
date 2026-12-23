@@ -42,7 +42,8 @@ _EXPLICIT_SEARCH_PATTERNS = tuple(
         r"\buse .*search\b",
         r"\buse (?:the )?web\b",
         r"\bread (?:this|that|the)\b",
-        r"\bfind (?:this|that|the)\b.*\b(?:story|article|post|page)\b",
+        # The story, article or page is what is to be found: "where Lily would look to find the bucket given the story" is no search.
+        r"\bfind (?:this|that|the)\s+(?:(?!(?:the|an?|in|on|at|of|to|for|from|by|with|given|about)\b)[\w'-]+\s+)*(?:story|article|post|page)\b",
         r"https?://[^\s]+",                         # Any URL in the message
     )
 )
@@ -883,12 +884,18 @@ def _is_asked_to_search(text: str) -> bool:
     """Whether the words that send her to look stand in something put to her, and not only in something told.
 
     LIVE 23 December 2026: "Tom also read that it can damage plants" stood in the story of 14 of 187 public puzzles, and each
-    was taken for an order to search. Words her grammar cannot read yet are taken as before.
+    was taken for an order to search. Words her grammar cannot read yet are taken as before, and a sentence that opens with the
+    words is an order whatever the grammar makes of it: "look up who Dana is, here is the note" is read there as a statement.
     """
+    from core.language.typography import quotation_spans
     from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
 
+    for start, end in reversed(quotation_spans(text)):  # what somebody in the message says to somebody is no order to her
+        text = f"{text[:start]}it{text[end:]}"
     asking = the_sentences_that_ask_her(text)
-    return asking is None or any(_matches_any(sentence, _EXPLICIT_SEARCH_PATTERNS) for sentence in asking)
+    if asking is None or any(_matches_any(sentence, _EXPLICIT_SEARCH_PATTERNS) for sentence in asking):
+        return True
+    return any(pattern.match(sentence.strip()) for sentence in re.split(r"(?<=[.?!])\s+|\n", text) for pattern in _EXPLICIT_SEARCH_PATTERNS)
 
 
 def _strip_search_preamble(raw: str) -> str:

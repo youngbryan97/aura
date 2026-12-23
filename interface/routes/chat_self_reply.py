@@ -113,7 +113,11 @@ def _is_self_claim_boundary_question(user_message: str) -> bool:
         text
         and re.search(
             r"\b(?:conscious|consciousness|sentient|sentience|self[- ]?aware|"
-            r"subjective|inner\s+life|qualia|personhood|person)\b",
+            r"inner\s+life|qualia|personhood)\b"
+            # Anybody is a person, so the word counts where it is said of her. LIVE 23 December 2026: "How would a typical person
+            # answer ..." and 24 of 55 stories to be solved went to her with notes on her own consciousness beside them.
+            r"|\b(?:are\s+you|you\s+are|you're|aura\s+is|is\s+aura|you(?:rself)?\s+(?:as|like|to\s+be)|makes?\s+you)\b[^.?!]*\bperson\b"
+            r"|\b(?:you|your|yourself|aura)\b[^.?!]*\bsubjective(?:ly)?\b|\bsubjective(?:ly)?\b[^.?!]*\b(?:you|your|yourself|aura)\b",
             text,
         )
     )

@@ -3236,10 +3236,6 @@ def _asked_for_a_bare_answer(user_message: Any) -> bool:
     return bool(_BARE_ANSWER_REQUEST_RE.search(str(user_message or "")))
 
 
-
-
-
-
 def _compound_request_coverage_reasons(
     user_message: Any,
     reply_text: Any,
@@ -3640,6 +3636,9 @@ def is_status_check_turn(user_message: Any) -> bool:
         return False
     if not _contains_any_marker(text, _STATUS_CHECK_MARKERS):  # "dancing with Melissa" is no "with me"
         return False
+    asked = [_normalize(part) for part in analyze_prompt_shape(str(user_message)).question_segments if part.endswith("?")]
+    if any(not _contains_any_marker(part, _STATUS_CHECK_MARKERS) for part in asked):
+        return False  # something else is asked as well, and a reply that answers it is no thin report on her
     return not is_substantive_introspection_request(user_message)
 
 
