@@ -723,3 +723,43 @@ def test_publication_order_belongs_to_the_requested_object(query, dated):
     from core.language.stated_window import requests_recent_subject
 
     assert requests_recent_subject(query) is dated
+
+
+@pytest.mark.parametrize(("words", "topic", "fresh"), [
+    ("Find one fresh result on the web about ‘Voyager 1 mission status’.", "Voyager 1 mission status", True),
+    ("Find one result on the web about Mars exploration.", "Mars exploration", False),
+    ("Find one article from the internet on tidal energy.", "tidal energy", False),
+    ("Find an article on the web about the internet.", "the internet", False),
+    ("Find one result on the web about ‘messages from the archive’.", "messages from the archive", False),
+    ("Find one article on the web about the history of amber in Europe.", "the history of amber in Europe", False),
+])
+def test_topic_attached_to_collection_needs_one_complete_assignment(words, topic, fresh):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    bound, gap = bind_registered_inquiry_arguments(
+        EnhancedWebSearchSkill, WebSearchInput, words, scope=scope, allow_default_source=False,
+    )
+    expected = {"query": topic, "num_results": 1}
+    if fresh:
+        expected["require_uncached"] = True
+    assert not gap and bound == expected
+
+
+@pytest.mark.parametrize("words", [
+    "Find one result on the private web about mining.",
+    "Find one result on the web about lunar eclipses if I ask again.",
+    "Find one result on the web about sand in my local library.",
+    "Find one article on the web about stone carving from the museum.",
+    "Find one result on the web about ‘water’ and ‘soil’.",
+    "Find one result on the web about sediment and email it to someone.",
+    "Do not find one result on the web about ‘rainwater’.",
+])
+def test_topic_attachment_cannot_hide_another_constraint(words):
+    from core.cognition.inquiry_sources import bind_registered_inquiry_arguments
+    from core.skills.web_search import EnhancedWebSearchSkill, WebSearchInput
+
+    scope = SharedPastScope("reading", "person", "owner")
+    bound, _ = bind_registered_inquiry_arguments(EnhancedWebSearchSkill, WebSearchInput, words, scope=scope)
+    assert bound is None

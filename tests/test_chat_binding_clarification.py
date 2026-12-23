@@ -5914,3 +5914,33 @@ async def test_verified_browser_outcomes_are_reused_in_another_document_and_scop
                                        memory=foreign, retain_outcomes=False)
     assert foreign is not None and foreign.reused_decisions == 0 and not foreign.retained
     assert task.certificate["status"] == "proved"
+
+
+@pytest.mark.asyncio
+async def test_pair_of_singular_topics_reaches_governed_group_without_weakening_either_source(monkeypatch):
+    from fastapi.responses import JSONResponse
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_registered_binding as binding
+
+    web = _registration(EnhancedWebSearchSkill)
+    _registry(monkeypatch, web)
+    served = []
+
+    async def serve(said, denied, members):
+        assert not denied
+        served.extend((item.name, item.inquiry_source, item.arguments) for _, item in members)
+        return JSONResponse({"observed": len(members)})
+
+    monkeypatch.setattr(binding, "_serve_members", serve)
+    asked = ("Find one fresh result on the web about ‘polar ice loss’. "
+             "Find one result on the web about tidal energy.")
+    with _owned_turn(custody_session="different"), bind_turn(TurnOutcome()):
+        assert await binding.run_registered_binding(asked) is None
+        assert not served
+    with _owned_turn(), bind_turn(TurnOutcome()):
+        assert await binding.run_registered_binding(asked) is not None
+    assert served == [
+        (web.name, "public_web", {"num_results": 1, "query": "polar ice loss", "require_uncached": True}),
+        (web.name, "public_web", {"num_results": 1, "query": "tidal energy"}),
+    ]

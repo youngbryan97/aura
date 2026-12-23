@@ -1504,54 +1504,51 @@ def _read_counted_source_inquiry(
     results = [word for word in root.children if word.i in covered and word.dep_ in {"obj", "dobj"}]
     identity = contract.source_identity or contract.qualified_source_identity
     catalog = tuple(source for source in registered_inquiry_sources(owner) if source.identity == identity)
-    source_objects = [
-        (result, noun) for result in results for owner_token in (root, result)
-        for edge in owner_token.children if edge.dep_ == "prep" and edge.lemma_ in {location_word, "from"}
-        for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
-    ]
+    if len(results) != 1:
+        return None, ""
+    result, = results
+    location_words = {location_word, "from"}
+
+    def source_objects(*governors: Any) -> list[tuple[Any, Any]]:
+        return [
+            (edge, noun) for governor in governors
+            for edge in governor.children if edge.dep_ == "prep" and edge.lemma_ in location_words
+            for noun in edge.children if noun.dep_ == "pobj" and noun.pos_ in {"NOUN", "PROPN"}
+        ]
+
+    def named_source(noun: Any, marker: Any) -> tuple[str, set[InquirySource]]:
+        # Account for a topic attached to the collection ("on the shelf
+        # about ...") without dropping any other qualifier on that noun.
+        nested = set(marker.subtree) if marker.head == noun else set()
+        mention = " ".join(word.text for word in noun.subtree if word not in nested
+                           and (word.dep_ != "det" or word.head != noun))
+        return mention, _matching_sources(mention, catalog)
+
+    sources = source_objects(root, result)
     topics = [
-        (result, edge, topic)
-        for result in results
-        for governor in (result, root, *(noun for anchor, noun in source_objects if anchor == result))
-        for edge in governor.children if edge.dep_ == "prep" and any(rule.marks_topic(edge.lemma_) for rule in rules)
-        for topic in edge.children if topic.dep_ in {"pobj", "pcomp"} and (
-            governor in (result, root) and result.i < edge.i or (
-                result.i < edge.i and (literal := positions.get(topic.idx - ahead)) is not None
-                and written[literal][0] == "quoted words"
-            )
-        )
+        (edge, topic)
+        for governor in (result, root, *(noun for _, noun in sources))
+        for edge in governor.children if edge.dep_ == "prep" and result.i < edge.i
+        and any(rule.marks_topic(edge.lemma_) for rule in rules)
+        and (governor in (result, root) or governor.i < edge.i and named_source(governor, edge)[1])
+        for topic in edge.children if topic.dep_ in {"pobj", "pcomp"}
     ]
     if len(topics) > 1:
-        # One preposition can introduce either a catalog or a subject.
-        # Separate them when a distinct quoted subject has its own boundary.
-        quoted_topics = [topic for _, _, topic in topics if (index := positions.get(topic.idx - ahead)) is not None
-                         and written[index][0] == "quoted words"]
-        if len(quoted_topics) == 1:
-            topics = [
-                (result, edge, topic) for result, edge, topic in topics
-                if topic in quoted_topics or edge.lemma_ != location_word or not _matching_sources(
-                    " ".join(word.text for word in topic.subtree if word.dep_ != "det" or word.head != topic), catalog,
-                )
-            ]
+        # A shared preposition can serve either role. Require the other
+        # phrase to be a complete source name under this assignment.
+        topics = [
+            (edge, topic) for edge, topic in topics
+            if all((other, noun) in sources and named_source(noun, edge)[1]
+                   for other, noun in topics if other != edge)
+        ]
     if len(topics) != 1:
         return None, ""
-    (result, marker, topic), = topics
+    (marker, topic), = topics
     locators = []
-    for governor in (root, result, topic):
-        for edge in governor.children:
-            # The declared result noun licenses a source of acquisition. The
-            # topic preposition already has a separate semantic role.
-            if edge == marker or edge.dep_ != "prep" or edge.lemma_ not in {location_word, "from"}:
-                continue
-            for noun in edge.children:
-                if noun.dep_ != "pobj" or noun.pos_ not in {"NOUN", "PROPN"}:
-                    continue
-                # A quoted topic has its own boundary even when the parser
-                # attached its introducer to the preceding collection noun.
-                topic_terms = set(marker.subtree) if marker.head == noun else set()
-                mention = " ".join(word.text for word in noun.subtree if word not in topic_terms
-                                   and (word.dep_ != "det" or word.head != noun))
-                locators.extend((edge, mention, source) for source in _matching_sources(mention, catalog))
+    for edge, noun in sources + source_objects(topic):
+        if edge != marker:
+            mention, matches = named_source(noun, marker)
+            locators.extend((edge, mention, source) for source in matches)
     if not locators and acts == {root.i}:
         # A modifier of the counted result names the collection directly.
         # Require the complete modifier's name to match a catalog entry.
@@ -1588,6 +1585,13 @@ def _read_counted_source_inquiry(
         terms = tuple(word for word in topic.subtree if word.i not in locator_terms and not word.is_punct)
         if not terms or any(terms[0].i <= index <= terms[-1].i for index in locator_terms):
             return None, ""
+        if nested_topic_terms and any(
+            word.dep_ == "prep" and (
+                word.lemma_ == "from" or any(rule.marks_topic(word.lemma_) for rule in rules)
+                or any(term.dep_ == "poss" for term in word.subtree)
+            ) for word in terms
+        ):
+            return None, "The topic includes another possible source or subject. Delimit the topic explicitly."
         first = _back(written, terms[0].idx - ahead)
         last = _back(written, terms[-1].idx + len(terms[-1].text) - ahead)
         sort, value = "words", request[first:last]
