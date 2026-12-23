@@ -8289,8 +8289,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         _desktop_exec_state = {"attempted": False, "result": None, "answer_clock": _her_answer_clock}
         action_episode_evidence = ""
         action_episode_projection = ""
-        prior_answer_provenance = None
-        desktop_required_search_evidence = None
+        prior_answer_provenance = desktop_required_search_evidence = referential_anchor = None
+        effective_user_message = _semantic_user_message
 
         async def _think_for_this_turn(
             *,
