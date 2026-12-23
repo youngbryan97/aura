@@ -8,6 +8,7 @@ with a recording router, for each kind of turn, and reads what was sent.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 
 import pytest
@@ -171,7 +172,8 @@ async def test_incomplete_phrases_reach_the_reply_only_as_possible_readings(monk
     from core.conversation.fragment_readings import conversation_readings
     from core.utils.injected_blocks import RUNTIME_EVIDENCE_ROLE
 
-    reading = conversation_readings("Are you a writer? A painter?")
+    # Off the loop, which waits for her grammar to load. On the loop a parser that is still loading gives nothing.
+    reading = await asyncio.to_thread(conversation_readings, "Are you a writer? A painter?")
     assert reading
     messages = await _what_reaches_her(monkeypatch, {"fragment_context": reading})
     [passage] = [one for one in messages if reading in one["content"]]
