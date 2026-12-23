@@ -20,7 +20,13 @@ from core.cognition.finite_trace_acquisition import (
     acquire_public_history,
 )
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
-from core.cognition.observed_task_learning import ObservedTask, replay_observed_task
+from core.cognition.observed_task_learning import (
+    ObservedTask,
+    ObservedTaskEvaluation,
+    ObservedTaskProjection,
+    evaluate_observed_task,
+    replay_observed_task,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
 
@@ -226,7 +232,7 @@ async def run_browser_observation_trial(
     context_factory: Callable[[], AbstractAsyncContextManager[Any]],
     load: Callable[[Any], Awaitable[Any]],
     *, storage_key: str, expected_value: str, observation_budget: int = 24,
-    transition_budget: int = 64, history_depth: int = 4,
+    transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
 ) -> dict[str, Any]:
     """Use trial_context(ExperimentBrowser(...)) and open_trial as host ports.
 
@@ -235,6 +241,9 @@ async def run_browser_observation_trial(
     The receipt attests only to the host-requested record in the isolated trial.
     """
     from playwright.async_api import Error as PlaywrightError
+
+    if type(close_inventory) is not bool:
+        raise ValueError("expected a Boolean inventory requirement")
 
     for budget, limit in ((observation_budget, 128), (transition_budget, 512), (history_depth, 16)):
         if type(budget) is not int or not 1 <= budget <= limit:
@@ -265,7 +274,7 @@ async def run_browser_observation_trial(
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
-            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=True,
+            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=not close_inventory,
         )
         if acquisition["status"] != "proved":
             return {"status": "unresolved", "reason": acquisition["termination"], "acquisition": acquisition}
@@ -294,4 +303,39 @@ async def run_browser_observation_trial(
         async with gate:
             await episode.resources.aclose()
     result["goal_sha256"] = canonical_request_hash([storage_key, expected_value])
+    result["require_closed_inventory"] = close_inventory
+    return {**result, "receipt_sha256": canonical_request_hash(result)}
+
+
+def compare_browser_trial_outcomes(
+    training: dict[str, Any], later: dict[str, Any], *, feature_fields: list[list[str]] | None = None,
+) -> dict[str, Any]:
+    """Score an outcome estimate on readings from a second browser trial.
+
+    The adapter must have acquired a closed inventory and verified a fresh
+    replay for each trial. The evaluator rechecks both finite models and
+    fits its features only on the training trial. Its scores cannot certify
+    dispatch or substitute for the browser's independent storage check.
+    """
+    def checked_trace(trial: dict[str, Any]) -> FiniteTraceSpec:
+        body = {key: value for key, value in trial.items() if key != "receipt_sha256"}
+        if (trial.get("receipt_sha256") != canonical_request_hash(body)
+                or trial.get("status") != "verified"
+                or trial.get("require_closed_inventory") is not True
+                or trial.get("acquisition", {}).get("model", {}).get("status") != "proved"
+                or trial.get("replay", {}).get("reason") != "goal_confirmed"):
+            raise ValueError("outcome comparison requires a closed trial with verified replay")
+        return FiniteTraceSpec.model_validate(trial["acquisition"]["trace"])
+
+    source = checked_trace(training)
+    holdout = checked_trace(later)
+    evaluation = evaluate_observed_task(ObservedTaskEvaluation(
+        trace=source, holdout=ObservedTaskProjection(trace=holdout),
+        feature_fields=feature_fields, discover_feature_fields=feature_fields is None,
+    ))
+    result = {
+        "schema": "aura.browser_trial_outcome_transfer.v1",
+        "training_trial": training["receipt_sha256"], "evaluation_trial": later["receipt_sha256"],
+        "evaluation": evaluation,
+    }
     return {**result, "receipt_sha256": canonical_request_hash(result)}

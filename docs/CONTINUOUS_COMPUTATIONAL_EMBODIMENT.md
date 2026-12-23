@@ -827,6 +827,16 @@ a second form, a misleading success message, and a page that clears its
 record on close. [Trial runner](../tools/run_browser_observation_trial.py)
 · [Chromium checks](../tests/test_browser_observation_trials.py)
 
+The comparison mode closes both observed inventories and requires fresh
+replay of each before scoring transfer. It discovers which measurements
+predict outcomes using the first form alone. In a receiving form and a
+separate library form, it chose the number of available controls. Four
+library observations matched their checked outcomes, with mean absolute
+error 0 compared with 1 for the training mean. The fifth observation had
+three available controls, a count absent from training. The evaluator
+reported it as unsupported. The learned estimates have no authority to
+send a browser action. [Comparison checks](../tests/test_browser_observation_trials.py)
+
 A normal visible-control request now records a repeatable visibility reading
 for up to 16 discovered controls on the same window. A control still listed
 by accessibility can be measured as out of view. A missing or changed

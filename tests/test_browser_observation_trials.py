@@ -10,6 +10,7 @@ import pytest
 from core.cognition.browser_observation_trials import (
     _Episode,
     _inventory,
+    compare_browser_trial_outcomes,
     run_browser_observation_trial,
 )
 from core.cognition.finite_trace_acquisition import TraceReadStopped
@@ -164,5 +165,63 @@ def test_success_replays_even_when_some_choices_repeat_without_progress(tmp_path
             assert receipt["status"] == "verified"
             assert receipt["acquisition"]["termination"] == "success_repeated"
             assert receipt["replay"]["reason"] == "goal_confirmed"
+
+    asyncio.run(run())
+
+
+def test_compare_an_evaluator_on_a_separate_verified_form(tmp_path: Path) -> None:
+    # The two documents share the number of available choices but no labels,
+    # storage keys, expected values, or file bytes.
+    def form(name: str, key: str, value: str) -> str:
+        return f"""
+        <div id="work"></div>
+        <script>
+        function button(caption, action) {{
+            const b = document.createElement('button');
+            b.textContent = caption;
+            b.addEventListener('click', action);
+            work.appendChild(b);
+        }}
+        function end() {{ work.textContent = '{name} complete'; }}
+        function stage(i) {{
+            work.innerHTML = '<p>{name} review ' + i + '</p>';
+            button('{name} apply ' + i, () => {{
+                localStorage.setItem('{key}', '{value}');
+                end();
+            }});
+            button('{name} defer ' + i, () => {{
+                work.innerHTML = '<p>{name} skipped ' + i + '</p>';
+                button('{name} acknowledge ' + i, end);
+            }});
+        }}
+        button('{name} first', () => stage(1));
+        button('{name} second', () => stage(2));
+        </script>
+        """
+
+    async def observe(name, key, value):
+        async with _host(tmp_path, form(name, key, value)) as (fresh, load, _):
+            trial = await run_browser_observation_trial(
+                fresh, load, storage_key=key, expected_value=value, history_depth=3,
+                close_inventory=True,
+            )
+            assert trial["status"] == "verified", trial["reason"]
+            assert trial["acquisition"]["model"]["status"] == "proved"
+            return trial
+
+    async def run() -> None:
+        learned = await observe("Archive", "transfer", "agreed")
+        later = await observe("Supply", "shipment", "ready")
+        report = compare_browser_trial_outcomes(learned, later)
+        assert report["training_trial"] != report["evaluation_trial"]
+        assert report["evaluation"]["feature_fields"] == [["available"]]
+        scores = report["evaluation"]["holdout"]
+        assert scores["observations"] == scores["scored"] == 5
+        assert scores["mean_absolute_error"] == 0
+        assert scores["baseline_mean_absolute_error"] > 0
+        with pytest.raises(ValueError, match="absent from training"):
+            compare_browser_trial_outcomes(learned, learned)
+        with pytest.raises(ValueError, match="closed trial"):
+            compare_browser_trial_outcomes(learned, {**later, "require_closed_inventory": False})
 
     asyncio.run(run())

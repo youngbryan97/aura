@@ -23,11 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1_048_576
 
 
-async def _run(staged: Path, args: argparse.Namespace) -> dict[str, Any]:
+async def _run(staged: Path, later: Path | None, args: argparse.Namespace) -> dict[str, Any]:
     from playwright.async_api import Error as PlaywrightError
     from playwright.async_api import async_playwright
 
-    from core.cognition.browser_observation_trials import run_browser_observation_trial
+    from core.cognition.browser_observation_trials import (
+        compare_browser_trial_outcomes,
+        run_browser_observation_trial,
+    )
     from core.making.experiment_browser import ExperimentBrowser, open_trial, trial_context
 
     try:
@@ -36,24 +39,44 @@ async def _run(staged: Path, args: argparse.Namespace) -> dict[str, Any]:
             try:
                 host = ExperimentBrowser(browser, staged.parent)
 
-                async def load(page):
-                    return await open_trial(host, page, staged, source="tools.browser_observation_trial", timeout_ms=4000)
+                async def observe(path: Path, key: str, value: str) -> dict[str, Any]:
+                    async def load(page):
+                        return await open_trial(host, page, path, source="tools.browser_observation_trial", timeout_ms=4000)
 
-                trial = await run_browser_observation_trial(
-                    lambda: trial_context(host), load,
-                    storage_key=args.storage_key, expected_value=args.expected_value,
-                    observation_budget=args.observation_budget, transition_budget=args.transition_budget,
-                    history_depth=args.history_depth,
-                )
-                proved = (trial["status"] == "verified" and trial["acquisition"]["status"] == "proved"
-                          and trial["replay"]["status"] == "verified" and trial["replay"]["reason"] == "goal_confirmed")
-                return {"status": "proved" if proved else "unresolved", "reason": trial["reason"],
-                        "chromium": browser.version, "trial": trial}
+                    return await run_browser_observation_trial(
+                        lambda: trial_context(host), load, storage_key=key, expected_value=value,
+                        observation_budget=args.observation_budget, transition_budget=args.transition_budget,
+                        history_depth=args.history_depth, close_inventory=later is not None,
+                    )
+
+                trial = await observe(staged, args.storage_key, args.expected_value)
+                report: dict[str, Any] = {
+                    "status": "proved" if trial["status"] == "verified" else "unresolved",
+                    "reason": trial["reason"], "chromium": browser.version, "trial": trial,
+                }
+                if later is not None and trial["status"] == "verified":
+                    evaluation = await observe(later, args.comparison_key, args.comparison_value)
+                    report["comparison_trial"] = evaluation
+                    try:
+                        report["comparison"] = compare_browser_trial_outcomes(trial, evaluation)
+                    except ValueError as exc:
+                        report.update(status="unresolved", reason=str(exc))
+                return report
             finally:
                 await browser.close()
     except (PlaywrightError, TimeoutError) as exc:
         print(exc, file=sys.stderr)
         return {"status": "unresolved", "reason": "browser_unavailable"}
+
+
+def _read_document(path: Path) -> bytes:
+    if not path.is_file() or path.suffix.lower() not in {".html", ".htm"}:
+        raise ValueError("expected a regular local HTML file")
+    with path.open("rb") as source:
+        payload = source.read(MAX_BYTES + 1)
+    if not 0 < len(payload) <= MAX_BYTES:
+        raise ValueError("expected a nonempty document of at most 1 MiB")
+    return payload
 
 
 def main() -> int:
@@ -64,16 +87,20 @@ def main() -> int:
     parser.add_argument("--observation-budget", type=int, default=24)
     parser.add_argument("--transition-budget", type=int, default=64)
     parser.add_argument("--history-depth", type=int, default=4)
+    parser.add_argument("--comparison", type=Path, help="A separate local HTML form for outcome evaluation")
+    parser.add_argument("--comparison-key", help="Expected localStorage key in the second trial")
+    parser.add_argument("--comparison-value", help="Expected localStorage value in the second trial")
     args = parser.parse_args()
+    supplied = (args.comparison, args.comparison_key, args.comparison_value)
+    if any(item is not None for item in supplied) and any(item is None for item in supplied):
+        parser.error("provide the comparison document, key, and value together")
     sys.path.insert(0, str(ROOT))
     receipt: dict[str, Any] = {"schema": "aura.browser_observation_trial.v1", "python": platform.python_version()}
     try:
-        if not args.document.is_file() or args.document.suffix.lower() not in {".html", ".htm"}:
-            raise ValueError("expected a regular local HTML file")
-        with args.document.open("rb") as source:
-            payload = source.read(MAX_BYTES + 1)
-        if not 0 < len(payload) <= MAX_BYTES:
-            raise ValueError("expected a nonempty document of at most 1 MiB")
+        payload = _read_document(args.document)
+        later_payload = _read_document(args.comparison) if args.comparison else None
+        if later_payload == payload:
+            raise ValueError("the second trial must use a different document")
         receipt["document_sha256"] = hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory(prefix="aura-browser-trial-") as directory, redirect_stdout(sys.stderr):
             root = Path(directory).resolve()
@@ -82,7 +109,12 @@ def main() -> int:
             staged = root / "document" / "trial.html"
             staged.parent.mkdir()
             staged.write_bytes(payload)
-            receipt.update(asyncio.run(_run(staged, args)))
+            later = None
+            if later_payload is not None:
+                later = staged.with_name("comparison.html")
+                later.write_bytes(later_payload)
+                receipt["comparison_document_sha256"] = hashlib.sha256(later_payload).hexdigest()
+            receipt.update(asyncio.run(_run(staged, later, args)))
     except (ValueError, OSError, ImportError) as exc:
         print(exc, file=sys.stderr)
         receipt.update(status="unresolved", reason=type(exc).__name__)
