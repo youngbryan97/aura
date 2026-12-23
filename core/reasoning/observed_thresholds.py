@@ -6,6 +6,27 @@ from collections.abc import Sequence
 from typing import Any
 
 
+def _distinguishing_reading(
+    fields: Sequence[str], rows: Sequence[tuple[Sequence[int], bool]],
+    inputs: Sequence[int], rules: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    seen = {tuple(values) for values, _ in rows} | {tuple(inputs)}
+    positions = [fields.index(rule["field"]) for rule in rules]
+    for observed, _ in rows:
+        for index, value in enumerate(inputs):
+            point = (*observed[:index], value, *observed[index + 1:])
+            if point in seen:
+                continue
+            seen.add(point)
+            predictions = [
+                rule["sign"] * point[position] >= rule["cutoff"]
+                for position, rule in zip(positions, rules, strict=True)
+            ]
+            if predictions[0] != predictions[1]:
+                return {"fields": list(fields), "inputs": list(point), "predictions": predictions}
+    return None
+
+
 def predict_observed_threshold(
     *, fields: Sequence[str], rows: Sequence[tuple[Sequence[int], bool]], inputs: Sequence[int],
 ) -> dict[str, Any]:
@@ -45,6 +66,9 @@ def predict_observed_threshold(
     if not witnesses:
         return {**evidence, "reason": "no_fit"}
     if len(witnesses) > 1:
+        probe = _distinguishing_reading(fields, rows, inputs, evidence["witnesses"])
+        if probe is not None:
+            evidence["proposed_observation"] = probe
         return {**evidence, "reason": "ambiguous"}
     (result,) = witnesses
     return {**evidence, "status": "proved", "reason": "consensus", "result": result}

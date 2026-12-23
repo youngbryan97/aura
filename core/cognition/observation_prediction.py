@@ -209,6 +209,11 @@ def _predict_threshold(question: _Question, asked: str, source: str) -> tuple[st
             alternatives.append(f'{rule["field"]} {comparison} {cutoff} gives {result_word}')
         method = (f"{scope} Both rules fit every observation. On the new inputs, "
                   + " and ".join(alternatives) + ".")
+        if probe := evidence.get("proposed_observation"):
+            terms = ", ".join(
+                f"{field} = {value}" for field, value in zip(probe["fields"], probe["inputs"], strict=True)
+            )
+            method += f" An observation with {terms} would distinguish these two rules."
     elif reason == "no_fit":
         method = f"{scope} No cutoff reproduces all the observations."
     else:

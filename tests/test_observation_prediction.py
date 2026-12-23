@@ -11,13 +11,22 @@ from core.cognition.native_problem import native_directive_input, work_out_nativ
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
 from tests.test_count_relations import EMBEDDED
-from tests.test_prose_observations import BOOLEAN_QUERY, DEMONSTRATION, REPEATED, TRANSFER
+from tests.test_prose_observations import (
+    BOOLEAN_QUERY,
+    DEMONSTRATION,
+    REPEATED,
+    THRESHOLD_QUERY,
+    TRANSFER,
+)
 
 QUERY = DEMONSTRATION + " What is the display total when the panel offset is 14 and the assembly count is 19?"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("message", "answer"), ((QUERY, "33"), (BOOLEAN_QUERY, "true"), (REPEATED, "72"), (TRANSFER, "-3"), (EMBEDDED, "60")))
+@pytest.mark.parametrize(("message", "answer"), (
+    (QUERY, "33"), (BOOLEAN_QUERY, "true"), (THRESHOLD_QUERY, "true"),
+    (REPEATED, "72"), (TRANSFER, "-3"), (EMBEDDED, "60"),
+))
 async def test_owner_chat_answers_the_inline_problem_from_a_checked_prediction(monkeypatch, message, answer):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision

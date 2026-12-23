@@ -31,6 +31,15 @@ BOOLEAN_INPUTS = _BOOLEAN_ASSIGNMENT.capitalize() + "."
 BOOLEAN_QUERY = f"{BOOLEAN_OBSERVATIONS} What is the signal when {_BOOLEAN_ASSIGNMENT}?"
 
 
+THRESHOLD_QUERY = (
+    "When the glass load is 2 and the buffer level is 9, the indicator is false. "
+    "The indicator is false when the buffer level is 1 and the glass load is 3. "
+    "When the glass load is 5 and the buffer level is 1, the indicator is true. "
+    "The indicator is true when the buffer level is 9 and the glass load is 6. "
+    "What is the indicator when the glass load is 8 and the buffer level is 5?"
+)
+
+
 def test_inline_prediction_selects_the_algebra_from_the_observed_value_types():
     from core.cognition.observation_prediction import predict_from_observations
 
@@ -367,13 +376,7 @@ def test_numeric_readings_can_learn_a_boolean_outcome_with_a_checked_scope():
         read_observation_prediction,
     )
 
-    observations = (
-        "When the glass load is 2 and the buffer level is 9, the indicator is false. "
-        "The indicator is false when the buffer level is 1 and the glass load is 3. "
-        "When the glass load is 5 and the buffer level is 1, the indicator is true. "
-        "The indicator is true when the buffer level is 9 and the glass load is 6. "
-    )
-    question = observations + "What is the indicator when the glass load is 8 and the buffer level is 5?"
+    question = THRESHOLD_QUERY
     assert read_observation_prediction(question) == {"text": question}
     _, _, method, result = predict_from_observations({"text": question})
     assert "Assuming a single cutoff" in method
@@ -389,6 +392,24 @@ def test_numeric_readings_can_learn_a_boolean_outcome_with_a_checked_scope():
     contradicted = question.replace("glass load is 6", "glass load is 1")
     _, _, _, result = predict_from_observations({"text": contradicted})
     assert result["reason"] == "no_fit" and "result" not in result
+
+
+def test_a_threshold_prediction_can_request_and_reuse_an_exact_measurement():
+    from core.cognition.observation_prediction import (
+        continue_observations,
+        predict_from_observations,
+    )
+
+    question = THRESHOLD_QUERY.replace("glass load is 8", "glass load is 4")
+    report = predict_from_observations({"text": question})[3]
+    assert report["proposed_observation"] == {
+        "fields": ["buffer level", "glass load"], "inputs": [9, 4], "predictions": [True, False],
+    }
+    assert continue_observations(question, "The indicator is false when the buffer level is 1 and the glass load is 4.") is None
+    answered = continue_observations(question, "The indicator is false when the buffer level is 9 and the glass load is 4.")
+    evidence = predict_from_observations({"text": answered})[3]
+    assert evidence["status"] == "proved" and evidence["result"] is False
+    assert evidence["observations"] == 5
 
 
 def test_thresholds_use_both_directions_and_keep_conflicting_input_roles_open():
