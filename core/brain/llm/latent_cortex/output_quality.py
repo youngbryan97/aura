@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections.abc import Callable
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -124,6 +125,23 @@ def _is_in_a_name(text: str, cue: re.Match[str]) -> bool:
     return bool(before or after and not begins)
 
 
+def _said_in_the_request(text: str) -> Callable[[re.Match[str]], bool]:
+    """Whether a cue is in the person's own request. Terms inside compounds and supplied material describe the subject."""
+    from core.conversation.request_coverage import protected_reply_material
+
+    protected = protected_reply_material(text)
+    compound_spans = [match.span() for match in _WORD_RE.finditer(text) if "-" in match.group()]
+    return lambda match: not protected(*match.span()) and not any(
+        start <= match.start() < end for start, end in compound_spans)
+
+
+def asks_how_much(objective: Any) -> bool:
+    """Whether a quantity is among what the request asks for: "then how sure you are, as a number"."""
+    text = objective if isinstance(objective, str) else ""
+    in_request = _said_in_the_request(text)
+    return any(in_request(match) and _asks_how_much_of_it(text, match) for match in _HOW_RE.finditer(text))
+
+
 def request_facets(objective: Any) -> list[str]:
     """Facets a request explicitly asks for (compare/select/verify/…).
 
@@ -131,19 +149,8 @@ def request_facets(objective: Any) -> list[str]:
     discipline) with EXACTLY the same definition the quality gate will later
     judge the answer by — no drift between what is provisioned and what is
     demanded."""
-    from core.conversation.request_coverage import protected_reply_material
-
     text = objective if isinstance(objective, str) else ""
-    protected = protected_reply_material(text)
-    # Terms inside compounds and supplied material describe the subject.
-    # Only use cues in the person's own request.
-    compound_spans = [match.span() for match in _WORD_RE.finditer(text) if "-" in match.group()]
-
-    def in_request(match: re.Match[str]) -> bool:
-        return not protected(*match.span()) and not any(
-            start <= match.start() < end for start, end in compound_spans
-        )
-
+    in_request = _said_in_the_request(text)
     facets = [
         name for name, pattern in _REQUEST_FACETS.items()
         if any(in_request(match) and not _is_in_a_name(text, match) for match in pattern.finditer(text))

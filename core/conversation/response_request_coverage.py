@@ -132,6 +132,16 @@ def _says_words_too_seldom(user: str, normalized_reply: str) -> bool:
                for words, limit in how_often_words_are_to_be_said(user) or ())
 
 
+def _leaves_out_how_much(user: str, reply: str, facets: list[str]) -> bool:
+    """"Rain" to "answer with that word, then how sure you are, as a number": the answer's form is dictated, and the quantity in it
+    is not there. The caller has already found that the reply is not the whole of the closed answer."""
+    from core.brain.llm.latent_cortex.output_quality import asks_how_much
+
+    from .closed_answer import asks_for_a_closed_answer, is_a_bare_answer
+
+    return bool(set(facets) - {"explain"}) and asks_for_a_closed_answer(user) and is_a_bare_answer(reply) and asks_how_much(user)
+
+
 def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[str]:
     from .response_reliability import (
         _FACT_COUNT_REQUEST_RE,
@@ -265,9 +275,9 @@ def _instruction_coverage_reasons(user_message: Any, reply_text: Any) -> list[st
     # A closed answer in the form the person dictated is the whole of what they asked for. The facets are read off
     # words like "choose" and "how", and each needs eight words of answer, so "Rain. 80" to "Which would you choose?
     # Answer with that word, then how sure you are, as a number" was discarded as missing two (5 November).
-    if not closed and len(requested_facets) >= 2 and any(
+    if not closed and (_leaves_out_how_much(user, reply, requested_facets) or len(requested_facets) >= 2 and any(
         facet not in satisfied_facets for facet in requested_facets
-    ):
+    )):
         from .surface_disposition import states_what_her_calls_returned
 
         if not states_what_her_calls_returned(reply):

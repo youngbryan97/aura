@@ -24,3 +24,11 @@ def test_her_word_and_how_sure_she_is_answers_the_question():
 def test_a_reply_that_leaves_out_what_was_dictated_is_still_incomplete():
     # The number she was asked for is missing, so this is not the closed answer the person asked for.
     assert "missing_requested_objective_facets" in _instruction_coverage_reasons(_asked("rain_snow"), "Rain")
+
+
+def test_a_quantity_is_missing_only_where_the_form_was_dictated():
+    # "How sure" once counted as asking for an explanation, and only that caught the case above. "How many" asks for a number.
+    asked = "Choose the older bridge and tell me how old it is."
+    assert "missing_requested_objective_facets" not in _instruction_coverage_reasons(asked, "The Iron Bridge, from 1779.")
+    asked = "How old is the bridge? Answer with just the number."
+    assert "missing_requested_objective_facets" not in _instruction_coverage_reasons(asked, "Thirty")
