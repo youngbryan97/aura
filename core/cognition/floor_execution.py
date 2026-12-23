@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -103,3 +104,34 @@ async def work_out_floor_problem(
                            action="kept the proof result and reported that its activity could not be recorded")
     return FloorAnswer(floor_result_text(request, receipt, outcome), "floor_" + outcome.disposition, receipt,
                        complete=outcome.complete)
+
+
+def check_floor_result(result: Mapping[str, Any], source: str, *, source_root: str) -> bool:
+    """Rebind a retained formal reading and check its reported outcome."""
+    from core.cognition.floor_problem import (
+        FloorCompoundGameProblem, FloorGameProblem, FloorProblemRequest,
+        floor_proof_outcome, floor_receipt_matches, solve_floor_problem,
+    )
+    from core.cognition.floor_result_text import floor_result_text
+
+    receipt = result.get("computation_receipt")
+    if (not isinstance(receipt, dict) or result.get("proof_sha256") != receipt.get("receipt_sha256")
+            or result.get("source_root") != source_root):
+        return False
+    try:
+        admitted = floor_problem_from_message(source)
+        if admitted is None or result.get("source_sha256") != admitted.source_sha256:
+            return False
+        request = FloorProblemRequest.model_validate_json(admitted.data)
+        if not floor_receipt_matches(receipt, request):
+            return False
+        outcome = floor_proof_outcome(request, receipt)
+        if not outcome.complete or result.get("summary") != floor_result_text(request, receipt, outcome):
+            return False
+        # Quantified-choice proofs have a deterministic metered replay.
+        # This also rejects a rewritten value whose receipt digest was rebuilt.
+        if isinstance(request.problem, (FloorGameProblem, FloorCompoundGameProblem)):
+            return solve_floor_problem(request)["receipt_sha256"] == receipt["receipt_sha256"]
+    except (TypeError, ValueError, KeyError, RecursionError):
+        return False
+    return True

@@ -298,6 +298,14 @@ def checked_floor_source_text(result: Any) -> AttributedSourceText:
             raise ValueError("the specialist receipt is invalid")
         body = dict(receipt)
         digest = body.pop("receipt_sha256", None)
+        if body.get("schema") == "aura.floor_analysis.v1":
+            from core.cognition.floor_problem import _digest
+
+            summary = result.get("summary")
+            if (digest != result.get("proof_sha256") or digest != _digest(body)
+                    or body.get("status") not in {"proved", "refuted"} or not isinstance(summary, str) or not summary.strip()):
+                raise ValueError("the Floor receipt does not establish a result")
+            return AttributedSourceText(f"Floor proof sha256:{digest}\n{summary}")
         if (body.get("schema") != "aura.native_problem_result.v1" or body.get("status") != "checked"
                 or body.get("complete") is not True or digest != canonical_request_hash(body)
                 or not all(isinstance(body.get(field), str) and body[field]

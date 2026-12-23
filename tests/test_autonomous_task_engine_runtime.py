@@ -659,6 +659,53 @@ async def test_task_engine_executes_and_chains_an_exact_floor_proof(monkeypatch,
 
 
 @pytest.mark.asyncio
+async def test_recovered_formal_proof_rechecks_the_request_and_rejects_a_rehashed_false_value(monkeypatch):
+    from core.cognition.floor_problem import (
+        FloorProblemRequest,
+        floor_proof_outcome,
+        seal_floor_result,
+    )
+    from core.cognition.floor_result_text import floor_result_text
+    from core.cognition.floor_source import floor_problem_from_message
+
+    engine = AutonomousTaskEngine(SimpleNamespace(organs={}))
+    engine._safety_registry = SimpleNamespace(is_allowed=AsyncCallRecorder(return_value=True))
+    engine._persist_plan_state = AsyncCallRecorder(return_value=True)
+    write = AsyncCallRecorder(return_value={"ok": True, "verified": True})
+    monkeypatch.setattr("core.agency.autonomous_task_engine.resolve_orchestrator",
+                        lambda: SimpleNamespace(execute_tool=write))
+    goal = "Solve max capacity in [0, 4]: capacity*capacity and then save the result to allocation.txt."
+    plan = await engine._decompose_goal(goal, "proof-recovery", {"origin": "user"})
+    assert [step.tool for step in plan.steps] == ["prove_floor", "write_file"]
+    plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+    step = plan.steps[0]
+    await engine._execute_step_with_retry(step, plan)
+    assert step.status == StepStatus.SUCCEEDED and step.verified
+    assert step.raw_result["computation_receipt"]["value"] == 16
+
+    restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    read = restored.steps[0]
+    engine._check_retained_step_inputs(restored, read)
+    supplied = read.args["problem"]
+    admitted = floor_problem_from_message(supplied)
+    request = FloorProblemRequest.model_validate_json(admitted.data)
+    forged = dict(read.raw_result["computation_receipt"])
+    forged.pop("receipt_sha256")
+    forged["value"] = 17
+    forged = seal_floor_result(request, forged)
+    read.raw_result.update(
+        computation_receipt=forged, proof_sha256=forged["receipt_sha256"],
+        summary=floor_result_text(request, forged, floor_proof_outcome(request, forged)),
+    )
+    read.result_summary = read.raw_result["summary"]
+    assert not engine._checked_computation_receipt(read.raw_result, supplied)
+    await engine._execute_plan(restored, None)
+    assert restored.steps[1].status == StepStatus.SKIPPED
+    assert "computation receipt" in restored.steps[1].error
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("problem", "finding", "complete"), [
     ("Model thermal equilibrium", "300 K", True),
     ("Compute (10^308)!", "expanded output exceeds", False),

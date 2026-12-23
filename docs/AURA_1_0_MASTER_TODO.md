@@ -289,6 +289,14 @@ read still completes. The focused tests passed 148 cases, including a
 real local collection and an injected web retrieval response. Signed
 replay of the Work correction awaits the scored runs.
 
+The task engine now retains the formal Floor receipt and its admitted
+source identity alongside the summary. Recovery rebinds the problem,
+checks the summary against the receipt and reruns the metered solver
+for quantified choices and independent compounds. A regression changes
+the integer value and rebuilds the receipt digest. It still fails proof
+replay and withholds the dependent write. The task and source-planning
+suite passed 185 tests.
+
 ### Earlier continuation evidence
 
 The [December 19 signed receipt](evidence/F25_SIGNED_COMPOSITION_REFRESH_2026-12-19.json)

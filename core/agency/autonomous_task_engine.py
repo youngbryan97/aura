@@ -2626,7 +2626,16 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
         from core.runtime.chat_delivery_journal import canonical_request_hash
 
         receipt = result.get("computation_receipt")
-        if not isinstance(receipt, dict) or receipt.get("schema") != "aura.native_problem_result.v1":
+        if not isinstance(receipt, dict):
+            return False
+        if receipt.get("schema") == "aura.floor_analysis.v1":
+            from core.cognition.floor_execution import check_floor_result
+
+            if isinstance(problem, ObservedFileText):
+                root = "file-reading:" + canonical_request_hash(problem.model_dump())
+                return check_floor_result(result, problem.text, source_root=root)
+            return isinstance(problem, str) and check_floor_result(result, problem, source_root="task-floor-request")
+        if receipt.get("schema") != "aura.native_problem_result.v1":
             return False
         body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
         try:
@@ -3049,7 +3058,11 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 return {"ok": False, "status": "deferred", "reason": answer.text}
             if not answer.complete:
                 return {"ok": False, "error": answer.text}
-            return {"ok": True, "verified": True, "summary": answer.text, "proof_sha256": receipt["receipt_sha256"]}
+            return {
+                "ok": True, "verified": True, "summary": answer.text, "proof_sha256": receipt["receipt_sha256"],
+                "source_sha256": admitted.source_sha256, "source_root": next(iter(roots), origin),
+                "computation_receipt": receipt,
+            }
 
         async def _web_search(query: str, **kwargs) -> Any:
             """Search the web for information."""
