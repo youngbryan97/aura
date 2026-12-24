@@ -95,6 +95,7 @@ from core.cognition.settled_from_the_words import (
     COUNTED,
     DATED,
     DESCRIBED,
+    DRAWN,
     FILLING_IN,
     FREED,
     MARKED,
@@ -479,6 +480,12 @@ async def when_it_is_free(concern: Concern) -> Worked | None:
     return await _read_and_settled(FREED, concern)
 
 
+@a_way_she_can(DRAWN.producer, "measures a shape drawn as a path or given by its corners, and says what shape it is",
+               available=lambda concern: bool(DRAWN.parts(concern.what)), exact_input=True)
+async def what_shape_it_is(concern: Concern) -> Worked | None:
+    return await _read_and_settled(DRAWN, concern)
+
+
 @a_way_she_can(SPELLED.producer, "puts words in order, turns them round, and counts or picks out their letters, by how they are written",
                available=lambda concern: bool(SPELLED.parts(concern.what)), exact_input=True)
 async def how_words_are_written(concern: Concern) -> Worked | None:
@@ -491,7 +498,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
     return await _read_and_settled(TABLED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN):
     _reads_words(_reader)
 
 

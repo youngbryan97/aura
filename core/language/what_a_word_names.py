@@ -46,7 +46,7 @@ from pathlib import Path
 from core.runtime.lockdep import checked_lock
 
 __all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing",
-           "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
+           "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites", "polygons_by_sides",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
@@ -602,6 +602,16 @@ def only_of_the_mind(verb: str) -> bool | None:
     if verbs is None or not senses:
         return None
     return all(verbs.data[at:at + 16].split()[1] in _OF_THE_MIND for at in senses)
+
+
+@functools.lru_cache(maxsize=1)
+def polygons_by_sides() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The names of figures by how many straight sides they have, the number as WordNet writes it and the usual name first: "six" has
+    "hexagon", from "a six-sided polygon", and "10" has "decagon", from "a polygon with 10 sides"."""
+    nouns = _nouns()
+    found = re.finditer(rb"\| an? (?:(\w+)[- ]sided polygon|polygon with (\w+) sides)\b", nouns.data) if nouns is not None else ()
+    return tuple(((one[1] or one[2]).decode(), tuple(word.replace("_", " ") for word in nouns.words_at(nouns.data.rfind(b"\n", 0, one.start()) + 1)))
+                 for one in found) if nouns is not None else ()
 
 
 @functools.lru_cache(maxsize=1024)

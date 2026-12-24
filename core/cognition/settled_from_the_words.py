@@ -230,6 +230,12 @@ def _of_free_time(request: str) -> ReadThrough | None:
     return asked_when_free(request)
 
 
+def _of_a_drawing(request: str) -> ReadThrough | None:
+    from core.cognition.what_shape_is_drawn import asked_what_shape
+
+    return asked_what_shape(request)
+
+
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
 
@@ -563,3 +569,4 @@ MARKED = _Whole("working out what is written in marks", _in_marks)
 SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
+DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
