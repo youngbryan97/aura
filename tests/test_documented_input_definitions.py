@@ -176,6 +176,53 @@ class SignalReviewInputs(BaseModel):
     mode: bool
 
 
+class SurveyWindow(BaseModel):
+    bounds: dict[str, int]
+    active: list[bool]
+
+
+class SurveyInputs(BaseModel):
+    q1: SurveyWindow
+    x2: int
+
+
+SURVEY_DESCRIPTION = "Compute a survey score. q1 is the survey window and x2 is the sample count."
+SURVEY = '{"bounds":{"north":21,"south":-2},"active":[true,false]}'
+SURVEY_REQUEST = "Compute a survey score with survey window {} and sample count of four."
+
+
+def test_a_fresh_nested_input_contract_accepts_exact_structured_arguments_in_both_turns():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    tool = registration(SURVEY_DESCRIPTION, SurveyInputs)
+    catalog = {tool.name: tool}
+    expected = {"q1": {"bounds": {"north": 21, "south": -2}, "active": [True, False]}, "x2": 4}
+    for recorded in (SURVEY, "`" + SURVEY + "`"):
+        reading, = read_operations(SURVEY_REQUEST.format(recorded), catalog)
+        assert reading.arguments == expected
+    waiting, = read_operations("Compute a survey score with sample count of four.", catalog)
+    assert waiting.pending and waiting.pending.missing == {"q1"}
+    run, _, gap = _advance_operation(waiting, SURVEY)
+    assert not gap and run.arguments == expected
+
+
+@pytest.mark.parametrize("literal", [
+    SURVEY.replace("21", "21.0"),
+    SURVEY.replace("21", '"21"'),
+    SURVEY.replace("21", "false"),
+    SURVEY.replace("21", "21,\"north\":22"),
+    SURVEY.replace("21", "NaN"),
+    SURVEY.replace("21", "1e999"),
+    SURVEY.replace("21", "21,\"gutter\":[1,2]"),
+    SURVEY.replace('"active"', '"fallback"'),
+    SURVEY.replace("[true,false]", "[true,0]"),
+    "'" + SURVEY + "'",
+])
+def test_unfamiliar_nested_operands_cannot_edit_observed_values_or_drop_fields(literal):
+    tool = registration(SURVEY_DESCRIPTION, SurveyInputs)
+    assert not read_operations(SURVEY_REQUEST.format(literal), {tool.name: tool})
+
+
 @pytest.mark.parametrize(("literal", "expected"), [("true", True), ("False", False)])
 def test_unfamiliar_pure_tool_reads_boolean_slots_and_lists(literal, expected):
     tool = registration("Review the signal run. The readings are x0 and the settling flag is mode.", SignalReviewInputs)

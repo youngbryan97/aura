@@ -107,6 +107,12 @@ clarification replies against the declared types. It leaves questions,
 ambiguous choices and mixed lists open.
 [Unfamiliar schema checks](../tests/test_documented_input_definitions.py)
 
+The same reader accepts named nested records and typed collections
+from registered pure computation schemas. Both the initial request
+and a clarification must reproduce the supplied JSON values after
+validation. Duplicate keys, nonfinite numbers and altered nested
+values leave the request open.
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body

@@ -7,8 +7,11 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Annotated, Any, get_args, get_origin
 
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
 from core.cognition.documented_options import CHOICE, TRUTH_VALUES, text_options, with_documented_options
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
+from core.cognition.procedure import _same_constant
 from core.cognition.values_in_words import apart, exact_in
 from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
 from core.language.action_authority import action_source
@@ -62,20 +65,41 @@ def _intent(phrase: str) -> tuple[str, str] | None:
     return root.lemma_.casefold(), role
 
 
-def _list_item_type(annotation: Any) -> type | None:
-    if get_origin(annotation) is not list:
+_SCALARS = (str, int, float, bool)
+
+
+def _container_type(annotation: Any, *, depth: int = 0) -> type | None:
+    """Read a bounded, typed JSON structure from the registered declaration."""
+    if depth >= 4:
         return None
+    origin = get_origin(annotation)
     arguments = get_args(annotation)
-    if len(arguments) != 1:
-        return None
-    item, = arguments
-    if get_origin(item) is Annotated:
-        item = get_args(item)[0]
-    return str if text_options(item) else item if item in (int, str, bool) else None
+    if origin is Annotated:
+        return _container_type(arguments[0], depth=depth)
+
+    def member(nested: Any) -> bool:
+        if get_origin(nested) is Annotated:
+            nested = get_args(nested)[0]
+        return nested in _SCALARS or bool(text_options(nested)) or _container_type(nested, depth=depth + 1) is not None
+
+    if origin is list and len(arguments) == 1 and member(arguments[0]):
+        return list
+    if origin is dict and len(arguments) == 2 and arguments[0] is str and member(arguments[1]):
+        return dict
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        fields = annotation.model_fields
+        if 1 <= len(fields) <= 12 and all(
+            info.is_required() and info.alias in (None, name) and info.validation_alias in (None, name)
+            and member(info.annotation) for name, info in fields.items()
+        ):
+            return dict
+    return None
 
 
 def _addressed_literals(said: str) -> tuple[Held, ...]:
-    """Keep an addressed array and its optional inline code delimiters whole."""
+    """Keep a literal JSON operand and its optional inline code delimiters whole."""
+    from core.cognition.structured_operation_arguments import read_json_literal
+
     exact = exact_in(said, held_in(said))
     quoted = action_source(said).quoted
     literals: list[Held] = []
@@ -83,14 +107,14 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
         if one.at is None or one.sort not in {"quoted words", "number", "data"}:
             return ()
         if one.sort == "data":
-            if type(one.value) is not list:
-                return ()
-            types = {type(item) for item in one.value}
-            if len(types) > 1 or not types <= {int, str, bool}:
-                return ()
             start, end = one.at
-            # JSON owns quote spans contained inside the array. A quote
-            # around the array itself cannot supply an operator argument.
+            try:
+                value = read_json_literal(said[start:end])
+            except (ValueError, RecursionError):
+                return ()
+            one = replace(one, value=value)
+            # Quotes contained in JSON belong to its values. Surrounding
+            # speech quotation marks do not supply an operation argument.
             wrappers = [(left, right) for left, right in quoted
                         if left < end and start < right and not (start <= left and right <= end)]
             if wrappers:
@@ -105,20 +129,25 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
 
 
 def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
-    item_type = _list_item_type(info.annotation)
-    if (item_type is not None) != (one.sort == "data"):
+    container = _container_type(info.annotation)
+    if (container is not None) != (one.sort == "data"):
         return False, None
+    if container is not None:
+        if type(one.value) is not container:
+            return False, None
+        try:
+            adapter = TypeAdapter(info.rebuild_annotation())
+            bound = adapter.validate_python(one.value, strict=True, extra="forbid")
+            checked = adapter.dump_python(bound, mode="json")
+        except (ValidationError, TypeError, ValueError, RecursionError):
+            return False, None
+        return (_same_constant(checked, one.value), checked)
     if one.sort == CHOICE:
         if info.annotation is bool and (word := one.value.casefold()) in TRUTH_VALUES:
             one = replace(one, value=TRUTH_VALUES[word])
         elif one.value not in text_options(info.annotation):
             return False, None
-    fits, value = _could_be(one, info)
-    if item_type is not None and (
-        type(value) is not list or any(type(item) is not item_type for item in (*one.value, *value)) or value != one.value
-    ):
-        return False, None
-    return fits, value
+    return _could_be(one, info)
 
 
 def _with_spoken_numbers(said: str, written: tuple[Held, ...]) -> tuple[Held, ...]:
@@ -182,7 +211,7 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
-        if (info.annotation not in (str, int, float, bool) and _list_item_type(info.annotation) is None
+        if (info.annotation not in _SCALARS and _container_type(info.annotation) is None
                 and not text_options(info.annotation)):
             return None
         if _semantic_type(info) is not None or info.default_factory is not None:

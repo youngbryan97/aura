@@ -692,6 +692,7 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
     )
     from core.cognition.documented_options import with_documented_options
     from core.cognition.invoking_herself import _validated_skill_arguments, form_of, registered_argument_schema
+    from core.cognition.procedure import _same_constant
     from core.conversation.request_coverage import markdown_fences
     from core.language.action_authority import action_source
     from core.runtime.structured_input import extract_supplied_material
@@ -706,7 +707,7 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
         return []
     if markdown_fences(said) or extract_supplied_material(said).has_material:
         return []
-    present = ("[" in said and "]" in said
+    present = (("[" in said and "]" in said) or ("{" in said and "}" in said)
                or any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said))
                or bool(spoken_integer_spans(said)))
     candidates: list[OperationReading] = []
@@ -737,6 +738,8 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
             continue
         arguments, _ = _validated_skill_arguments(registration, given=read.arguments, inquiry="")
         if arguments is None:
+            continue
+        if any(not _same_constant(arguments.get(key), value) for key, value in read.arguments.items()):
             continue
         scope = action_effect_scope(target, declared_action_name(target, arguments), "pure_compute", arguments=arguments)
         if scope == "pure_compute":
