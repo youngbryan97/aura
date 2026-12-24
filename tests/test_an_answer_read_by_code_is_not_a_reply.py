@@ -76,7 +76,7 @@ class _Answers:
         return (True, self.PLAN, {})
 
 
-def _asked(*, internal_inference: bool, foreground_request: bool):
+def _asked(*, internal_inference: bool, foreground_request: bool, written: str = _Answers.PLAN):
     import asyncio
 
     from core.brain.inference_gate import InferenceGate
@@ -84,7 +84,7 @@ def _asked(*, internal_inference: bool, foreground_request: bool):
 
     return asyncio.run(
         InferenceGate()._generate_with_client(
-            _Answers(),
+            type("_Writes", (_Answers,), {"PLAN": written})(),
             "how will you play this game",
             "",
             [],
@@ -108,6 +108,22 @@ def test_an_answer_for_code_that_ran_into_its_budget_goes_to_its_reader(foregrou
     """
     said = _asked(internal_inference=True, foreground_request=foreground_request)
     assert said == _Answers.PLAN
+
+
+def test_a_note_on_the_wording_does_not_turn_a_cut_answer_into_a_failed_one():
+    """LIVE 23 December 2026: the third piece of a long reply was cut at its budget. It was also noted as possible commentary, which
+    is a note and no reason to withhold anything. The two together threw it away, and the two pieces before it were withheld too."""
+    from core.conversation.response_reliability import assess_model_text_integrity
+
+    cut = "The form keeps what was typed. When the user asks for a new page, the list is cleared. The buttons below are drawn aga"
+    assert set(assess_model_text_integrity(cut).reasons) == {"possible_internal_task_commentary", "truncated_tail"}
+    assert _asked(internal_inference=True, foreground_request=True, written=cut) == cut
+    assert _asked(internal_inference=False, foreground_request=False, written=cut) is None
+
+
+def test_a_cut_answer_with_her_private_words_in_it_is_still_refused():
+    leaked = "The form keeps what was typed. <think> The list is cleared next. The buttons below are drawn aga"
+    assert _asked(internal_inference=True, foreground_request=True, written=leaked) is None
 
 
 def test_the_same_cut_text_is_still_refused_when_nobody_reads_it_as_code():

@@ -66,7 +66,7 @@ from core.conversation.response_reliability import (
     requested_output_contract,
 )
 from core.conversation.session_scope import the_persons_own_words
-from core.conversation.surface_disposition import COMPLETION_REASONS
+from core.conversation.surface_disposition import ADVISORY_ONLY_REASONS, COMPLETION_REASONS
 from core.conversation.user_surface_contract import (
     bind_user_surface_prompt,  # noqa: F401  (read at call time by the lifted module)
     resolve_user_surface_prompt,  # noqa: F401  (read at call time by the lifted module)
@@ -7734,7 +7734,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             )
             allow_memory_state_thin_status = bool(kwargs.get("memory_state_contract", False))
             if integrity.retryable:
-                integrity_reasons = set(integrity.reasons or ())
+                integrity_reasons = set(integrity.reasons or ()) - ADVISORY_ONLY_REASONS  # noted, and no reason to withhold
                 benchmark_integrity_context = bool(kwargs.get("benchmark_request", False)) or (
                     str(origin or kwargs.get("origin", "") or "").lower() in {"baseline", "benchmark"}
                     or str(kwargs.get("purpose", "") or "").lower().endswith("_baseline")
