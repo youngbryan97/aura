@@ -556,6 +556,8 @@ def acquire_public_history(
                 histories={name(path): list(path) for path in histories})
     if route_memory is not None:
         body["route_search"] = {"proposed": route_memory.proposed, "refuted": route_memory.refuted}
+        if route_memory.rejoined:
+            body["route_search"]["rejoined_probes"] = route_memory.rejoined
         if route_memory.transferred:
             body["route_search"]["projected_probes"] = route_memory.transferred
         if route_memory.fallback_transferred:

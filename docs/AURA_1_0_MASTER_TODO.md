@@ -390,6 +390,15 @@ builds above predate the changes.
   second step. The complete inventory stayed open.
   [Route checks](../tests/test_browser_observation_trials.py)
 
+- [Returning to a familiar screen](../tests/test_route_fragments.py) now
+  lets a fresh exploration pick up partway through an earlier route. In
+  Chromium a new opening exhausted five visits before learning. After a
+  longer trial with a different opening, the same five visits included
+  independent confirmation of the whole new path. A canvas trial also
+  moved and rescaled the targets. Changing what a control did refuted
+  the suggestion in both trials. These were resettable pages with a
+  supplied goal and a shared owner and instrument.
+
 - In [viewport trials](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md#learning-a-route-from-a-rendered-viewport),
   the registered browser workflow discovered trial targets in raw screenshots
   and checked the resulting storage record after closing the page. The
