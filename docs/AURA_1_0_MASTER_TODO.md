@@ -196,6 +196,12 @@ builds above predate the changes.
   projection still ran when the other projection failed.
   [Owner-route checks](../tests/test_chat_binding_clarification.py)
 
+- Retained task comparisons recheck both file observations during execution
+  and result recovery. Earlier receipts stored as text remain readable. A
+  changed summary or false receipt with the original input digests leaves
+  the comparison incomplete and preserves the two completed reads.
+  [Task recovery checks](../tests/test_autonomous_task_engine_runtime.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

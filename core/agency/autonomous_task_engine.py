@@ -2116,6 +2116,17 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
             resolved = self._resolve_step_args(step.args, plan, step, input_digests=current)
             if current != step.observed_input_digests:
                 raise ValueError(f"Step {step.step_id!r} depended on an earlier result that changed")
+        if step.tool == "compare_observed_text":
+            from core.agency.task_procedure_transforms import checked_file_text_comparison
+
+            # Earlier builds stored the whole small receipt as a display string.
+            if isinstance(result, str) and result.startswith("[dict keys=5] "):
+                try:
+                    result = json.loads(result.removeprefix("[dict keys=5] "))
+                except (ValueError, RecursionError):
+                    result = None
+            if not checked_file_text_comparison(resolved, result) or step.result_summary != result["summary"]:
+                raise ValueError("The retained comparison did not match its observed texts.")
         if step.inquiry_source:
             from core.agency.task_inquiry import check_inquiry
             from core.cognition.invoking_herself import discoverable_skills
@@ -2316,6 +2327,12 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 if deferred_reason:
                     requires_reconciliation = True
 
+                text_comparison = step.tool == "compare_observed_text"
+                if text_comparison and (not isinstance(raw_result, Mapping) or raw_result.get("ok") is not False):
+                    from core.agency.task_procedure_transforms import checked_file_text_comparison
+
+                    if not checked_file_text_comparison(resolved_args, raw_result):
+                        raw_result = {"ok": False, "error": "The comparison did not match its observed texts."}
                 step.raw_result = self._compact_tool_result(raw_result)
                 summary = raw_result.get("summary") if isinstance(raw_result, Mapping) else None
                 step.result_summary = self._compact_tool_result(summary) if isinstance(summary, str) and summary else step.raw_result
@@ -2378,7 +2395,7 @@ class AutonomousTaskEngine(_BuildsAPlanWithoutTheModel):
                 if verified:
                     try:
                         if (isinstance(raw_result, dict)
-                                and isinstance(raw_result.get("computation_receipt"), dict)):
+                                and (text_comparison or isinstance(raw_result.get("computation_receipt"), dict))):
                             encoded_receipt = json.dumps(raw_result, ensure_ascii=False, allow_nan=False).encode()
                             if len(encoded_receipt) > self.MAX_BOUND_RESULT_BYTES:
                                 raise ValueError("the computation receipt exceeds the retained result size limit")

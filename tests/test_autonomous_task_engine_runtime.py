@@ -828,7 +828,8 @@ async def test_a_file_observation_supplies_a_formal_problem_to_later_steps(monke
 
 
 @pytest.mark.asyncio
-async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkeypatch, tmp_path):
+@pytest.mark.parametrize("bad_comparison", [False, True])
+async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkeypatch, tmp_path, bad_comparison):
     from core.cognition import invoking_herself
     from core.skills.file_operation import FileOperationSkill
 
@@ -870,11 +871,43 @@ async def test_two_observed_results_feed_a_comparison_after_plan_recovery(monkey
     await engine._execute_step_with_retry(left, plan)
     assert left.verified
     restored = TaskPlan.from_runtime_dict(json.loads(json.dumps(plan.to_runtime_dict())))
+    if bad_comparison:
+        from core.agency import task_procedure_transforms as transforms
+
+        original = transforms._compare_text
+
+        def misreport(left, right, input_digests):
+            receipt = original(left, right, input_digests)
+            receipt["procedure_evidence"]["first_difference"] = None
+            receipt["summary"] = transforms._comparison_summary(None)
+            return receipt
+
+        monkeypatch.setattr(transforms, "_compare_text", misreport)
     await engine._execute_plan(restored, on_progress=None)
     result = await engine._synthesize_result(restored, duration=0)
-    assert result.succeeded and "first differ at character 11" in result.summary
     assert reads == [str(first), str(second)]
+    if bad_comparison:
+        assert result.steps_completed == 2 and not result.succeeded
+        assert "identical" not in result.summary
+        assert "did not match its observed texts" in result.summary
+        assert not restored.steps[2].verified
+        return
+
+    assert result.succeeded and "first differ at character 11" in result.summary
     assert set(restored.steps[2].observed_input_digests) == {"left", "right"}
+    receipt = restored.steps[2].raw_result
+    assert isinstance(receipt, dict)
+    reopened = TaskPlan.from_runtime_dict(json.loads(json.dumps(restored.to_runtime_dict())))
+    assert (await engine._synthesize_result(reopened, duration=0)).succeeded
+    reopened.steps[2].raw_result = engine._compact_tool_result(receipt)
+    assert (await engine._synthesize_result(reopened, duration=0)).succeeded  # Earlier persisted format.
+    reopened.steps[2].raw_result = receipt
+    reopened.steps[2].result_summary = "The observed texts are identical."
+    assert (await engine._synthesize_result(reopened, duration=0)).steps_completed == 2
+    reopened.steps[2].raw_result["procedure_evidence"]["first_difference"] = None
+    reopened.steps[2].raw_result["summary"] = reopened.steps[2].result_summary
+    withheld = await engine._synthesize_result(reopened, duration=0)
+    assert not withheld.succeeded and "identical" not in withheld.summary
     bound = restored.steps[2].result_bindings
     bound["right"] = bound["left"]
     with pytest.raises(ValueError, match="two distinct observed results"):

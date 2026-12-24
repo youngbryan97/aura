@@ -211,6 +211,18 @@ def observed_text_result_matches(
     return matches and result.get("summary") == _comparison_summary(first)
 
 
+def checked_file_text_comparison(inputs: Mapping[str, Any], result: Any) -> bool:
+    """Verify a task comparison using its retained file observations."""
+    if (not isinstance(result, Mapping)
+            or result.keys() != {"ok", "verified", "summary", "input_digests", "procedure_evidence"}
+            or result["ok"] is not True or result["verified"] is not True
+            or not isinstance(result["procedure_evidence"], dict)
+            or not all(isinstance(inputs.get(side), ObservedFileText) for side in ("left", "right"))):
+        return False
+    digests = {side: procedure_input_digest(inputs[side]) for side in ("left", "right")}
+    return result["input_digests"] == digests and observed_text_result_matches(compare_observed_text, inputs, result, digests)
+
+
 async def compare_retained_procedures(left: CheckedProcedureArtifact, right: CheckedProcedureArtifact) -> dict[str, Any]:
     """Compare two separately derived, replayable procedures."""
     from core.learning.observed_procedure import PROCEDURE_COMPARISON_SCHEMA
