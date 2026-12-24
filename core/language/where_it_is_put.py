@@ -69,6 +69,13 @@ def _last_of_its_name(noun: Any) -> Any:
     return noun
 
 
+def _says_how_much(noun: Any) -> bool:
+    """Whether ``noun`` is said of something and names a quantity first: nothing is put in the volume of a cone, as it is in a volume."""
+    from core.language.what_a_word_names import first_sense_is_a
+
+    return any(one.dep_ == "prep" and one.lower_ == "of" for one in noun.children) and bool(first_sense_is_a(str(noun.lemma_).lower(), "quantity", "measure"))
+
+
 def put_in_one_of(text: str, surfaces: Collection[str]) -> bool | None:
     """Whether what ``text`` asks for is put in or taken from one of ``surfaces``, a file it names or an address. None while the grammar is
     loading."""
@@ -78,6 +85,8 @@ def put_in_one_of(text: str, surfaces: Collection[str]) -> bool | None:
     if document is None:
         return None
     for noun in map(_last_of_its_name, the_places_named(document)):
+        if _says_how_much(noun):
+            continue
         if _is_an_address(noun) or noun.lower_ in surfaces or str(noun.lemma_).lower() in surfaces or _said_as(noun) in surfaces:
             return True
     return False

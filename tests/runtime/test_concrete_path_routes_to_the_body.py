@@ -126,18 +126,14 @@ def test_prose_and_capability_questions_do_not(message: str) -> None:
     assert looks_like_desktop_objective(message) is False
 
 
-def test_the_path_check_runs_before_the_inventory_check() -> None:
-    """Ordering is the fix — the inventory check was deciding this turn."""
-    import inspect
-
+def test_a_path_decides_before_the_inventory_question_does(monkeypatch) -> None:
+    """Ordering is the fix: "how many ... files" read as a question about her own inventory, and that decided this turn."""
     from core.runtime import desktop_objective_intent as module
 
-    source = inspect.getsource(module.looks_like_desktop_objective)
-    path_at = source.find("_asks_about_a_concrete_path(sanitized_text)")
-    inventory_at = source.find("looks_like_capability_inventory_dialogue_request(user_message)")
-
-    assert path_at != -1 and inventory_at != -1
-    assert path_at < inventory_at
+    monkeypatch.setattr(module, "looks_like_capability_inventory_dialogue_request", lambda _message: True)
+    asked = f"Count how many .py files are in {_INTROSPECTION}, then write that number into ~/Documents/count.txt."
+    assert looks_like_desktop_objective(asked) is True
+    assert looks_like_desktop_objective("Count how many skills you have, then open Notes and write that number.") is False
 
 
 def test_a_path_alone_is_not_enough() -> None:

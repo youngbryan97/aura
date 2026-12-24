@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any
 
@@ -9,7 +10,7 @@ from core.runtime.skill_task_bridge import (
     looks_like_capability_inventory_dialogue_request,
     strip_negated_action_spans,
 )
-from core.runtime.what_this_turn_asks import asked_by, licensed, was_not_read
+from core.runtime.what_this_turn_asks import Asked, asked_by, licensed, was_not_read
 from core.utils.intent_normalization import normalize_memory_intent_text
 from core.utils.occluded_view_intent import asks_about_occluded_view
 from core.utils.own_source_intent import asks_for_own_source
@@ -325,7 +326,24 @@ def _contains_desktop_objective_term(text: str, terms: tuple[str, ...]) -> bool:
 #: An absolute or home-relative path with a real separator. Deliberately not
 #: matching bare words like "core/introspection" — a relative fragment is
 #: ambiguous with ordinary prose ("the input/output problem").
-_CONCRETE_PATH_RE = re.compile(r"(?<![\w/])(?:~|/)[\w.\-]+(?:/[\w.\-]+)*/?")
+#: A slash after a closing bracket or inside a formula divides, and one behind an opening bracket closes a tag: "(x+1)/n",
+#: "[/asy]", "</div>".
+_CONCRETE_PATH_RE = re.compile(
+    r"(?<![\w/)\]}$^|\\])(?!(?<=[\[<])/\w+[\]>])(?:~|/)[\w.\-]+(?:/[\w.\-]+)*/?")
+
+
+def _names_a_path(text: str) -> bool:
+    """Whether ``text`` names a path on this machine. One name behind a slash is a path only where it is there: nothing
+    can be made at the top of this disk, and "km /h" and "1 /2" are read the same way."""
+    for found in _CONCRETE_PATH_RE.finditer(text):
+        path = found.group(0)
+        if path.startswith("~"):
+            named = os.path.expanduser(path) != path
+        else:
+            named = re.search(r"[^\W\d_]", path) is not None and ("/" in path[1:].rstrip("/") or text[: found.start()].endswith("~"))
+        if named or os.path.exists(path):
+            return True
+    return False
 
 #: What a request does with a path it names.
 _PATH_OPERATION_RE = re.compile(
@@ -411,9 +429,7 @@ def _asks_about_a_concrete_path(text: str) -> bool:
     body = text or ""
     if _NAMED_ON_SURFACE_RE.search(body):
         return True
-    if not _CONCRETE_PATH_RE.search(body):
-        return False
-    return bool(_PATH_OPERATION_RE.search(body))
+    return _names_a_path(body) and bool(_PATH_OPERATION_RE.search(body))
 
 
 #: What a turn can ask for that the desktop body may be what does it. ``on_machine`` always is; the rest are when the
@@ -438,15 +454,26 @@ def _is_put_somewhere_here(said: str) -> bool:
         return True
 
 
+#: What is asked for in words or figures, which are what a reply is made of.
+_IS_ITS_OWN_REPLY = frozenset({"written", "computed"})
+
+
 def _is_a_text_for_her_reply(read: object, said: str) -> bool:
-    """A text that was asked for is her reply, unless it is to be put somewhere on this machine or at an address.
+    """A text or a figure that was asked for is her reply, unless it is to be put in or taken from somewhere on this machine or an address.
 
     Each recogniser of screen work finds what it looks for in what the text is about. 23 December 2026, of 541 public
     writing requests 52 were screen work: "highlight" was pointing at the screen, "playing video games" was a game to
     play, and "Google", "document" and "job application" were surfaces. 18 of them were answered with a promise to
-    operate the desktop.
+    operate the desktop. The next day a problem in mathematics waited for a yes to touch a file: a slash in its formula was
+    a path. Of 2,000 public ones read as something to work out, about 3 in 100 were screen work, for that or for "volume",
+    "board" and "column".
     """
-    return getattr(read, "effect", None) == "written" and not extract_direct_application_targets(said) and not _is_put_somewhere_here(said)
+    return (
+        getattr(read, "effect", None) in _IS_ITS_OWN_REPLY
+        and not _names_a_path(said)
+        and not extract_direct_application_targets(said)
+        and not _is_put_somewhere_here(said)
+    )
 
 
 def _names_a_program_here(said: str) -> bool:
@@ -462,7 +489,13 @@ def _names_a_program_here(said: str) -> bool:
         return False
 
 
-def looks_like_desktop_objective(user_message: str) -> bool:
+#: The reading of this turn, to be looked up by its words. Of a long message only the sentences that ask are looked at,
+#: and joined they are no part of it that a reading could be looked up by, so what was read of the whole goes with them.
+#: Before, the vocabulary decided over a reading that had been made.
+_OF_THIS_TURN: Any = object()
+
+
+def looks_like_desktop_objective(user_message: str, *, read: Asked | None = _OF_THIS_TURN) -> bool:
     """Return true for user requests that need visible desktop/computer action.
 
     This is intentionally shared by typed chat and voice so Aura does not have
@@ -473,12 +506,12 @@ def looks_like_desktop_objective(user_message: str) -> bool:
     """
 
     text = normalize_memory_intent_text(user_message).lower()
-    if not text or was_not_read(user_message):
+    if not text or (read is _OF_THIS_TURN and was_not_read(user_message)):
         return False
     # Where this turn was read for what it asks (core/understanding), that decides: it is what was meant, and the
     # vocabulary below is only what it was said with. LIVE 23 November 2026 "Could you build me Snake for my desktop?"
     # was not building, because Snake is in no list here, and went to a lane that made an empty folder.
-    read = asked_by(user_message)
+    read = asked_by(user_message) if read is _OF_THIS_TURN else read
     if read is not None:
         if read.acts and read.effect == "resume":
             from core.runtime.watched_goal import read_named_continuation
@@ -512,7 +545,7 @@ def looks_like_desktop_objective(user_message: str) -> bool:
             return False
         asked_text = " ".join(asked)
         if normalize_memory_intent_text(asked_text).lower() != text:
-            return looks_like_desktop_objective(asked_text)
+            return looks_like_desktop_objective(asked_text, read=read)
     # The catalogue owns artifact work. Screen verbs in a compound request
     # must not let the generic desktop shortcut discard that capability.
     from core.container import ServiceContainer
@@ -1130,9 +1163,9 @@ def _asks_to_change_the_named_thing(sanitized: str, original: str) -> bool:
         if not words:
             continue
         window = " ".join(words)
-        if _CONCRETE_PATH_RE.search(window) or _NAMED_ON_SURFACE_RE.search(window):
+        if _names_a_path(window) or _NAMED_ON_SURFACE_RE.search(window):
             return True
-        if _STANDS_FOR_THE_THING.search(window) and _CONCRETE_PATH_RE.search(before):
+        if _STANDS_FOR_THE_THING.search(window) and _names_a_path(before):
             return True
         # An object that is a named thing rather than a bare word. "fix THE
         # bug" acts on something; "make sense" does not.
@@ -1173,7 +1206,7 @@ def looks_like_filesystem_observation(user_message: str) -> bool:
     text = normalize_memory_intent_text(user_message).lower()
     if not text:
         return False
-    if not _CONCRETE_PATH_RE.search(text) and not _NAMED_ON_SURFACE_RE.search(text):
+    if not _names_a_path(text) and not _NAMED_ON_SURFACE_RE.search(text):
         return False
     sanitized = strip_negated_action_spans(text).lower()
     # Asking for a change is not observing, whichever way it is phrased — but
