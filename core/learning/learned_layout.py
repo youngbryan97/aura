@@ -95,7 +95,7 @@ def _separator(symbol: str) -> bool:
 
 
 class _TiedColumnsError(ValueError):
-    def __init__(self, groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]):
+    def __init__(self, groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]) -> None:
         super().__init__("The paired observations do not identify a unique layout.")
         self.groups = groups
 
