@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from hashlib import sha256
 from typing import Annotated, Any, Literal
 
@@ -88,10 +89,14 @@ class BrowserPixelSurfaceTrialSpec(_BrowserTrialDocument):
 class BrowserMeasurementSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    observation: Literal["table"]
+    observation: Literal["table", "find_table"]
     document: str = Field(min_length=1, max_length=30_000)
     caption: str = Field(min_length=1, max_length=96)
     outcome: str = Field(min_length=1, max_length=96)
+
+    @classmethod
+    def from_trial(cls, source: str) -> BrowserMeasurementSpec:
+        return cls.model_validate(_trial_source(source))
 
     @field_validator("document")
     @classmethod
@@ -103,6 +108,25 @@ _TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTr
                      | BrowserAdaptiveTrialSpec | BrowserPixelSurfaceTrialSpec | BrowserMeasurementSpec)
 
 
+def _measurement_goal(words: str) -> dict[str, str] | None:
+    """Only an explicit discovery request can activate controls. Labels are opaque."""
+    from core.language.typography import quotation_spans
+
+    if not 0 < len(words) <= 512:
+        return None
+    quotes = list(quotation_spans(words))
+    if len(quotes) != 2:
+        return None
+    (a, b), (c, d) = quotes
+    command = " ".join(words[:a].casefold().split())
+    mode = {"read the table": "table", "read table": "table",
+            "find the table": "find_table", "find table": "find_table"}.get(command)
+    if (mode is None or not re.fullmatch(r",?\s+(?:and\s+|then\s+)learn\s+", words[b:c], re.I)
+            or words[d:].strip() not in {"", "."}):
+        return None
+    return {"observation": mode, "caption": words[a + 1:b - 1], "outcome": words[c + 1:d - 1]}
+
+
 def _trial_source(value: str) -> dict[str, Any]:
     """One owner goal line followed by the untouched trial document, or a typed JSON object."""
     if value.lstrip().startswith("{"):
@@ -110,6 +134,8 @@ def _trial_source(value: str) -> dict[str, Any]:
     words, separator, document = value.partition("\n")
     if not separator or not document.lstrip().startswith("<"):
         raise ValueError("Supply a goal line followed by an offline HTML document.")
+    if measurement := _measurement_goal(words):
+        return {**measurement, "document": document}
     try:
         goal = read_surface_goal(words)
     except ValueError:
@@ -125,7 +151,8 @@ class BrowserWorkflowInput(BaseModel):
         ..., min_length=1, max_length=60_000,
         description="A visible goal line followed by offline HTML, or JSON containing document and either "
                     "surface_goal or a storage_key and expected_value, with optional trial bounds. "
-                    "For observation=table, name the caption and outcome column.",
+                    "For observation=table, name the caption and outcome column. Use find_table to allow "
+                    "control trials inside the offline document to reach the table.",
     )
 
     @field_validator("trial")
@@ -168,7 +195,9 @@ class BrowserWorkflowSkill(BaseSkill):
         if isinstance(spec, BrowserMeasurementSpec):
             from core.skills.browser_measurements import learn_browser_measurements
 
-            return await learn_browser_measurements(spec.document, spec.caption, spec.outcome)
+            return await learn_browser_measurements(
+                spec.document, spec.caption, spec.outcome, discover=spec.observation == "find_table",
+            )
         instrument = None
         if isinstance(spec, BrowserTrialSpec):
             goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}

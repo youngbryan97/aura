@@ -7,6 +7,9 @@ from hashlib import sha256
 from io import StringIO
 from typing import Any
 
+from core.cognition.browser_table_observation import ObservedBrowserTable, TableGoal, observed_browser_table
+from core.cognition.finite_trace_model import FiniteTraceSpec
+from core.cognition.observed_route_memory import checked_replay_path
 from core.learning.observed_procedure import MAX_ROWS, verifies_observed_procedure_source
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -22,31 +25,87 @@ def measurement_source(observation: dict[str, Any], outcome: str) -> str:
     return buffer.getvalue()
 
 
+def _intact(record: dict[str, Any]) -> bool:
+    return record.get("receipt_sha256") == canonical_request_hash(
+        {key: value for key, value in record.items() if key != "receipt_sha256"}
+    )
+
+
+def _table(raw: Any) -> ObservedBrowserTable | None:
+    return observed_browser_table(raw, max_rows=2 * MAX_ROWS, max_columns=MAX_SEMANTIC_PROGRAM_INPUTS + 1)
+
+
+def confirmed_route_table(discovery: Any, caption: str) -> ObservedBrowserTable | None:
+    """Check a host trial's route and terminal reading before using the cells."""
+    if (not isinstance(discovery, dict) or discovery.get("status") != "verified"
+            or discovery.get("reason") != "goal_confirmed" or discovery.get("goal_observation") != "visible_table"):
+        return None
+    acquisition, replay = discovery.get("acquisition"), discovery.get("replay")
+    table = _table(discovery.get("observed_table"))
+    if (table is None or not isinstance(acquisition, dict) or acquisition.get("status") != "proved"
+            or not isinstance(replay, dict)):
+        return None
+    try:
+        goal = TableGoal(caption=caption).model_dump(mode="json")
+        if (discovery.get("goal_sha256") != canonical_request_hash(goal)
+                or not _intact(discovery) or not _intact(acquisition)):
+            return None
+        trace = FiniteTraceSpec.model_validate(acquisition.get("trace"))
+        path = checked_replay_path(trace, replay, limit=4)
+        terminal = "table:" + canonical_request_hash(table.cells())
+        if path is None or trace.states[path[-1]].observation != terminal:
+            return None
+        if replay.get("basis") == "repeated_route":
+            if (replay.get("acquisition_sha256") != acquisition["receipt_sha256"]
+                    or acquisition.get("replayed_success") != {
+                        "actions": replay["actions"], "terminal_observation": terminal, "reset_visits": 2,
+                    }):
+                return None
+        else:
+            model = acquisition.get("model")
+            if not isinstance(model, dict) or model.get("status") != "proved" or not _intact(model):
+                return None
+            proof = model.get("abstraction")
+            if (not isinstance(proof, dict) or not _intact(proof)
+                    or proof["receipt_sha256"] != replay.get("certificate_sha256")):
+                return None
+    except (TypeError, ValueError, UnicodeError):
+        return None
+    return table
+
+
 def verified_browser_rule(
-    receipt: Any, document: str, caption: str, outcome: str,
+    receipt: Any, document: str, caption: str, outcome: str, *, discover: bool = False,
 ) -> dict[str, Any] | None:
     """Reopen the exact observed cells and procedure before owner retention."""
-    if (not isinstance(receipt, dict)
-            or receipt.keys() != {"schema", "observation", "observation_sha256", "procedure", "receipt_sha256"}
+    if not isinstance(receipt, dict):
+        return None
+    fields = {"schema", "observation", "observation_sha256", "procedure", "receipt_sha256"}
+    observed = {"caption", "document_sha256", "columns", "rows"}
+    route = None
+    if "discovery" in receipt:
+        if not discover:
+            return None
+        route = confirmed_route_table(receipt["discovery"], caption)
+        if route is None:
+            return None
+        fields.add("discovery")
+        observed.add("discovery_sha256")
+    if (receipt.keys() != fields
             or receipt["schema"] != "aura.browser_table_procedure.v1"):
         return None
     observation, artifact = receipt["observation"], receipt["procedure"]
-    if (not isinstance(observation, dict) or observation.keys() != {"caption", "document_sha256", "columns", "rows"}
+    if (not isinstance(observation, dict) or observation.keys() != observed
             or observation["caption"] != caption
             or observation["document_sha256"] != sha256(document.encode()).hexdigest()):
         return None
-    columns, rows = observation["columns"], observation["rows"]
-    if (not isinstance(columns, list) or not 2 <= len(columns) <= MAX_SEMANTIC_PROGRAM_INPUTS + 1
-            or not isinstance(rows, list) or not 4 <= len(rows) <= 2 * MAX_ROWS
-            or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)
-            or any(type(cell) is not str or not 0 < len(cell) <= 96 for row in (columns, *rows) for cell in row)):
+    table = _table({key: observation[key] for key in ("columns", "rows")})
+    if table is None or (route is not None and (
+            route != table or observation["discovery_sha256"] != receipt["discovery"]["receipt_sha256"])):
         return None
     try:
         digest = canonical_request_hash(observation)
-        if (receipt["observation_sha256"] != digest
-                or receipt["receipt_sha256"] != canonical_request_hash(
-                    {key: value for key, value in receipt.items() if key != "receipt_sha256"}
-                )):
+        if receipt["observation_sha256"] != digest or not _intact(receipt):
             return None
         text = measurement_source(observation, outcome)
     except (TypeError, ValueError, UnicodeError):

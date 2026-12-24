@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from core.cognition.browser_surface_observation import READ_SURFACE
-from core.cognition.browser_table_observation import ObservedBrowserTable, READ_TABLE, observed_browser_table
+from core.cognition.browser_table_observation import ObservedBrowserTable, READ_TABLE, TableGoal, observed_browser_table
 from core.cognition.finite_trace_acquisition import (
     PublicHistoryInstrument,
     PublicObservation,
@@ -116,11 +116,12 @@ class _Episode:
     def __init__(
         self, context_factory: Callable[[], AbstractAsyncContextManager[Any]],
         load: Callable[[Any], Awaitable[Any]], key: str | None, value: str | None,
-        *, surface_goal: SurfaceGoal | PixelColorGoal | None = None,
+        *, surface_goal: SurfaceGoal | PixelColorGoal | TableGoal | None = None,
     ) -> None:
         self.factory, self.load = context_factory, load
         self.key, self.value = key, value
         self.surface_goal = surface_goal
+        self.table: ObservedBrowserTable | None = None
         self.resources = AsyncExitStack()
         self.actions: dict[str, _Target] = {}
         self.crop_classes: dict[str, dict[str, str]] = {}
@@ -184,10 +185,27 @@ class _Episode:
         self.check_scope()
         return raw
 
+    async def read_table(self, caption: str, max_rows: int, max_columns: int) -> ObservedBrowserTable | None:
+        raw = await self.read_snapshot(
+            READ_TABLE, {"caption": caption, "maxRows": max_rows, "maxColumns": max_columns},
+        )
+        return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns)
+
     async def read(self, *, text_only: bool = False) -> tuple[str, dict[str, _Target], bool]:
         raw = await self.read_snapshot(READ_SURFACE, None if text_only else self.elements)
         if reason := raw.get("reason"):
             raise TraceReadStopped(reason, {})
+        if isinstance(self.surface_goal, TableGoal):
+            from core.learning.observed_procedure import MAX_ROWS
+            from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
+
+            reading, actions = _inventory(raw)
+            self.table = await self.read_table(self.surface_goal.caption, MAX_ROWS * 2, MAX_SEMANTIC_PROGRAM_INPUTS + 1)
+            if self.table is None:
+                return reading, actions, False
+            # Include every cell in the terminal observation. A different
+            # table on replay must fail even if the same title is visible.
+            return "table:" + canonical_request_hash(self.table.cells()), {}, True
         if text_only:
             if self.surface_goal is None:
                 raise TraceReadStopped("missing_surface_goal", {})
@@ -247,12 +265,9 @@ async def observe_trial_table(
     async with episode.resources:
         try:
             await episode.open()
-            raw = await episode.read_snapshot(
-                READ_TABLE, {"caption": caption, "maxRows": max_rows, "maxColumns": max_columns},
-            )
+            return await episode.read_table(caption, max_rows, max_columns)
         except TraceReadStopped:
             return None
-    return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns)
 
 
 class _PixelEpisode(_Episode):
@@ -404,7 +419,7 @@ async def run_browser_observation_trial(
     context_factory: Callable[[], AbstractAsyncContextManager[Any]],
     load: Callable[[Any], Awaitable[Any]],
     *, storage_key: str | None = None, expected_value: str | None = None,
-    surface_goal: SurfaceGoal | PixelColorGoal | None = None, observation_budget: int = 24,
+    surface_goal: SurfaceGoal | PixelColorGoal | TableGoal | None = None, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
     memory: FiniteOutcomeMemory | None = None,
     observation: Literal["controls", "pixels", "adaptive"] = "controls",
@@ -431,7 +446,7 @@ async def run_browser_observation_trial(
         goal_identity = [storage_key, expected_value]
     else:
         if (storage_key is not None or expected_value is not None
-                or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals, PixelColorGoal))):
+                or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals, PixelColorGoal, TableGoal))):
             raise ValueError("expected one admitted surface goal")
         goal_identity = surface_goal.model_dump(mode="json")
     if observation not in ("controls", "pixels", "adaptive"):
@@ -523,6 +538,8 @@ async def run_browser_observation_trial(
     result["goal_sha256"] = canonical_request_hash(goal_identity)
     if surface_goal is not None:
         result["goal_observation"] = surface_goal.kind
+    if isinstance(surface_goal, TableGoal) and result["status"] == "verified" and episode.table is not None:
+        result["observed_table"] = episode.table.cells()
     if observation == "pixels":
         result["instrument"] = "viewport_pixels"
     elif observation == "adaptive":

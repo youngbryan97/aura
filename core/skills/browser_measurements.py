@@ -7,8 +7,9 @@ from typing import Any
 
 from playwright.async_api import Error as PlaywrightError
 
-from core.cognition.browser_observation_trials import observe_trial_table
-from core.cognition.browser_table_observation import ObservedBrowserTable
+from core.cognition.browser_observation_trials import observe_trial_table, run_browser_observation_trial
+from core.cognition.browser_table_observation import ObservedBrowserTable, TableGoal
+from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 from core.learning.observed_procedure import MAX_ROWS, verifies_observed_procedure_source
 from core.learning.prose_observations import valid_label
@@ -17,7 +18,7 @@ from core.making.experiment_browser import ExperimentBrowser, open_experiment_br
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.page_gateway import await_browser_call
-from core.skills.browser_measurement_receipt import measurement_source
+from core.skills.browser_measurement_receipt import confirmed_route_table, measurement_source
 
 
 async def _observe(browser: ExperimentBrowser, document: str, caption: str) -> ObservedBrowserTable | None:
@@ -37,24 +38,39 @@ def _open(reason: str) -> dict[str, Any]:
     return {"ok": False, "effect_verified": False, "error": reason}
 
 
-async def learn_browser_measurements(document: str, caption: str, outcome: str) -> dict:
+async def learn_browser_measurements(document: str, caption: str, outcome: str, *, discover: bool = False) -> dict:
     """Capture the source again in an isolated context and recheck the learned rule."""
     if not valid_label(outcome) or not caption or caption != " ".join(caption.split()):
         return _open("Name one table caption and one measured outcome column.")
+    discovery = None
     try:
         async with open_experiment_browser() as browser:
             initial = await _observe(browser, document, caption)
-            if initial is None:
+            if initial is not None:
+                if await _observe(browser, document, caption) != initial:
+                    return _open("The reopened document did not reproduce the observed table.")
+            elif discover:
+                async def load(page: Any) -> Any:
+                    return await open_trial_document(browser, page, document, source="skills.browser_measurements")
+
+                discovery = await run_browser_observation_trial(
+                    lambda: trial_context(browser), load, surface_goal=TableGoal(caption=caption),
+                    memory=FiniteOutcomeMemory.for_conversation(),
+                )
+                initial = confirmed_route_table(discovery, caption)
+                if initial is None:
+                    return _open("The trial could not reproduce a route to the requested table.")
+            else:
                 return _open("The browser did not expose one complete table with the requested caption.")
-            if await _observe(browser, document, caption) != initial:
-                return _open("The reopened document did not reproduce the observed table.")
     except (OSError, PlaywrightError, TimeoutError) as exc:
         return _open(f"Browser measurements were unavailable ({type(exc).__name__}).")
 
     observation = {
         "caption": caption, "document_sha256": sha256(document.encode()).hexdigest(),
-        "columns": list(initial.columns), "rows": [list(row) for row in initial.rows],
+        **initial.cells(),
     }
+    if discovery is not None:
+        observation["discovery_sha256"] = discovery["receipt_sha256"]
     measured = measurement_source(observation, outcome)
     digest = canonical_request_hash(observation)
     source = f"browser-table:{digest}"
@@ -74,7 +90,11 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str) 
         return _open("The procedure did not replay against the browser measurements.")
     receipt = {"schema": "aura.browser_table_procedure.v1", "observation": observation,
                "observation_sha256": digest, "procedure": worked.evidence}
+    if discovery is not None:
+        receipt["discovery"] = discovery
     receipt["receipt_sha256"] = canonical_request_hash(receipt)
+    path = (f"I replayed {len(discovery['replay']['actions'])} actions to reach the table. "
+            if discovery is not None else "")
     return {"ok": True, "effect_verified": True, "receipt": receipt,
-            "message": (f"{worked.how} The same table was read in two isolated browser sessions. "
+            "message": (f"{path}{worked.how} The same table was read in two isolated browser sessions. "
                         f"Receipt {receipt['receipt_sha256']}.")}

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.runtime.page_gateway import page_script
 
@@ -56,10 +58,22 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
 }""")
 
 
+class TableGoal(BaseModel):
+    """An owner-selected caption. A matching string alone cannot satisfy this goal."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    kind: Literal["visible_table"] = "visible_table"
+    caption: str = Field(min_length=1, max_length=96)
+
+
 @dataclass(frozen=True, slots=True)
 class ObservedBrowserTable:
     columns: tuple[str, ...]
     rows: tuple[tuple[str, ...], ...]
+
+    def cells(self) -> dict[str, Any]:
+        return {"columns": list(self.columns), "rows": [list(row) for row in self.rows]}
 
 
 def observed_browser_table(

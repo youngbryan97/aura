@@ -24,6 +24,35 @@ _LIMIT = 32
 _MAX_JOINED_ROUTES = 128
 
 
+def checked_replay_path(trace: FiniteTraceSpec, replay: dict[str, Any], *, limit: int = _LIMIT) -> list[str] | None:
+    """Match every fresh reading and action against one measured route to success."""
+    actions, readings = replay.get("actions"), replay.get("observations")
+    if (replay.get("status") != "verified" or replay.get("reason") != "goal_confirmed"
+            or trace.contradictory_read is not None
+            or not isinstance(actions, list) or not 1 <= len(actions) <= limit
+            or not all(isinstance(action, str) for action in actions)
+            or not isinstance(readings, list) or len(readings) != len(actions) + 1
+            or replay.get("receipt_sha256") != digest({k: v for k, v in replay.items() if k != "receipt_sha256"})):
+        return None
+    path = [trace.start]
+    for i, value in enumerate(readings):
+        cursor = path[-1]
+        row = trace.states.get(cursor)
+        if row is None or row.owner != "hers" or row.model_dump(mode="json") != value:
+            return None
+        if i == len(actions):
+            return path if row.terminal == 1 else None
+        action = actions[i]
+        options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
+        if row.terminal is not None or action not in options:
+            return None
+        targets = {edge.after for edge in trace.observations if edge.before == cursor and edge.action == action}
+        if len(targets) != 1:
+            return None
+        path.append(targets.pop())
+    return None
+
+
 def _fingerprints(values: list[str]) -> tuple[str, ...]:
     """Only record small, distinct sets of opaque visual identifiers."""
     if (2 <= len(values) <= _LIMIT
@@ -150,40 +179,26 @@ class ObservedRouteMemory:
 
     def keep(self, trace: FiniteTraceSpec, replay: dict[str, Any]) -> bool:
         """Accept the host's fresh goal check only for a path the trace also measured."""
-        if (replay.get("status") != "verified" or replay.get("reason") != "goal_confirmed"
-                or trace.contradictory_read is not None
-                or replay.get("receipt_sha256") != digest({k: v for k, v in replay.items() if k != "receipt_sha256"})):
+        path = checked_replay_path(trace, replay)
+        if path is None:
             return False
         actions, readings = replay["actions"], replay["observations"]
-        if not 1 <= len(actions) <= _LIMIT or len(readings) != len(actions) + 1:
-            return False
-        cursor = trace.start
         classes = []
         class_actions = []
         choice_sets = []
-        for i, value in enumerate(readings):
-            row = trace.states.get(cursor)
-            if row is None or row.model_dump(mode="json") != value or row.owner != "hers":
-                return False
+        for i, cursor in enumerate(path):
+            row = trace.states[cursor]
             if (group := self._project(row, rename=True)) is not None:
                 classes.append(group)
             if i == len(actions):
-                if row.terminal != 1:
-                    return False
                 break
             action = actions[i]
             options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
-            if row.terminal is not None or action not in options:
-                return False
             aliases = self._aliases(row)
             if aliases and set(aliases) != set(options):
                 return False
             class_actions.append(digest(aliases.get(action, action)))
             choice_sets.append(list(_fingerprints(list(aliases.values()))))
-            targets = {edge.after for edge in trace.observations if edge.before == cursor and edge.action == action}
-            if len(targets) != 1:
-                return False
-            cursor, = targets
         route = {"states": list(map(digest, readings)), "actions": list(map(digest, actions))}
         structure = None
         if len(classes) == len(readings):

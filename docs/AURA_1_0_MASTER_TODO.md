@@ -135,6 +135,16 @@ derived program before writing it to the owner's rule store.
 A separate conversation can apply that rule to new measurements.
 [Browser retention checks](../tests/test_browser_procedure_retention.py)
 
+The owner can also ask Aura to find the table inside the supplied
+offline document. For example, after “Learn and keep a procedure
+from this browser trial:” the goal line can read “Find the table
+‘Reservoir measurements’ and learn ‘remainder’.” The next line
+starts the HTML. “Read” observes only the initial page. “Find”
+permits up to four control steps per route in isolated trials.
+The replay must match every intermediate observation, the actions
+and every cell before the numbers can teach a procedure. The trial
+has no access to a signed-in browser or a remote service.
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 An unfamiliar computation's registered schema can supply Boolean

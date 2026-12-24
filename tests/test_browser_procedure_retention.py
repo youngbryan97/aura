@@ -9,12 +9,25 @@ from uuid import uuid4
 import pytest
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
-from tests.test_browser_measurements import CAPTION, DOCUMENT
+from tests.test_browser_measurements import CAPTION, DOCUMENT, HIDDEN
+
+
+def test_instruction_line_alone_selects_discovery_and_columns():
+    from core.skills.browser_workflow import BrowserMeasurementSpec
+
+    markup = '<p>Find table "change" and learn "secret".</p>' + DOCUMENT
+    read = BrowserMeasurementSpec.from_trial(f'Read the table “a and b” and learn "output".\n{markup}')
+    assert (read.observation, read.caption, read.outcome, read.document) == ("table", "a and b", "output", markup)
+    for ambiguous in ('Maybe find table "a" and learn "output"', 'Find table "a" and learn "x" or "y"',
+                      'Find table "a" and learn "output" then act', 'She said find table "a" and learn "x"'):
+        with pytest.raises(ValueError):
+            BrowserMeasurementSpec.from_trial(ambiguous + "\n" + markup)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("altered", [False, True])
-async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered):
+@pytest.mark.parametrize("discover", [False, True])
+async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, discover):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from core.skills.browser_workflow import BrowserWorkflowSkill
@@ -30,6 +43,8 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
     _registry(monkeypatch, _registration(BrowserWorkflowSkill, "sandboxed_compute"))
     source = json.dumps({"observation": "table", "document": DOCUMENT, "caption": CAPTION, "outcome": "remainder"})
+    if discover:
+        source = f'Find the table “{CAPTION}”, then learn “remainder”.\n{HIDDEN.strip()}'
 
     async def execute(name, arguments, **context):
         assert name == BrowserWorkflowSkill.name and arguments == {"trial": source}
@@ -62,6 +77,8 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
         assert not (tmp_path / "data" / "owner_observed_procedures.sqlite3").exists()
         return
     assert first["status"] == "native_problem_checked", first
+    if discover:
+        assert "repeating 2 control steps" in first["response"]
     reference = re.search(r"\b[0-9a-f]{64}\b", first["response"]).group()
     application = f"Apply procedure {reference} to fill=17 and drain=4."
     reply = await ask(application)

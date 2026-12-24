@@ -1,11 +1,13 @@
 """Real Chromium observations enter the same checked procedure learner."""
 
 import asyncio
+from copy import deepcopy
 
 import pytest
 
 from core.learning.observed_procedure import work_observed_procedure
 from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.skills.browser_measurement_receipt import confirmed_route_table, verified_browser_rule
 from core.skills.browser_measurements import learn_browser_measurements
 
 CAPTION = "Reservoir measurements"
@@ -14,6 +16,19 @@ DOCUMENT = (
     "<tbody><tr><td>6</td><td>3</td><td>9</td></tr><tr><td>-3</td><td>5</td><td>2</td></tr>"
     "<tr><td>13</td><td>-2</td><td>11</td></tr><tr><td>1</td><td>-4</td><td>-3</td></tr></tbody></table>"
 )
+
+
+HIDDEN = f"""
+<p>{CAPTION}</p>
+<main>
+  <button onclick="document.body.textContent='Nothing left'">Archive</button>
+  <button onclick="this.parentNode.hidden=true;document.querySelector('section').hidden=false">Review</button>
+</main>
+<section hidden>
+  <button onclick="this.parentNode.hidden=true;document.querySelector('div').hidden=false">Details</button>
+</section>
+<div hidden>{DOCUMENT}</div>
+"""
 
 
 async def learn(document):
@@ -48,3 +63,69 @@ def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(do
     result = asyncio.run(learn(document))
     assert not result["ok"] and result["effect_verified"] is False and "receipt" not in result, result
     assert "unavailable" not in result["error"] and "time limit" not in result["error"], result
+
+
+def _rehash(record):
+    record["receipt_sha256"] = canonical_request_hash({k: v for k, v in record.items() if k != "receipt_sha256"})
+
+
+def test_find_table_requires_permission_and_repeated_actions_and_content():
+    static = asyncio.run(learn(HIDDEN))
+    assert not static["ok"] and "receipt" not in static
+    found = asyncio.run(learn_browser_measurements(HIDDEN, CAPTION, "remainder", discover=True))
+    assert found["ok"] and found["effect_verified"], found
+    receipt = found["receipt"]
+    route = receipt["discovery"]
+    assert len(route["replay"]["actions"]) == 2
+    assert verified_browser_rule(receipt, HIDDEN, CAPTION, "remainder") is None
+    assert verified_browser_rule(receipt, HIDDEN, CAPTION, "remainder", discover=True) == receipt["procedure"]
+    assert confirmed_route_table(route, "A different caption") is None
+    different = deepcopy(route)
+    different["observed_table"]["rows"][0][2] = "90"
+    _rehash(different)
+    assert confirmed_route_table(different, CAPTION) is None
+    different = deepcopy(route)
+    different["replay"]["actions"].reverse()
+    _rehash(different["replay"])
+    _rehash(different)
+    assert confirmed_route_table(different, CAPTION) is None
+
+
+def test_one_route_with_a_complete_inventory_binds_the_replayed_policy():
+    button = """<button onclick="document.querySelector('div').hidden=false">View</button>"""
+    source = button + f"<div hidden>{DOCUMENT}</div>"
+    result = asyncio.run(learn_browser_measurements(source, CAPTION, "remainder", discover=True))
+    assert result["ok"], result
+    route = result["receipt"]["discovery"]
+    assert route["replay"]["certificate_sha256"] == route["acquisition"]["model"]["abstraction"]["receipt_sha256"]
+    route["replay"]["certificate_sha256"] = "0" * 64
+    _rehash(route["replay"])
+    _rehash(route)
+    assert confirmed_route_table(route, CAPTION) is None
+
+
+def test_same_caption_different_values_on_reopening_cannot_supply_examples():
+    from core.cognition.browser_observation_trials import run_browser_observation_trial
+    from core.cognition.browser_table_observation import TableGoal
+    from core.making.experiment_browser import open_experiment_browser, open_trial_document, trial_context
+
+    async def run():
+        async with open_experiment_browser() as browser:
+            visits = 0
+
+            async def load(page):
+                nonlocal visits
+                visits += 1
+                data = DOCUMENT if visits <= 2 else DOCUMENT.replace("<td>6", "<td>8")
+                document = """<button onclick="document.querySelector('div').hidden=false">View</button>"""
+                return await open_trial_document(browser, page, document + f"<div hidden>{data}</div>",
+                                                 source="test.browser_measurements")
+
+            result = await run_browser_observation_trial(
+                lambda: trial_context(browser), load, surface_goal=TableGoal(caption=CAPTION),
+            )
+            assert visits >= 3
+            assert result["status"] == "unresolved" and "observed_table" not in result, result
+            assert result["reason"] in {"success_did_not_repeat", "public_reading_changed", "action_or_observation_changed"}
+
+    asyncio.run(run())

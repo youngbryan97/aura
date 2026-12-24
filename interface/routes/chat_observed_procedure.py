@@ -40,7 +40,8 @@ _LEARN_FILE = re.compile(
     re.IGNORECASE,
 )
 _LEARN_BROWSER = re.compile(
-    r"(?:learn and keep|derive and keep) a procedure from this browser trial:\s*(?P<trial>\{[\s\S]*\})",
+    r"(?:learn and keep|derive and keep) a procedure from this browser trial:\s*"
+    r"(?P<trial>\{[\s\S]*\}|(?:find|read)\s+[^\r\n]+\r?\n\s*<[\s\S]+>)",
     re.IGNORECASE,
 )
 
@@ -323,7 +324,6 @@ async def _learn_from_file(said: str, source: str, owner: str) -> OperationOutpu
 
 async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOutput:
     from core.cognition.invoking_herself import discoverable_skills
-    from core.cognition.structured_operation_arguments import read_json_literal
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.turn_outcome import current_turn
     from core.skills.action_scope import resolve_skill_target
@@ -333,7 +333,7 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
 
     try:
-        request = BrowserMeasurementSpec.model_validate(read_json_literal(source))
+        request = BrowserMeasurementSpec.from_trial(source)
     except ValueError:
         return _open("Keeping a browser procedure needs the offline document, table caption and outcome column.")
     name = BrowserWorkflowSkill.name
@@ -359,7 +359,7 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
     try:
         artifact = await run_interactive_cpu(
             verified_browser_rule, result.get("receipt"), request.document, request.caption, request.outcome,
-            timeout_s=2.0,
+            discover=request.observation == "find_table", timeout_s=2.0,
         )
     except TimeoutError:
         return _open("Checking the browser procedure reached its time limit.", deferred=True)
@@ -369,7 +369,10 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
         return _open("The browser procedure passed its checks, but I couldn't confirm it was kept.")
     ref, checks = artifact["receipt_sha256"], len(artifact["check_receipts"])
     fields = ", ".join(artifact["examples"]["fields"])
-    text = (f"I kept a procedure for **{request.outcome}** with inputs **{fields}**. "
+    route = result["receipt"].get("discovery")
+    path = (f"I reached the table again by repeating {len(route['replay']['actions'])} control steps. "
+            if route else "")
+    text = (f"{path}I kept a procedure for **{request.outcome}** with inputs **{fields}**. "
             f"It reproduced the training cases and all {checks} distinct check cases. "
             f"The precise reference is `{ref}`.")
     evidence = (digest, result["receipt"]["receipt_sha256"], ref)
