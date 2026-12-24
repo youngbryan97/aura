@@ -12,6 +12,7 @@ import numpy as np
 class VisualProbes:
     fingerprint: str
     centers: tuple[tuple[int, int], ...]
+    appearances: tuple[str, ...]
 
 
 def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
@@ -41,7 +42,7 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
     components, count = ndimage.label(edge, structure=np.ones((3, 3), dtype=bool))
     if count > 8192:
         raise ValueError("too many separate edges")
-    centers = []
+    centers = {}
     examined = 0
     for index, region in enumerate(ndimage.find_objects(components), start=1):
         if region is None:
@@ -62,7 +63,10 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
             continue
         x, y = cols.start + width // 2, rows.start + height // 2
         if not any(abs(x - a) <= 2 and abs(y - b) <= 2 for a, b in centers):
-            centers.append((x, y))
+            patch = hashlib.sha256(f"{width}x{height}:".encode())
+            patch.update(rgb[rows, cols].tobytes())
+            centers[x, y] = patch.hexdigest()
             if len(centers) > 32:
                 raise ValueError("too many possible trial targets")
-    return VisualProbes(frame.hexdigest(), tuple(sorted(centers, key=lambda point: (point[1], point[0]))))
+    ordered = tuple(sorted(centers, key=lambda point: (point[1], point[0])))
+    return VisualProbes(frame.hexdigest(), ordered, tuple(centers[point] for point in ordered))

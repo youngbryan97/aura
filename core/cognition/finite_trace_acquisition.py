@@ -556,6 +556,8 @@ def acquire_public_history(
                 histories={name(path): list(path) for path in histories})
     if route_memory is not None:
         body["route_search"] = {"proposed": route_memory.proposed, "refuted": route_memory.refuted}
+        if route_memory.transferred:
+            body["route_search"]["projected_probes"] = route_memory.transferred
     if instrument is not None:
         body["instrument_activity"] = instrument_activity
     return {**body, "receipt_sha256": canonical_request_hash(body)}

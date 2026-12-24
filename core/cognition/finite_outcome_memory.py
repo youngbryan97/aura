@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,6 +26,7 @@ from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
 
 if TYPE_CHECKING:
+    from core.cognition.finite_trace_model import StateObservation
     from core.cognition.observed_route_memory import ObservedRouteMemory
 
 _FAMILY = "aura.anonymous_outcome_classes.v1"
@@ -126,12 +127,15 @@ class FiniteOutcomeMemory:
         scope = finite_outcome_scope()
         return cls(scope=scope) if scope and scope != "unresolved" else None
 
-    def routes(self, *, instrument: str, goal: str) -> ObservedRouteMemory | None:
+    def routes(
+        self, *, instrument: str, goal: str,
+        projection: Callable[[StateObservation], str | None] | None = None,
+    ) -> ObservedRouteMemory | None:
         from core.cognition.observed_route_memory import ObservedRouteMemory
 
         if not self._retention_allowed or self._family == _FAMILY:
             return None
-        return ObservedRouteMemory(self.store, self._family, instrument, goal)
+        return ObservedRouteMemory(self.store, self._family, instrument, goal, projection=projection)
 
     def boundary(self, world: FiniteObservationWorld, partition: Mapping[str, int]) -> dict[int, Outcome]:
         """Recheck sources, match structure, then lift only matching decisions into this task."""

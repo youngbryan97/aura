@@ -391,8 +391,15 @@ class _Episode:
 class _PixelEpisode(_Episode):
     """A screenshot can suggest experiments, never an exhaustive inventory."""
 
+    @staticmethod
+    def project(reading: StateObservation) -> str | None:
+        # A terminal hypothesis only predicts that the independent goal was reached.
+        if reading.terminal is not None:
+            return "terminal"
+        return reading.observation.partition(":")[2] or None
+
     async def read(self) -> tuple[str, dict[str, _Target], bool]:
-        from core.perception.visual_probes import visual_probes
+        from core.cognition.visual_probes import visual_probes
 
         self.check_scope()
         viewport = self.page.viewport_size
@@ -405,10 +412,18 @@ class _PixelEpisode(_Episode):
             raise TraceReadStopped("unconfirmed_pixel_frame", {}) from exc
         # This map never leaves the experiment. No saved coordinates can
         # be supplied as actions to a fresh page.
-        proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
+        fingerprint = frame.fingerprint
+        if frame.centers and len(set(frame.appearances)) == len(frame.centers):
+            # The appearance of each target identifies it uniquely in this frame.
+            # Movement across experiments may preserve the set. Dispatch still
+            # requires an exact second capture within this particular experiment.
+            proposals = dict(zip(frame.appearances, frame.centers, strict=True))
+            fingerprint += ":" + canonical_request_hash(sorted(proposals))
+        else:
+            proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
         reached = await self.matches_stored_goal()
         self.check_scope()
-        return frame.fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
+        return fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
 
     async def observe(self) -> PublicObservation:
         self.reading, self.actions, self.reached = await self.read()
@@ -522,7 +537,10 @@ async def run_browser_observation_trial(
     def learn() -> dict[str, Any]:
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
         instrument = "isolated_browser_pixels.v1" if observation == "pixels" else "isolated_browser.v1"
-        routes = memory.routes(instrument=instrument, goal=canonical_request_hash(goal_identity)) if memory else None
+        routes = memory.routes(
+            instrument=instrument, goal=canonical_request_hash(goal_identity),
+            projection=_PixelEpisode.project if observation == "pixels" else None,
+        ) if memory else None
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
             transition_budget=transition_budget, history_depth=history_depth,

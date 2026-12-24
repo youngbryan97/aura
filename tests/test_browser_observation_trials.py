@@ -818,7 +818,8 @@ def test_pixel_trials_discover_actions_without_dom_controls_and_recheck_saved_pa
             assert all(row["legal_actions"] is None for row in trace["states"].values())
             assert initial["acquisition"]["model"]["status"] == "unresolved"
             assert initial["acquisition"]["visits"] == 6
-            assert initial["replay"]["actions"] == [label(*choices[-1]), label(*commit)]
+            assert len(initial["replay"]["actions"]) == 2
+            assert initial["replay"]["actions"][0] == label(*choices[-1])
             repeated = await trial(4)
             assert repeated["status"] == "verified"
             assert repeated["acquisition"]["visits"] == 4
@@ -878,5 +879,66 @@ def test_pixel_trials_never_certify_absence_or_an_unconfirmed_write(tmp_path):
             await run_browser_observation_trial(
                 fresh, load, storage_key="out", expected_value="1", observation="pixels", close_inventory=True,
             )
+
+    asyncio.run(run())
+
+
+def test_pixel_appearance_transfer_rebinds_moved_controls_and_rejects_lookalikes(tmp_path):
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+
+    async def trial(order, *, changed=False, duplicate=False, budget=10):
+        palette = ["#138ffc", "#be3e99", "#1cd2a0"]
+        if duplicate:
+            palette[2] = palette[0]
+        markup = f"""
+            <canvas width="440" height="180"></canvas>
+            <script>
+              const canvas = document.querySelector('canvas'), pen = canvas.getContext('2d');
+              const order = {order}, colors = {palette};
+              for (let i = 0; i < order.length; ++i) {{
+                pen.fillStyle = colors[order[i]];
+                pen.fillRect(45+i*125, 50, 84, 36);
+              }}
+              let stage = 0;
+              canvas.addEventListener('click', e => {{
+                const choice = Math.floor((e.offsetX-45)/125);
+                pen.clearRect(0,0,440,180);
+                if (!stage && order[choice] === 1) {{
+                  pen.fillStyle = '{'#333388' if changed else '#334433'}';
+                  pen.fillRect(40 + order[0]*100,110,45,45);
+                  stage = 1;
+                }} else if (stage && e.offsetY > 110 && Math.abs(e.offsetX-62-order[0]*100)<20) {{
+                  localStorage.setItem('stage','accepted');
+                }}
+              }});
+            </script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            return await run_browser_observation_trial(
+                fresh, load, storage_key="stage", expected_value="accepted", observation="pixels",
+                history_depth=2, observation_budget=budget,
+                memory=FiniteOutcomeMemory(tmp_path / "learning.sqlite3", scope="same-owner"),
+            )
+
+    async def run():
+        original = await trial([0, 1, 2])
+        assert original["status"] == "verified" and original["route_retained"]
+        moved = await trial([1, 2, 0], budget=4)
+        assert moved["status"] == "verified", moved
+        assert moved["replay"]["actions"] == original["replay"]["actions"]
+        assert all(left != right for left, right in zip(
+            moved["replay"]["observations"][:2], original["replay"]["observations"][:2], strict=True,
+        ))
+        assert moved["acquisition"]["route_search"] == {"proposed": 2, "projected_probes": 2, "refuted": 0}
+        # The first action now shows a different second target. Its old
+        # appearance cannot authorize the continuation at its old location.
+        changed = await trial([2, 0, 1], changed=True)
+        assert changed["status"] == "verified"
+        assert changed["acquisition"]["route_search"]["projected_probes"] == 1
+        assert changed["acquisition"]["route_search"]["refuted"] == 1
+        assert changed["replay"]["actions"][-1] != original["replay"]["actions"][-1]
+        ambiguous = await trial([2, 1, 0], duplicate=True)
+        assert ambiguous["acquisition"]["route_search"]["proposed"] == 0
+        assert ambiguous["status"] == "verified"
 
     asyncio.run(run())

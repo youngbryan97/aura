@@ -1040,6 +1040,17 @@ authorized dispatcher and used the real browser skill. A one-pixel change
 away from the target stopped a stale action. A record erased on page
 closure prevented retention.
 
+The learner first checks for an exact initial frame. If each candidate
+has a distinct crop, it also checks for earlier trials with the same
+set of crop fingerprints. A match can change which region it tries
+first. It locates each region again and checks the entire frame before
+each click. A different predicted successor discards that continuation.
+Duplicate crops disable this transfer. The [movement test](../tests/test_browser_observation_trials.py)
+changes both action locations, changes an intermediate region in a
+separate trial, and checks that lookalikes require fresh exploration.
+These tests measure reuse under translation with stable appearance.
+They leave control identity across changes in rendering open.
+
 These development tasks use a resettable trial page and a specified
 success condition. They leave arbitrary desktop control discovery,
 animated backgrounds and independent evaluation on unfamiliar software open.
