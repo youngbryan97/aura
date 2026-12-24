@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from core.reasoning.said_of_all import is_said_of_all
 from core.reasoning.what_changes_hands import is_a_change
 from core.reasoning.what_is_said import is_a_statement
 
@@ -93,6 +94,28 @@ class Statements(Form):
     @model_validator(mode="after")
     def each_is_a_statement(self) -> Statements:
         if not all(map(is_a_statement, self.claims)):
+            raise ValueError("what is said is given as statements")
+        return self
+
+
+class AskedPlainly(Form):
+    words: str
+    answers: dict[str, str] = Field(description="How each answer is said: for yes and for no, or for the place of each option from 1.")
+    kind: Literal["follows", "whether", "must", "cannot", "may"] = Field(description="Whether an argument holds, whether something is so, or "
+                                                                         "which option has to be so, cannot be so or may be so.")
+    goals: list[list[list[Any]]] = Field(min_length=1, description="What has to be so for a yes, in each way it can be taken; one such list for each option.")
+
+
+class PlainStatements(Form):
+    line: list[str] = Field(default_factory=list, description="Everyone who stands in the order the statements give places in.")
+    stated: list[list[list[Any]]] = Field(min_length=1, description="Each statement in every way it can be taken, as core/reasoning/said_of_all.py has it.")
+    asked: list[AskedPlainly] = Field(min_length=1)
+    all_read: bool = Field(True, description="Whether every statement there was is among them.")
+
+    @model_validator(mode="after")
+    def each_is_a_statement(self) -> PlainStatements:
+        taken = [*self.stated, *(ways for one in self.asked for ways in one.goals)]
+        if not all(ways and all(map(is_said_of_all, ways)) for ways in taken):
             raise ValueError("what is said is given as statements")
         return self
 

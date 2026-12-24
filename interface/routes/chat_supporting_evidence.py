@@ -374,7 +374,8 @@ async def _keep_what_her_engines_settle(request: str) -> None:
                                          "answer": part.answer})
         record_supporting_reply_evidence(
             request, producer=part.producer, source=part.asked, observed=part.answer, scope=part.scope,
-            evidence_roots=(digest,), completes_clause=not part.lacks, premises=part.premises, source_span=part.span,
+            evidence_roots=(digest,), completes_clause=not part.lacks, source_span=part.span,
+            premises=(*part.premises, *(one.rstrip(" .!?") for one in part.sets_out)),
         )
         concern = Concern(part.asked, "a question put to her", task="conversation", private=True, has_s=SETTLED_WITHIN_S,
                           no_more_than="pure_compute")

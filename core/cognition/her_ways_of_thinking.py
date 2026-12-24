@@ -89,6 +89,7 @@ from core.cognition.predicate_reading import PredicateQuestion, read_predicate_q
 from core.cognition.ranked_threshold_game import RankedThresholdGame
 from core.cognition.scale_diagram import ScaleDiagram, read_written_scale_comparison
 from core.cognition.settled_from_the_words import (
+    ARGUED,
     BY_DEFINITION,
     CHANGED_HANDS,
     COUNTED,
@@ -96,7 +97,6 @@ from core.cognition.settled_from_the_words import (
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
     SEATED,
-    Reader,
     ReadsWords,
 )
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
@@ -258,6 +258,15 @@ def _statements_read(said: str) -> dict[str, Any] | None:
     return read.problem(said) if asks_nothing_else(said, read.asked) else None
 
 
+def _argument_read(said: str) -> dict[str, Any] | None:
+    """What ``said`` states of everybody, somebody and nobody, where it asks only what follows from it and that is settled."""
+    from core.cognition.settled_from_the_words import asks_nothing_else
+    from core.cognition.what_plain_statements_come_to import what_is_put
+
+    read = what_is_put(said)
+    return read.problem(said) if read is not None and asks_nothing_else(said, ARGUED.parts(said)) else None
+
+
 def _definitions_read(said: str) -> dict[str, Any] | None:
     """What ``said`` defines and the value it asks for, where that is all it asks."""
     from core.cognition.settled_from_the_words import asks_nothing_else
@@ -387,6 +396,13 @@ async def what_follows_from_them(concern: Concern) -> Worked | DeferredWork | No
     return await _put_to("statements", takes.Statements, concern)
 
 
+@_exact_way("plain statements", takes.PlainStatements, ARGUED.producer,
+            "finds whether a conclusion follows from what everybody, somebody or nobody is said to be, and which of several has to be so",
+            read_surface=_argument_read)
+async def an_argument(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("plain statements", takes.PlainStatements, concern)
+
+
 @_exact_way("definitions", takes.Definitions, BY_DEFINITION.producer,
             "works out exactly the value of an expression from operations, functions and names that have just been defined",
             read_surface=_definitions_read)
@@ -406,7 +422,7 @@ async def how_many_of_a_kind(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("count of a kind", takes.CountOfAKind, concern)
 
 
-async def _read_and_settled(reader: Reader, concern: Concern) -> Worked | None:
+async def _read_and_settled(reader: ReadsWords, concern: Concern) -> Worked | None:
     """What ``reader`` makes of a concern put in words, for a way whose engine keeps what it learns and so runs here."""
     parts = await asyncio.to_thread(reader.parts, concern.what)
     if not parts:
@@ -426,7 +442,7 @@ async def every_seating(concern: Concern) -> Worked | None:
     return await _read_and_settled(SEATED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, BY_DEFINITION, CHANGED_HANDS, COUNTED):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED):
     _reads_words(_reader)
 
 

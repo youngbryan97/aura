@@ -55,7 +55,8 @@ class SettledPart:
     answer, and how long it took.
 
     Where ``lacks`` names words nothing of hers knew the meaning of, ``answer`` is as far as it came without them, and ``told`` gives
-    the part again from what they mean. ``beside`` are some that stood with them. ``on_trust`` says an answer rests on a meaning that was told and not checked."""
+    the part again from what they mean. ``beside`` are some that stood with them. ``on_trust`` says an answer rests on a meaning that was told and not checked.
+    ``sets_out`` are sentences that were read and only lead up to what is asked: nothing rests on them, and nothing in them is asked."""
 
     producer: str
     asked: str
@@ -68,6 +69,7 @@ class SettledPart:
     beside: tuple[str, ...] = ()
     told: Callable[[Mapping[str, str]], SettledPart] | None = None
     on_trust: bool = False
+    sets_out: tuple[str, ...] = ()
 
 
 class ReadsWords(Protocol):
@@ -134,6 +136,33 @@ class _PutTogether:
             start = question.span[0]
             found.append(SettledPart(self.producer, asked["words"], (start, start + len(asked["words"])), premises, answer, scope))
         return tuple(found)
+
+
+@dataclass(frozen=True, slots=True)
+class _Argued:
+    """What everybody, somebody or nobody is said to be, and what follows from it (core/cognition/what_plain_statements_come_to.py).
+    What statements about named people settle is left to ``PUT_TOGETHER``."""
+
+    producer: str
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        from core.cognition.what_plain_statements_come_to import what_is_put, worked_out
+
+        said = what_is_put(request) if len(request) <= LONGEST_READ_ONCE else None
+        if said is None or PUT_TOGETHER.parts(request):
+            return ()
+        try:
+            problem = said.problem(request)
+            came_to = worked_out(problem)
+        except TimeoutError as why:
+            logger.info("what follows from the statements of a request was not found out: %s", why)
+            return ()
+        premises = tuple(one.rstrip(" .!?") for one in said.premises)
+        return tuple(
+            SettledPart(self.producer, asked["words"], (put.span[0], put.span[0] + len(asked["words"])), premises, put.answers[one],
+                        "Every way the statements can hold together was gone through.", sets_out=tuple(said.sets_out))
+            for put, asked, one in zip(said.asked, problem["asked"], came_to, strict=True) if one is not None
+        )
 
 
 def _sentences(request: str) -> list[tuple[int, int]]:
@@ -282,15 +311,15 @@ def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
     if not parts:
         return False
     read = [part.span for part in parts]
-    for given in {given for part in parts for given in getattr(part, "premises", ())}:
+    for given in {given for part in parts for given in (*getattr(part, "premises", ()), *getattr(part, "sets_out", ()))}:
         at = request.find(given)
         while given and at >= 0:
             read.append((at, at + len(given)))
             at = request.find(given, at + 1)
     for start, end in _sentences(request):
-        stop = start + len(request[start:end].rstrip(" .!?"))
-        if not any(left <= start and stop <= right for left, right in read) and (
-                _asks(request[start:end]) is not False):
+        # A line of a quotation and the question after it can come as one sentence, and are read by two.
+        left = "".join(one for at, one in enumerate(request[start:end], start) if not any(first <= at < last for first, last in read))
+        if any(map(str.isalnum, left)) and _asks(request[start:end]) is not False:
             return False
     return True
 
@@ -448,4 +477,5 @@ FILLING_IN = Reader("filling in a grid puzzle", _grid, lambda _problem: (), _gri
 PUT_TOGETHER = _PutTogether("working out what follows from what is said")
 BY_DEFINITION = _ByDefinition("working out what a definition gives")
 CHANGED_HANDS = _ChangedHands("following what changes hands")
+ARGUED = _Argued("following an argument through")
 COUNTED = _Counted("counting how many of a kind")

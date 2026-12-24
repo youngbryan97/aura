@@ -1396,6 +1396,12 @@ def _count_of_a_kind(given: Mapping[str, Any]) -> _EngineAnswer:
     return worked_out(given)
 
 
+def _plain_statements(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.what_plain_statements_come_to import engine_answer
+
+    return engine_answer(given)
+
+
 def _statements(given: Mapping[str, Any]) -> _EngineAnswer:
     from core.reasoning.what_is_said import NOT_SETTLED, what_follows
 
@@ -1865,28 +1871,21 @@ def passes_required_replay(engine: str, given: Mapping[str, Any], claimed: tuple
 
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
-    "strict comparison order": _strict_comparison_order,
-    "integer list function": _integer_list_function,
+    "strict comparison order": _strict_comparison_order, "integer list function": _integer_list_function,
     "arrangement": _arrangement, "statements": _statements, "definitions": _definitions, "changes of hands": _changes_of_hands,
-    "count of a kind": _count_of_a_kind,
+    "count of a kind": _count_of_a_kind, "plain statements": _plain_statements,
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
-    "observed_procedure": _observed_procedure,
-    "observed procedure comparison": _observed_procedure_comparison,
+    "observed_procedure": _observed_procedure, "observed procedure comparison": _observed_procedure_comparison,
     "procedure observation": _procedure_observation,
-    "finite state abstraction": _finite_state_abstraction,
-    "finite outcome refinement": _finite_outcome_refinement,
-    "finite consequence transfer": _finite_consequence_transfer,
-    "finite consequence query": _finite_consequence_query,
+    "finite state abstraction": _finite_state_abstraction, "finite outcome refinement": _finite_outcome_refinement,
+    "finite consequence transfer": _finite_consequence_transfer, "finite consequence query": _finite_consequence_query,
     "ranked threshold game": _ranked_threshold_game,
     "finite subgoals": _finite_subgoals,
-    "finite product comparison": _finite_product_comparison,
-    "finite product barrier": _finite_product_barrier,
+    "finite product comparison": _finite_product_comparison, "finite product barrier": _finite_product_barrier,
     "finite strategic progress": _finite_strategic_progress,
-    "symbolic strategy": _symbolic_strategy,
-    "symbolic strategy transfer": _symbolic_strategy_transfer,
-    "finite time": _finite_time,
-    "distinct placements": _distinct_placements,
+    "symbolic strategy": _symbolic_strategy, "symbolic strategy transfer": _symbolic_strategy_transfer,
+    "finite time": _finite_time, "distinct placements": _distinct_placements,
     "finite history game": _finite_history_game,
     "finite non-loss": _finite_nonloss,
     "finite outcome law": _finite_outcome_law,
