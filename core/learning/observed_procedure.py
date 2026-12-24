@@ -556,10 +556,10 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
         return "open", (str(exc) or type(exc).__name__)[:240], {"status": "unresolved"}
 
 
-def _apply_labels(request: LabelledApplication, source_sha: str) -> tuple[str, dict[str, Any]]:
-    program, previous = _restore(request.artifact)
-    if tuple(map(type, request.arguments)) != tuple(map(type, previous[0].inputs)):
-        raise ValueError("The supplied object lists do not match the retained fields.")
+def check_labelled_program(
+    program: Program, request: LabelledApplication, output_type: type, source_sha: str,
+) -> tuple[str, str | int | tuple[str, ...], list[str]]:
+    """Check a name-preserving computation with the same Floor used for numbers."""
     kind = result_kind(program, request.arguments)
     native = program.run(request.arguments)
     receipts = []
@@ -567,9 +567,17 @@ def _apply_labels(request: LabelledApplication, source_sha: str) -> tuple[str, d
     # above covers arbitrary permutations, including ones we never test.
     for alphabet in dict.fromkeys((request.alphabet, request.alphabet[::-1])):
         value, proof = _check(program, request.number(alphabet), source_sha)
-        if type(value) is not type(previous[0].output) or decode(kind, alphabet, value) != native:
+        if type(value) is not output_type or decode(kind, alphabet, value) != native:
             raise ValueError("Renaming the objects changed the result.")
         receipts.append(proof)
+    return kind, native, receipts
+
+
+def _apply_labels(request: LabelledApplication, source_sha: str) -> tuple[str, dict[str, Any]]:
+    program, previous = _restore(request.artifact)
+    if tuple(map(type, request.arguments)) != tuple(map(type, previous[0].inputs)):
+        raise ValueError("The supplied object lists do not match the retained fields.")
+    kind, native, receipts = check_labelled_program(program, request, type(previous[0].output), source_sha)
     names = request.artifact["examples"].get("object_names")
     body = {"schema": APPLICATION_SCHEMA, "source_sha256": source_sha,
             "procedure_receipt_sha256": request.artifact["receipt_sha256"],

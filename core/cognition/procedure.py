@@ -93,7 +93,7 @@ _RECENT_DECAY = 0.99
 _RECENT_WEIGHT_FLOOR = 30.0
 
 STRUCTURAL_KINDS = frozenset({
-    "any", "integer", "integer_sequence", "boolean", "number", "string", "mapping", "sequence",
+    "any", "integer", "integer_sequence", "boolean", "number", "string", "string_sequence", "mapping", "sequence",
 })
 
 
@@ -120,6 +120,8 @@ def _kind_accepts_value(kind: str, value: Any) -> bool:
         return type(value) is int
     if kind == "integer_sequence":
         return isinstance(value, (list, tuple)) and all(type(item) is int for item in value)
+    if kind == "string_sequence":
+        return isinstance(value, (list, tuple)) and all(type(item) is str for item in value)
     if kind == "boolean":
         return type(value) is bool
     if kind == "number":
@@ -138,7 +140,9 @@ def _kinds_compose(produced: str, required: str) -> bool:
 
     return (
         produced == "any" or required == "any" or produced == required
-        or (produced, required) in {("integer", "number"), ("integer_sequence", "sequence")}
+        or (produced, required) in {
+            ("integer", "number"), ("integer_sequence", "sequence"), ("string_sequence", "sequence"),
+        }
     )
 
 

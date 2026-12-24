@@ -18,6 +18,18 @@ DUE = ("subtotal=15 and allowance=3 -> balance=12. subtotal=11 and allowance=7 -
 RIVAL = ("subtotal=15 and allowance=3 -> balance=18. subtotal=11 and allowance=7 -> balance=18. "
          "subtotal=20 and allowance=4 -> balance=24. subtotal=17 and allowance=5 -> balance=22.")
 CONDITION = "items=[12, 3, 3, 2], rate=6, allowance=5"
+REVERSE = (
+    "items=[9, 3, 5] -> ordered=[5, 3, 9]. items=[3, 2] -> ordered=[2, 3]. "
+    "items=[8, 6, 3, 6] -> ordered=[6, 3, 6, 8]. items=[] -> ordered=[]."
+)
+SORT = (
+    "items=[9, 3, 5] -> ordered=[3, 5, 9]. items=[3, 2] -> ordered=[2, 3]. "
+    "items=[8, 6, 3, 6] -> ordered=[3, 6, 6, 8]. items=[13, -8] -> ordered=[-8, 13]."
+)
+LOOKUP = (
+    "ordered=[9, 5, 7] and slot=1 -> selected=5. ordered=[4, 7, 12, 3] and slot=2 -> selected=12. "
+    "ordered=[7, 2, 1] and slot=1 -> selected=2. ordered=[-3, 0] and slot=1 -> selected=0."
+)
 
 
 def keep(observations):
@@ -46,6 +58,17 @@ def test_incomplete_conflicting_and_tampered_rule_sets_supply_no_result():
     assert status == "open" and "Several combinations" in detail and not proof
     altered = {**pool[-1], "check_receipts": ["false", "false"]}
     assert compute_kept_goal(CONDITION, "balance", (*pool[:-1], altered), "request")[2] == {}
+
+
+def test_renaming_preserves_objects_between_steps_and_excludes_numeric_sorting():
+    reversal, sorting, lookup = tuple(map(keep, (REVERSE, SORT, LOOKUP)))
+    condition = "items=[oak, sage, oak, larch], slot=2"
+    status, detail, proof = compute_kept_goal(condition, "selected", (lookup, sorting, reversal), "request")
+    assert status == "checked", detail
+    assert proof["result"] == "sage"
+    assert [step["value"] for step in proof["steps"]] == [["larch", "oak", "sage", "oak"], "sage"]
+    assert all(len(set(step["renaming_checks"])) == 2 for step in proof["steps"])
+    assert compute_kept_goal(condition, "selected", (lookup, sorting), "request")[2] == {}
 
 
 @pytest.mark.asyncio
@@ -82,3 +105,9 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
     unresolved = await ask(question)
     assert unresolved["status"] == "native_problem_unresolved", unresolved
     assert "Several combinations" in unresolved["response"]
+    for observation in (REVERSE, LOOKUP):
+        stored = await ask("Learn and keep a procedure from these observations:\n" + observation)
+        assert stored["status"] == "native_problem_checked", stored
+    named = await ask("What would the selected be if items are [oak, sage, oak, larch] and slot is two?")
+    assert named["status"] == "native_problem_checked", named
+    assert '**selected** = "sage"' in named["response"]

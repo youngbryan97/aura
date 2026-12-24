@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from core.cognition.cognitive_event import EventGraph
@@ -22,10 +23,12 @@ from core.cognition.procedure_planning import (
     plan_procedure_candidates,
 )
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
+from core.learning.labelled_sequences import LabelledApplication, result_kind
 from core.learning.observed_procedure import (
     MAX_SOURCE_BYTES,
     _check,
     _restore,
+    check_labelled_program,
     read_application_inputs,
 )
 from core.learning.procedure_induction import Program
@@ -36,12 +39,22 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 MAX_GOAL_RECIPES = 24
 
 
-def _kind(value: Any) -> str:
+@dataclass(frozen=True, slots=True)
+class _RuleReplay:
+    artifact: dict[str, Any]
+    program: Program
+    output_type: type
+    named_objects: bool
+
+
+def _kind(value: Any, *, named_objects: bool = False) -> str:
     if type(value) is int:
         return "integer"
+    if named_objects and isinstance(value, tuple) and all(type(item) is str for item in value):
+        return "string_sequence"
     if isinstance(value, tuple) and all(type(item) is int for item in value):
         return "integer_sequence"
-    raise ValueError("This planner needs whole numbers and lists of whole numbers.")
+    raise ValueError("Each input needs a whole number or a list of whole numbers or object names.")
 
 
 def _dependency_recipes(
@@ -78,18 +91,54 @@ def _dependency_recipes(
 
 def _register_recipe(
     registry: ProcedureRegistry, artifact: dict[str, Any],
-) -> tuple[Procedure, Program]:
+) -> tuple[Procedure, ...]:
     reference, examples = artifact["receipt_sha256"], artifact["examples"]
     program, rows = _restore(artifact)
     first = rows[0]
-    signature = Signature(
-        preconditions=tuple(Precondition(name, _kind(value))
-                            for name, value in zip(examples["fields"], first.inputs, strict=True)),
-        effects=(Effect(examples["outcome"], _kind(first.output)),),
-    )
-    procedure = registry.intern(reference, reference, f"Compute {examples['outcome']}", Backend.FLOOR,
-                                signature, program=reference, reversibility=Reversibility.REVERSIBLE)
-    return procedure, program
+    ordered = tuple(zip(examples["fields"], first.inputs, strict=True))
+    variants = [(False, tuple(_kind(value) for _, value in ordered), _kind(first.output))]
+    if any(isinstance(value, tuple) for value in first.inputs):
+        try:
+            transported = result_kind(program, first.inputs)
+        except ValueError:
+            pass
+        else:
+            inputs = tuple("string_sequence" if isinstance(value, tuple) else "integer" for _, value in ordered)
+            outputs = {"integer": "integer", "object": "string", "sequence": "string_sequence"}
+            variants.append((True, inputs, outputs[transported]))
+    procedures = []
+    for names, kinds, result in variants:
+        signature = Signature(
+            preconditions=tuple(Precondition(key, kind) for (key, _), kind in zip(ordered, kinds, strict=True)),
+            effects=(Effect(examples["outcome"], result),),
+        )
+        binding = canonical_request_hash({"rule": reference, "named_objects": names})
+        procedures.append(registry.intern(binding, binding, f"Compute {examples['outcome']}", Backend.FLOOR,
+                                         signature, program=_RuleReplay(artifact, program, type(first.output), names),
+                                         reversibility=Reversibility.REVERSIBLE))
+    return tuple(procedures)
+
+
+def _floor_step(procedure: Procedure, state: Mapping[str, Any], source: str) -> BackendResult:
+    replay = procedure.program
+    record = replay.artifact
+    inputs = tuple(state[field] for field in record["examples"]["fields"])
+    checks = ()
+    if replay.named_objects:
+        alphabet = tuple(dict.fromkeys(name for value in inputs if isinstance(value, tuple) for name in value))
+        _, value, checks = check_labelled_program(
+            replay.program, LabelledApplication(record, inputs, alphabet), replay.output_type, source,
+        )
+        receipt = checks[0]
+        rendered = list(value) if isinstance(value, tuple) else value
+    else:
+        value, receipt = _check(replay.program, inputs, source)
+        rendered = semantic_value_to_json(value)
+    outcome = record["examples"]["outcome"]
+    return BackendResult({outcome: value}, {
+        "rule_receipt": record["receipt_sha256"], "outcome": outcome, "value": rendered, "floor_receipt": receipt,
+        **({"renaming_checks": checks} if checks else {}),
+    })
 
 
 def _uses_supplied_inputs(plan: ProcedurePlan, registry: ProcedureRegistry, initial: set[str]) -> bool:
@@ -107,9 +156,9 @@ def _uses_supplied_inputs(plan: ProcedurePlan, registry: ProcedureRegistry, init
     return initial <= read
 
 
-def _reachable(initial: Mapping[str, Any], procedures: tuple[Procedure, ...]) -> tuple[str, ...]:
+def _reachable(initial: Mapping[str, str], procedures: tuple[Procedure, ...]) -> tuple[str, ...]:
     """Remove candidates without a typed path from the caller's observations."""
-    available = {(name, _kind(value)) for name, value in initial.items()}
+    available = set(initial.items())
     reachable = set()
     while True:
         before = len(available)
@@ -132,8 +181,9 @@ def compute_kept_goal(
         return "missing", "", {}
     try:
         initial = read_application_inputs(condition)
-        for value in initial.values():
-            _kind(value)
+        named_objects = any(isinstance(value, tuple) and any(type(item) is str for item in value)
+                            for value in initial.values())
+        types = {name: _kind(value, named_objects=named_objects) for name, value in initial.items()}
     except ValueError:
         return "missing", "", {}
     if target in initial:
@@ -143,12 +193,9 @@ def compute_kept_goal(
         if not recipes:
             return "missing", "", {}
         registry = ProcedureRegistry()
-        programs: dict[str, Program] = {}
-        procedures = []
-        for reference, recipe in sorted(recipes.items()):
-            procedure, programs[reference] = _register_recipe(registry, recipe)
-            procedures.append(procedure)
-        eligible = _reachable(initial, tuple(procedures))
+        procedures = tuple(procedure for _, recipe in sorted(recipes.items())
+                           for procedure in _register_recipe(registry, recipe))
+        eligible = _reachable(types, procedures)
         goals = {effect.kind for procedure in procedures if procedure.procedure_id in eligible
                  for effect in procedure.signature.effects if effect.key == target}
         if not goals:
@@ -158,15 +205,7 @@ def compute_kept_goal(
         roots = {key: frozenset({"owner-measurement:" + source_sha}) for key in initial}
 
         def floor_step(procedure: Procedure, state: Mapping[str, Any], context: Mapping[str, Any]) -> BackendResult:
-            reference = procedure.program
-            record = recipes[reference]
-            inputs = tuple(state[field] for field in record["examples"]["fields"])
-            value, evidence = _check(programs[reference], inputs, source_sha)
-            name = record["examples"]["outcome"]
-            return BackendResult({name: value}, {
-                "rule_receipt": reference, "outcome": name, "value": semantic_value_to_json(value),
-                "floor_receipt": evidence,
-            })
+            return _floor_step(procedure, state, source_sha)
 
         backends = {Backend.FLOOR: floor_step}
         paths: dict[frozenset[str], ProcedurePlan] = {}
@@ -196,7 +235,7 @@ def compute_kept_goal(
             return "open", "A step in the proposed calculation did not pass its check.", {}
         proof = {
             "schema": "aura.kept_procedure_goal.v1", "source_sha256": source_sha, "outcome": target,
-            "result": semantic_value_to_json(executed.resulting_state[target]),
+            "result": executed.steps[-1].evidence["value"],
             "steps": [step.evidence for step in executed.steps],
         }
         return "checked", "", {**proof, "receipt_sha256": canonical_request_hash(proof)}

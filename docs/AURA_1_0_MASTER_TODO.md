@@ -433,7 +433,10 @@ builds above predate the changes.
   supplied inputs do not match a single rule. The planner connects
   typed outputs to inputs, checks each step on the Floor, and shows
   intermediate results in chat. It keeps competing plans unresolved.
-  This path supports whole numbers and lists of whole numbers.
+  It can also carry named objects through list operations whose
+  results preserve identity under renaming, such as reversal and
+  indexing. Each such step checks its result under two numberings
+  when the input contains two or more names.
   [Kept procedure planning checks](../tests/test_kept_procedure_goal.py)
 
 - A question with named integer or list inputs can elicit a distinguishing
