@@ -7891,12 +7891,10 @@ def assess_conversation_learning_admission(
         )
 
         if disposition_for(assessment.reasons) is SurfaceDisposition.REPAIR:
-            return ConversationReplyAssessment(
-                ok=False,
-                reasons=assessment.reasons,
-                hard_failure=False,
-                retryable=False,
-            )
+            return ConversationReplyAssessment(ok=False, reasons=assessment.reasons, hard_failure=False, retryable=False)
+    # Short pieces with few small words are served, since they may be whole sentences. "Task completed 2/2 governed steps" is such a piece too.
+    if assessment.ok and _has_function_word_starvation(reply_text, user_message, short_ones_too=True):
+        return ConversationReplyAssessment(ok=False, reasons=("function_word_starvation",), hard_failure=True, retryable=False)
     return assessment
 
 

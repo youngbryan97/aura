@@ -222,6 +222,12 @@ _MIN_PROSE_WORDS_FOR_FUNCTION_TEST = 12
 _MIN_FUNCTION_WORD_RATIO = 0.10
 
 
+#: The most words a sentence goes on for without one of the small ones. Of 3,771 sentences of public stories and requests, 5 go on for
+#: more (24 December 2026), and the collapsed reply of 26 July goes on for 17. A short sentence needs none: "Rain feeds rivers."
+_LONGEST_WITHOUT_ONE = 7
+_A_SENTENCE_ENDS_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
 _LABELLED_LINE_RE = re.compile(r"^\s*[\w][\w .'’-]{0,40}:\s+\S")
 
 
@@ -525,13 +531,16 @@ def _looks_like_structured_output(body: str) -> bool:
     return False
 
 
-def _has_function_word_starvation(reply_text: Any, asked: Any = "") -> bool:
+def _has_function_word_starvation(reply_text: Any, asked: Any = "", *, short_ones_too: bool = False) -> bool:
     """Whether a reply is a run of words with hardly any of the small ones that make a sentence.
 
     ``asked`` is the request it answers. A reply that follows who holds which book is mostly the names and titles it was
     given, line after line, and what she says of them is a sentence like any other. So where enough of the reply is in words
     the request does not have, those are judged by themselves. LIVE 23 December 2026 a finished answer of 7,412 tokens
     was thrown away for its names and written again: 5 of 12 right answers to such questions would have been.
+
+    A reply is only held back where one of its sentences goes on without a small word for longer than English does. ``short_ones_too``
+    leaves that out, for what decides whether a reply is learned from.
     """
     from core.language.what_a_watcher_hears import in_her_own_words
     from core.language.words_of_the_language import is_a_word
@@ -561,7 +570,28 @@ def _has_function_word_starvation(reply_text: Any, asked: Any = "") -> bool:
         return False
     # The small words counted are English ones, and a reply in German has its own. English short of them is still mostly
     # English words. Where the system has no word list, the count stands.
-    return not is_a_word("the") or 2 * sum(map(is_a_word, words)) > len(words)
+    if is_a_word("the") and 2 * sum(map(is_a_word, words)) <= len(words):
+        return False
+    return short_ones_too or _goes_on_without_one(prose)
+
+
+def _goes_on_without_one(prose: str) -> bool:
+    """Whether some sentence goes on for longer than English does without one of the small words.
+
+    24 December 2026: three short sentences, each of them whole, were taken for a collapse and a smaller model answered.
+    In the logs of 133 runs this check had stopped nothing else.
+    """
+    from .response_reliability import (
+        _FUNCTION_WORDS,
+    )
+
+    for sentence in _A_SENTENCE_ENDS_RE.split(prose):
+        run = 0
+        for word in _PROSE_WORD_RE.findall(sentence):
+            run = 0 if word.lower() in _FUNCTION_WORDS else run + 1
+            if run > _LONGEST_WITHOUT_ONE:
+                return True
+    return False
 
 
 def _is_structured_payload(body: str) -> bool:

@@ -6993,8 +6993,8 @@ def _mlx_worker_loop(
                             ontology_retry_count = 0
                             schema_validation_failed = ""
 
-                            decoded_before_attempt = 0
-                            token_count = 0
+                            decoded_before_attempt = token_count = 0
+                            first_prompt = prompt  # as her template rendered it, and what a second try is given
                             for internal_attempt in range(max_internal_retries + 1):
                                 if internal_attempt:
                                     decoded_before_attempt += token_count
@@ -8630,10 +8630,10 @@ def _mlx_worker_loop(
                                                     )
                                                 # A rejection is internal evidence about this attempt. Putting
                                                 # it inside the user's message gives the next draft new text to leak
-                                                # and changes the request it is supposed to answer.
-                                                prompt = her_retry_continues(
-                                                    job, original_prompt, original_messages, emitted_reply_preview,
-                                                )
+                                                # and changes the request it is supposed to answer. It is given the prompt the first
+                                                # was. The job's own text of it does not close the private channel: 24 December 2026 a
+                                                # second try with thinking off spent all its 288 tokens in there and said nothing.
+                                                prompt = her_retry_continues(job, first_prompt, original_messages, emitted_reply_preview)
                                                 _prepare_clean_retry_kwargs(
                                                     kwargs,
                                                     structured=bool(

@@ -57,6 +57,7 @@ from core.brain.llm.model_registry import (
     lane_display_label,
 )
 from core.brain.request_contract import REQUEST_FIELDS, validate_request_context
+from core.conversation.escaped_controls import left_open
 from core.conversation.response_reliability import (
     assess_model_text_integrity,
     assess_user_facing_reply,
@@ -7723,11 +7724,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
             ).strip() or self._visible_user_prompt_from_messages(llm_messages, prompt)
 
             surface_receipt = self.get_last_surface_control_receipt()
-            generation_stop_reason = str(
-                surface_receipt.get("generation_stop_reason") or ""
-            )
+            generation_stop_reason = str(surface_receipt.get("generation_stop_reason") or "")
+            in_its_place = left_open(kwargs.get("user_surface_continuation_partial")) + cleaned  # a piece, inside what it goes on with
             integrity = assess_model_text_integrity(
-                cleaned,
+                in_its_place,
                 prompt=user_input_for_eval,
                 user_facing=is_user_visible,
                 generation_stop_reason=generation_stop_reason,
@@ -7839,7 +7839,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 assessment = (await asyncio.to_thread(
                     assess_user_facing_reply,
                     user_input_for_eval,
-                    cleaned,
+                    in_its_place,
                     recent_user_messages=recent_user_messages,
                     grounding=conversation_grounding,
                     generation_stop_reason=generation_stop_reason,

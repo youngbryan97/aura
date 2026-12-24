@@ -39,6 +39,29 @@ def _unprotected_markup_segments(text: str) -> Iterator[tuple[int, int]]:
         yield cursor, len(text)
 
 
+#: What opens a block that may run over many lines, and what opens code or mathematics inside one line and is not closed there.
+_OPENS_A_BLOCK = re.compile(r"(?:```|~~~)[^\n]*|\$\$|\\[(\[]|\\begin\{[A-Za-z]+\*?\}")
+_OPENS_IN_A_LINE = re.compile(r"(`)[^`\n]*\Z|(?<!\\)(\$)(?=[^\s\d.,;:!?)])[^$\n]*\Z")
+
+
+def left_open(text: object) -> str:
+    """What opened the code or the mathematics that ``text`` stops inside of; "" where it stops in prose.
+
+    A long reply is written in pieces, and one may stop in the middle of a block. Judged alone the next piece begins in
+    prose, so the ``\\n`` in its code is a damaged line break. 24 December 2026: two such pieces were refused, and the
+    3,058 characters before them went with them.
+    """
+    said, prose_from = str(text or ""), 0
+    # An open block runs to the end of the text, wherever that is, so it takes in one more character too.
+    for match in _PROTECTED_MARKUP_RE.finditer(f"{said}x"):
+        if match.end() > len(said):
+            opened = _OPENS_A_BLOCK.match(match[0])
+            return opened[0].removesuffix("x") + "\n" if opened else ""
+        prose_from = match.end()
+    begun = _OPENS_IN_A_LINE.search(said, prose_from)
+    return begun[1] or begun[2] if begun else ""
+
+
 def drawn_maths_spans(text: str) -> tuple[tuple[int, int], ...]:
     """Where ``text`` holds mathematics marked as such and closed, as interface/static/chat_reading.js draws it with KaTeX.
 
