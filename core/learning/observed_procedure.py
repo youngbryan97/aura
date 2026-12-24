@@ -179,12 +179,19 @@ def _check_rows(program: Program, rows: tuple[TaskInstance, ...], source_sha: st
     return receipts
 
 
-def _acquire(examples: Any, source_sha: str, *, inducer: ProcedureInducer | None = None) -> dict[str, Any]:
+def _acquire(
+    examples: Any, source_sha: str, *, inducer: ProcedureInducer | None = None,
+    prior_artifacts: tuple[dict[str, Any], ...] = (),
+) -> dict[str, Any]:
     support, checks = _partitions(examples)
-    fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(support)
-    if fitted.program is None:
-        raise ValueError(fitted.refusal)
-    program = fitted.program
+    prior = _transfer_candidate(tuple(examples.get("fields", ())), examples.get("outcome"), support, prior_artifacts)
+    if prior is None:
+        fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(support)
+        if fitted.program is None:
+            raise ValueError(fitted.refusal)
+        program = fitted.program
+    else:
+        program, _ = prior
     # Reproduce both branches independently. A failed check cannot be used
     # to adapt the candidate on this run.
     if program.depth > MAX_SEMANTIC_PROGRAM_STEPS:
@@ -199,11 +206,13 @@ def _acquire(examples: Any, source_sha: str, *, inducer: ProcedureInducer | None
         "support_receipts": fitted_evidence,
         "check_receipts": evidence,
     }
+    if prior is not None:
+        body["transfer"] = prior[1]
     return {**body, "receipt_sha256": _digest(body)}
 
 
 def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
-    if not isinstance(artifact, dict) or artifact.keys() != {
+    if not isinstance(artifact, dict) or artifact.keys() - {"transfer"} != {
         "schema", "source_sha256", "examples", "program", "support_receipts", "check_receipts", "receipt_sha256",
     } or artifact["schema"] != ARTIFACT_SCHEMA:
         raise ValueError("The application needs a checked procedure artifact.")
@@ -211,6 +220,8 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
     if _digest(body) != artifact["receipt_sha256"]:
         raise ValueError("The procedure receipt does not match its contents.")
     support, checks = _partitions(artifact["examples"])
+    if "transfer" in artifact:
+        _validate_transfer(artifact["transfer"], artifact["examples"])
     spec = artifact["program"]
     if not isinstance(spec, dict) or not isinstance(spec.get("instructions"), list):
         raise ValueError("The artifact has no typed procedure instructions.")
@@ -265,10 +276,70 @@ def compatible_input_orders(
     """Only unnamed correspondences are free. A shared field keeps its role."""
     if len(left_names) != len(right_names):
         raise ValueError("Input correspondence needs equally many fields.")
-    fixed = [(i, right_names.index(name)) for i, name in enumerate(left_names) if name in right_names]
-    for order in permutations(range(len(right_names))):
-        if all(order[i] == other for i, other in fixed):
-            yield order
+    fixed = {i: right_names.index(name) for i, name in enumerate(left_names) if name in right_names}
+    free = [i for i in range(len(right_names)) if i not in fixed.values()]
+    for order in permutations(free):
+        remaining = iter(order)
+        yield tuple(fixed[i] if i in fixed else next(remaining) for i in range(len(left_names)))
+
+
+def _validate_transfer(transfer: Any, examples: dict[str, Any]) -> None:
+    """A retained child replays on its own. Origin claims need the parent at acquisition."""
+    if (not isinstance(transfer, dict) or transfer.keys() != {"parent", "mapping"}
+            or not isinstance(transfer["parent"], str) or len(transfer["parent"]) != 64
+            or any(c not in "0123456789abcdef" for c in transfer["parent"])
+            or examples.get("schema") != NAMED_EXAMPLES_SCHEMA):
+        raise ValueError("Invalid procedure transfer reference.")
+    mapping = transfer["mapping"]
+    if mapping is not None and (
+        not isinstance(mapping, dict) or not all(valid_label(name) for name in mapping)
+        or not all(valid_label(name) for name in mapping.values())
+        or sorted(mapping.values()) != examples["fields"]
+    ):
+        raise ValueError("Invalid transferred input correspondence.")
+
+
+def _transfer_candidate(
+    names: tuple[str, ...], outcome: str | None, support: tuple[TaskInstance, ...],
+    prior_artifacts: tuple[dict[str, Any], ...],
+) -> tuple[Program, dict[str, Any]] | None:
+    """Propose one computation from replayed parents. No check outcomes enter the search."""
+    if not prior_artifacts or not names or not outcome:
+        return None
+    signature = tuple(map(type, support[0].inputs))
+    found = None
+    work = 0
+    for parent in prior_artifacts[:4]:
+        try:
+            old, rows = _restore(parent)
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
+            continue
+        previous = tuple(parent["examples"].get("fields", ()))
+        if (len(names) != len(previous) or type(rows[0].output) is not type(support[0].output)
+                or parent["examples"]["outcome"] == outcome):
+            continue
+        for order in compatible_input_orders(previous, names):
+            work += len(names) + (1 + old.depth) * len(support)
+            if work > _MAX_ALIGNMENT_WORK:
+                return None
+            if any(type(value) is not signature[i] for value, i in zip(rows[0].inputs, order, strict=True)):
+                continue
+            program = reindex_inputs(old, order)
+            if any(program.run(row.inputs) != row.output for row in support):
+                continue
+            key = semantic_program_structural_key(program)
+            if key is None:
+                continue
+            if found is None:
+                mapping = {name: names[i] for name, i in zip(previous, order, strict=True)}
+                found = program, {"parent": parent["receipt_sha256"], "mapping": mapping}
+            elif semantic_program_structural_key(found[0]) != key:
+                # Competing computations have no priority over a fresh induction.
+                return None
+            elif parent["receipt_sha256"] == found[1]["parent"]:
+                # A symmetric computation need not identify a unique naming.
+                found[1]["mapping"] = None
+    return found
 
 
 def _identify_roles(
@@ -449,6 +520,7 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
 
 def verifies_observed_procedure_source(
     text: str, path: str, receipt: Any, *, apply: bool, retained_artifact: dict[str, Any] | None,
+    prior_artifacts: tuple[dict[str, Any], ...] = (),
 ) -> bool:
     """Verify the source mapping and exact computation without fitting again."""
     source_sha = canonical_request_hash({"path": path, "text": text})
@@ -462,14 +534,19 @@ def verifies_observed_procedure_source(
             return _digest(checked) == _digest(receipt)
         if _digest(receipt.get("examples")) != _digest(request):
             return False
-        _restore(receipt)
-        return True
+        program, _ = _restore(receipt)
+        prior = _transfer_candidate(tuple(request.get("fields", ())), request.get("outcome"),
+                                    _partitions(request)[0], prior_artifacts)
+        if prior is None:
+            return "transfer" not in receipt
+        return program == prior[0] and receipt.get("transfer") == prior[1]
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
         return False
 
 
 def work_observed_procedure(
     text: str, path: str, *, apply: bool, retained_artifact: dict[str, Any] | None = None,
+    prior_artifacts: tuple[dict[str, Any], ...] = (),
 ) -> tuple[str, str, dict[str, Any]]:
     """Return a typed disposition, a scoped report and any checked artifact."""
     source_sha = canonical_request_hash({"path": path, "text": text})
@@ -481,7 +558,7 @@ def work_observed_procedure(
         if apply:
             summary, artifact = _apply(request, source_sha)
         else:
-            artifact = _acquire(request, source_sha)
+            artifact = _acquire(request, source_sha, prior_artifacts=prior_artifacts)
             summary = (f"Derived {artifact['program']['expression']}. It reproduced "
                        f"{len(artifact['support_receipts'])} supplied examples and "
                        f"{len(artifact['check_receipts'])} distinct checks.")

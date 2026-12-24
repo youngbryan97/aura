@@ -61,6 +61,33 @@ class FloorPolicyMemory:
             return None
         return recipe if isinstance(recipe, dict) else None
 
+    def recent(
+        self, admits: Callable[[str, dict[str, Any]], bool], *, limit: int = _MAX_PER_FAMILY,
+    ) -> tuple[dict[str, Any], ...]:
+        """Return only admitted families, at most one current recipe per family."""
+        if limit <= 0 or not self._path.is_file():
+            return ()
+        selected = []
+        seen = set()
+        with connecting(sqlite3.connect(self._path, timeout=0.2)) as db:
+            if "floor_policy_candidates" not in self._tables(db):
+                return ()
+            rows = db.execute(
+                "SELECT family, body, digest FROM floor_policy_candidates "
+                "WHERE length(CAST(body AS BLOB)) <= ? ORDER BY revision DESC LIMIT ?",
+                (_MAX_RECIPE_BYTES, _MAX_RECIPES),
+            )
+            for family, body, digest in rows:
+                if family in seen:
+                    continue
+                seen.add(family)
+                recipe = self._valid_recipe(body, digest)
+                if recipe is not None and admits(family, recipe):
+                    selected.append(recipe)
+                    if len(selected) == limit:
+                        break
+        return tuple(selected)
+
     def analogues(
         self, key: str, structure: str, *, limit: int = _MAX_PER_FAMILY,
         compatible: Callable[[dict[str, Any]], bool] | None = None,

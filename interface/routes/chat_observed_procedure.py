@@ -63,14 +63,22 @@ def _result_key(owner: str, result: str) -> str:
     return canonical_request_hash({"owner": owner, "procedure_result": result})
 
 
+def _belongs_to(owner: str, family: str, recipe: dict[str, Any]) -> bool:
+    reference = recipe.get("receipt_sha256")
+    return isinstance(reference, str) and family == _key(owner, reference)
+
+
+def _recent_procedures(owner: str) -> tuple[dict[str, Any], ...]:
+    return _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe))
+
+
 def _named_procedures(owner: str, result: str) -> tuple[dict[str, Any], ...]:
     def same_result(recipe: dict[str, Any]) -> bool:
         examples = recipe.get("examples")
         return isinstance(examples, dict) and examples.get("outcome") == result
 
     def owned_legacy(family: str, recipe: dict[str, Any]) -> bool:
-        reference = recipe.get("receipt_sha256")
-        return isinstance(reference, str) and family == _key(owner, reference)
+        return _belongs_to(owner, family, recipe)
 
     return _memory().analogues("", _result_key(owner, result), limit=2,
                                compatible=same_result, accepts_unindexed=owned_legacy)
@@ -92,6 +100,7 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     origin = "owner-chat:" + request_digest
     reference = asked.reference
     retained = None
+    prior = ()
     try:
         if reference:
             retained = await run_blocking_io(lambda: _memory().get(_key(owner, reference)), timeout_s=0.75)
@@ -113,12 +122,16 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
             examples = retained.get("examples")
             if exact != retained or not isinstance(examples, dict) or examples.get("outcome") != asked.result_name:
                 return _open("The result name did not lead to a checked reference.")
+        else:
+            prior = await run_blocking_io(_recent_procedures, owner, timeout_s=0.75)
     except (OSError, SqliteError, TimeoutError):
         return _open("The kept procedures are temporarily unavailable.", deferred=True)
 
     arguments: dict[str, Any] = {"text": asked.source, "path": origin, "apply": reference is not None}
     if retained is not None:
         arguments["retained_artifact"] = retained
+    if prior:
+        arguments["prior_artifacts"] = prior
     result = await worked_apart("observed_procedure", arguments, within_s=time_for_supporting_read(6.0))
     if isinstance(result, DeferredWork):
         return _open(result.explanation, deferred=True)
@@ -131,7 +144,7 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     try:
         checked = await run_interactive_cpu(
             verifies_observed_procedure_source, asked.source, origin, artifact,
-            apply=reference is not None, retained_artifact=retained, timeout_s=1.5,
+            apply=reference is not None, retained_artifact=retained, prior_artifacts=prior, timeout_s=1.5,
         )
     except TimeoutError:
         return _open("The independent procedure check reached its time limit.", deferred=True)
@@ -159,8 +172,16 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
             return _open("The procedure passed its checks, but I couldn't confirm it was kept.")
         checks = len(artifact["check_receipts"])
         fields = ", ".join(names)
+        reused = ""
+        if transfer := artifact.get("transfer"):
+            parent = next(p for p in prior if p["receipt_sha256"] == transfer["parent"])
+            reused = f"I reused the computation for **{parent['examples']['outcome']}**. "
+            if mapping := transfer["mapping"]:
+                reused += "I matched " + ", ".join(f"{a} to {b}" for a, b in mapping.items()) + ". "
+            else:
+                reused += "Several input pairings gave the same computation. "
         text = (
-            f"I kept a procedure with inputs **{fields}**. It reproduced the training cases "
+            f"{reused}I kept a procedure with inputs **{fields}**. It reproduced the training cases "
             f"and all {checks} distinct check cases.\n\n"
             f"Use `Apply the kept procedure for “{result_name}” to …` with the new inputs. "
             f"The precise reference is `{receipt_id}`."
@@ -168,6 +189,8 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     evidence = (request_digest, receipt_id)
     if reference:
         evidence += (reference,)
+    elif artifact.get("transfer"):
+        evidence += (artifact["transfer"]["parent"],)
     return OperationOutput(text, complete=True, status="native_problem_checked",
                            computation_evidence=evidence)
 

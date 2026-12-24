@@ -232,7 +232,20 @@ builds above predate the changes.
   separate measurements, including an empty list and a wrapped list.
   [Chat procedure checks](../tests/test_chat_observed_procedure.py) ·
   [Sequence checks](../tests/test_observed_sequence_procedures.py)
-  A complete question can also derive a prediction from the list
+
+- When learning a differently named result, owner chat now tries up to
+  four recent procedures from that owner. It replays the earlier checks,
+  preserves shared names and types, and tries input permutations on the
+  new training rows. Competing structures leave the choice to fresh
+  induction. A unique computation still has to reproduce the separate
+  check rows before it can be kept. In one development case the first
+  two lists were palindromes. Fresh induction copied the input and failed
+  a check. A retained reversal passed both checks under different names.
+  The converse case also matters. A reversal that fails on an identity
+  task is rejected without refitting on the checks. This can cost coverage.
+  [Transfer and isolation checks](../tests/test_retained_procedure_transfer.py)
+
+- A complete question can also derive a prediction from the list
   observations directly. It checks agreement across the supported
   compositions and replays competing results when they disagree. A
   spoken correction to a separate number preserves the list. An

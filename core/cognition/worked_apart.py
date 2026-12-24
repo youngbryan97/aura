@@ -709,6 +709,7 @@ def _observed_procedure(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         raise ValueError("A procedure needs a complete observed text source and an operation.")
     status, summary, receipt = work_observed_procedure(
         text, path, apply=apply, retained_artifact=given.get("retained_artifact"),
+        prior_artifacts=tuple(given.get("prior_artifacts", ())),
     )
     operation = "apply the checked procedure" if apply else "derive a procedure from observed examples"
     return operation, status, summary, receipt
