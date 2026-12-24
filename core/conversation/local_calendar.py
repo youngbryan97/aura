@@ -96,6 +96,59 @@ def _contradicts(name: str, day: date) -> bool:
     return False
 
 
+_DAY_REQUEST = re.compile(
+    r"(?:what(?:'s| is) (?:today's|tomorrow's|yesterday's|the current) date"
+    r"|what (?:day(?: of the week)?|date) (?:is|was) (?:it|today|tomorrow|yesterday)"
+    r"(?: (?:today|tomorrow|yesterday|right now))?"
+    r"|what(?:'s| is) (?:the )?date(?: (?:today|tomorrow|yesterday|right now))?"
+    r"|what(?:'s| is) today)"
+)
+_DAY_CHECK = re.compile(
+    rf"(?:(?:is|was) (?P<subject>it|{_WHEN}) (?:already )?(?P<name>.+?)"
+    rf"(?: (?P<relative>{_WHEN}))?|will (?P<future>tomorrow) be (?P<future_name>.+))"
+)
+
+
+def read_local_calendar(request: str) -> tuple[str, date] | None:
+    """Read whole questions about the host's civil day from one clock sample."""
+    from core.language.formal_clauses import formal_clauses
+
+    clauses = formal_clauses(request, limit=3)
+    prepared = []
+    for clause in clauses:
+        words = clause.words.casefold().replace("’", "'")
+        if clause.repairs or clause.ending not in {"?", ""}:
+            return None
+        if _DAY_REQUEST.fullmatch(words):
+            days = re.findall(r"\b(today|tomorrow|yesterday)\b", words)
+            if len(set(days)) > 1:
+                return None
+            prepared.append((days[0] if days else "today", ""))
+        elif check := _DAY_CHECK.fullmatch(words):
+            subject = check["subject"] or check["future"]
+            relative = check["relative"]
+            name = check["name"] or check["future_name"]
+            if (subject not in {"it", relative} and relative is not None) or not _DATE.fullmatch(name):
+                return None
+            prepared.append((relative or subject, name))
+        else:
+            return None
+    if not prepared:
+        return None
+    sample = local_day()
+    sentences = []
+    for when, name in prepared:
+        day = sample + timedelta(days=_RELATIVE[when])
+        date_text = f"{_WEEK[day.weekday()]}, {_MONTH[day.month - 1]} {day.day}, {day.year}"
+        label = {"tomorrow": "Tomorrow's local date", "yesterday": "Yesterday's local date"}.get(when, "The local date")
+        when_verb = "was" if when == "yesterday" else "is"
+        prefix = ("No. " if _contradicts(name, day) else "Yes. ") if name else ""
+        occasion = _occasion(day)
+        suffix = f" That's {occasion}." if occasion else ""
+        sentences.append(f"{prefix}{label} {when_verb} {date_text}.{suffix}")
+    return " ".join(sentences), sample
+
+
 def conflicts_with_local_calendar(reply: str, *, request: str = "", today: date | None = None) -> bool:
     if not re.search(r"\b(?:it['’]s|it is|today|tonight|tomorrow|yesterday)\b", reply, re.I):
         return False

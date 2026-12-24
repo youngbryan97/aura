@@ -20201,6 +20201,43 @@ async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(
 
 
 @pytest.mark.asyncio
+async def test_direct_calendar_question_uses_the_local_reading_without_generation(monkeypatch):
+    from datetime import date
+
+    from core.conversation import local_calendar
+    from interface import server as server_module
+    from interface.routes import chat as chat_routes
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("a closed local calendar question reached unrelated context or generation")
+
+    monkeypatch.setattr(local_calendar, "local_day", lambda: date(2026, 12, 23))
+    monkeypatch.setattr("interface.routes.chat_what_is_asked.begin_what_talk_needs", unexpected)
+    monkeypatch.setattr("core.conversation.chat_preflight.inject_operational_self_context", unexpected)
+    patch_chat_lane(monkeypatch, "_restore_owner_session_from_request", lambda *_args, **_kwargs: None)
+    patch_chat_lane(monkeypatch, "_run_cognitive_engine_chat_turn", unexpected)
+    patch_chat_lane(monkeypatch, "_anything_better_than_giving_up", unexpected)
+    _force_full_mind_runtime(monkeypatch, chat_routes)
+
+    response = await server_module.api_chat(
+        server_module.ChatRequest(message="Is it Christmas Eve today?", session_id="local-calendar"),
+        SimpleNamespace(
+            headers={"X-Aura-Surface": "desktop-ui", "X-Aura-Require-CognitiveEngine": "true"},
+            client=SimpleNamespace(host="test"),
+        ),
+        None, None,
+    )
+    assert response.status_code == 200
+    payload = json.loads(response.body)
+    assert payload["status"] == "observed_local_calendar"
+    assert payload["response"] == "No. The local date is Wednesday, December 23, 2026."
+    contract = payload["live_turn_contract"]
+    assert contract["semantic_completion_satisfied"] and contract["answer_delivery_proven"]
+    assert contract["model_native_output"] is False
+    assert contract["final_text_authorship"] == "local_calendar_serialization"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fresh", [True, False])
 @pytest.mark.parametrize("named", [False, True])
 async def test_usual_condition_uses_the_settled_record_without_a_draft(monkeypatch, fresh, named):

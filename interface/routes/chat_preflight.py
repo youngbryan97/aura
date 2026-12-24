@@ -2466,6 +2466,22 @@ async def _read_native_chat_answer(
     if floor_only:
         return None
 
+    from core.conversation.local_calendar import read_local_calendar
+
+    if calendar := read_local_calendar(message):
+        from core.conversation.supporting_evidence import record_supporting_reply_evidence
+
+        reply, observed_day = calendar
+        record_supporting_reply_evidence(
+            message, producer="local calendar", source="the host's civil clock", observed=observed_day.isoformat(),
+            scope="The date is measured on the computer that received the question.",
+            evidence_roots=(f"local-day:{observed_day.isoformat()}",),
+        )
+        status = "observed_local_calendar"
+        record_response_path(status, model_generation=False)
+        record_complete_runtime_answer(CompleteRuntimeAnswer(message, reply, status, "observed"))
+        return _NativeChatAnswer(reply, status)
+
     from interface.routes.chat_self_reply import read_present_condition, read_usual_condition
 
     def read_condition() -> tuple[str, str]:

@@ -109,3 +109,40 @@ def test_a_day_the_question_is_about_is_not_this_clock(asked, answer):
 ])
 def test_a_question_about_now_is_still_held_to_this_clock(asked, answer):
     assert conflicts_with_local_calendar(answer, request=asked, today=DAY)
+
+
+
+@pytest.mark.parametrize(("asked", "expected"), [
+    ("What’s today’s date?", "The local date is Wednesday, December 23, 2026."),
+    ("Hey, what day is it?", "The local date is Wednesday, December 23, 2026."),
+    ("Is it Christmas Eve today?", "No. The local date is Wednesday, December 23, 2026."),
+    ("Will tomorrow be Xmas Eve?", "Yes. Tomorrow's local date is Thursday, December 24, 2026. That's Christmas Eve."),
+    ("Is today tomorrow?", None),
+    ("Is today Xmas Eve tomorrow?", None),
+    ("What day is it in Auckland?", None),
+    ("She asked, ‘Is it Christmas Eve today?’", None),
+    ("If today is Monday, what day is tomorrow?", None),
+    ("What date is it? Also open Notes.", None),
+    ("What date is Christmas?", None),
+])
+def test_the_host_calendar_only_reads_whole_local_questions(monkeypatch, asked, expected):
+    def sample():
+        assert expected is not None
+        return DAY
+
+    monkeypatch.setattr(local_calendar, "local_day", sample)
+    assert local_calendar.read_local_calendar(asked) == (None if expected is None else (expected, DAY))
+
+
+def test_relative_questions_use_one_sample_at_the_boundary(monkeypatch):
+    received = []
+
+    def day():
+        received.append(True)
+        return date(2026, 12, 31)
+
+    monkeypatch.setattr(local_calendar, "local_day", day)
+    answer, sample = local_calendar.read_local_calendar("Is it New Year’s Eve? Will tomorrow be January 1, 2027?")
+    assert received == [True] and sample == date(2026, 12, 31)
+    assert answer.count("Yes.") == 2
+    assert "December 31, 2026" in answer and "January 1, 2027" in answer

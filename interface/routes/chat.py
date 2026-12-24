@@ -5309,6 +5309,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "settled_affect_baseline_serialization",
         "same_schema_affect_observations",
     ),
+    "observed_local_calendar": (
+        "local_calendar_serialization",
+        "host_civil_date_observation",
+    ),
     "observed_comparison_gap": (
         "settled_affect_baseline_serialization",
         "requested_affect_comparison_unavailable",
