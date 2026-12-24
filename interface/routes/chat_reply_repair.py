@@ -373,6 +373,8 @@ def _what_to_serve_of_the_cleaned_reply(
 ) -> str:
     """The sanitized reply if it passes every check, what she finished of it
     if only its last sentence is cut off, or "" when neither holds."""
+    from core.brain.her_turn_as_asked import she_ended_it_there
+
     from .chat import _has_unexpected_cjk, _is_objective_parrot_reply
 
     cleaned_generic, _cleaned_reason = _looks_generic_assistantish(user_message, cleaned)
@@ -391,7 +393,7 @@ def _what_to_serve_of_the_cleaned_reply(
     )
     cleaned_stale_repeat = _is_actionably_stale_response(user_message, cleaned)
     cleaned_same_diff = _is_same_answer_different_prompt(user_message, cleaned)
-    cleaned_truncated_tail = _chat_desktop_repair._looks_truncated_tail(cleaned)
+    cleaned_truncated_tail = not she_ended_it_there(cleaned) and _chat_desktop_repair._looks_truncated_tail(cleaned)
     cleaned_semantic_glitch, _cleaned_semantic_reason = _looks_semantically_glitched(
         user_message, cleaned
     )

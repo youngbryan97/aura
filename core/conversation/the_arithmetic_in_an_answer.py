@@ -38,14 +38,18 @@ from typing import NamedTuple
 #: reported that a correct line was wrong by a factor of two — which is worse
 #: than not checking, because a checker that fires on good arithmetic teaches
 #: everyone to ignore it.
-_AN_OPERAND = r"-?\d[\d,]*(?:\.\d+)?"
-_AN_OPERATOR = r"[-+*/x×÷−–]"
+#: A comma belongs to a number between its thousands, so "0, 2 = 2" lists two things. An x is a times sign before a number,
+#: and a letter in "2x - 5 = 1".
+_AN_OPERAND = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+_AN_OPERATOR = r"(?:[-+*/×÷−–]|x(?=\s*\d))"
+#: What says the number before it goes on: "6 1/3", "6½".
+_GOES_ON = r"(?:,?\d|[ \t]+\d+[ \t]*/[ \t]*\d|[¼-¾⅐-⅞])"
 _A_STATED_SUM = re.compile(
     r"(?<![\w.,])"
     rf"({_AN_OPERAND}(?:\s*{_AN_OPERATOR}\s*{_AN_OPERAND})+)\s*"
     r"(?:=|is|gives|comes to|equals|→|->)\s*"
     r"(?:about\s+|roughly\s+|approximately\s+|~\s*|≈\s*)?"
-    rf"({_AN_OPERAND})(?![\d.]*(?:\s*{_AN_OPERATOR}\s*\d|\s*(?:\^|\*\*|[·⋅])|[²³¹⁰⁴-⁹(]))",
+    rf"({_AN_OPERAND})(?!{_GOES_ON})(?![\d.]*(?:\s*{_AN_OPERATOR}\s*\d|\s*(?:\^|\*\*|[·⋅])|[²³¹⁰⁴-⁹(]))",
     re.IGNORECASE,
 )
 
@@ -53,7 +57,7 @@ _A_STATED_SUM = re.compile(
 # fraction. Read the entire chain before comparing any adjacent pair.
 _EQUALITY_TERM = rf"{_AN_OPERAND}(?:[ \t]*{_AN_OPERATOR}[ \t]*{_AN_OPERAND})*"
 _EQUALITY_CHAIN = re.compile(
-    rf"(?<![\w.,])({_EQUALITY_TERM}(?:[ \t]*=[ \t]*{_EQUALITY_TERM})+)(?![\w.,/]|[ \t]*[=+*/^×÷−–])",
+    rf"(?<![\w.,])({_EQUALITY_TERM}(?:[ \t]*=[ \t]*{_EQUALITY_TERM})+)(?!{_GOES_ON})(?![\w.,/%]|[ \t]*[=+*/^×÷−–])",
     re.IGNORECASE,
 )
 
@@ -197,29 +201,90 @@ def _pretty(value: float | Fraction) -> str:
     return f"{value:,.4g}"
 
 
-def _check_displayed_math(body: str) -> tuple[str, list[ASumThatDoesNotHold]]:
-    from core.reasoning.mathematics_as_written import displayed_equations, typed
+#: An array inside a formula: its cells stand side by side and make no sum.
+_AN_ARRAY = re.compile(r"\\begin\{([A-Za-z]+\*?)\}(?:(?!\\begin\{)[^=])*?\\end\{\1\}")
+_SETS_LINES_OUT = re.compile(r"\\(?:begin|end)\{[A-Za-z]+\*?\}(?:\{[^{}]*\})?")
+#: Where a line of a formula breaks off to go on under it, and how it opens where it is what goes on.
+_AN_OPERATION = r"(?:[-+*/×÷−–·⋅]|\\(?:cdot|times|div|pm|mp)(?![A-Za-z]))"
+_OPENS_ON_AN_OPERATION = re.compile(rf"\s*(?:\\(?:q?quad|[ ,;:!])\s*)*{_AN_OPERATION}")
+_ENDS_ON_AN_OPERATION = re.compile(rf"{_AN_OPERATION}\s*\Z")
+#: Two numbers with only room between them are two things: "84 = 2^2 \\cdot 21 \\ \\ 144 = ...".
+_SIDE_BY_SIDE = re.compile(r"\d(?:\\(?:q?quad|[ ,;:!])|[\s~])+\d")
+#: What makes a side something other than a sum: a sign the question gives a meaning of its own ("5 \\ast 2 = 3(5) + 4(2)",
+#: "6 \\& 3"), a dollar with no amount at it, a box round the end of a number.
+_NO_SUM = re.compile(r"\*|\\ast(?![A-Za-z])|\\[&#]|\\\$(?![\d.])|\d\\boxed")
+#: Room that parts two statements on one line: "20/2 = 10 \\qquad 10/2 = 5".
+_ROOM_BETWEEN = re.compile(rf"(?<=[^\s=&])\s*(?:\\q?quad\s*)+(?!\s*(?:=|\Z|&|{_AN_OPERATION}))")
+_A_MIXED_NUMBER = re.compile(r"(?<![\d.}])(\d+)\s*(\\[dt]?frac\s*(?:\d\s*\d|\{\d+\}\s*\{\d+\}))")
+
+
+def _side(written: str) -> Fraction | None:
+    """What one whole side of an equation comes to, or None where any of it is something other than arithmetic."""
+    from core.reasoning.mathematics_as_written import TEX, typed
+
+    if _NO_SUM.search(written) or _SIDE_BY_SIDE.search(written):
+        return None
+    try:
+        plain = typed(_A_MIXED_NUMBER.sub(r"(\1+\2)", written.replace("\\boxed", " ")), reading=TEX)
+    except (ValueError, IndexError, RecursionError):
+        return None
+    return None if re.search(r"[A-Za-z,]", plain) else _value_of(plain)
+
+
+def _statements(shown: str) -> list[list[str]]:
+    """The equations of a formula, each as its sides. A line that opens on "=" goes on from the last side of the line above.
+    A side that starts on another line, or goes on under its own, is left empty: a part of a side is not what the side says."""
+    # An array is a thing no side can hold and still be a sum.
+    lines = re.split(r"\\\\(?:\[[^\]]*\])?", _SETS_LINES_OUT.sub(" ", _AN_ARRAY.sub(r"\\array ", shown)))
+    # "&" lines the lines up where it opens one or stands at a relation. Anywhere else it parts the cells of a table.
+    lines = [re.sub(r"(?<!\\)&", r"\\array ", re.sub(r"\A[\s&]*|(?<!\\)&\s*(?==)|(?<==)\s*&", " ", line)) for line in lines]
+    found: list[list[str]] = []
+    above = ""
+    for at, line in enumerate(lines):
+        under = next((one for one in lines[at + 1:] if one.strip()), "")
+        parts = _ROOM_BETWEEN.split(line)
+        for number, part in enumerate(parts):
+            sides = part.split("=")
+            if at and not number and _OPENS_ON_AN_OPERATION.match(sides[0]):
+                sides[0] = ""
+            if part is parts[-1] and (_OPENS_ON_AN_OPERATION.match(under) or _ENDS_ON_AN_OPERATION.search(part)):
+                sides[-1] = ""
+            if at and not number and len(sides) > 1 and not sides[0].strip():
+                sides[0] = above
+            above = sides[-1] if part is parts[-1] and line.strip() else above
+            # "This gives 0 = 8, so there is none": two numbers and nothing worked out between them.
+            if len(sides) > 2 or any(re.search(r"\d.*\D.*\d", re.sub(r"[\d.,]*\d", "1", side)) for side in sides):
+                found.append([side.strip().rstrip(",.;\\ ") for side in sides])
+    return found
+
+
+def _check_marked_maths(body: str) -> tuple[str, list[ASumThatDoesNotHold]]:
+    """The sums stated in formulas, each side read whole or not at all, and the text with the formulas blanked out.
+
+    Before MATH-500, 24 December 2026: 181 of 7,500 published solutions were served with a line saying that a step of theirs
+    did not hold, nearly all of them for a piece of a formula. "72\\cdot 2 + 6 = 150" was read from its 2, a column of a matrix
+    as a sum, and "2x - 5 = 1" as two times minus five.
+    """
+    from core.conversation.escaped_controls import maths_blocks
 
     plain = list(body)
     wrong = []
-    for start, end, rows in displayed_equations(body):
+    for start, end in maths_blocks(body):
         plain[start:end] = ["\n" if char == "\n" else " " for char in body[start:end]]
         line_start = body.rfind("\n", 0, start) + 1
         hedged = bool(_A_HEDGE.search(body, line_start, end))
-        for row in rows:
-            if len(row) > 2048 or re.search(r"[<>!]=|==|\\[pm]m\b|±|∓", row):
+        shown = re.sub(r"\A(?:\$\$?|\\[(\[])|(?:\$\$?|\\[)\]])\Z", "", body[start:end])
+        for sides in _statements(shown):
+            if len("=".join(sides)) > 2048 or re.search(r"[<>!]\Z|\\[pm]m\b|±|∓", "=".join(sides)):
                 continue
-            sides = row.split("=")
-            values = []
-            for term in sides:
-                try:
-                    values.append(_value_of(typed(term).replace("^", "**")))
-                except (ValueError, IndexError, RecursionError):
-                    values.append(None)
+            values = [_side(side) for side in sides]
             for (left, expected), (right, said) in pairwise(zip(sides, values, strict=True)):
-                if expected is not None and said is not None and _is_wrong(expected, said, hedged=hedged):
-                    statement = f"{left.strip()} = {right.strip()}"
-                    wrong.append(ASumThatDoesNotHold(statement, _pretty(expected), _pretty(said)))
+                if expected is None or said is None or not _is_wrong(expected, said, hedged=hedged):
+                    continue
+                # A hundred times over is another unit: "0.4 = 40\\%", "3/5 = 60 percent", "$30.96 - $29.97 = 99$ cents".
+                if not (_is_wrong(expected * 100, said, hedged=hedged) and _is_wrong(expected, said * 100, hedged=hedged)):
+                    continue
+                wrong.append(ASumThatDoesNotHold(f"{left} = {right}", _pretty(expected), _pretty(said)))
     return "".join(plain), wrong
 
 
@@ -230,7 +295,7 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
     if not body.strip():
         return ()
     body = _arithmetic_surface(body)
-    body, wrong = _check_displayed_math(body)
+    body, wrong = _check_marked_maths(body)
 
     for chain in _EQUALITY_CHAIN.finditer(body):
         sides = [term.strip() for term in chain[0].split("=")]
@@ -256,7 +321,7 @@ def sums_that_do_not_hold(text: object) -> tuple[ASumThatDoesNotHold, ...]:
         if _THE_EXPRESSION_BEGAN_EARLIER.search(body, line_start, match.start()):
             continue
         expected = _value_of(expression)
-        if expected is None:
+        if expected is None or (body[match.end():match.end() + 1] == "%" and "%" not in expression):
             continue
         try:
             said = Fraction(said_text.replace(",", ""))

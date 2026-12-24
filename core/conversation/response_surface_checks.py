@@ -545,6 +545,7 @@ def _has_function_word_starvation(reply_text: Any, asked: Any = "", *, short_one
     from core.language.what_a_watcher_hears import in_her_own_words
     from core.language.words_of_the_language import is_a_word
 
+    from .escaped_controls import maths_blocks
     from .response_reliability import (
         _FUNCTION_WORDS,
     )
@@ -552,6 +553,10 @@ def _has_function_word_starvation(reply_text: Any, asked: Any = "", *, short_one
     body = str(reply_text or "").strip()
     if not body or _looks_like_structured_output(body):
         return False
+    # A formula is no run of words, and its commands are not words at all: "\frac", "\cos". 24 December 2026: 7 of 1,875
+    # published solutions were held back for theirs.
+    for start, end in reversed(maths_blocks(body)):
+        body = f"{body[:start]} {body[end:]}"
     # Writing she quotes is someone else's words; a screen's labels read out
     # are short of small words by nature, and her prose is judged without them.
     prose = re.sub(r"`[^`]*`", " ", in_her_own_words(body))

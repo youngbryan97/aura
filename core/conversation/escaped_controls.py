@@ -16,6 +16,10 @@ _PROTECTED_MARKUP_RE = re.compile(
     r"|`[^`\n]*`"
     r"|\$\$[\s\S]*?(?:\$\$|\Z)"
     r"|(?<!\\)\$(?:\\.|[^$\n])+?(?<!\\)\$"
+    # A formula may run over the end of its line, where its dollars hug what they hold: "$2\times" and "1$" on the next. Not
+    # known for one, it had every formula after it taken for prose, and 20 of 7,500 published solutions had a "\times" or a
+    # "\right" broken. "$5" on one line and "$x$" on the next is money and a formula.
+    r"|(?<!\\)\$(?=\S)(?:\\.|[^$\n]|\n(?![ \t]*\n))+?(?<![\\\s])\$(?!\d)"
     r"|\\\([\s\S]*?(?:\\\)|\Z)"
     r"|\\\[[\s\S]*?(?:\\\]|\Z)"
     # A block of mathematics set by its own name, and a command with what it is given: \boxed{\text{east}}. Before MATH-500,
@@ -79,6 +83,14 @@ def drawn_maths_spans(text: str) -> tuple[tuple[int, int], ...]:
         if drawn:
             spans.append(match.span())
     return tuple(spans)
+
+
+def maths_blocks(text: str) -> tuple[tuple[int, int], ...]:
+    """``drawn_maths_spans``, and each closed block of mathematics set by its own name outside them (``\\begin{align*}``)."""
+    drawn = drawn_maths_spans(text)
+    named = [match.span() for match in _PROTECTED_MARKUP_RE.finditer(text)
+             if match["block"] and match[0].endswith(f"\\end{{{match['block']}}}")]
+    return tuple(sorted((*drawn, *named)))
 
 
 def has_escaped_whitespace_artifact(value: object) -> bool:

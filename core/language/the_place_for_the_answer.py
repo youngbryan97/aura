@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["in_its_place", "place_for_the_answer"]
+__all__ = ["answer_in_its_place", "in_its_place", "place_for_the_answer"]
 
 _LEFT_OPEN = re.compile(r"\\[A-Za-z]+\s*\{\s*\}")
 _AN_EQUATION = re.compile(r"(?<![<>!=])=(?!=)")
@@ -30,6 +30,26 @@ def in_its_place(request: str, found: str) -> str | None:
         return ""
     value = _the_value(found)
     return None if value is None else f"{place[:-1]}{value}}}"
+
+
+#: A last line that gives its answer after the words for it: "The answer is (F).", "ANSWER: 3 - shed".
+_WORDS_THEN_ANSWER = re.compile(r"[\s*_`#>-]*(?P<words>[^\W_][^:\n]*?)[*_`]*(?:\s*:|\s+is\b\s*:?)[\s*_`]*(?P<given>[^\s*_`.].*)")
+
+
+def _by_word(text: str) -> str:
+    return " " + " ".join(re.findall(r"\w+", text.lower())) + " "
+
+
+def answer_in_its_place(request: str, reply: str) -> int | None:
+    """Where in ``reply`` its answer stands, in the place ``request`` gives for one: the braces it leaves open, filled, or a last
+    line that begins with the request's own words for it ("finish with \"the answer is (X)\""). None where it is in neither."""
+    place = place_for_the_answer(request)
+    if place and (at := reply.rfind(place[:-1])) >= 0 and reply[at + len(place) - 1:].lstrip()[:1] not in ("", "}"):
+        return at
+    said = reply.rstrip()
+    start = said.rfind("\n") + 1
+    last = _WORDS_THEN_ANSWER.fullmatch(said[start:])
+    return start if last is not None and start and _by_word(last["words"]) in _by_word(request) else None
 
 
 def _the_value(found: str) -> str | None:

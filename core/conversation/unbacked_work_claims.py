@@ -14,6 +14,7 @@ from core.conversation.on_page_calculation import (
 )
 from core.conversation.request_coverage import markdown_fences, protected_reply_material
 from core.conversation.response_surface_checks import _BOXED_ANSWER_RE
+from core.language.the_place_for_the_answer import answer_in_its_place
 from core.runtime.structured_input import literal_sentence_segments
 
 _SELF_COMPUTATION = re.compile(
@@ -162,6 +163,49 @@ def _labels_reckoning(opening: str) -> bool:
     named = [word.lemma_ for word in said if word.pos_ in ("NOUN", "PROPN") and word.dep_ not in ("compound", "poss", "nmod")]
     somebody = any(word.pos_ == "PRON" and word.morph.get("Person") == ["2"] or word.morph.get("Gender") in (["Masc"], ["Fem"]) for word in said)
     return bool(acts) and not somebody and all(map(can_be_reckoning, acts)) and all(map(can_be_in_a_sum, named))
+
+
+def _names_of_her_abilities() -> frozenset[str]:
+    """Every word in the names of what she can do, from her own register of it: "web" and "search" of "web_search". Empty
+    where the register cannot be read."""
+    from core.container import ServiceContainer
+
+    skills = getattr(ServiceContainer.get("capability_engine", default=None), "skills", None) or {}
+    return frozenset(word for name in skills for word in str(name).lower().split("_") if len(word) > 1)
+
+
+#: What a page of working does not point to: an address, a path, a command.
+_POINTS_OFF_THE_PAGE = re.compile(r"`|@|://|[~/]\w+/|\.\w{2,4}\b")
+
+
+def _speaks_only_of_the_page(sentence: str, page: str) -> bool:
+    """Whether all the sentence speaks of is on the page: "Let me evaluate the options", "Dividing by 3: x + y = 1".
+
+    Every noun in it is one the request or the rest of the reply has, or something a calculation can hold, and it has one
+    or a formula. It speaks to nobody, quotes nothing, points to nothing elsewhere, and no noun in it belongs to the name of something she
+    can do. "I'll search the web for it" fails on that last one even where the question is about the web. Where her register
+    cannot be read nothing passes.
+    """
+    from core.conversation.escaped_controls import maths_blocks
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.language.what_a_word_names import can_be_in_a_sum
+
+    abilities = _names_of_her_abilities()
+    plain = sentence
+    for start, end in reversed(maths_blocks(plain)):
+        plain = f"{plain[:start]}5{plain[end:]}"
+    off_the_page = not abilities or _POINTS_OFF_THE_PAGE.search(plain) or quotation_spans(sentence)
+    said = None if off_the_page else parse(re.sub(r"[*_]+", "", plain))
+    if said is None or any(word.pos_ == "PRON" and (word.morph.get("Person") == ["2"] or word.morph.get("Gender") in (["Masc"], ["Fem"]))
+                           for word in said):
+        return False
+    there = set(re.findall(r"[^\W\d_]+", page.lower()))
+    named = [word for word in said if word.is_alpha and word.pos_ in ("NOUN", "PROPN")]
+    return bool(named or plain != sentence or "=" in sentence) and all(
+        word.lemma_.lower() not in abilities and (
+            not there.isdisjoint((word.lower_, word.lemma_.lower(), f"{word.lemma_.lower()}s"))
+            or word.pos_ == "NOUN" and can_be_in_a_sum(word.lemma_)) for word in named)
 
 
 def _announces_nothing(draft: str, start: int, end: int, maths: tuple[tuple[int, int], ...]) -> bool:
@@ -325,4 +369,11 @@ def unbacked_work_claims(draft: str, *, user_message: str = "") -> tuple[Unbacke
                     sentence, "The exact arithmetic backend uses integers and rationals. A binary64 limit only describes that floating-point format.",
                     "unsupported_arithmetic_limit", start, start + len(sentence),
                 ))
+    # Work on the page whose answer stands below it, where the request said to put one, is not still to come. 24 December 2026:
+    # 30 of 60 of her model's answers lost a line of the working that led to the answer ("Dividing by 3: x + y = 1"), and 76 of
+    # 1,875 published solutions did.
+    answered = answer_in_its_place(user_message, draft)
+    if answered is not None:
+        claims = [claim for claim in claims if claim.code != "unbacked_execution_promise" or claim.start > answered
+                  or not _speaks_only_of_the_page(claim.sentence, f"{user_message}\n{draft[claim.end:]}")]
     return tuple(_hers_beside_the_piece(draft, claims, said, user_message))
