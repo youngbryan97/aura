@@ -131,6 +131,7 @@ class FiniteOutcomeMemory:
         self, *, instrument: str, goal: str,
         projection: Callable[[StateObservation], str | None] | None = None,
         action_classes: Callable[[StateObservation], Mapping[str, str] | None] | None = None,
+        projection_only: bool = False,
     ) -> ObservedRouteMemory | None:
         from core.cognition.observed_route_memory import ObservedRouteMemory
 
@@ -138,6 +139,7 @@ class FiniteOutcomeMemory:
             return None
         return ObservedRouteMemory(
             self.store, self._family, instrument, goal, projection=projection, action_classes=action_classes,
+            projection_only=projection_only,
         )
 
     def boundary(self, world: FiniteObservationWorld, partition: Mapping[str, int]) -> dict[int, Outcome]:

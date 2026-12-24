@@ -15,6 +15,7 @@ class VisualProbes:
     centers: tuple[tuple[int, int], ...]
     appearances: tuple[str, ...]
     scale_classes: tuple[str, ...]
+    palette_classes: tuple[str, ...]
 
 
 def _block_size(crop: np.ndarray) -> int:
@@ -34,10 +35,26 @@ def _block_size(crop: np.ndarray) -> int:
     return size
 
 
-def _scale_classes(crops: tuple[np.ndarray, ...]) -> tuple[str, ...]:
+def _palette_class(grid: np.ndarray) -> str:
+    """Record where RGB values agree, so a one-to-one palette change preserves the pattern."""
+    if grid.size > 3 * 65_536:
+        return ""
+    red, green, blue = grid.astype(np.uint32).transpose(2, 0, 1)
+    colors = (red << 16) | (green << 8) | blue
+    _, first, positions = np.unique(colors.reshape(-1), return_index=True, return_inverse=True)
+    if not 2 <= len(first) <= 96:
+        return ""
+    order = np.argsort(np.argsort(first)).astype(np.uint8)
+    height, width = grid.shape[:2]
+    key = hashlib.sha256(f"palette-grid.v1:{width}x{height}:".encode())
+    key.update(order[positions].tobytes())
+    return key.hexdigest()
+
+
+def _appearance_classes(crops: tuple[np.ndarray, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Remove only exact pixel repetition at a common scale for the whole set."""
     scale = math.gcd(*(_block_size(crop) for crop in crops))
-    signatures = []
+    signatures, palettes = [], []
     for crop in crops:
         # The stride divides both dimensions minus one, so it also
         # retains the trailing boundary and its corner.
@@ -46,7 +63,8 @@ def _scale_classes(crops: tuple[np.ndarray, ...]) -> tuple[str, ...]:
         key = hashlib.sha256(f"rgb-grid.v1:{w}x{h}:".encode())
         key.update(grid.tobytes())
         signatures.append(key.hexdigest())
-    return tuple(signatures)
+        palettes.append(_palette_class(grid))
+    return tuple(signatures), tuple(palettes)
 
 
 def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
@@ -104,5 +122,5 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
                 raise ValueError("too many possible trial targets")
     ordered = tuple(sorted(centers, key=lambda point: (point[1], point[0])))
     appearances = tuple(centers[point][0] for point in ordered)
-    classes = _scale_classes(tuple(centers[point][1] for point in ordered))
-    return VisualProbes(frame.hexdigest(), ordered, appearances, classes)
+    classes, palettes = _appearance_classes(tuple(centers[point][1] for point in ordered))
+    return VisualProbes(frame.hexdigest(), ordered, appearances, classes, palettes)

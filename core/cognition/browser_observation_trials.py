@@ -24,6 +24,7 @@ from core.cognition.finite_trace_acquisition import (
 )
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
 from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+from core.cognition.observed_route_memory import ObservedRouteMemory, RankedRouteMemory
 from core.cognition.pixel_goal import PixelColorGoal, pixel_goal_matches
 from core.cognition.procedure import Precondition
 from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal, SurfaceCondition, SurfaceGoal, VisibleTextGoal
@@ -122,6 +123,7 @@ class _Episode:
         self.resources = AsyncExitStack()
         self.actions: dict[str, _Target] = {}
         self.crop_classes: dict[str, dict[str, str]] = {}
+        self.palette_classes: dict[str, dict[str, str]] = {}
         self.context: Any = None
         self.page: Any = None
         self.changed = False
@@ -235,6 +237,14 @@ class _PixelEpisode(_Episode):
     def action_classes(self, reading: StateObservation) -> dict[str, str] | None:
         return self.crop_classes.get(reading.observation.removeprefix("pixels:"))
 
+    def palette_action_classes(self, reading: StateObservation) -> dict[str, str] | None:
+        return self.palette_classes.get(reading.observation.removeprefix("pixels:"))
+
+    def palette_projection(self, reading: StateObservation) -> str | None:
+        if reading.terminal is None and self.palette_action_classes(reading) is None:
+            return None
+        return self.project(reading)
+
     @staticmethod
     def project(reading: StateObservation) -> str | None:
         # A terminal hypothesis only predicts that the independent goal was reached.
@@ -265,6 +275,8 @@ class _PixelEpisode(_Episode):
             fingerprint += ":" + canonical_request_hash(sorted(proposals))
             if len(set(frame.scale_classes)) == len(proposals):
                 self.crop_classes[fingerprint] = dict(zip(frame.appearances, frame.scale_classes, strict=True))
+            if all(frame.palette_classes) and len(set(frame.palette_classes)) == len(proposals):
+                self.palette_classes[fingerprint] = dict(zip(frame.appearances, frame.palette_classes, strict=True))
         else:
             proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
         if self.surface_goal is None:
@@ -431,11 +443,20 @@ async def run_browser_observation_trial(
     def learn() -> dict[str, Any]:
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
         instrument = "isolated_browser.v1" if observation == "controls" else f"isolated_browser_{observation}.v1"
-        routes = memory.routes(
-            instrument=instrument, goal=canonical_request_hash(goal_identity),
+        goal = canonical_request_hash(goal_identity)
+        primary = memory.routes(
+            instrument=instrument, goal=goal,
             projection=episode.project if isinstance(episode, _PixelEpisode) else None,
             action_classes=episode.action_classes if isinstance(episode, _PixelEpisode) else None,
         ) if memory else None
+        routes: ObservedRouteMemory | RankedRouteMemory | None = primary
+        if primary is not None and memory is not None and isinstance(episode, _PixelEpisode):
+            palette = memory.routes(
+                instrument=instrument + ".palette", goal=goal, projection=episode.palette_projection,
+                action_classes=episode.palette_action_classes, projection_only=True,
+            )
+            if palette is not None:
+                routes = RankedRouteMemory(primary, palette)
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
             transition_budget=transition_budget, history_depth=history_depth,

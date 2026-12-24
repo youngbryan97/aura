@@ -23,7 +23,7 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 
 if TYPE_CHECKING:
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
-    from core.cognition.observed_route_memory import ObservedRouteMemory
+    from core.cognition.observed_route_memory import ObservedRouteMemory, RankedRouteMemory
 
 
 class FiniteTraceAcquisitionSpec(BaseModel):
@@ -135,7 +135,7 @@ def acquire_finite_trace(
     require_outcome_inventories: bool = False,
     read_outcome_inventory: Callable[[tuple[TransitionObservation, ...], str], TraceVisit] | None = None,
     memory: FiniteOutcomeMemory | None = None,
-    route_memory: ObservedRouteMemory | None = None,
+    route_memory: ObservedRouteMemory | RankedRouteMemory | None = None,
 ) -> dict[str, Any]:
     """Follow evidenced routes to acquire a missing reading, then verify the model.
 
@@ -459,7 +459,7 @@ def acquire_public_history(
     read_controls: Callable[[tuple[str, ...]], PublicTraceRead] | None = None,
     instrument: PublicHistoryInstrument | None = None,
     memory: FiniteOutcomeMemory | None = None,
-    route_memory: ObservedRouteMemory | None = None,
+    route_memory: ObservedRouteMemory | RankedRouteMemory | None = None,
 ) -> dict[str, Any]:
     """Construct states from observable action histories within a reset episode.
 
@@ -558,6 +558,8 @@ def acquire_public_history(
         body["route_search"] = {"proposed": route_memory.proposed, "refuted": route_memory.refuted}
         if route_memory.transferred:
             body["route_search"]["projected_probes"] = route_memory.transferred
+        if route_memory.fallback_transferred:
+            body["route_search"]["fallback_projected_probes"] = route_memory.fallback_transferred
     if instrument is not None:
         body["instrument_activity"] = instrument_activity
     return {**body, "receipt_sha256": canonical_request_hash(body)}

@@ -1059,6 +1059,15 @@ identify each region again, check the whole screen before pressing,
 and verify the result in a new browser context. Antialiasing, font changes
 and general recognition of redrawn controls remain open.
 
+The [palette trials](../tests/test_palette_pixel_trials.py) preserve where
+colours are equal when the palette changes. This gives the learner a
+second way to propose the next region after it has tried exact and
+scale-based correspondences. The entire set of candidate regions must
+still have distinct patterns. In Chromium, the learner found both
+recoloured controls in four visits and checked the requested state on
+replay. A new visible boundary prevented transfer, and a changed effect
+refuted the proposed route. The checks used a resettable test page.
+
 These development tasks use a resettable trial page and a specified
 success condition. They leave arbitrary desktop control discovery,
 animated backgrounds and independent evaluation on unfamiliar software open.

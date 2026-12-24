@@ -37,11 +37,13 @@ class ObservedRouteMemory:
         self, store: FloorPolicyMemory, scope: str, instrument: str, goal: str,
         *, projection: Callable[[StateObservation], str | None] | None = None,
         action_classes: Callable[[StateObservation], Mapping[str, str] | None] | None = None,
+        projection_only: bool = False,
     ) -> None:
         self.store = store
         self.family = digest(["aura.observed_route.v1", scope, instrument, goal])
         self.projection = projection
         self.action_classes = action_classes
+        self.projection_only = projection_only
         self._routes: list[_Route] | None = None
         self._prediction: tuple[_Route, str] | None = None
         self.transferred = 0
@@ -51,6 +53,10 @@ class ObservedRouteMemory:
     @property
     def refuted(self) -> int:
         return len(self._refuted)
+
+    @property
+    def fallback_transferred(self) -> int:
+        return 0
 
     def _discard(self, route: _Route) -> None:
         # Exact and abstract predictions of one sequence count once.
@@ -123,6 +129,8 @@ class ObservedRouteMemory:
             if self.action_classes is not None:
                 route["class_actions"] = class_actions
             structure = classes[0]
+        if self.projection_only and structure is None:
+            return False
         try:
             return self.store.keep(self._key(route["states"][0]), route, structure=structure)
         except (OSError, sqlite3.Error, ValueError) as exc:
@@ -146,7 +154,10 @@ class ObservedRouteMemory:
         # A matching start can still lead to a later view whose controls
         # moved. Try the same route's projection after all exact matches.
         alternatives = (*direct, *related) if group else ()
-        for rows, field in ((direct, "states"), (alternatives, "classes")):
+        choices = ((alternatives, "classes"),) if self.projection_only else (
+            (direct, "states"), (alternatives, "classes"),
+        )
+        for rows, field in choices:
             for row in rows:
                 states, actions = row.get(field), row.get("actions")
                 projected = field == "classes"
@@ -215,3 +226,46 @@ class ObservedRouteMemory:
                 path.append(edge.model_dump(mode="json"))
                 cursor = edge.after
         return None
+
+
+class RankedRouteMemory:
+    """Use the narrower visual correspondence before the broader one."""
+
+    def __init__(self, primary: ObservedRouteMemory, fallback: ObservedRouteMemory) -> None:
+        self._ranked = (primary, fallback)
+        self._active: ObservedRouteMemory | None = None
+
+    @property
+    def proposed(self) -> int:
+        return sum(memory.proposed for memory in self._ranked)
+
+    @property
+    def transferred(self) -> int:
+        return sum(memory.transferred for memory in self._ranked)
+
+    @property
+    def fallback_transferred(self) -> int:
+        return self._ranked[1].transferred
+
+    @property
+    def refuted(self) -> int:
+        return len(self._ranked[0]._refuted | self._ranked[1]._refuted)
+
+    def suggest(
+        self, trace: FiniteTraceSpec, *, depth: int, visits: int, transitions: int,
+    ) -> dict[str, Any] | None:
+        for memory in self._ranked:
+            suggestion = memory.suggest(trace, depth=depth, visits=visits, transitions=transitions)
+            if suggestion is not None:
+                self._active = memory
+                return suggestion
+        return None
+
+    def observe(self, result: StateObservation) -> None:
+        if self._active is not None:
+            self._active.observe(result)
+            self._active = None
+
+    def keep(self, trace: FiniteTraceSpec, replay: dict[str, Any]) -> bool:
+        kept = [memory.keep(trace, replay) for memory in self._ranked]
+        return any(kept)
