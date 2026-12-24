@@ -88,6 +88,7 @@ from core.runtime.response_policy import (
     USER_FACING_COMPLETION_DEADLINE_MAX_S,
     how_long_the_asker_waits,
     most_a_turn_may_take,
+    worth_waiting_longer,
 )
 from core.runtime.shutdown_coordinator import (
     is_shutdown_requested,
@@ -3968,7 +3969,7 @@ async def _foreground_owner_context(
     owner_acquired = False
     acquired_stamp = 0.0
 
-    while max(0.0, loop.time() - wait_started) <= wait_budget:
+    while not owner_acquired:
         acquired = _FOREGROUND_OWNER_LOCK.acquire(False)
         cleared_holder: str | None = None
         cleared_holder_age = 0.0
@@ -4049,7 +4050,8 @@ async def _foreground_owner_context(
 
         now = loop.time()
         waited = max(0.0, now - wait_started)
-        if waited >= wait_budget:
+        if waited >= wait_budget and not (foreground_request and worth_waiting_longer(
+                waited, time_left=deadline.remaining if deadline else None, quiet_for=_foreground_owner_silence())):
             holder = _FOREGROUND_OWNER_NAME or "foreground"
             holder_age = _foreground_owner_age()
             raise TimeoutError(
@@ -4067,14 +4069,7 @@ async def _foreground_owner_context(
             )
             last_log_at = now
 
-        await asyncio.sleep(min(0.05, max(0.0, wait_budget - waited)))
-    if not owner_acquired:
-        holder = _FOREGROUND_OWNER_NAME or "foreground"
-        holder_age = _foreground_owner_age()
-        raise TimeoutError(
-            f"Foreground owner wait timed out after {wait_budget:.1f}s "
-            f"waiting on {holder} (held {holder_age:.1f}s)"
-        )
+        await asyncio.sleep(min(0.05, max(0.0, wait_budget - waited)) or 0.05)
 
     def _release_owner_slot() -> None:
         """Clear EVERY field of the slot, not just the name.
@@ -7062,17 +7057,15 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         deadline: Deadline | None,
         foreground_request: bool,
     ) -> bool:
-        wait_budget = self._request_lock_timeout(
-            deadline,
-            foreground_request=foreground_request,
-        )
+        wait_budget = self._request_lock_timeout(deadline, foreground_request=foreground_request)
         loop = asyncio.get_running_loop()
         wait_started = loop.time()
         wait_deadline = wait_started + wait_budget
         last_log_at = 0.0
         maintenance_preempt_requested = False
 
-        while loop.time() < wait_deadline:
+        while loop.time() < wait_deadline or (foreground_request and worth_waiting_longer(
+                loop.time() - wait_started, time_left=deadline.remaining if deadline else None, quiet_for=time.time() - self._last_heartbeat)):
             if self._try_acquire_request_lock(owner_label=owner_label):
                 return True
 
@@ -7110,7 +7103,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
                 )
                 last_log_at = now
 
-            await asyncio.sleep(min(0.05, max(0.0, wait_deadline - loop.time())))
+            await asyncio.sleep(min(0.05, max(0.0, wait_deadline - loop.time())) or 0.05)
 
         # Bind the observation to an IDENTITY, not just an age.
         #
@@ -7134,7 +7127,7 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         )
         logger.warning(
             "[MLX] Request queue timeout after %.1fs for %s while waiting on %s (held %.1fs).",
-            wait_budget,
+            loop.time() - wait_started,
             os.path.basename(self.model_path),
             holder,
             holder_age,

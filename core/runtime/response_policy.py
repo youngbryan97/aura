@@ -48,6 +48,22 @@ def another_would_outlast_them(began_at: float) -> bool:
     return left is not None and time.monotonic() - began_at > left
 
 
+#: A model at work says so every few seconds. One that has said nothing for this long has stopped.
+_AT_WORK_WITHIN_S = 30.0
+
+
+def worth_waiting_longer(waited: float, *, time_left: float | None, quiet_for: float) -> bool:
+    """Whether somebody who named a wait keeps their place behind what her model is doing for another.
+
+    It has to be at work, and the time left has to be as long as the wait has been, so that an answer still fits.
+
+    LIVE 24 December 2026: her model was reading a conversation over for 47 s. The next question waited 12 s for it, twice, and was
+    then answered by a smaller one, for somebody who had said they would wait 40 minutes.
+    """
+    left = what_is_left_of_their_wait()
+    return left is not None and quiet_for <= _AT_WORK_WITHIN_S and waited <= min(left, left if time_left is None else time_left)
+
+
 def most_a_turn_may_take(ordinarily: float | None = None) -> float:
     """The ceiling every clock in this turn shares: the ordinary one, or the asker's own where theirs is longer.
 
