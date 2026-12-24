@@ -18,13 +18,53 @@ from core.learning.measurement_revision import read_input_revision
 from core.learning.observed_procedure import read_application_inputs
 from core.learning.prose_observations import named_question
 from core.runtime.chat_delivery_journal import canonical_request_hash
-from core.runtime.executors import run_blocking_io
+from core.runtime.executors import run_blocking_io, run_interactive_cpu
+from interface.routes.chat_http_shapes import OperationOutput
 from interface.routes.chat_observed_procedure import (
     ProcedureRequest,
+    _belongs_to,
     _compute,
+    _memory,
     _named_procedures,
     _open,
 )
+
+
+async def _compute_kept_chain(said: str, owner: str, condition: str, label: str) -> OperationOutput | None:
+    from core.learning.kept_procedure_goal import compute_kept_goal
+
+    try:
+        records = await run_blocking_io(
+            lambda: _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe), limit=128),
+            timeout_s=0.75,
+        )
+    except (OSError, SqliteError, TimeoutError):
+        return None
+    if not any(isinstance(examples := record.get("examples"), dict) and examples.get("outcome") == label
+               for record in records):
+        return None
+    request_digest = sha256(said.encode()).hexdigest()
+    try:
+        status, detail, proof = await run_interactive_cpu(
+            compute_kept_goal, condition, label, records, request_digest, timeout_s=2.0,
+        )
+    except TimeoutError:
+        return _open("Checking the kept dependencies reached its time limit.", deferred=True)
+    if status == "missing":
+        return None
+    if status != "checked":
+        return _open(detail)
+
+    rendered = dumps(proof["result"], ensure_ascii=False)
+    intermediate = ", ".join(
+        f"**{step['outcome']}** = {dumps(step['value'], ensure_ascii=False)}" for step in proof["steps"][:-1]
+    )
+    text = f"The kept rules predict **{label}** = {rendered}."
+    if intermediate:
+        text += f"\n\nThe intermediate results are {intermediate}."
+    evidence = (request_digest, proof["receipt_sha256"], *(step["rule_receipt"] for step in proof["steps"]))
+    return OperationOutput(text, complete=True, status="native_problem_checked", computation_evidence=evidence,
+                           value=rendered)
 
 
 def _question(said: str) -> tuple[str, str] | None:
@@ -119,7 +159,14 @@ async def recall_measurement_rule(said: str, recent: list[dict[str, Any]]) -> JS
         )
     except (OSError, SqliteError, TimeoutError):
         return None
-    if not candidates or (chain and len(candidates) != 1):
+    if not candidates:
+        if chain:
+            return None
+        combined = await _compute_kept_chain(said, owner, condition, label)
+        if combined is None:
+            return None
+        return await _deliver_source_computation(said, combined, "kept rules and the supplied inputs", scope.session_id)
+    if chain and len(candidates) != 1:
         return None
     if len(candidates) != 1:
         result = _open(f"Several kept procedures predict **{label}** from these inputs. Which reference should I use?")

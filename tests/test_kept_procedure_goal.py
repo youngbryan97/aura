@@ -1,0 +1,84 @@
+"""A new goal can use checked rules without learning a rule for the whole task."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from core.learning.kept_procedure_goal import compute_kept_goal
+from core.learning.observed_procedure import work_observed_procedure
+
+LENGTH = "items=[3, 2] -> count=2. items=[7] -> count=1. items=[4, 4, 2] -> count=3. items=[] -> count=0."
+CHARGE = ("count=3 and rate=4 -> subtotal=12. count=2 and rate=7 -> subtotal=14. "
+          "count=1 and rate=3 -> subtotal=3. count=4 and rate=5 -> subtotal=20.")
+DUE = ("subtotal=15 and allowance=3 -> balance=12. subtotal=11 and allowance=7 -> balance=4. "
+       "subtotal=20 and allowance=4 -> balance=16. subtotal=17 and allowance=5 -> balance=12.")
+RIVAL = ("subtotal=15 and allowance=3 -> balance=18. subtotal=11 and allowance=7 -> balance=18. "
+         "subtotal=20 and allowance=4 -> balance=24. subtotal=17 and allowance=5 -> balance=22.")
+CONDITION = "items=[12, 3, 3, 2], rate=6, allowance=5"
+
+
+def keep(observations):
+    status, detail, record = work_observed_procedure(observations, "owner evidence", apply=False)
+    assert status == "checked", detail
+    return record
+
+
+def test_one_new_result_can_depend_on_three_separately_replayed_rules():
+    pool = tuple(map(keep, (DUE, LENGTH, CHARGE)))
+    status, detail, proof = compute_kept_goal(CONDITION, "balance", pool, "request")
+    assert status == "checked", detail
+    assert proof["result"] == 19
+    assert [(one["outcome"], one["value"]) for one in proof["steps"]] == [
+        ("count", 4), ("subtotal", 24), ("balance", 19),
+    ]
+    assert all(len(step["rule_receipt"]) == len(step["floor_receipt"]) == 64 for step in proof["steps"])
+    assert compute_kept_goal(CONDITION, "balance", pool[::-1], "request")[2] == proof
+
+
+def test_incomplete_conflicting_and_tampered_rule_sets_supply_no_result():
+    pool = tuple(map(keep, (LENGTH, CHARGE, DUE)))
+    assert compute_kept_goal(CONDITION, "balance", pool[:2], "request")[2] == {}
+    assert compute_kept_goal(CONDITION + ", unused=10", "balance", pool, "request")[2] == {}
+    status, detail, proof = compute_kept_goal(CONDITION, "balance", pool + (keep(RIVAL),), "request")
+    assert status == "open" and "Several combinations" in detail and not proof
+    altered = {**pool[-1], "check_receipts": ["false", "false"]}
+    assert compute_kept_goal(CONDITION, "balance", (*pool[:-1], altered), "request")[2] == {}
+
+
+@pytest.mark.asyncio
+async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypatch):
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat, chat_floor_analysis
+    from tests.test_chat_observed_procedure import scoped_turn
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("generation")))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    async def ask(words):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex}, client=SimpleNamespace(host="test"))
+        message = chat.ChatRequest(message=words, session_id="goal-" + uuid4().hex)
+        reply = json.loads((await chat.api_chat(message, request, None, None)).body)
+        assert reply["live_turn_contract"]["model_generation_used"] is False
+        return reply
+
+    for observation in (DUE, LENGTH, CHARGE):
+        stored = await ask("Learn and keep a procedure from these observations:\n" + observation)
+        assert stored["status"] == "native_problem_checked", stored
+    question = "What would the balance be if items are [12, 3, 3, 2], rate is six, and allowance is five?"
+    result = await ask(question)
+    assert result["status"] == "native_problem_checked", result
+    assert "**balance** = 19" in result["response"] and "**subtotal** = 24" in result["response"]
+    with scoped_turn("other-owner", "fresh"):
+        assert await chat_floor_analysis.run_explicit_native_problem(question) is None
+    await ask("Learn and keep a procedure from these observations:\n" + RIVAL)
+    unresolved = await ask(question)
+    assert unresolved["status"] == "native_problem_unresolved", unresolved
+    assert "Several combinations" in unresolved["response"]

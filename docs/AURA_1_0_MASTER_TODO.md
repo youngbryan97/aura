@@ -429,6 +429,13 @@ builds above predate the changes.
   without treating the forecast as an observation.
   [Forecast and retention checks](../tests/test_object_forecasts.py)
 
+- A question naming a result can use several kept rules when the
+  supplied inputs do not match a single rule. The planner connects
+  typed outputs to inputs, checks each step on the Floor, and shows
+  intermediate results in chat. It keeps competing plans unresolved.
+  This path supports whole numbers and lists of whole numbers.
+  [Kept procedure planning checks](../tests/test_kept_procedure_goal.py)
+
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known
   values across fields and varying individual integers and lists. For

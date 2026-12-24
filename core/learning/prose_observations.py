@@ -20,7 +20,7 @@ type ObservationValue = Scalar | tuple[int, ...]
 type NamedValues = dict[str, ObservationValue]
 
 _CONDITION = re.compile(r"\b(?:when|if)\s+", re.IGNORECASE)
-_CONJUNCTION = re.compile(r"(?:\s+and\s+|\s*[,;]\s*)", re.IGNORECASE)
+_CONJUNCTION = re.compile(r"(?:\s+and\s+|\s*[,;]\s*(?:and\s+)?)", re.IGNORECASE)
 _ARROW = re.compile(r"(?:->|=>|→)")
 _LINE_CONTINUATION = re.compile(r"\s*(?:(?:and|or)\b|[,;])", re.IGNORECASE)
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
