@@ -349,8 +349,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         result = replace(result, text=f"{result.text}\n\n{placed}")
     source = "the supplied problem"
     if revision is not None:
-        role, value = revision
-        note = f"I used {value} for “{role}” in the previous question and kept the same observations."
+        pairs = ", ".join(f"{value} for “{role}”" for role, value in revision.items())
+        note = f"I used {pairs} in the previous question and kept the same observations."
         result = replace(result, text=f"{note} {result.text}")
         source = "the supplied revision and the earlier measured question"
     return await _deliver_source_computation(said, result, source, scope.session_id)

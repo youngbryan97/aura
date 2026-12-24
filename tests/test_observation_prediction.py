@@ -246,7 +246,7 @@ async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_tr
         (f"{first}. {DESTINATION} {second}.", "-3"),
         ("21 gains. 9 losses. How many points?", "12"),
         ("What if 11 losses instead?", "10"),
-        ("Wait, 23 gains instead.", "12"),
+        ("Wait, 23 gains and 12 losses instead.", "11"),
     ):
         request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
                                   client=SimpleNamespace(host="test"))
@@ -295,3 +295,22 @@ async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_tr
                     transfer, session_id) is None
     assert original([{**source, "user": source["user"].replace("8 arrivals", "88 arrivals")}],
                     transfer, session_id) is None
+
+
+
+@pytest.mark.parametrize("outcome_first", [True, False])
+def test_revision_reuses_the_named_conditional_frame(outcome_first):
+    from core.cognition.observation_prediction import continue_observations
+
+    prior = QUERY if outcome_first else (
+        DEMONSTRATION + " When the panel offset is 14 and the assembly count is 19, what would be the display total?"
+    )
+    modified = continue_observations(prior, "What if the assembly count were 7 and the panel offset were 6?",
+                                     allow_input_revision=True)
+    assert modified and modified.startswith(DEMONSTRATION)
+    assert "panel offset is 6 and the assembly count is 7" in modified
+    checked = predict_from_observations({"text": modified})
+    assert checked[1] == "13"
+    assert passes_required_replay("prediction from observations", {"text": modified}, checked)
+    assert continue_observations(prior, "What if the assembly count were 7 and the display total were 8?",
+                                 allow_input_revision=True) is None

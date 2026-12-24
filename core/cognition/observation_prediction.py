@@ -14,6 +14,7 @@ from core.language.quantity_relations import require_point_observations
 from core.learning.measurement_roles import align_measurements, has_explicit_measurements, question_names_condition
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
+    named_value_spans,
     observation_periods,
     read_named_values,
     read_observations,
@@ -626,8 +627,8 @@ _REVISION_PREFIX = re.compile(r"^(?:what if(?: we had)?|same (?:except(?: for)?|
 _REVISED_VALUE = re.compile(r"(?P<value>[+-]?[0-9]{1,10}) (?P<role>.+)")
 
 
-def read_input_revision(said: str) -> tuple[str, int] | None:
-    """Read a single counterfactual value, with its role and revision marker."""
+def read_input_revision(said: str) -> dict[str, int] | None:
+    """Read a complete conjunction of named replacement values."""
     from core.language.formal_clauses import formal_clauses
 
     if not 0 < len(said) <= 240 or re.search(r'["“”‘’\x60<>]', said):
@@ -642,23 +643,39 @@ def read_input_revision(said: str) -> tuple[str, int] | None:
     statement = rest.removesuffix(" instead")
     if not lead and statement == rest:
         return None
-    if (quantity := _REVISED_VALUE.fullmatch(statement)) and valid_label(quantity["role"]):
-        return quantity["role"], int(quantity["value"])
-    try:
-        values = read_named_values(statement)
-    except ValueError:
+    parts = statement.split(" and ")
+    if len(parts) > MAX_SEMANTIC_PROGRAM_INPUTS:
         return None
-    if len(values) == 1:
-        (role, value), = values.items()
-        if type(value) is int:
-            return role, value
-    return None
+    values = {}
+    for part in parts:
+        if (quantity := _REVISED_VALUE.fullmatch(part)) and valid_label(quantity["role"]):
+            role, value = quantity["role"], int(quantity["value"])
+        else:
+            try:
+                (role, value), = read_named_values(part).items()
+            except ValueError:
+                return None
+            if type(value) is not int:
+                return None
+        if role in values:
+            return None
+        values[role] = value
+    return values
 
 
-def _revise_question(previous: str, before: _Question, role: str, value: int) -> str | None:
-    """Replace the question's numeric operand and independently read it back."""
-    reading = before.passage
-    if reading is None or reading.question_span is None or not reading.units:
+def _question_input_span(previous: str, question: _Question, role: str) -> tuple[int, int, int] | None:
+    reading = question.passage
+    if reading is None:
+        end = observation_periods(previous)[-1] + 1
+        clause = previous[end:].strip().removesuffix("?")
+        condition, _ = split_conditional(clause)
+        if clause.count(condition) != 1 or role not in question.fields:
+            return None
+        question_text = previous[end:]
+        offset = end + len(question_text) - len(question_text.lstrip()) + clause.index(condition)
+        left, right = named_value_spans(condition)[role]
+        return question.fields.index(role), offset + left, offset + right
+    if reading.question_span is None or not reading.units:
         return None
     names = {role}
     names.update(name for alias, name, _, _ in reading.correspondences if alias == role)
@@ -666,33 +683,58 @@ def _revise_question(previous: str, before: _Question, role: str, value: int) ->
     if len(columns) != 1 or reading.units[reading.target_column] in names:
         return None
     column, = columns
-    index = reading.input_columns.index(column)
     start, stop = reading.spans[-1][column]
     lo, hi = reading.question_span
     if not lo <= start < stop <= hi:
         return None
-    supplied = previous[start:stop].replace("−", "-")
-    if not re.fullmatch(r"[+-]?[0-9]{1,10}", supplied) or int(supplied) != before.inputs[index]:
-        return None
-    # An earlier correction to this operand belongs to the earlier utterance.
-    # Keep its old text in the transcript and supersede the full repair here.
-    start = next((begin for begin, kept, end in reading.repairs if (kept, end) == (start, stop)), start)
-    if start < lo:
-        return None
-    combined = previous[:start] + str(value) + previous[stop:]
+    return reading.input_columns.index(column), start, stop
+
+
+def _revise_question(previous: str, before: _Question, values: dict[str, int]) -> str | None:
+    """Replace only measured input spans and independently read the result back."""
+    reading = before.passage
+    repairs = {(kept, end): begin for begin, kept, end in reading.repairs} if reading else {}
+    edits = []
+    expected = list(before.inputs)
+    assigned = set()
+    for role, value in values.items():
+        site = _question_input_span(previous, before, role)
+        if site is None:
+            return None
+        index, start, stop = site
+        supplied = previous[start:stop].replace("−", "-")
+        if (index in assigned or type(before.inputs[index]) is not int
+                or not re.fullmatch(r"[+-]?[0-9]{1,10}", supplied) or int(supplied) != before.inputs[index]):
+            return None
+        # Supersede a previous spoken correction to this operand as a unit.
+        start = repairs.get((start, stop), start)
+        if reading and start < reading.question_span[0]:
+            return None
+        edits.append((start, stop, value))
+        assigned.add(index)
+        expected[index] = value
+    combined = previous
+    boundary = len(previous)
+    for start, stop, value in sorted(edits, reverse=True):
+        if stop > boundary:
+            return None
+        combined = combined[:start] + str(value) + combined[stop:]
+        boundary = start
     if read_observation_prediction(combined) is None:
         return None
     after = _read_question(combined)
-    if after.passage is None or (
-        before.observations, before.fields, before.target, before.reference,
-        reading.input_columns, reading.target_column, reading.units,
-    ) != (
-        after.observations, after.fields, after.target, after.reference,
-        after.passage.input_columns, after.passage.target_column, after.passage.units,
+    if (before.observations, before.fields, before.target, before.reference) != (
+        after.observations, after.fields, after.target, after.reference
     ):
         return None
-    expected = (*before.inputs[:index], value, *before.inputs[index + 1:])
-    return combined if after.inputs == expected else None
+    if reading is None:
+        if after.passage is not None:
+            return None
+    elif after.passage is None or (
+        reading.input_columns, reading.target_column, reading.units
+    ) != (after.passage.input_columns, after.passage.target_column, after.passage.units):
+        return None
+    return combined if after.inputs == tuple(expected) else None
 
 
 def potential_observation_followup(said: str) -> bool:
@@ -748,7 +790,7 @@ def continue_observations(
         return None
     before = _read_question(previous)
     if revision := read_input_revision(said):
-        return _revise_question(previous, before, *revision) if allow_input_revision else None
+        return _revise_question(previous, before, revision) if allow_input_revision else None
     count = before.passage.sentences_per_case if before.passage else 1
     if before.passage and before.passage.question_span:
         start, stop = before.passage.question_span

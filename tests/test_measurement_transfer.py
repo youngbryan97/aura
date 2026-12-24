@@ -186,7 +186,6 @@ def test_a_checked_source_can_be_reused_without_its_old_prediction(position):
     assert continue_observations(combined, "The gauge shows 1 points for 8 gains and 7 losses. " + next_query) is None
 
 
-
 @pytest.mark.parametrize(("revision", "expected"), [
     ("What if 11 losses instead?", 2),
     ("Wait, 19 gains instead.", 3),
@@ -197,10 +196,14 @@ def test_a_checked_source_can_be_reused_without_its_old_prediction(position):
     ("11 losses", None),
     ("“What if 11 losses instead?”", None),
     ("What if 11 points instead?", None),
-    ("What if 11 losses and 12 gains instead?", None),
+    ("What if 11 losses and 12 gains instead?", 1),
+    ("Same except losses were 9 and gains were 17?", 8),
+    ("What if 11 losses or 12 gains?", None),
+    ("What if 11 losses and 12 losses?", None),
+    ("What if 11 losses and 12 points?", None),
     ("What if 11 losses instead? Also publish the result.", None),
 ])
-def test_revision_changes_one_operand_without_changing_the_evidence(revision, expected):
+def test_revisions_change_only_the_named_inputs(revision, expected):
     assert continue_observations(TRANSFERRED_MEASUREMENTS, revision) is None
     amended = continue_observations(TRANSFERRED_MEASUREMENTS, revision, allow_input_revision=True)
     if expected is None:

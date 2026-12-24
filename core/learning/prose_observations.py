@@ -70,6 +70,25 @@ def read_named_values(text: str, *, exact_rational: bool = False) -> NamedValues
     return values
 
 
+def named_value_spans(text: str) -> dict[str, tuple[int, int]]:
+    """Return the exact value spans of a complete named condition."""
+    spans = {}
+    start = 0
+    for boundary in (*_CONJUNCTION.finditer(text), None):
+        stop = len(text) if boundary is None else boundary.start()
+        clause = text[start:stop]
+        label, _ = _valued_clause(clause, exact_rational=True)
+        if label in spans:
+            raise ValueError(f"The value for {label!r} was given twice.")
+        match = _COPULA.fullmatch(clause.strip())
+        offset = start + len(clause) - len(clause.lstrip())
+        left, right = match.span("value")
+        spans[label] = (offset + left, offset + right)
+        if boundary is not None:
+            start = boundary.end()
+    return spans
+
+
 def split_conditional(sentence: str) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))
