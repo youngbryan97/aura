@@ -22,6 +22,7 @@ to be checked against the tool's own form and her authority before anything is d
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,8 +31,9 @@ from typing import Any, get_args, get_origin
 
 import numpy as np
 
+from core.cognition.explicit_role_addresses import adjacent_roles
 from core.cognition.said_without_its_name import only_described, stands_for_what_was_named_before
-from core.cognition.units_asked_about import number_role, unit_asked_in, unit_role
+from core.cognition.units_asked_about import nominal_role, number_role, unit_asked_in, unit_role
 from core.cognition.values_in_words import (
     NEEDS_A_PLACE,
     _in_its_unit,
@@ -246,7 +248,39 @@ def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mappin
     return [one.at, target_span]
 
 
-def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *, occupied: Iterable[str] = ()) -> dict[str, Held] | None:
+def _quote_bindings(way: _Way, exact: Sequence[Held], held: Sequence[Held], said: str) -> dict[tuple[int, int], str] | None:
+    """Only the request can name a literal's role. The form can identify which field that role belongs to."""
+    quotes = {one.at: one.value for one in exact if one.sort == "quoted words" and one.at is not None}
+    labelled: dict[tuple[int, int], set[str]] = {}
+    for one in held:
+        if (one.sort == "quoted words" and one.at in quotes and one.value == quotes[one.at]
+                and not (one.outside or one.reference or one.asks) and one.antecedent is None
+                and one.source == "what was said"):
+            roles = {one.role_label, one.role_designation} - {""}
+            if roles:
+                labelled.setdefault(one.at, set()).update(roles)
+    fields: dict[str, list[str]] = {}
+    for name in way.wanted.takes:
+        if name in way.asked_for and (role := nominal_role(way.asked_for[name])):
+            fields.setdefault(role, []).append(name)
+    if quotes and fields and said:
+        for span, roles in adjacent_roles(said, exact, fields.keys()).items():
+            labelled.setdefault(span, set()).update(roles)
+    if not labelled or all(roles.isdisjoint(fields) for roles in labelled.values()):
+        return {}
+    pinned = {}
+    for span, roles in labelled.items():
+        if len(roles) != 1 or roles.isdisjoint(fields):
+            return None
+        role, = roles
+        if len(fields[role]) != 1:
+            return None
+        pinned[span], = fields[role]
+    return pinned
+
+
+def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *, occupied: Iterable[str] = (),
+            held: Sequence[Held] = (), said: str = "") -> dict[str, Held] | None:
     """Each exact thing in one input, by how well it answers that input's question; None where one that needs a place has none.
     One that is only a part of the words that answer an input is left to them: "run wc -l /tmp/a.txt inside /tmp".
 
@@ -257,6 +291,9 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     names = [name for name in way.wanted.takes if name in way.asked_for and name not in occupied]
     if not ones:
         return {}
+    pinned = _quote_bindings(way, ones, held, said) if answers and (held or said) else {}
+    if pinned is None:
+        return None
     wordy = [name for name in names if way.takes_words(name)]
     roles = {}
     if answers and any(one.sort == "number" and one.role_label and one.measure is None for one in ones):
@@ -268,6 +305,14 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     # A number may also take no input, for nothing: a column of its own for each thing, open to numbers and to parts of words.
     worth = np.full((len(ones), len(names) + len(ones)), _NEVER)
     for row, one in enumerate(ones):
+        # Fix this edge before comparing span scores. Two claims on one
+        # field cannot both fit, even if a longer text span covers one.
+        if one.at in pinned:
+            name = pinned[one.at]
+            if name not in names or way.as_the_input(name, one) is None:
+                return None
+            worth[row, names.index(name)] = 0.0
+            continue
         declared = roles.get(one.role_label, ()) if one.sort == "number" and one.measure is None else ()
         for column, name in enumerate(names):
             if declared and name not in declared:
@@ -548,7 +593,9 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
         return None
     if separate:
         exact = [one for one in exact if all(apart(one.at, span) for span in separate)]
-    placed = _placed(way, exact, answers, occupied=given if separate else ())
+    digest = hashlib.sha256(said.encode()).hexdigest()
+    local = [one for one in held if one.utterance_digest == digest]
+    placed = _placed(way, exact, answers, occupied=given if separate else (), held=local, said=said)
     if placed is None or placed.keys() & given.keys():
         return None
     given |= {name: way.as_the_input(name, one) for name, one in placed.items()}

@@ -8,16 +8,41 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.cognition.what_each_input_is import _role_label
+from core.cognition.what_each_input_is import _role_label, _role_words
 from core.engineering.units import QuantityInput
 from core.language.english_grammar import parse
 
-__all__ = ["number_role", "unit_asked_in", "unit_role"]
+__all__ = ["nominal_role", "number_role", "unit_asked_in", "unit_role"]
 
 
 def _counts(document: Any) -> list[Any]:
     return [word for word in document if word.lemma_ == "many" and word.head.pos_ == "NOUN"
             and any(child.lemma_ == "how" and child.dep_ == "advmod" for child in word.children)]
+
+
+def nominal_role(question: str) -> str:
+    """Use the whole nominal in a field question. Never drop a qualifying clause."""
+    if not question.casefold().startswith(("which ", "what ")) or not question.endswith("?"):
+        return ""
+    doc = parse(question)
+    if (not doc or len(doc) < 3 or doc[-1].text != "?" or doc[0].lower_ not in {"which", "what"}
+            or doc[0].tag_ not in {"WDT", "WP"}):
+        return ""
+    head = doc[-2]
+    if head.pos_ != "NOUN":
+        return ""
+    words = _role_words(head)
+    start = words[0].i
+    if [word.i for word in words] != list(range(start, head.i + 1)):
+        return ""
+    if any(word.dep_ not in {"amod", "compound"} for word in words[:-1]):
+        return ""
+    if start == 1 and doc[0].head == head:
+        return _role_label(head)
+    if (start == 3 and doc[1].lemma_ == "be" and doc[1].tag_ in {"VBP", "VBZ"}
+            and doc[2].dep_ == "det" and doc[2].head == head and "Art" in doc[2].morph.get("PronType")):
+        return _role_label(head)
+    return ""
 
 
 def number_role(question: str) -> str:
