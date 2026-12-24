@@ -245,6 +245,18 @@ builds above predate the changes.
   task is rejected without refitting on the checks. This can cost coverage.
   [Transfer and isolation checks](../tests/test_retained_procedure_transfer.py)
 
+- The same prediction worker can follow an unfamiliar verb across
+  observations or use a column order declared in the request. It keeps
+  source spans for input values and spoken corrections. In owner chat,
+  when two rules disagreed, it asked for one measurement and bound the
+  reply to that experiment. The bounded search checks already observed
+  values first in its last round. It preserves intermediate results that
+  may still contribute to a fitting program. Agreement remains limited
+  to the admitted operations and observation budget.
+  [Predicate checks](../tests/test_measured_predicates.py) ·
+  [Notebook checks](../tests/test_ordered_observations.py) ·
+  [Dialogue checks](../tests/test_separating_measurement.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

@@ -24,6 +24,8 @@ COUPLED = (
     "size=9, trim=9 -> echo=9. size=11, trim=11 -> echo=11. "
     "What is the echo when trim=13 and size=3?"
 )
+ORDERED = "(size, trim) -> echo: (5, 4) gave 10. (12, -1) gave 24. (0, 5) gave 0. (8, 7) gave 16. " \
+          "What is the echo for trim=2 and size=-9?"
 
 
 @pytest.mark.parametrize(("source", "candidate", "reading", "expected"), [
@@ -98,6 +100,7 @@ def test_a_mention_or_guess_cannot_supply_the_observation(words):
     (MAGNITUDE, "I got 10.", "9"), (MAGNITUDE, "-10", "-9"),
     (REORDER, "It was [1, 6].", "[1, 6]"), (REORDER, "[6, 6, 1]", "[6, 1, 6]"),
     (COUPLED, ("I got 2.", "It was 1."), "2"),
+    (ORDERED, "I got 18.", "18"),
 ])
 async def test_a_fragment_binds_to_the_measurement_requested_in_the_delivered_reply(
     source, answer, expected, monkeypatch, tmp_path,

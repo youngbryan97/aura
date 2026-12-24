@@ -152,6 +152,7 @@ class ProcedureObservationPool:
     hypotheses: tuple[tuple[tuple[SemanticValue, ...], Program], ...]
     evaluated: int
     complete: bool
+    required: tuple[tuple[int, SemanticValue], ...] = ()
 
     def choose(
         self, support: tuple[TaskInstance, ...], *, observations_left: int = 1,
@@ -169,6 +170,8 @@ class ProcedureObservationPool:
         }
         if len(normalized) != len(support) or not normalized.keys() <= set(self.rows):
             raise ValueError("support must identify distinct observations in the compiled pool")
+        if any(normalized.get(self.rows[i]) != value for i, value in self.required):
+            raise ValueError("support must preserve every observation used to restrict the pool")
         kinds = {type(output) for output in normalized.values()}
         if len(kinds) > 1:
             raise ValueError("observed output types must agree")
@@ -246,8 +249,13 @@ def _inputs(values: tuple[Any, ...]) -> tuple[SemanticValue, ...]:
 def compile_observation_pool(
     inputs: tuple[tuple[SemanticValue, ...], ...], *,
     depth: int = 2, fuel: int = _MAX_FIT_VALUES,
+    required: tuple[TaskInstance, ...] = (),
 ) -> ProcedureObservationPool:
-    """Enumerate predictions once for the currently admitted pool and grammar."""
+    """Enumerate the grammar on the pool, optionally conditional on fixed observations.
+
+    Only the last frontier can be rejected after a single contradiction.
+    A failing intermediate may still be part of a consistent calculation.
+    """
     if type(depth) is not int or not 1 <= depth <= 3 or type(fuel) is not int or not 1 <= fuel <= _MAX_FIT_VALUES:
         raise ValueError("observation selection exceeds its declared computation budget")
     if not 1 <= len(inputs) <= _MAX_ROWS:
@@ -261,6 +269,12 @@ def compile_observation_pool(
     signature = tuple(map(type, rows[0]))
     if any(tuple(map(type, row)) != signature for row in rows):
         raise ValueError("example and probe types must agree")
+    if len(required) > len(rows):
+        raise ValueError("too many required observations")
+    fixed = {rows.index(_inputs(item.inputs)): normalize_semantic_value(item.output) for item in required}
+    if len(fixed) != len(required) or len({type(value) for value in fixed.values()}) > 1:
+        raise ValueError("required observations need distinct rows and one output type")
+    check_first = (*fixed, *(i for i in range(len(rows)) if i not in fixed))
 
     bank: list[tuple[list[Any], Program]] = []
     # Primitive outputs are exact integers, immutable sequences or the
@@ -279,21 +293,31 @@ def compile_observation_pool(
     complete = True
     # Preserve undefined values in intermediate vectors. A compositional
     # candidate must be defined on the whole declared pool to enter the result.
-    for _ in range(depth):
+    for level in range(depth):
         end = len(bank)
+        last = bool(fixed) and level == depth - 1
         for primitive in PRIMITIVES:
             for positions in _new_arguments(
                 primitive.arity, start, end, commutative=primitive.commutative_on_exact_values,
             ):
-                if evaluated + len(rows) > fuel or len(bank) >= _MAX_VECTOR_COUNT:
+                if len(bank) >= _MAX_VECTOR_COUNT or (not last and evaluated + len(rows) > fuel):
                     complete = False
                     break
-                evaluated += len(rows)
-                values = []
-                for index in range(len(rows)):
+                values = [_UNDEFINED] * len(rows)
+                for index in check_first:
+                    if evaluated == fuel:
+                        complete = False
+                        break
+                    evaluated += 1
                     args = tuple(bank[position][0][index] for position in positions)
                     value = _UNDEFINED if any(arg is _UNDEFINED for arg in args) else primitive.fn(*args)
-                    values.append(value)
+                    if last and index in fixed and value != fixed[index]:
+                        break
+                    values[index] = value
+                if not complete:
+                    break
+                if last and any(values[i] != expected for i, expected in fixed.items()):
+                    continue
                 if all(value is _UNDEFINED for value in values):
                     continue
                 key = tuple(values)
@@ -309,8 +333,9 @@ def compile_observation_pool(
     hypotheses = tuple(
         (tuple(values), program) for values, program in bank
         if all(value is not _UNDEFINED and type(value) is type(values[0]) for value in values)
+        and all(values[i] == expected for i, expected in fixed.items())
     )
-    return ProcedureObservationPool(rows, hypotheses, evaluated, complete)
+    return ProcedureObservationPool(rows, hypotheses, evaluated, complete, tuple(fixed.items()))
 
 
 def what_to_observe(

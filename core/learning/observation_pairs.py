@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
+from core.language.word_forms import same_lexeme_inflected
 from core.learning.prose_observations import _INTEGER, _SEQUENCE, reported_value, valid_label
 from core.learning.semantic_program_ir import SemanticValue, semantic_value_to_json
 
@@ -45,6 +46,17 @@ _SOURCE = re.compile(
 )
 _DIVIDER = re.compile(r"\s+([|:•⋮◇◆·※]{1,6})\s+")
 
+# In a question with a pronominal subject the predicate itself can name
+# the reading. Require the actual reports to establish the same relation.
+_WORD = r"[^\W\d_]+"
+_RELATION = re.compile(
+    rf"(?:(?:any idea|do you know|can you tell me|could you tell me) )?"
+    rf"what(?: number| value| list)? "
+    rf"(?:(?:will|does|would|did) it|it(?:['’]ll| will| would| did)) (?P<verb>{_WORD}) "
+    rf"(?:(?:if|when) i (?P<act>{_WORD}(?: in| on| into| up)?)|for|from|with) @"
+)
+_SETUP = re.compile(rf"i (?:got (?:the|my) (?P<device>{_ROLE}) working|(?:tried|tested) (?:the|my) (?P<tested>{_ROLE}))")
+
 
 @dataclass(frozen=True, slots=True)
 class PairReading:
@@ -56,12 +68,14 @@ class PairReading:
     query: SemanticValue | None
     speech: AccountedSpeech
     layouts: tuple[tuple[str, bool], ...]
+    relation: str = ""
 
     def evidence(self) -> dict:
         return {
             "schema": "aura.directed_pairs.v1", "field": self.field, "outcome": self.outcome,
             "value_spans": [[list(a), list(b)] for a, b in self.spans],
             "question_input": list(self.question) if self.question else None,
+            **({"observed_predicate": self.relation} if self.relation else {}),
             "learned_columns": {symbol: [self.outcome, self.field] if reverse else [self.field, self.outcome]
                                 for symbol, reverse in self.layouts},
             "cases": [[semantic_value_to_json(a), semantic_value_to_json(b)] for a, b in self.rows],
@@ -75,9 +89,12 @@ class _Frame:
     outcome: str
     verb: str = ""
     action: str = ""
+    relation: bool = False
 
     def direction(self, clause: str, records: set[str], devices: set[str]) -> tuple[bool, bool] | None:
         """Return (reversed, shares an anchor with the question)."""
+        if self.relation:
+            return _relation_direction(self, clause)
         if same := re.fullmatch(rf"on the same (?P<device>{_ROLE}) i (?:also )?got @ from @", clause):
             if same["device"] in devices | {"machine", "device"}:
                 return True, False
@@ -131,9 +148,38 @@ def _role(phrase: str) -> str:
     return phrase
 
 
+def _relation_direction(frame: _Frame, clause: str) -> tuple[bool, bool] | None:
+    """Unify an utterance with the question before examining either number.
+
+    The input may precede the predicate, or follow a reporting clause
+    with an explicit source preposition. Adjacent reports can omit the
+    subject. A new named subject cannot take over an existing relation.
+    """
+    clause = clause.removeprefix("then ")
+    if clause == f"{frame.field} @ -> {frame.outcome} @":
+        return False, False
+    backwards = re.fullmatch(rf"it (?P<verb>{_WORD}) @ (?:for|from|with) @", clause)
+    if backwards and same_lexeme_inflected(frame.verb, backwards["verb"]):
+        return True, True
+    reported = re.fullmatch(
+        rf"(?:(?:i )?(?P<action>{_WORD})(?P<particle> in| on| into| up)? )?"
+        rf"@(?:(?:,| and)? it)? (?P<verb>{_WORD}) @", clause,
+    )
+    if not reported or not same_lexeme_inflected(frame.verb, reported["verb"]):
+        return None
+    if reported["action"]:
+        verb, _, particle = frame.action.partition(" ")
+        if (not verb or not same_lexeme_inflected(verb, reported["action"])
+                or particle != (reported["particle"] or "").strip()):
+            return None
+    return False, True
+
+
 def _frame(question: str) -> _Frame:
     if named := _NAMED.fullmatch(question):
         return _Frame(_role(named["name"]), _role(named["out"]))
+    if relation := _RELATION.fullmatch(question):
+        return _Frame("input", _role(relation["verb"]), relation["verb"], relation["act"] or "", True)
     if not (ask := _QUESTION.fullmatch(question)):
         raise ValueError("The question must identify one result and one input.")
     subject = ask["subject"] or ask["embedded"]
@@ -207,6 +253,7 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
     records = set()
     devices = set()
     cursor = 0
+    setup = False
     for match in _SENTENCE.finditer(masked):
         if masked[cursor:match.start()].strip():
             raise ValueError("There is material outside the reported readings.")
@@ -221,6 +268,10 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
             query = 2 * len(items)
             continue
         body = body.rstrip(".;").strip()
+        if asking and not items and not setup and (trial := _SETUP.fullmatch(body)):
+            _role(trial["device"] or trial["tested"])
+            setup = True
+            continue
         if not asking and not items and frame is None and (head := _HEADING.fullmatch(body)):
             frame = _Frame(*map(_role, head.groups()))
             continue
@@ -245,6 +296,10 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
         return v
 
     linked = not asking
+    anchors = 0
+    action_seen = False
+    if setup and not frame.relation:
+        raise ValueError("The context does not establish a common measured predicate.")
     spans, rows = [], []
     layouts: dict[str, bool] = {}
     # When retaining a procedure, check rows cannot teach the source grammar.
@@ -256,16 +311,21 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
     for number, (clause, pair) in enumerate(items):
         if len(pair) != 2:
             raise ValueError("A reported pair is incomplete.")
-        order = _columns(frame, clause, layouts, learn=number < train)
+        order = None if frame.relation else _columns(frame, clause, layouts, learn=number < train)
         reading = frame.direction(clause, records, devices) if order is None else (order, True)
         if not reading:
             raise ValueError("The direction of an observed pair is ambiguous.")
         reverse, shares_anchor = reading
         first, second = reversed(pair) if reverse else pair
         linked |= shares_anchor
+        anchors += int(shares_anchor)
+        if frame.relation and shares_anchor and not reverse:
+            action_seen |= not clause.removeprefix("then ").startswith("@")
         rows.append((value(first), value(second)))
         spans.append((first.span(), second.span()))
-    if (not linked or len({x for x, _ in rows}) != len(rows)
+    if frame.relation and frame.action and not action_seen:
+        raise ValueError("The input action must occur in the reports.")
+    if (not linked or (frame.relation and anchors < 2) or len({x for x, _ in rows}) != len(rows)
             or len({(type(x), type(y)) for x, y in rows}) != 1):
         raise ValueError("The observations need common roles, distinct inputs and consistent types.")
     request = literals[query] if query is not None else None
@@ -273,4 +333,5 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
     if request and type(given) is not type(rows[0][0]):
         raise ValueError("The new input must have the observed type.")
     return PairReading(frame.field, frame.outcome, tuple(rows), tuple(spans),
-                       request.span() if request else None, given, speech, tuple(layouts.items()))
+                       request.span() if request else None, given, speech, tuple(layouts.items()),
+                       frame.verb if frame.relation else "")

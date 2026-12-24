@@ -10,6 +10,36 @@ from core.learning.active_procedure import compile_observation_pool, what_to_obs
 from core.learning.procedure_induction import ProcedureInducer, TaskInstance, accuracy
 
 
+@pytest.mark.parametrize("rows, outputs", [
+    (((3,), (-2,), (0,), (8,)), (9, 0)),
+    ((((3, 7),), ((0, 1, 2),), ((2,),), ((5, 3),)), ((7, 3), (2,))),
+    (((1, 4), (-5, 3), (7, 2), (8, 11)), (25, 81)),
+])
+def test_fixed_observations_preserve_every_matching_program_and_drop_only_nonmatches(rows, outputs):
+    support = (TaskInstance(rows[2], outputs[1]), TaskInstance(rows[0], outputs[0]))
+    full = compile_observation_pool(rows)
+    restricted = compile_observation_pool(rows, required=support)
+    assert full.complete and restricted.complete and restricted.evaluated < full.evaluated
+    assert restricted.hypotheses
+    assert restricted.hypotheses == tuple(
+        (v, p) for v, p in full.hypotheses if (v[0], v[2]) == outputs
+    )
+    restricted.choose(support)
+    for changed in (support[:1], (*support[:1], TaskInstance(rows[0], 17))):
+        with pytest.raises(ValueError):
+            restricted.choose(changed)
+    limited = compile_observation_pool(rows, required=support, fuel=restricted.evaluated - 1)
+    assert not limited.complete and limited.choose(support).consensus is None
+
+
+def test_fixed_observations_cannot_contradict_the_declared_pool():
+    rows = ((1,), (3,), (9,))
+    for support in ((TaskInstance((2,), 1),), (TaskInstance((1,), 3),) * 2,
+                    (TaskInstance((1,), 3), TaskInstance((3,), [1]))):
+        with pytest.raises(ValueError):
+            compile_observation_pool(rows, required=support)
+
+
 def _population():
     rng = random.Random(291)
     fixtures = (

@@ -92,7 +92,7 @@ def separating_measurement(
         return None
     best = None
     for trial, probe in enumerate(islice(_neighborhood(inputs, observed), _MAX_TRIALS), 1):
-        pool = compile_observation_pool((*observed, inputs, probe), depth=depth)
+        pool = compile_observation_pool((*observed, inputs, probe), depth=depth, required=rows)
         if not pool.complete:
             continue
         branches: dict[SemanticValue, dict[SemanticValue, Program]] = {}

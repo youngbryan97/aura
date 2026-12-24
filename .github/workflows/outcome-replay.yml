@@ -31,13 +31,20 @@ on:
       - core/reasoning/linear_arithmetic.py
       - tests/test_count_relations.py
       - core/cognition/observation_prediction.py
+      - core/cognition/prediction_disagreement.py
       - core/cognition/boolean_law.py
       - core/learning/active_procedure.py
       - core/learning/semantic_program_ir.py
       - core/learning/observed_procedure.py
       - core/learning/prose_observations.py
       - core/learning/repeated_observations.py
+      - core/learning/observation_pairs.py
+      - core/learning/ordered_observations.py
+      - core/learning/separating_measurement.py
       - tests/test_prose_observations.py
+      - tests/test_ordered_observations.py
+      - tests/test_measured_predicates.py
+      - tests/test_active_procedure_acquisition.py
 permissions:
   contents: read
 jobs:
@@ -52,7 +59,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0
+      - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0 snowballstemmer==3.0.1
       - shell: bash
         run: python tools/replay_outcome_transfer.py | tee outcome-replay.json
       - name: Learn, score and verify fresh SQLite transactions
@@ -70,6 +77,14 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
             tests/test_prose_observations.py tests/test_count_relations.py
+      - name: Read unfamiliar measurements and replay their computations
+        shell: bash
+        run: |
+          export AURA_STATE_ROOT="$RUNNER_TEMP/measurement-replay-state"
+          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
+            --junitxml=outcome-measurements.xml \
+            tests/test_ordered_observations.py tests/test_measured_predicates.py \
+            tests/test_active_procedure_acquisition.py -k 'not owner_route and not registered_worker and not selected_observations'
       - name: Observe and replay offline Chromium trials
         shell: bash
         run: |
@@ -85,4 +100,5 @@ jobs:
             outcome-replay.json
             outcome-sqlite.xml
             outcome-prose.xml
+            outcome-measurements.xml
             outcome-browser.xml

@@ -107,6 +107,11 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
             text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS, allow_sequences=allow_sequences,
         )
     except ValueError:
+        if "(" in original and ")" in original:
+            from core.learning.ordered_observations import ordered_examples
+
+            fields, outcome, rows, evidence = ordered_examples(original, max_rows=2 * MAX_ROWS)
+            return partition_named_rows(fields, outcome, rows), evidence
         if allow_sequences and text.partition("\n")[0].strip().endswith(":"):
             from core.learning.observation_pairs import read_pairs
 

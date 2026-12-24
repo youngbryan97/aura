@@ -184,7 +184,12 @@ def _read_question(text: str) -> _Question:
         try:
             reading = read_pairs(text, asking=True, max_rows=_MAX_ROWS - 1)
         except ValueError:
-            raise original from None
+            from core.learning.ordered_observations import ordered_question
+
+            try:
+                return _aligned_question(ordered_question(text, _MAX_ROWS - 1))
+            except ValueError:
+                raise original from None
         if reading.query is None:
             raise original
         cases = tuple(TaskInstance((x,), y) for x, y in reading.rows)
@@ -419,7 +424,11 @@ def _candidates(
 
     rows = tuple(dict.fromkeys([*(one.inputs for one in observations), inputs]))
     positions = {values: index for index, values in enumerate(rows)}
-    pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS)
+    # Transfer can repeat an observation across both sources. If they
+    # disagree on the same input, the checks below reject every program.
+    distinct = tuple(dict.fromkeys(observations))
+    required = distinct if len({one.inputs for one in distinct}) == len(distinct) else ()
+    pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS, required=required)
     checks = [(positions[one.inputs], one.output) for one in observations]
     target = positions[inputs]
     expected_type = type(observations[0].output)
@@ -547,7 +556,8 @@ def _what_was_read(question: _Question, text: str) -> str:
         reading = "I assumed each unit kept its earlier meaning in the shorter question. " + reading
     if question.passage and question.passage.correspondences:
         pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
-        reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
+        alignment = "Assuming the same rule carries across your analogy" if question.reference else "I matched the names you supplied"
+        reading = f"{alignment} ({pairs}). " + reading
     repairs = question.passage.repairs if question.passage else ()
     if question.speech is not None:
         repairs = question.speech.repairs
@@ -875,15 +885,16 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
     if read_observation_prediction(previous) is None:
         return None
     before = _read_question(previous)
-    if before.passage or type(value) is not type(before.observations[0].output):
+    if (before.passage and not before.passage.ordered_rows) or type(value) is not type(before.observations[0].output):
         return None
     _, _, question, proof = predict_from_observations({"text": previous})
     proposal = proof.get("proposed_observation")
     if (not proposal or not proposal.get("selected_trial") or proof["status"] != "unresolved"
             or question != delivered or proposal["fields"] != list(before.fields)):
         return None
-    settings = ", ".join(f"{key}={v}" for key, v in zip(before.fields, proposal["inputs"], strict=True))
-    note = f"{settings} -> {before.target}={semantic_value_to_json(value)}."
+    if before.passage and before.passage.ordered_rows:
+        settings = ", ".join(map(str, proposal["inputs"]))
+        return _continue(previous, before, f"({settings}) -> {value}.", False, False, proof)
     if before.pairs:
         extra = f"{before.fields[0]} {proposal['inputs'][0]} -> {before.target} {semantic_value_to_json(value)}."
         combined = previous.rstrip() + (" " if previous.rstrip().endswith(("?", ".")) else ". ") + extra
@@ -895,6 +906,8 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
                 and after.observations == (*before.observations, expected)):
             return combined
         return None
+    settings = ", ".join(f"{key}={v}" for key, v in zip(before.fields, proposal["inputs"], strict=True))
+    note = f"{settings} -> {before.target}={semantic_value_to_json(value)}."
     return _continue(previous, before, note, False, False, proof)
 
 

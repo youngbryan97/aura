@@ -43,7 +43,7 @@ def disagreement(
     plan = separating_measurement(
         question.observations, question.inputs, predictions=frozenset(value for value, _ in viable),
         depth=depth,
-    ) if not question.passage else None
+    ) if question.passage is None or question.passage.ordered_rows else None
     if plan:
         first, second = plan.witnesses
     else:

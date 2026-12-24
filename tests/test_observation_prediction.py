@@ -503,3 +503,14 @@ def test_omitted_periods_on_complete_notebook_lines_and_wrapped_clauses():
     ])
     result = predict_from_observations({"text": lines})
     assert result[1] == "33" and result[3]["status"] == "proved"
+
+
+def test_two_sources_may_repeat_a_reading_but_cannot_disagree_on_it():
+    from core.cognition.observation_prediction import _candidates
+    from core.learning.procedure_induction import TaskInstance
+
+    observed = tuple(TaskInstance((x,), 2 * x) for x in (-3, 0, 1, 8))
+    pool, viable = _candidates((*observed, observed[0]), (7,))
+    assert pool.complete and {value for value, _ in viable} == {14}
+    pool, viable = _candidates((*observed, TaskInstance((-3,), 6)), (7,))
+    assert pool.complete and not viable
