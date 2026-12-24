@@ -17,8 +17,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Asked", "asked_by", "begin_request_reading", "carried", "clear", "hold", "hold_not_theirs", "in_request_reading",
-           "is_done_and_not_said", "licensed", "not_read", "not_theirs", "take", "this_turn", "was_not_read"]
+__all__ = ["Asked", "a_text_was_asked_for", "asked_by", "begin_request_reading", "carried", "clear", "hold", "hold_not_theirs", "in_request_reading",
+           "is_done_and_not_said", "licensed", "not_read", "not_theirs", "take", "this_turn", "was_not_read",
+           "words_of_this_turn"]
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,10 @@ _THIS_TURN: contextvars.ContextVar[Asked | None] = contextvars.ContextVar("aura_
 _UNREAD: contextvars.ContextVar[str] = contextvars.ContextVar("aura_this_turn_unread", default="")
 #: The sentences of this turn that ask her for an act, where none of its words were the speaker's own.
 _NOT_THEIRS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("aura_this_turn_not_theirs", default=())
+
+
+#: In a worker, the words of the job it was given where they ask for a text that is not about her.
+_FOR_A_TEXT: contextvars.ContextVar[str] = contextvars.ContextVar("aura_a_text_is_asked_for", default="")
 
 
 @dataclass(slots=True)
@@ -160,6 +165,18 @@ def this_turn() -> Asked | None:
     return _THIS_TURN.get() if frame is None else None if frame.closed else frame.asked
 
 
+def words_of_this_turn() -> str:
+    """The words of the turn being answered, read for what they ask or not; "" outside a turn."""
+    current = this_turn()
+    return current.said if current is not None else _unread_words()
+
+
+def a_text_was_asked_for(text: Any) -> bool:
+    """In a worker, whether it was told that these words ask for a text that is not about her."""
+    held, key = _FOR_A_TEXT.get(), _words(text)
+    return bool(held and key) and held in key
+
+
 def asked_by(text: Any) -> Asked | None:
     """What was read of these words, where they are a turn's own words or a part of them."""
     key = _words(text)
@@ -191,6 +208,7 @@ def carried(words: Any) -> dict[str, Any] | None:
 def take(job: Any) -> None:
     """The reading a job carries, held while it is done; nothing held where it carries none."""
     clear()
+    _FOR_A_TEXT.set(_words(job.get("a_text")) if isinstance(job, dict) else "")
     if isinstance(job, dict) and str(job.get("said") or "").strip():
         if job.get("unread") is True:
             not_read(job["said"])

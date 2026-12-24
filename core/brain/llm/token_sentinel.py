@@ -603,12 +603,10 @@ class TokenSentinel:
     ) -> InterventionSignal:
         """Classify ontology without treating partial language as a claim."""
         try:
-            from core.conversation.ontology_grounding import (
-                OntologyGroundingStatus,
-                detect_unsupported_embodiment_claim,
-            )
+            from core.conversation.ontology_grounding import OntologyGroundingStatus
+            from core.conversation.who_says_i import claims_a_body_or_a_past
 
-            grounding = detect_unsupported_embodiment_claim(
+            grounding = claims_a_body_or_a_past(
                 self._reply(),
                 prompt=self._prompt,
                 complete=complete,

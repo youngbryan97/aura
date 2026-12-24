@@ -60,10 +60,10 @@ from core.conversation.closed_answer import adds_nothing_to_the_question, hands_
 from core.conversation.escaped_controls import has_escaped_whitespace_artifact
 from core.conversation.local_calendar import conflicts_with_local_calendar
 from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
-from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import gives_the_answer_asked_for, unanswered_question_parts
 from core.conversation.requested_reply_shape import reply_scope_text
 from core.conversation.what_a_record_vouches_for import call_returned, founded_by
+from core.conversation.who_says_i import claims_a_body_or_a_past
 from core.conversation.word_markers import names_any
 from core.dialogue import shared_history
 from core.dialogue.referents import borrowed_first_person_spans
@@ -6598,7 +6598,7 @@ def _model_text_integrity_reasons(
     if user_facing and _has_unsupported_external_provider_path_claim(prompt, raw):
         reasons.append("unsupported_external_provider_path_claim")
     if user_facing:
-        grounding = detect_unsupported_embodiment_claim(raw, prompt=prompt)
+        grounding = claims_a_body_or_a_past(raw, prompt=prompt)
         if not grounding.ok:
             reasons.append("unsupported_embodiment_claim")
     if user_facing and _requires_self_claim_evidence_boundary(prompt):

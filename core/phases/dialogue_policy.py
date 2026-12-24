@@ -5,7 +5,6 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, replace
 
-from core.conversation.ontology_grounding import detect_unsupported_embodiment_claim
 from core.conversation.request_coverage import unanswered_question_parts
 from core.conversation.response_reliability import contains_prompt_artifact
 from core.conversation.said_in_a_loop import (
@@ -13,7 +12,9 @@ from core.conversation.said_in_a_loop import (
     goes_round_in_a_loop,
     without_the_extra_rounds,
 )
+from core.conversation.who_says_i import claims_a_body_or_a_past
 from core.runtime.capability_turn import skill_result_is_current
+from core.runtime.what_this_turn_asks import words_of_this_turn
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 logger = logging.getLogger(__name__)
@@ -477,7 +478,7 @@ def validate_dialogue_response(
             violations.append("corrupted_language")
         if goes_round_in_a_loop(body):
             violations.append("intra_response_repetition")
-        if not detect_unsupported_embodiment_claim(body).ok:
+        if not claims_a_body_or_a_past(body, prompt=words_of_this_turn()).ok:
             violations.append("unsupported_embodiment_claim")
 
     if _requires_non_generic_aura_voice(contract):
