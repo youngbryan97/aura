@@ -13,15 +13,17 @@ from dataclasses import dataclass
 _OPENING = re.compile(r"\s*(?:(?:okay|ok|hey|well|um|uh|so|right)\b[\s,–—]+){1,3}", re.I)
 
 
-def _repair(number: str, following: str) -> re.Pattern[str]:
+def _repair(number: str, following: str, *, preceding: str = r"(?<!\S)") -> re.Pattern[str]:
     return re.compile(
-        rf"(?<!\S)(?P<old>{number})[ \t]*(?:—|–|,|\.{{3}})[ \t]*"
+        rf"{preceding}(?P<old>{number})[ \t]*(?:—|–|,|\.{{3}})[ \t]*"
         r"(?:sorry,?[ \t]+(?:I[ \t]+meant[ \t]+)?|I[ \t]+mean[t]?[ \t]+|make[ \t]+that[ \t]+)"
         rf"(?P<new>{number})(?={following}|$)", re.I,
     )
 
 
-_REPAIR = _repair(r"[+−-]?[0-9]{1,10}", r"\s|[?.,;]")
+_INTEGER = r"[+−-]?[0-9]{1,10}"
+_REPAIR = _repair(_INTEGER, r"\s|[?.,;]")
+_LIST_REPAIR = _repair(_INTEGER, r"\s|[?.,;\]]", preceding=r"(?:(?<!\S)|(?<=[\[,]))")
 # Only a caller whose grammar consumes the entire unit may admit an
 # attached suffix. Never split a scientific exponent, range or digit group.
 _LENGTH_REPAIR = _repair(r"[0-9]{1,20}(?:\.[0-9]{1,20})?", r"\s|[?.,;]|[a-zµμ]{1,14}\b")
@@ -38,7 +40,9 @@ class AccountedSpeech:
         return {"opening_end": self.opening_end, "repairs": [list(span) for span in self.repairs]}
 
 
-def measured_speech(text: str, *, punctuated_opening: bool = False, lengths: bool = False) -> AccountedSpeech:
+def measured_speech(
+    text: str, *, punctuated_opening: bool = False, lengths: bool = False, lists: bool = False,
+) -> AccountedSpeech:
     if not 0 < len(text) <= 4096:
         raise ValueError("This request exceeds the reading budget.")
     start = _OPENING.match(text)
@@ -50,7 +54,7 @@ def measured_speech(text: str, *, punctuated_opening: bool = False, lengths: boo
     chars = list(text.replace("−", "-"))
     chars[:opening_end] = " " * opening_end
     repairs = []
-    pattern = _LENGTH_REPAIR if lengths else _REPAIR
+    pattern = _LENGTH_REPAIR if lengths else _LIST_REPAIR if lists else _REPAIR
     for correction in pattern.finditer(text, opening_end):
         first, last = correction.span("old")
         replacement, end = correction.span("new")

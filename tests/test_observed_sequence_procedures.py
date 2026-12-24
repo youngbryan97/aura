@@ -88,3 +88,15 @@ def test_a_kept_list_procedure_replays_against_the_actual_spoken_correction():
     assert receipt["result"] == -15
     assert verifies_observed_procedure_source(spoken, "spoken cases", procedure,
                                              apply=False, retained_artifact=None)
+
+
+
+def test_an_incomplete_application_names_the_required_list_and_rejects_extra_fields():
+    status, detail, procedure = work_observed_procedure(LOOKUP, "observed cases", apply=False)
+    assert status == "checked", detail
+    request = "The sample slot is 2 and trace marks are [3, 1, 8]."
+    status, detail, receipt = work_observed_procedure(request, "incomplete case", apply=True,
+                                                    retained_artifact=procedure)
+    assert status == "open" and "result" not in receipt
+    assert "“pulse readings” (integer list)" in detail
+    assert "Unrecognized input “trace marks”" in detail

@@ -89,3 +89,12 @@ def test_spoken_repair_has_offsets_in_original_list_question_and_can_be_revised(
 def test_typed_repair_does_not_turn_a_range_into_an_observation():
     uncertain = MIXED.replace("sample slot is 1 and", "sample slot is around 0, sorry, I meant 1 and")
     assert read_observation_prediction(uncertain) is None
+
+
+def test_an_explicit_repair_can_touch_a_list_bracket():
+    said = LIST.replace("[17, -5, 6, 11]", "[0, sorry, I meant 17, -5, 6, 0, sorry, I meant 11]")
+    asked = {"text": said}
+    claim = predict_from_observations(asked)
+    assert claim[3]["result"] == [11, 6, -5, 17]
+    assert len(claim[3]["speech"]["repairs"]) == 2
+    assert passes_required_replay("prediction from observations", asked, claim)

@@ -117,7 +117,7 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
         text = (
             f"I kept a procedure with inputs **{fields}**. It reproduced the training cases "
             f"and all {checks} distinct check cases.\n\n"
-            f"Reference `{receipt_id}`. Use `Apply procedure {receipt_id} to …` "
+            f"Reference `{receipt_id}`. Use `Apply procedure <reference> to …` "
             "with a value for each input."
         )
     evidence = (request_digest, receipt_id)

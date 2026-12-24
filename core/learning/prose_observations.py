@@ -75,7 +75,7 @@ def _valued_clause(
 def sequence_speech(text: str) -> AccountedSpeech | None:
     """Account for explicit spoken replacements in a bounded list source."""
     if 0 < len(text) <= 4096 and ("[" in text or "]" in text):
-        return measured_speech(text, punctuated_opening=True)
+        return measured_speech(text, punctuated_opening=True, lists=True)
     return None
 
 

@@ -419,12 +419,23 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
             examples = retained_artifact.get("examples")
             if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
                 raise ValueError("A procedure needs retained input names to accept a prose application.") from None
-            _partitions(examples)
+            support, _ = _partitions(examples)
             fields = examples["fields"]
             spoken = sequence_speech(text)
             values = read_named_values(spoken.text if spoken else text, allow_sequences=True)
             if values.keys() != set(fields):
-                raise ValueError("The new statement must account for each retained input name.") from None
+                missing = [
+                    f"“{name}” ({'integer list' if type(value) is tuple else 'whole number'})"
+                    for name, value in zip(fields, support[0].inputs, strict=True) if name not in values
+                ]
+                extra = sorted(values.keys() - set(fields))
+                detail = "The new statement must account for each retained input name."
+                if missing:
+                    detail += " Supply " + ", ".join(missing) + "."
+                if extra:
+                    detail += " Unrecognized " + ("input " if len(extra) == 1 else "inputs ")
+                    detail += ", ".join(f"“{name}”" for name in extra) + "."
+                raise ValueError(detail) from None
             request = {"schema": INPUTS_SCHEMA, "inputs": [semantic_value_to_json(values[name]) for name in fields]}
         else:
             raise

@@ -65,6 +65,7 @@ async def test_chat_learns_and_applies_a_procedure_without_repeating_the_source(
     omitted = await ask(f"Apply procedure {ref} to The shore offset is 4.")
     assert omitted["status"] == "native_problem_unresolved"
     assert "account for each retained input name" in omitted["response"]
+    assert "“hinge load” (whole number)" in omitted["response"]
 
 
 @pytest.mark.asyncio

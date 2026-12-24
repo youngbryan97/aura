@@ -237,7 +237,9 @@ builds above predate the changes.
   one previous input and does not match the outcome. Explicit spoken
   number replacements in a list question keep their original source
   spans. The procedure reader uses the same replacements when learning
-  from observations and applying a saved procedure.
+  from observations and applying a saved procedure. Replacements
+  can apply to a list element at either bracket. An incomplete
+  application identifies the missing named inputs and their types.
   [List prediction checks](../tests/test_sequence_prediction.py)
 
   In a separate local replay, an SQLite inventory query and the system
