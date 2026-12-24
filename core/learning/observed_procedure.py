@@ -193,14 +193,14 @@ def _acquire(
     prior_artifacts: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     support, checks = _partitions(examples)
-    prior = _transfer_candidate(tuple(examples.get("fields", ())), examples.get("outcome"), support, prior_artifacts)
+    prior = _reusable_program(examples, support, prior_artifacts)
     if prior is None:
         fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(support)
         if fitted.program is None:
             raise ValueError(fitted.refusal)
         program = fitted.program
     else:
-        program, _ = prior
+        program, _, _ = prior
     # Reproduce both branches independently. A failed check cannot be used
     # to adapt the candidate on this run.
     if program.depth > MAX_SEMANTIC_PROGRAM_STEPS:
@@ -216,12 +216,13 @@ def _acquire(
         "check_receipts": evidence,
     }
     if prior is not None:
-        body["transfer"] = prior[1]
+        _, kind, relationship = prior
+        body[kind] = relationship
     return {**body, "receipt_sha256": _digest(body)}
 
 
 def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
-    if not isinstance(artifact, dict) or artifact.keys() - {"transfer"} != {
+    if not isinstance(artifact, dict) or artifact.keys() - {"transfer", "composition"} != {
         "schema", "source_sha256", "examples", "program", "support_receipts", "check_receipts", "receipt_sha256",
     } or artifact["schema"] != ARTIFACT_SCHEMA:
         raise ValueError("The application needs a checked procedure artifact.")
@@ -231,6 +232,17 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
     support, checks = _partitions(artifact["examples"])
     if "transfer" in artifact:
         _validate_transfer(artifact["transfer"], artifact["examples"])
+    if "composition" in artifact:
+        chain = artifact["composition"]
+        if ("transfer" in artifact or not isinstance(chain, dict)
+                or chain.keys() != {"upstream", "downstream", "intermediate"}
+                or chain["upstream"] == chain["downstream"]
+                or any(not isinstance(chain[name], str) or len(chain[name]) != 64
+                       or any(c not in "0123456789abcdef" for c in chain[name]) for name in ("upstream", "downstream"))
+                or not valid_label(chain["intermediate"])
+                or artifact["examples"]["schema"] != NAMED_EXAMPLES_SCHEMA
+                or chain["intermediate"] in (*artifact["examples"]["fields"], artifact["examples"]["outcome"])):
+            raise ValueError("Invalid composed procedure references.")
     spec = artifact["program"]
     if not isinstance(spec, dict) or not isinstance(spec.get("instructions"), list):
         raise ValueError("The artifact has no typed procedure instructions.")
@@ -349,6 +361,22 @@ def _transfer_candidate(
                 # A symmetric computation need not identify a unique naming.
                 found[1]["mapping"] = None
     return found
+
+
+def _reusable_program(
+    examples: dict[str, Any], support: tuple[TaskInstance, ...], priors: tuple[dict[str, Any], ...],
+) -> tuple[Program, str, dict[str, Any]] | None:
+    from core.learning.composed_procedure import composition_candidate
+
+    fields = tuple(examples.get("fields", ()))
+    outcome = examples.get("outcome")
+    # Prefer a connection whose roles are explicitly shared across the
+    # observations. Transfer through renamed roles remains a separate search.
+    if composed := composition_candidate(fields, outcome, support, priors):
+        return composed[0], "composition", composed[1]
+    if transferred := _transfer_candidate(fields, outcome, support, priors):
+        return transferred[0], "transfer", transferred[1]
+    return None
 
 
 def _identify_roles(
@@ -544,11 +572,11 @@ def verifies_observed_procedure_source(
         if _digest(receipt.get("examples")) != _digest(request):
             return False
         program, _ = _restore(receipt)
-        prior = _transfer_candidate(tuple(request.get("fields", ())), request.get("outcome"),
-                                    _partitions(request)[0], prior_artifacts)
+        prior = _reusable_program(request, _partitions(request)[0], prior_artifacts)
         if prior is None:
-            return "transfer" not in receipt
-        return program == prior[0] and receipt.get("transfer") == prior[1]
+            return "transfer" not in receipt and "composition" not in receipt
+        verified, kind, relationship = prior
+        return program == verified and receipt.get(kind) == relationship
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
         return False
 

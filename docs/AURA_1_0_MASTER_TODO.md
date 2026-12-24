@@ -245,6 +245,17 @@ builds above predate the changes.
   task is rejected without refitting on the checks. This can cost coverage.
   [Transfer and isolation checks](../tests/test_retained_procedure_transfer.py)
 
+- Two checked procedures from the same owner can supply a new procedure
+  when one produces the named input the other needs. The types must
+  agree, all other inputs stay explicit, and separate observations can
+  refute the composed program before it is kept. A saved composition can
+  serve as either component again. In a local development replay, an
+  SQLite query and the system `tail` utility supplied the original
+  measurements. Fresh fitting failed its check. The composed procedure
+  passed both separate checks and matched the two instruments on four
+  new inputs. The test driver supplied the instrument readings.
+  [Composition tests](../tests/test_composed_observed_procedure.py)
+
 - A complete question can also derive a prediction from the list
   observations directly. It checks agreement across the supported
   compositions and replays competing results when they disagree. A

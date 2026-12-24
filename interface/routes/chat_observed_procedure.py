@@ -173,7 +173,9 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
         checks = len(artifact["check_receipts"])
         fields = ", ".join(names)
         reused = ""
-        if transfer := artifact.get("transfer"):
+        if chain := artifact.get("composition"):
+            reused = f"I connected two kept procedures through the measured **{chain['intermediate']}**. "
+        elif transfer := artifact.get("transfer"):
             parent = next(p for p in prior if p["receipt_sha256"] == transfer["parent"])
             reused = f"I reused the computation for **{parent['examples']['outcome']}**. "
             if mapping := transfer["mapping"]:
@@ -189,6 +191,8 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     evidence = (request_digest, receipt_id)
     if reference:
         evidence += (reference,)
+    elif chain := artifact.get("composition"):
+        evidence += (chain["upstream"], chain["downstream"])
     elif artifact.get("transfer"):
         evidence += (artifact["transfer"]["parent"],)
     return OperationOutput(text, complete=True, status="native_problem_checked",
