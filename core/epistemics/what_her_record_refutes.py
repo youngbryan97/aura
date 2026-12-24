@@ -44,6 +44,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any, Literal
 
 from core.runtime.errors import record_degradation
@@ -228,6 +229,11 @@ def _paired_logits(model: Any, tokenizer: Any, device: str, premise: str, hypoth
         return model(**pairs).logits.float().cpu()
 
 
+#: A pair always reads the same, so one read before is not read again. Her reply is held against her record twice, and on
+#: 23 December 2026 one of 1,846 short sentences took 105 seconds each time. It goes with the model when that is let go.
+PAIRS_KEPT = 8192
+
+
 def _reader() -> Callable[[str, str], str] | None:
     """A reading of (premise, hypothesis) as "entailment", "neutral" or "contradiction"; None without the model."""
     with _LOCK:
@@ -253,6 +259,7 @@ def _reader() -> Callable[[str, str], str] | None:
             model = model.to(device)
             labels = {index: str(name).lower() for index, name in model.config.id2label.items()}
             if {"entailment", "contradiction"} <= set(labels.values()):
+                @lru_cache(maxsize=PAIRS_KEPT)
                 def read(premise: str, hypothesis: str) -> str:
                     pair = _one_pair(tokenizer, device, premise, hypothesis)
                     with torch.no_grad():
