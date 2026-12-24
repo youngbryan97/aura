@@ -222,6 +222,9 @@ builds above predate the changes.
   the support cases. Separate cases can refute it before anything is kept.
   “Apply procedure <reference> to …” reopens the checked procedure under
   the same principal and replays its evidence before using the new inputs.
+  The owner can also name the result in quotes. The lookup checks
+  earlier saved records and requires an exact reference when more
+  than one procedure supplies that result.
   Fresh inputs produce a prediction. The result for such inputs still
   needs an observation to confirm it.
   Named observations can include bracketed integer lists alongside

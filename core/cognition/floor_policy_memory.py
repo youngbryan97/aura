@@ -64,8 +64,9 @@ class FloorPolicyMemory:
     def analogues(
         self, key: str, structure: str, *, limit: int = _MAX_PER_FAMILY,
         compatible: Callable[[dict[str, Any]], bool] | None = None,
+        accepts_unindexed: Callable[[str, dict[str, Any]], bool] | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        """Apply the optional structural filter before using the selection limit."""
+        """Filter candidates, including admitted older rows, before spending the limit."""
         if not self._path.is_file():
             return ()
         limit = min(_MAX_RECIPES, max(1, limit))
@@ -75,14 +76,17 @@ class FloorPolicyMemory:
             columns = {column[1] for column in db.execute("PRAGMA table_info(floor_policy_candidates)")}
             if "structure" not in columns:
                 return ()
+            condition = "structure = ?" if accepts_unindexed is None else "(structure = ? OR structure IS NULL)"
             rows = db.execute(
-                "SELECT family, body, digest FROM floor_policy_candidates WHERE structure = ? AND family <> ? "
+                f"SELECT family, body, digest, structure FROM floor_policy_candidates WHERE {condition} AND family <> ? "
                 "AND length(CAST(body AS BLOB)) <= ? ORDER BY revision DESC LIMIT ?",
                 (structure, key, _MAX_RECIPE_BYTES, _MAX_RECIPES),
             )
-            for family, body, digest in rows:
+            for family, body, digest, indexed_as in rows:
                 recipe = self._valid_recipe(body, digest)
-                if recipe is None or compatible is not None and not compatible(recipe):
+                if recipe is None or (compatible is not None and not compatible(recipe)):
+                    continue
+                if indexed_as is None and (accepts_unindexed is None or not accepts_unindexed(family, recipe)):
                     continue
                 rank = family_sizes.get(family, 0)
                 if rank >= _MAX_PER_FAMILY:

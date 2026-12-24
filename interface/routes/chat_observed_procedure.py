@@ -10,6 +10,7 @@ from sqlite3 import Error as SqliteError
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.learning.prose_observations import valid_label
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
 from core.runtime.state_ownership import state_root
@@ -22,7 +23,10 @@ if TYPE_CHECKING:
 _COMMAND = re.compile(
     r"(?:(?:learn and keep|derive and keep) a procedure from(?: these observations)?\s*:)"
     r"\s*(?P<observations>\S[\s\S]*)|"
-    r"apply (?:the )?(?:kept )?procedure (?P<mark>`?)(?P<reference>[0-9a-f]{64})(?P=mark) to\s+(?P<inputs>\S[\s\S]*)",
+    r"apply (?:the )?(?:kept )?procedure "
+    r"(?:(?P<mark>`?)(?P<reference>[0-9a-f]{64})(?P=mark)|"
+    r'for (?:"(?P<result>[^"\r\n]{1,96})"|“(?P<curly_result>[^”\r\n]{1,96})”))'
+    r" to\s+(?P<inputs>\S[\s\S]*)",
     re.IGNORECASE,
 )
 
@@ -31,6 +35,7 @@ _COMMAND = re.compile(
 class ProcedureRequest:
     source: str
     reference: str | None
+    result_name: str | None = None
 
 
 def read_procedure_request(said: str) -> ProcedureRequest | None:
@@ -39,14 +44,36 @@ def read_procedure_request(said: str) -> ProcedureRequest | None:
     if match is None:
         return None
     reference = match["reference"]
+    result_name = match["result"] or match["curly_result"]
+    if result_name is not None:
+        result_name = " ".join(result_name.casefold().split())
+        if not valid_label(result_name):
+            return None
     return ProcedureRequest(
-        match["inputs"] if reference else match["observations"],
-        reference.casefold() if reference else None,
+        match["inputs"] if reference or result_name else match["observations"],
+        reference.casefold() if reference else None, result_name,
     )
 
 
 def _key(scope: str, receipt_id: str) -> str:
     return canonical_request_hash({"owner": scope, "observed_procedure": receipt_id})
+
+
+def _result_key(owner: str, result: str) -> str:
+    return canonical_request_hash({"owner": owner, "procedure_result": result})
+
+
+def _named_procedures(owner: str, result: str) -> tuple[dict[str, Any], ...]:
+    def same_result(recipe: dict[str, Any]) -> bool:
+        examples = recipe.get("examples")
+        return isinstance(examples, dict) and examples.get("outcome") == result
+
+    def owned_legacy(family: str, recipe: dict[str, Any]) -> bool:
+        reference = recipe.get("receipt_sha256")
+        return isinstance(reference, str) and family == _key(owner, reference)
+
+    return _memory().analogues("", _result_key(owner, result), limit=2,
+                               compatible=same_result, accepts_unindexed=owned_legacy)
 
 
 def _memory() -> FloorPolicyMemory:
@@ -65,13 +92,29 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     origin = "owner-chat:" + request_digest
     reference = asked.reference
     retained = None
-    if reference:
-        try:
+    try:
+        if reference:
             retained = await run_blocking_io(lambda: _memory().get(_key(owner, reference)), timeout_s=0.75)
-        except (OSError, SqliteError, TimeoutError):
-            return _open("The kept procedures are temporarily unavailable.", deferred=True)
-        if not retained or retained.get("receipt_sha256") != reference:
-            return _open("I couldn't find that kept procedure in your account.")
+            if not retained or retained.get("receipt_sha256") != reference:
+                return _open("I couldn't find that kept procedure in your account.")
+        elif asked.result_name:
+            matches = await run_blocking_io(_named_procedures, owner, asked.result_name, timeout_s=0.75)
+            if not matches:
+                return _open("I couldn't find a procedure for that result in your account.")
+            if len(matches) != 1:
+                return _open("More than one kept procedure supplies that result. Use the reference for the one you want.")
+            retained, = matches
+            reference = retained.get("receipt_sha256")
+            if not isinstance(reference, str) or not re.fullmatch(r"[0-9a-f]{64}", reference):
+                return _open("The kept procedure's reference could not be checked.")
+            # The index selects a candidate. Read it back through its
+            # owner and reference before allowing execution.
+            exact = await run_blocking_io(lambda: _memory().get(_key(owner, reference)), timeout_s=0.75)
+            examples = retained.get("examples")
+            if exact != retained or not isinstance(examples, dict) or examples.get("outcome") != asked.result_name:
+                return _open("The result name did not lead to a checked reference.")
+    except (OSError, SqliteError, TimeoutError):
+        return _open("The kept procedures are temporarily unavailable.", deferred=True)
 
     arguments: dict[str, Any] = {"text": asked.source, "path": origin, "apply": reference is not None}
     if retained is not None:
@@ -104,9 +147,11 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
     else:
         if not (names := artifact["examples"].get("fields")):
             return _open("Name each input and the outcome in the observations so the procedure can be applied.")
+        result_name = artifact["examples"]["outcome"]
         try:
             kept = await run_blocking_io(
-                lambda: _memory().keep(_key(owner, receipt_id), artifact), timeout_s=0.75,
+                lambda: _memory().keep(_key(owner, receipt_id), artifact, structure=_result_key(owner, result_name)),
+                timeout_s=0.75,
             )
         except (OSError, SqliteError, TimeoutError):
             kept = False
@@ -117,8 +162,8 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
         text = (
             f"I kept a procedure with inputs **{fields}**. It reproduced the training cases "
             f"and all {checks} distinct check cases.\n\n"
-            f"Reference `{receipt_id}`. Use `Apply procedure <reference> to …` "
-            "with a value for each input."
+            f"Use `Apply the kept procedure for “{result_name}” to …` with the new inputs. "
+            f"The precise reference is `{receipt_id}`."
         )
     evidence = (request_digest, receipt_id)
     if reference:
@@ -138,6 +183,6 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
     result = await _compute(asked, owner, sha256(said.encode()).hexdigest())
-    source = ("the referenced procedure and the supplied inputs" if asked.reference
+    source = ("the referenced procedure and the supplied inputs" if asked.reference or asked.result_name
               else "the supplied observations and the separate check cases")
     return await _deliver_source_computation(said, result, source, scope.session_id)

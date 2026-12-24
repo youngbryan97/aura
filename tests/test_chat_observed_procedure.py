@@ -110,3 +110,42 @@ def test_procedure_request_does_not_read_a_mention_or_an_unbalanced_reference():
     assert read(f'I saw "Apply procedure {ref} to {INPUTS}"') is None
     assert read(f"Apply procedure `{ref} to {INPUTS}") is None
     assert read(f"Apply procedure `{ref}` to {INPUTS}").source == INPUTS
+
+
+@pytest.mark.asyncio
+async def test_an_outcome_name_can_reopen_only_a_unique_procedure_for_the_same_owner(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    with scoped_turn("first-owner", "learning"):
+        learned = await chat_observed_procedure.run_chat_procedure(LEARN)
+    learned_body = json.loads(learned.body)
+    ref = re.search(r"\b[0-9a-f]{64}\b", learned_body["response"]).group()
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    owner = canonical_request_hash({"principal": "first-owner", "surface": "owner"})
+    storage_key = chat_observed_procedure._key(owner, ref)
+    store = chat_observed_procedure._memory()
+    earlier_recipe = store.get(storage_key)
+    assert earlier_recipe and store.keep(storage_key, earlier_recipe)  # A record from before result indexing.
+    command = f"Apply the kept procedure for “marker shift” to {INPUTS}"
+    with scoped_turn("first-owner", "later"):
+        applied = await chat_observed_procedure.run_chat_procedure(command)
+    assert "computes 13" in json.loads(applied.body)["response"]
+    with scoped_turn("another-owner", "later"):
+        hidden = await chat_observed_procedure.run_chat_procedure(command)
+    assert "couldn't find" in json.loads(hidden.body)["response"]
+
+    rival = (
+        LEARN.replace("the marker shift is 6.", "the marker shift is 12.")
+        .replace("The marker shift was -3", "The marker shift was 7")
+        .replace("the marker shift is 13.", "the marker shift is 9.")
+        .replace("The marker shift was 1 ", "The marker shift was -7 ")
+    )
+    with scoped_turn("first-owner", "rival"):
+        another = await chat_observed_procedure.run_chat_procedure(rival)
+        assert json.loads(another.body)["status"] == "native_problem_checked"
+        ambiguous = await chat_observed_procedure.run_chat_procedure(command)
+        explicit = await chat_observed_procedure.run_chat_procedure(f"Apply procedure {ref} to {INPUTS}")
+    assert json.loads(ambiguous.body)["status"] == "native_problem_unresolved"
+    assert "More than one kept procedure" in json.loads(ambiguous.body)["response"]
+    assert "computes 13" in json.loads(explicit.body)["response"]
