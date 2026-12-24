@@ -273,6 +273,18 @@ builds above predate the changes.
   [Chat tests](../tests/test_separating_measurement.py) ·
   [Measurement checks](../tests/test_measurement_dialogue.py)
 
+- A notebook question can bind one input and one result across reports
+  whose order changes. It keeps the source spans for both values and
+  accepts the question before or after the reports. A pair of labeled
+  cells can also establish a local column order for later unlabeled
+  cells. A second symbol can have the opposite order. During retention,
+  only the training rows can establish an order, and the separate checks
+  must agree with it and the resulting program. Two of six answerable
+  questions in the independently written development set are now
+  checked. All four negative cases stay open. Unrestricted prose and
+  independent live verification remain open.
+  [Notebook tests](../tests/test_observation_pairs.py)
+
   In a separate local replay, an SQLite inventory query and the system
   sort utility supplied four fit cases and four separate check cases.
   Aura acquired the same typed computation under different names.

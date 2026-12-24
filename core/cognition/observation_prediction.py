@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.cognition.prediction_disagreement import _calculation, disagreement
 from core.language.quantity_relations import require_point_observations
 from core.learning.measurement_roles import (
     align_measurements,
@@ -17,6 +18,7 @@ from core.learning.measurement_roles import (
     observed_measurements,
     question_names_condition,
 )
+from core.learning.observation_pairs import PairReading, read_pairs
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     ObservationValue,
@@ -60,6 +62,7 @@ class _Question:
     passage: PassageReading | None = None
     reference: str = ""
     speech: AccountedSpeech | None = None
+    pairs: PairReading | None = None
 
 
 def _destination(text: str, start: int, arity: int, limit: int) -> PassageReading:
@@ -175,13 +178,30 @@ def _question_with_sequences(
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
+    try:
+        return _structured_question(text)
+    except ValueError as original:
+        try:
+            reading = read_pairs(text, asking=True, max_rows=_MAX_ROWS - 1)
+        except ValueError:
+            raise original from None
+        if reading.query is None:
+            raise original
+        cases = tuple(TaskInstance((x,), y) for x, y in reading.rows)
+        return _Question(reading.outcome, (reading.field,), cases, (reading.query,),
+                         speech=reading.speech, pairs=reading)
+
+
+def _structured_question(text: str) -> _Question:
+    from core.learning.active_procedure import _MAX_ROWS
+
     speech = sequence_speech(text)
     if speech is not None:
         text = speech.text
     require_point_observations(text)
     lists = speech is not None
     boundaries = observation_periods(text, allow_sequences=lists)
-    if not boundaries:
+    if len(boundaries) < 4:
         raise ValueError("The observations need a final question about a new case.")
     end = boundaries[-1]
     examples, question = text[:end], text[end + 1:]
@@ -263,9 +283,7 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
     if len(said) > _TEXT_LIMIT or said.count("?") != 1:
         return None
     try:
-        spoken = sequence_speech(said)
-        layout = spoken.text if spoken is not None else said
-        if len(observation_periods(layout, allow_sequences=spoken is not None)) < 4:
+        if len(re.findall(r"[.\n;]", said)) < 4 and len(re.findall(r"[0-9]+|\[\s*\]", said)) < 9:
             return None
         _read_question(said)
     except ValueError:
@@ -394,77 +412,6 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
     return asked, "an unresolved result", method, proof
 
 
-def _calculation(program: Program, inputs: tuple[SemanticValue, ...]) -> str:
-    """Show one checked witness on the question's actual operands."""
-    symbols = {"add": "+", "sub": "−", "mul": "×", "idiv": "//", "mod": "mod"}
-    registers = [
-        f"({value})" if type(value) is int and value < 0 else str(semantic_value_to_json(value))
-        for value in inputs
-    ]
-    for step in program.instructions:
-        args = [registers[i] for i in step.args]
-        if step.op in symbols:
-            term = f"({args[0]} {symbols[step.op]} {args[1]})"
-        elif step.op == "neg":
-            term = f"(−{args[0]})"
-        elif step.op == "absv":
-            term = f"abs({args[0]})"
-        else:
-            term = f"{step.op.rstrip('_')}({', '.join(args)})"
-        registers.append(term)
-    return registers[program.result_register]
-
-
-def _disagreement(
-    question: _Question, viable: list[tuple[SemanticValue, Program]], source: str, evidence: dict[str, Any],
-) -> str:
-    """Check two incompatible predictions and, if possible, a different case separating them."""
-    from core.learning.observed_procedure import _check, _check_rows
-    from core.learning.separating_measurement import separating_measurement
-
-    plan = separating_measurement(
-        question.observations, question.inputs, predictions=frozenset(value for value, _ in viable),
-        depth=_COMPOSITION_ROUNDS,
-    ) if not question.passage else None
-    if plan:
-        first, second = plan.witnesses
-    else:
-        first = viable[0]
-        second = next(item for item in viable if item[0] != first[0])
-    witnesses = []
-    for expected, program in (first, second):
-        checks = _check_rows(program, question.observations, source)
-        result, receipt = _check(program, question.inputs, source)
-        if result != expected:
-            raise ValueError("The competing prediction failed replay.")
-        witnesses.append({"witness": program.to_dict(), "prediction": semantic_value_to_json(expected),
-                          "observation_receipts": checks, "execution_sha256": receipt})
-    evidence["disagreement"] = witnesses
-    detail = (f"Two rules agree on all {len(question.observations)} observations but disagree here. "
-              f"One gives `{_calculation(first[1], question.inputs)} = {semantic_value_to_json(first[0])}` "
-              f"and the other gives `{_calculation(second[1], question.inputs)} = {semantic_value_to_json(second[0])}`.")
-    if plan:
-        checked = [_check(program, plan.inputs, source) for _, program in plan.witnesses]
-        if checked[0][0] == checked[1][0]:
-            raise ValueError("The proposed measurement did not separate the replayed procedures.")
-        values = [semantic_value_to_json(item) for item in plan.inputs]
-        settings = ", ".join(f"{key} = {v}" for key, v in zip(question.fields, values, strict=True))
-        evidence["proposed_observation"] = {
-            "fields": list(question.fields), "inputs": values,
-            "predictions": [semantic_value_to_json(result) for result, _ in checked],
-            "execution_receipts": [receipt for _, receipt in checked],
-            "worst_remaining_predictions": plan.worst_remaining,
-            "selected_trial": plan.selected_trial,
-        }
-        return detail + (f" If you can measure `{settings}`, "
-                         f"what is the observed value of {question.target}?")
-    from core.learning.separating_measurement import pairwise_suggestion
-
-    return detail + pairwise_suggestion(
-        question.observations, question.fields, question.inputs, (first, second), source, evidence,
-    )
-
-
 def _candidates(
     observations: tuple[TaskInstance, ...], inputs: tuple[SemanticValue, ...],
 ) -> tuple[ProcedureObservationPool, list[tuple[SemanticValue, Program]]]:
@@ -549,7 +496,7 @@ def _transfer(
     if not surviving:
         return asked, "an unresolved result", "Every input order failed to reproduce the new observations with the frozen rule.", evidence
     if len(rivals) > 1:
-        detail = _disagreement(question, list(rivals.items()), source, evidence)
+        detail = disagreement(question, list(rivals.items()), source, evidence, depth=_COMPOSITION_ROUNDS)
         for witness in evidence["disagreement"]:
             value = witness["prediction"]
             mapping = rival_orders[value]
@@ -591,6 +538,8 @@ def _transfer(
 def _what_was_read(question: _Question, text: str) -> str:
     """How the request was understood, including any number the person took back."""
     reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
+    if question.pairs:
+        reading = f"I read {len(question.observations)} input and result pairs, following the direction of each report. "
     if question.passage and question.passage.roles:
         reading = (f"I read “{question.target}” as the missing measurement. "
                    + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
@@ -630,6 +579,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         question = _read_question(text)
         asked = "the requested quantity" if question.passage and question.passage.roles else f"the predicted {question.target}"
         source = canonical_request_hash({"statement": text})
+        if question.pairs:
+            evidence["reading"] = question.pairs.evidence()
         if question.passage is not None:
             evidence["reading"] = question.passage.evidence()
         if question.speech is not None and (question.speech.opening_end or question.speech.repairs):
@@ -662,7 +613,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             return asked, result, _what_was_read(question, text) + method, {
                 **evidence, **proof, "short_rules": "none reproduced every stated observation"}
         if len(answers) > 1:
-            return asked, "an unresolved result", _disagreement(question, viable, source, evidence), evidence
+            detail = disagreement(question, viable, source, evidence, depth=_COMPOSITION_ROUNDS)
+            return asked, "an unresolved result", detail, evidence
         value, program = viable[0]
         observation_checks = _check_rows(program, question.observations, source)
         verified, execution = _check(program, question.inputs, source)
@@ -723,6 +675,9 @@ def read_input_revision(said: str) -> dict[str, int] | None:
 
 
 def _question_input_span(previous: str, question: _Question, role: str) -> tuple[int, int, int] | None:
+    if question.pairs:
+        span = question.pairs.question
+        return (0, *span) if span and role == question.pairs.field else None
     reading = question.passage
     if reading is None:
         source = question.speech.text if question.speech is not None else previous
@@ -807,6 +762,8 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
     if (before.observations, before.fields, before.target, before.reference) != (
         after.observations, after.fields, after.target, after.reference
     ):
+        return None
+    if bool(before.pairs) != bool(after.pairs) or (before.pairs and before.pairs.layouts != after.pairs.layouts):
         return None
     if reading is None:
         if after.passage is not None:
@@ -927,6 +884,17 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
         return None
     settings = ", ".join(f"{key}={v}" for key, v in zip(before.fields, proposal["inputs"], strict=True))
     note = f"{settings} -> {before.target}={semantic_value_to_json(value)}."
+    if before.pairs:
+        extra = f"{before.fields[0]} {proposal['inputs'][0]} -> {before.target} {semantic_value_to_json(value)}."
+        combined = previous.rstrip() + (" " if previous.rstrip().endswith(("?", ".")) else ". ") + extra
+        if read_observation_prediction(combined) is None:
+            return None
+        after = _read_question(combined)
+        expected = TaskInstance(tuple(map(_proposed_value, proposal["inputs"])), value)
+        if (after.pairs and (after.fields, after.inputs, after.target) == (before.fields, before.inputs, before.target)
+                and after.observations == (*before.observations, expected)):
+            return combined
+        return None
     return _continue(previous, before, note, False, False, proof)
 
 
@@ -949,6 +917,8 @@ def _continue(
 ) -> str | None:
     if revision := read_input_revision(said):
         return _revise_question(previous, before, revision) if allow_input_revision else None
+    if before.pairs:
+        return None
     count = before.passage.sentences_per_case if before.passage else 1
     if before.passage and before.passage.question_span:
         start, stop = before.passage.question_span

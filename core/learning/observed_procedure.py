@@ -94,6 +94,7 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
     from core.language.quantity_relations import require_point_observations
     from core.learning.measurement_roles import observed_measurements
 
+    original = text
     spoken = sequence_speech(text) if allow_sequences else None
     if spoken is not None:
         text = spoken.text
@@ -104,6 +105,13 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
             text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS, allow_sequences=allow_sequences,
         )
     except ValueError:
+        if allow_sequences and text.partition("\n")[0].strip().endswith(":"):
+            from core.learning.observation_pairs import read_pairs
+
+            pairs = read_pairs(original, asking=False, max_rows=2 * MAX_ROWS)
+            recorded = [{"inputs": [semantic_value_to_json(x)], "output": semantic_value_to_json(y)}
+                        for x, y in pairs.rows]
+            return partition_named_rows((pairs.field,), pairs.outcome, recorded), pairs.evidence()
         if "[" in text or "]" in text:
             # A broken sequence cannot supply separate observed numbers.
             raise
@@ -117,15 +125,16 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
     return partition_named_rows(fields, outcome, serialized), source
 
 
+def support_size(count: int) -> int:
+    """Freeze the boundary before inferring a layout or fitting a program."""
+    if not 4 <= count <= 2 * MAX_ROWS:
+        raise ValueError("The source needs at least two training and two independent check rows.")
+    return min(MAX_ROWS, count - max(2, count // 3))
+
+
 def partition_named_rows(fields: tuple[str, ...], outcome: str, rows: list[dict]) -> dict[str, Any]:
     """Use the same partition for every grammar feeding the procedure learner."""
-    if not 4 <= len(rows) <= 2 * MAX_ROWS:
-        raise ValueError("The source needs at least two training and two independent check rows.")
-    # Freeze the sample split before fitting. The last third, with at least
-    # two rows, evaluates only the frozen procedure.
-    first_check = len(rows) - max(2, len(rows) // 3)
-    if first_check > MAX_ROWS:
-        first_check = MAX_ROWS
+    first_check = support_size(len(rows))
     return {"schema": NAMED_EXAMPLES_SCHEMA, "support": rows[:first_check], "checks": rows[first_check:],
             "fields": list(fields), "outcome": outcome}
 

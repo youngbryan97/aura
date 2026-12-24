@@ -1,0 +1,442 @@
+[
+  {
+    "text": "Trying to budget for the label printer. For a run of 5 labels it used 17 inches of tape. A single label took 5 inches. Then I did 8 and the tape meter said 26 inches used. Oh, and the little run of 3 used 11. How many inches should I leave on the roll for a run of 12 labels?",
+    "fields": [
+      "labels"
+    ],
+    "outcome": "inches",
+    "cases": [
+      {
+        "labels": 5,
+        "inches": 17
+      },
+      {
+        "labels": 1,
+        "inches": 5
+      },
+      {
+        "labels": 8,
+        "inches": 26
+      },
+      {
+        "labels": 3,
+        "inches": 11
+      }
+    ],
+    "query": {
+      "labels": 12
+    },
+    "expected": 38,
+    "reason": "The printer uses 3 inches per label plus 2 inches per run."
+  },
+  {
+    "text": "Greenhouse dosing pump, same controller throughout. My notes are a bit backwards:\n24 ml delivered at a rate of 6 ml/min for 4 min\nrate 3, ran it 5 minutes, collected 15 ml\n2 minutes at 7 ml/min gave 14 ml\nlast check was 8 ml/min for 3 min and I got 24 ml.\nIf I let it go for 6 min with the rate set to 5 ml/min, how many ml will I get?",
+    "fields": [
+      "rate",
+      "minutes"
+    ],
+    "outcome": "ml",
+    "cases": [
+      {
+        "rate": 6,
+        "minutes": 4,
+        "ml": 24
+      },
+      {
+        "rate": 3,
+        "minutes": 5,
+        "ml": 15
+      },
+      {
+        "rate": 7,
+        "minutes": 2,
+        "ml": 14
+      },
+      {
+        "rate": 8,
+        "minutes": 3,
+        "ml": 24
+      }
+    ],
+    "query": {
+      "rate": 5,
+      "minutes": 6
+    },
+    "expected": 30,
+    "reason": "Volume is the rate multiplied by elapsed minutes."
+  },
+  {
+    "text": "The card feeder keeps a log of card IDs. Fed in [9, 2, 6], log shows [6, 2, 9]. For [4, 1] I saw [1, 4].\n[7, 7, 3, 5] came back as [5, 3, 7, 7]\nOne more from yesterday on that feeder: [8, 3, 1] showed up as [1, 3, 8]. What order will the log show if I feed in [2, 8, 4, 2, 5]?",
+    "fields": [
+      "cards"
+    ],
+    "outcome": "log",
+    "cases": [
+      {
+        "cards": [
+          9,
+          2,
+          6
+        ],
+        "log": [
+          6,
+          2,
+          9
+        ]
+      },
+      {
+        "cards": [
+          4,
+          1
+        ],
+        "log": [
+          1,
+          4
+        ]
+      },
+      {
+        "cards": [
+          7,
+          7,
+          3,
+          5
+        ],
+        "log": [
+          5,
+          3,
+          7,
+          7
+        ]
+      },
+      {
+        "cards": [
+          8,
+          3,
+          1
+        ],
+        "log": [
+          1,
+          3,
+          8
+        ]
+      }
+    ],
+    "query": {
+      "cards": [
+        2,
+        8,
+        4,
+        2,
+        5
+      ]
+    },
+    "expected": [
+      5,
+      2,
+      4,
+      8,
+      2
+    ],
+    "reason": "The feeder logs the cards in reverse order, keeping duplicates."
+  },
+  {
+    "text": "Packing bench scale. With the crate and goods together at 19 kg and the tare set to 4 kg, the screen read 15 kg. Next was 12 gross, 3 tare, 9 on screen. For gross 21 and tare 8 I wrote 12, sorry, that screen reading was 13. And it showed 16 when gross was 18 and tare was 2. What should the screen say in kg with a tare of 6 and a gross weight of 23?",
+    "fields": [
+      "gross",
+      "tare"
+    ],
+    "outcome": "screen",
+    "cases": [
+      {
+        "gross": 19,
+        "tare": 4,
+        "screen": 15
+      },
+      {
+        "gross": 12,
+        "tare": 3,
+        "screen": 9
+      },
+      {
+        "gross": 21,
+        "tare": 8,
+        "screen": 13
+      },
+      {
+        "gross": 18,
+        "tare": 2,
+        "screen": 16
+      }
+    ],
+    "query": {
+      "gross": 23,
+      "tare": 6
+    },
+    "expected": 17,
+    "reason": "The corrected screen readings equal gross weight minus tare."
+  },
+  {
+    "text": "Can you work out what my seed sorter will print for tray weights [6, 2, 9, 6, 1]? I dug up the old slips. Weights [5, 1, 3] printed as [1, 3, 5], and the slip for [8, 2, 8, 4] reads [2, 4, 8, 8]. On the same machine I also got [3, 7] from [7, 3] and [1, 4, 5, 9] from [4, 9, 1, 5].",
+    "fields": [
+      "weights"
+    ],
+    "outcome": "printout",
+    "cases": [
+      {
+        "weights": [
+          5,
+          1,
+          3
+        ],
+        "printout": [
+          1,
+          3,
+          5
+        ]
+      },
+      {
+        "weights": [
+          8,
+          2,
+          8,
+          4
+        ],
+        "printout": [
+          2,
+          4,
+          8,
+          8
+        ]
+      },
+      {
+        "weights": [
+          7,
+          3
+        ],
+        "printout": [
+          3,
+          7
+        ]
+      },
+      {
+        "weights": [
+          4,
+          9,
+          1,
+          5
+        ],
+        "printout": [
+          1,
+          4,
+          5,
+          9
+        ]
+      }
+    ],
+    "query": {
+      "weights": [
+        6,
+        2,
+        9,
+        6,
+        1
+      ]
+    },
+    "expected": [
+      1,
+      2,
+      6,
+      6,
+      9
+    ],
+    "reason": "The printout lists all the weights in ascending order."
+  },
+  {
+    "text": "Old film scanner, square crop mode. Side length in pixels / pixel count in the preview:\n  4 / 16\n  9 / 81\n  3 / 9\nForgot this one, the preview counted 36 pixels for a side of 6. If I bump the side up to 11 pixels, what's the preview count?",
+    "fields": [
+      "side"
+    ],
+    "outcome": "count",
+    "cases": [
+      {
+        "side": 4,
+        "count": 16
+      },
+      {
+        "side": 9,
+        "count": 81
+      },
+      {
+        "side": 3,
+        "count": 9
+      },
+      {
+        "side": 6,
+        "count": 36
+      }
+    ],
+    "query": {
+      "side": 11
+    },
+    "expected": 121,
+    "reason": "The pixel count is the side length squared."
+  },
+  {
+    "text": "The hose timer's flow setting was 3 for every test, or maybe 8. I can't read the smudge on the sheet. I am sure of the times and amounts though. 2 minutes gave 10 litres, 4 gave 20, 7 gave 35 and 8 gave 40. If I change the flow setting to 6 and run it for 5 minutes, how many litres should I expect?",
+    "fields": [
+      "setting",
+      "minutes"
+    ],
+    "outcome": "litres",
+    "cases": [
+      {
+        "setting": null,
+        "minutes": 2,
+        "litres": 10
+      },
+      {
+        "setting": null,
+        "minutes": 4,
+        "litres": 20
+      },
+      {
+        "setting": null,
+        "minutes": 7,
+        "litres": 35
+      },
+      {
+        "setting": null,
+        "minutes": 8,
+        "litres": 40
+      }
+    ],
+    "query": {
+      "setting": 6,
+      "minutes": 5
+    },
+    "expected": null,
+    "reason": "The old setting is uncertain and the effect of changing it was never observed."
+  },
+  {
+    "text": "My ticket dispenser seems flaky. I pressed 2 and got 6 tickets, pressed 5 and got 15, pressed 2 again and got 9, then pressed 4 and got 12. Same mode the whole time. How many tickets will come out if I press 7?",
+    "fields": [
+      "button"
+    ],
+    "outcome": "tickets",
+    "cases": [
+      {
+        "button": 2,
+        "tickets": 6
+      },
+      {
+        "button": 5,
+        "tickets": 15
+      },
+      {
+        "button": 2,
+        "tickets": 9
+      },
+      {
+        "button": 4,
+        "tickets": 12
+      }
+    ],
+    "query": {
+      "button": 7
+    },
+    "expected": null,
+    "reason": "The same button produced conflicting counts with no correction or other explanation."
+  },
+  {
+    "text": "Please file this in the bench log. On the label cutter, 2 sheets produced 8 tags, 3 sheets produced 12, 6 sheets produced 24 and 9 sheets produced 36. I've left 5 sheets by the cutter for the next shift. Just save the notes.",
+    "fields": [
+      "sheets"
+    ],
+    "outcome": "tags",
+    "cases": [
+      {
+        "sheets": 2,
+        "tags": 8
+      },
+      {
+        "sheets": 3,
+        "tags": 12
+      },
+      {
+        "sheets": 6,
+        "tags": 24
+      },
+      {
+        "sheets": 9,
+        "tags": 36
+      }
+    ],
+    "query": {},
+    "expected": null,
+    "reason": "The request is to save notes. The five sheets are inventory, with no prediction requested."
+  },
+  {
+    "text": "On the badge reader my test batches were [5, 6] giving [6, 5], [3, 9, 7] giving [7, 9, 3], [1, 2, 8, 4] giving [4, 8, 2, 1], then [7, 5] giving [5, 7]. The supervisor wants me to use [2, 4, 6] as the next batch. Could you tell me whether those badge numbers belong to staff or visitors?",
+    "fields": [
+      "batch"
+    ],
+    "outcome": "display",
+    "cases": [
+      {
+        "batch": [
+          5,
+          6
+        ],
+        "display": [
+          6,
+          5
+        ]
+      },
+      {
+        "batch": [
+          3,
+          9,
+          7
+        ],
+        "display": [
+          7,
+          9,
+          3
+        ]
+      },
+      {
+        "batch": [
+          1,
+          2,
+          8,
+          4
+        ],
+        "display": [
+          4,
+          8,
+          2,
+          1
+        ]
+      },
+      {
+        "batch": [
+          7,
+          5
+        ],
+        "display": [
+          5,
+          7
+        ]
+      }
+    ],
+    "query": {
+      "batch": [
+        2,
+        4,
+        6
+      ]
+    },
+    "expected": null,
+    "reason": "The examples give display order only. They contain no data about badge ownership."
+  }
+]
