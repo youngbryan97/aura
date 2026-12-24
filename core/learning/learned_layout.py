@@ -27,6 +27,7 @@ _RECORD = re.compile(
     r"(?P<long>[^.?!()\n]*)\((?P<short>[^.?!()\n]+)\)[ \t]*(?:[.;]\s*|\n\s*|$)"
 )
 _AGAIN = re.compile(r",?\s+(?:written|recorded|logged) as\s*$", re.I)
+_REFERENCE_ROW = re.compile(r"(?P<description>[^.?!()\n]+)(?:\.\s*|\n\s*)")
 _NUMBER = re.compile(_INTEGER)
 Span = tuple[int, int]
 
@@ -38,10 +39,12 @@ class LearnedLayout:
     witnesses: tuple[Span, ...]
     events: tuple[tuple[int, tuple[int, ...]], ...]
     wording: tuple[str, ...] = ()
+    check_index: int | None = None
 
     def record(self) -> dict:
         return {"slots": [key for key, _ in self.slots], "separator": self.separator,
                 **({"wording": list(self.wording)} if self.wording else {}),
+                **({"check_index": self.check_index} if self.check_index is not None else {}),
                 "events": [{"index": index, "readings": list(row)} for index, row in self.events]}
 
     def evidence(self) -> dict:
@@ -127,7 +130,7 @@ class LayoutGap:
 def restore_layout(examples: dict) -> LearnedLayout:
     """Re-induce the mapping using only the paired support readings, even after a restart."""
     data = examples.get("notation")
-    if not isinstance(data, dict) or data.keys() - {"wording"} != {"slots", "separator", "events"}:
+    if not isinstance(data, dict) or data.keys() - {"wording", "check_index"} != {"slots", "separator", "events"}:
         raise ValueError("The recorded layout is incomplete.")
     fields, outcome = examples["fields"], examples["outcome"]
     roles = (*fields, outcome)
@@ -158,8 +161,29 @@ def restore_layout(examples: dict) -> LearnedLayout:
             raise ValueError("Each recorded observation needs one integer per slot.")
         pairs.append((long, tuple(values)))
         observed.append((index, tuple(values)))
-    mapping = phrase_mapping(roles, tuple(wording), pairs) if wording else _correspondence(roles, tuple(keys), pairs)
-    return LearnedLayout(mapping, sep, (), tuple(observed), tuple(wording))
+    check_index = data.get("check_index")
+    if "check_index" in data and (type(check_index) is not int or check_index not in {i for i, _ in observed}):
+        raise ValueError("The independent check must refer to one saved support pair.")
+    mapping = _layout_mapping(roles, tuple(keys), tuple(wording), pairs, tuple(observed), check_index)
+    return LearnedLayout(mapping, sep, (), tuple(observed), tuple(wording), check_index)
+
+
+def _layout_mapping(
+    roles: tuple[str, ...], slots: tuple[str, ...], wording: tuple[str, ...],
+    pairs: list[tuple[tuple[int, ...], tuple[int, ...]]], events: tuple[tuple[int, tuple[int, ...]], ...],
+    check_index: int | None,
+) -> tuple[tuple[str, str], ...]:
+    if check_index is None:
+        return phrase_mapping(roles, wording, pairs) if wording else _correspondence(roles, slots, pairs)
+    checked, = (pair for event, pair in zip(events, pairs, strict=True) if event[0] == check_index)
+    training = [pair for event, pair in zip(events, pairs, strict=True) if event[0] != check_index]
+    if wording:
+        return phrase_mapping(roles, wording, [*training, checked])
+    mapping = _correspondence(roles, slots, training)
+    named, compact = checked
+    if any(compact[slots.index(slot)] != named[roles.index(role)] for slot, role in mapping):
+        raise ValueError("The independent measurement contradicts the induced correspondence.")
+    return mapping
 
 
 _QUESTION = re.compile(
@@ -210,12 +234,37 @@ def bind_record(text: str, examples: dict) -> dict[str, int]:
     return {field: int(source[slice(*positions[field])]) for field in examples["fields"]}
 
 
-def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False) -> DecodedRecords | LayoutGap:
+def _measurement(description: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[int, ...]]:
     from core.learning.measurement_roles import observed_measurements
+
+    try:
+        fields, outcome, case = read_observations(
+            description, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=1, min_rows=1,
+        )
+        predicates = ()
+    except ValueError:
+        fields, outcome, case, evidence = observed_measurements(
+            description + ".", max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=1, min_rows=1,
+        )
+        predicates = tuple(evidence["roles"])
+    values = (*case[0]["inputs"], case[0]["output"])
+    if not all(type(v) is int for v in values):
+        raise ValueError("The named measurements must all be integers.")
+    return (*fields, outcome), predicates, values
+
+
+def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False) -> DecodedRecords | LayoutGap:
     from core.learning.observed_procedure import support_size
+    from core.learning.parallel_wording import shared_records
 
     text = view.text
     cursor = len(text) - len(text.lstrip())
+    references = []
+    while reference := _REFERENCE_ROW.match(text, cursor):
+        if len(references) >= max_rows:
+            raise ValueError("Too many independent measurements.")
+        references.append(reference)
+        cursor = reference.end()
     records = []
     while record := _RECORD.match(text, cursor):
         if len(records) >= max_rows:
@@ -246,26 +295,16 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
             if record["long"].strip():
                 raise ValueError("A reading is missing its description.")
             continue
-        try:
-            fields, outcome, case = read_observations(
-                description, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=1, min_rows=1,
-            )
-            predicates = ()
-        except ValueError:
-            fields, outcome, case, evidence = observed_measurements(
-                description + ".", max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=1, min_rows=1,
-            )
-            predicates = tuple(evidence["roles"])
+        if references:
+            raise ValueError("The source mixes separate and paired descriptions.")
+        names, predicates, values = _measurement(description)
         if not roles:
-            roles = (*fields, outcome)
+            roles = names
             frame = predicates
         # Matching unit names alone cannot justify changing the measured
         # relation between events. Preserve the full reporting predicate.
-        if (*fields, outcome) != roles or predicates != frame:
+        if names != roles or predicates != frame:
             raise ValueError("The named events describe different measurements.")
-        values = (*case[0]["inputs"], case[0]["output"])
-        if not all(type(v) is int for v in values):
-            raise ValueError("The named measurements must all be integers.")
         descriptions[index] = values
         if index < support:
             witnesses.append(view.span(record.span("long")))
@@ -273,10 +312,31 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
             pairs.append((values, short))
             events.append((index, short))
 
+    check_index = None
+    if references:
+        # Only the frozen support partition is eligible. Every free-standing
+        # description must be explained there, never by a test or query row.
+        facts = [_measurement(ref["description"].strip()) for ref in references]
+        roles, frame, _ = facts[0]
+        if any(names != roles or predicates != frame for names, predicates, _ in facts):
+            raise ValueError("The separate descriptions use different measurements.")
+        rows = [tuple(int(text[slice(*row[key])]) for key in slots) for row in readings[:support]]
+        matched = shared_records([values for _, _, values in facts], rows)
+        if len(matched) != len(references):
+            raise ValueError("Every named measurement needs a unique match in the support records.")
+        # Freeze the final independent reference as the layout check.
+        # Moving its compact row must not turn it into training evidence.
+        check_index = matched[-1][1]
+        for i, j in sorted(matched, key=lambda pair: pair[1]):
+            descriptions[j] = facts[i][2]
+            witnesses.append(view.span(references[i].span("description")))
+            pairs.append((descriptions[j], rows[j]))
+            events.append((j, rows[j]))
+
     try:
-        mapping = phrase_mapping(roles, phrasing, pairs) if phrasing else _correspondence(roles, slots, pairs)
+        mapping = _layout_mapping(roles, slots, phrasing, pairs, tuple(events), check_index)
     except TiedRolesError as tie:
-        if (phrasing or not diagnose or len(records) >= max_rows
+        if (references or phrasing or not diagnose or len(records) >= max_rows
                 or len({row[:-1] for row in descriptions.values()}) != len(descriptions)):
             raise
         # Reserve all the original check rows. Inserting just after the
@@ -289,6 +349,6 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
         raise ValueError("A later event contradicts the learned correspondence.")
     if len({row[:-1] for row in examples}) != len(examples):
         raise ValueError("Each observation needs a different set of inputs.")
-    layout = LearnedLayout(mapping, delimiter, tuple(witnesses), tuple(events), phrasing)
+    layout = LearnedLayout(mapping, delimiter, tuple(witnesses), tuple(events), phrasing, check_index)
     return DecodedRecords(roles[:-1], roles[-1], examples,
                           tuple(tuple(map(view.span, row)) for row in positions), layout, cursor)

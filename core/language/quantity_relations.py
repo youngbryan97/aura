@@ -32,6 +32,15 @@ _MODAL = re.compile(r"\b(?:may|could|would|should|can)\b")
 _NOUN_CONTEXT = re.compile(r"\b(?:a|the|each|every|per|one|\d+) $")
 
 
+def unasserted_observation(text: str, *, question: bool = False) -> bool:
+    """Identify explicit polarity and modality that withhold an observation."""
+    normalized = text.casefold()
+    return bool(_UNASSERTED.search(normalized)) or not question and any(
+        modal[0] != "can" or not _NOUN_CONTEXT.search(normalized[:modal.start()])
+        for modal in _MODAL.finditer(normalized)
+    )
+
+
 def require_point_observations(text: str) -> None:
     """Reject non-singletons before any frame can turn them into training points.
 
@@ -48,11 +57,7 @@ def require_point_observations(text: str) -> None:
         if not quantities:
             continue
         question = stop is not None and stop[0] == "?"
-        hypothetical = not question and any(
-            modal[0] != "can" or not _NOUN_CONTEXT.search(sentence[:modal.start()])
-            for modal in _MODAL.finditer(sentence)
-        )
-        if _UNASSERTED.search(sentence) or hypothetical:
+        if unasserted_observation(sentence, question=question):
             raise ValueError("A denied or hypothetical quantity is not an observed value.")
         previous = 0
         for index, quantity in enumerate(quantities):

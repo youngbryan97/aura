@@ -96,6 +96,15 @@ the relation or an ambiguous slot prevent reuse.
 [Number reading](../tests/test_number_wording.py) ·
 [Owner isolation](../tests/test_number_wording_chat.py)
 
+Separate descriptions and shorthand records can now be matched by the
+values they contain, even in different orders. The last independently
+described match checks the reading. Shuffling shorthand records cannot
+turn that check into training evidence. Measurement records still reserve
+two or more separate rows to check the calculation itself. Trial accounts
+can reuse the inferred reading for a new report with known labels.
+A reported action does not establish the complete set of available actions.
+[Alignment and replay checks](../tests/test_parallel_wording.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

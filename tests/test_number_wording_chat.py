@@ -7,10 +7,12 @@ from uuid import uuid4
 import pytest
 
 from tests.test_number_wording import APPLY, LEDGER
+from tests.test_parallel_wording import MEASUREMENTS, SHORT_MEASUREMENTS
 
 
 @pytest.mark.asyncio
-async def test_a_kept_phrase_is_available_to_the_same_owner_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ledger", [LEDGER, MEASUREMENTS + SHORT_MEASUREMENTS])
+async def test_a_kept_phrase_is_available_to_the_same_owner_only(tmp_path, monkeypatch, ledger):
     from interface.routes import chat_observed_procedure, chat_preflight
     from tests.test_chat_observed_procedure import scoped_turn
 
@@ -25,7 +27,7 @@ async def test_a_kept_phrase_is_available_to_the_same_owner_only(tmp_path, monke
         assert result["live_turn_contract"]["model_generation_used"] is False
         return result
 
-    learned = await ask("Learn and keep a procedure from these observations:\n" + LEDGER)
+    learned = await ask("Learn and keep a procedure from these observations:\n" + ledger)
     assert learned["status"] == "native_problem_checked", learned
     assert "(_ in the tin off 7 with 3 skimmed)" in learned["response"]
     request = f'Apply procedure for "surplus" to {APPLY}'

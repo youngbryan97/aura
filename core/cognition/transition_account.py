@@ -203,18 +203,36 @@ def _read_trials(
         else:
             return None
     if examples or unknown:
-        if len(examples) < 3:
-            return None
-        wording = learn_wording(("before", "action", "after"), examples)
         controls = {item for reading in inventories for item in reading.actions}
+        controls.update(trial.action for trial in observed)
+        if examples:
+            wording = learn_wording(("before", "action", "after"), examples)
+            wording.require_asserted()
+            explanation = f"I inferred this from {len(examples) - 1} paired trials and checked it on another. "
+        else:
+            from core.learning.parallel_wording import align_observations
+
+            # Neither the question nor an inferred trial may introduce
+            # a label needed to read another observation.
+            places = stopped | {item.state for item in inventories} | {
+                state for trial in observed for state in (trial.before, trial.after)
+            }
+            aligned = align_observations(
+                {"before": places, "action": controls, "after": places},
+                [(trial.before, trial.action, trial.after) for trial in observed], unknown,
+            )
+            wording = aligned.wording
+            duplicate = {j for _, j in aligned.matches}
+            unknown = [words for i, words in enumerate(unknown) if i not in duplicate]
+            explanation = (f"I matched {len(aligned.matches)} records by their labels and checked the wording on "
+                           "one held apart. This assumes the same wording reports the same kind of trial throughout. ")
         for phrase in unknown:
             trial = TransitionObservation.model_validate(wording.read(phrase))
             if trial.before not in names or trial.after not in names or trial.action not in controls:
                 return None
             observed.append(trial)
         order = ", ".join(role for _, role, _ in wording.bindings)
-        explanation = (f"The changing words give {order}, in that order. "
-                       f"I inferred this from {len(examples) - 1} paired trials and checked it on another. ")
+        explanation = f"The changing words give {order}, in that order. " + explanation
     if not observed:
         return None
     # Being asked to reach a label cannot supply an observation of a

@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.language.action_authority import action_source
+from core.language.quantity_relations import unasserted_observation
 from core.learning.paired_roles import match_roles
 
 # Words keep internal punctuation. A quoted multiword name occupies one slot.
@@ -50,6 +52,13 @@ class LearnedWording:
                 raise ValueError("The representation of one slot changed.")
             values[role] = label
         return values
+
+    def require_asserted(self) -> None:
+        """Reject a learned frame that explicitly withholds the observation."""
+        # Placeholders keep names with words such as "not" out of the frame.
+        frame = " ".join(word if word is not None else "label" for word in self.literals)
+        if "if" in frame.casefold().split() or unasserted_observation(frame) or not action_source(frame).allows(0, len(frame)):
+            raise ValueError("This wording does not assert an observation.")
 
 
 def learn_wording(roles: tuple[str, ...], examples: list[tuple[tuple[str, ...], str]]) -> LearnedWording:
