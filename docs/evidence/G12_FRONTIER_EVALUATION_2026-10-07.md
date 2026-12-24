@@ -471,3 +471,55 @@ The questions are picked by `chosen` in `tools/run_g12_whole.py`, from the order
 template. The whole of her gets them as a message in a new conversation, and her app builds what her model then reads. That text
 differs from question to question, and it was not kept. The code that builds it is in this repository at the commit named on each line,
 and one full example, for a question made up for the purpose, will go out with the answers.
+
+### Another way a reply can break, and the commit for what broke
+
+*Written on 23 December, before any score of the second asking was worked out.* One reply to SimpleQA ended with her app's own words
+that the rest of the request was still open. The question names a past date, and it was taken for a question about today. A search of the
+web was tried, the web was shut, and the app sent a passage her library was unsure of and stopped there. Her model was never asked. By
+the rule above that is a break: her app stopped her before the allowance was spent. The runner did not read it as one, and now it does,
+from the status of the reply. It is not told whether an answer in it was right. By this rule two of SimpleQA's 300 replies broke,
+this one among them. A third had nothing in it. None of the 359 planning problems broke.
+
+Both causes are mended at `044fc573c`. A year with a comma behind it was not read as a year, and "newspapers" was read as "news". Of the
+2,163 open practice questions, 4 met that, and none does now. The second cause was the larger one: any question she searched for because it
+is about the present ended there when the search found nothing. Now it ends there only where the person asks for sources or about a day,
+such as "who won yesterday?". For the rest her model is asked last, and the reply still tells that the search found nothing. The empty
+reply was one her model had finished without its last full stop. Her app added the stop, then took the changed text for its own
+words and held it back. That is mended in the same commit.
+
+Of the first 297 replies to IFBench, 39 broke too. The same commit holds their mends:
+
+| replies | what broke them | mend |
+|---|---|---|
+| 17 | a long reply was served cut, or withheld for being cut, because a request of one part was allowed two pieces | a reply whose room ran out goes on until she ends it or the turn's time is up |
+| 3 | she was taken to be asked for work on the screen, because of words in what the text was to be about; two ended waiting for a yes | where the work goes is read from the grammar |
+| 3 | she was taken to be asked for a picture, and the turn ended waiting for a yes to painting it | something to be read is no picture, and a tool is not given the order itself to work with |
+| 1 | the last check refused a reply the repair had passed | both read the reply the same way |
+| 2 | she was taken to be asked for a program to be built, or for things to be searched out, and answered that the work was queued for later, where whoever asked could not see it | an asker who says they are waiting for the reply is answered in it |
+| 1 | a full stop, written when she was asked to go on, was thrown away, and then the reply was withheld for having none | a closing mark finishes the reply |
+| 1 | a story in the first person was stopped as a claim to a human childhood | the "I" of a text somebody asked for is its narrator's |
+| 1 | a piece of a long reply was cut at its budget and also carried a note about its wording, and the two together threw it away with all that came before it | a note is no reason to withhold anything |
+| 5 | a whole reply that left out a part or missed a word count was withheld, and a smaller model answered or nobody did | the reply is kept, and her words come before another model's |
+| 2 | an answer made of words from the request was refused twice as adding nothing to it, and a smaller model answered | an answer that names one of the things the request offers is read as one, and so is what is left of a text she was asked to change; an answer she gives again when asked again stands, and a short one she ended herself is not dropped for having no full stop |
+| 1 | after a very long reply to the question before, her model read the conversation over for 47 seconds, and nothing told it to stop; this question waited, gave up, and a smaller model answered | a turn that waits for her model stops that reading |
+| 1 | three short sentences were thrown away as text that is no language, for having few small words; the second try was sent a prompt that let her model think with no room to, and said nothing | a short sentence needs no small words, and a second try is sent the prompt the first was |
+| 1 | a long reply stopped inside a block of code, and the next piece was refused for the line breaks written in that code | a piece is judged inside what the piece before it left open |
+
+Three of the first of these ended with a request for permission and stood as answers until 23 December, because the runner did not look for that. It now
+counts a turn that ends waiting for a yes as broken. A request for permission can never score as right, so asking those again can only
+raise her score, and the first replies stay in the archive for that reason.
+
+What broke is asked again once the first asking of every benchmark has ended, at one commit that holds all of the mends. This page will
+name it before it is used. Everything else stays at the commit named above.
+
+### What her model was given, beside the question
+
+The section on what is given beside each answer says that the text her app builds for her model was not kept. The words were not, but
+the logs of the copies hold more than that section says. Her app sends no system prompt: since October it takes out any text that tells her
+model who to be or how to talk. What it puts beside a question are readings, such as the time, passages from her library,
+and sometimes the state of her body and mood. For every reply the logs give the name and the size of each reading. They also give the number of characters anywhere in
+it that read as an instruction, which is none for nearly every reply. Each published line will carry all of this.
+
+BBEH Mini's answers are graded by our own copy of the rules in its authors' `evaluate.py`. On 100,000 made-up answers (seed 20261223),
+31,442 of them right, the copy and their file gave the same mark every time. No question of the benchmark was used for that.
