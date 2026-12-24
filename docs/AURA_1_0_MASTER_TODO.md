@@ -439,6 +439,11 @@ builds above predate the changes.
   when the input contains two or more names.
   [Kept procedure planning checks](../tests/test_kept_procedure_goal.py)
 
+- Revising an input reopens the exact procedure chain used in the
+  previous delivered answer. A competing rule saved in a different
+  conversation cannot change which rules that revision rechecks.
+  [Kept procedure revision checks](../tests/test_kept_procedure_revisions.py)
+
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known
   values across fields and varying individual integers and lists. For

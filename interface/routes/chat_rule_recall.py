@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from hashlib import sha256
 from json import dumps
 from sqlite3 import Error as SqliteError
@@ -9,40 +10,107 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.conversation.answer_provenance import AnswerProvenance
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.rolling_dialogue import MAX_PAIRS, admitted_dialogue
 from core.conversation.transcript_scope import recorded_time
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.quantity_relations import require_point_observations
 from core.learning.measurement_revision import read_input_revision
+from core.learning.object_forecast import read_object_replacement
 from core.learning.observed_procedure import read_application_inputs
 from core.learning.prose_observations import named_question
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
+from core.runtime.state_ownership import state_root
 from interface.routes.chat_http_shapes import OperationOutput
 from interface.routes.chat_observed_procedure import (
     ProcedureRequest,
     _belongs_to,
     _compute,
+    _key,
     _memory,
     _named_procedures,
     _open,
 )
 
 
-async def _compute_kept_chain(said: str, owner: str, condition: str, label: str) -> OperationOutput | None:
+def _input_changes(said: str) -> dict | None:
+    return read_object_replacement(said) or read_input_revision(said)
+
+
+def _chain_application(label: str, condition: str, rules: tuple[str, ...]) -> str:
+    return dumps({"result": label, "condition": condition, "rules": rules}, sort_keys=True)
+
+
+def _plan_memory() -> FloorPolicyMemory:
+    return FloorPolicyMemory(state_root() / "data" / "owner_procedure_plans.sqlite3")
+
+
+def _plan_id(owner: str, label: str, rules: tuple[str, ...]) -> str:
+    return canonical_request_hash({"owner": owner, "result": label, "rules": rules})
+
+
+def _previous_plan(owner: str, label: str, condition: str, exchange: dict[str, Any]) -> tuple[str, ...]:
+    from core.learning.kept_procedure_goal import MAX_GOAL_RECIPES
+    from interface.routes.chat_floor_analysis import _checked_observation_source
+
+    evidence = AnswerProvenance.from_value(exchange.get("answer_provenance"))
+    if evidence is None:
+        return ()
+    memory = _plan_memory()
+    matched = []
+    for finding in evidence.specialist_findings:
+        for root in finding.get("evidence_roots", ()):
+            if not re.fullmatch(r"[0-9a-f]{64}", root) or (record := memory.get(root)) is None:
+                continue
+            rules = record.get("rules")
+            if (not isinstance(rules, list) or not 1 <= len(rules) <= MAX_GOAL_RECIPES
+                    or not all(isinstance(rule, str) and re.fullmatch(r"[0-9a-f]{64}", rule) for rule in rules)
+                    or len(set(rules)) != len(rules)):
+                continue
+            references = tuple(rules)
+            if root == _plan_id(owner, label, references) and _checked_observation_source(
+                exchange, notation=_chain_application(label, condition, references),
+            ):
+                matched.append(references)
+    unique = tuple(dict.fromkeys(matched))
+    return unique[0] if len(unique) == 1 else ()
+
+
+async def _compute_kept_chain(
+    said: str, owner: str, condition: str, label: str, chain: list[dict[str, Any]],
+) -> OperationOutput | None:
     from core.learning.kept_procedure_goal import compute_kept_goal
 
+    rules = ()
     try:
-        records = await run_blocking_io(
-            lambda: _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe), limit=128),
-            timeout_s=0.75,
-        )
+        if chain:
+            rules = await run_blocking_io(_previous_plan, owner, label, condition, chain[0], timeout_s=0.75)
+            if not rules:
+                return None
+            revised = _revised_source(condition, chain, said, lambda source: _chain_application(label, source, rules))
+            if revised is None:
+                return None
+            condition = revised
+            selected = await run_blocking_io(
+                lambda: tuple(_memory().get(_key(owner, ref)) for ref in rules), timeout_s=0.75,
+            )
+            if any(record is None or record.get("receipt_sha256") != ref
+                   for record, ref in zip(selected, rules, strict=True)):
+                return _open("One of the rules used in the earlier calculation is unavailable.")
+            records = tuple(record for record in selected if record is not None)
+        else:
+            records = await run_blocking_io(
+                lambda: _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe), limit=128),
+                timeout_s=0.75,
+            )
+            if not any(isinstance(examples := record.get("examples"), dict) and examples.get("outcome") == label
+                       for record in records):
+                return None
     except (OSError, SqliteError, TimeoutError):
-        return None
-    if not any(isinstance(examples := record.get("examples"), dict) and examples.get("outcome") == label
-               for record in records):
-        return None
+        return _open("The retained rules are temporarily unavailable.", deferred=True) if rules else None
     request_digest = sha256(said.encode()).hexdigest()
     try:
         status, detail, proof = await run_interactive_cpu(
@@ -51,9 +119,21 @@ async def _compute_kept_chain(said: str, owner: str, condition: str, label: str)
     except TimeoutError:
         return _open("Checking the kept dependencies reached its time limit.", deferred=True)
     if status == "missing":
-        return None
+        return _open("The earlier rules cannot calculate this result from the revised inputs.") if rules else None
     if status != "checked":
         return _open(detail)
+    used = tuple(step["rule_receipt"] for step in proof["steps"])
+    if rules and used != rules:
+        return _open("The same kept rules could not be applied to the revised inputs.")
+    reference = _plan_id(owner, label, used)
+    retained = bool(rules)
+    if not retained:
+        try:
+            retained = await run_blocking_io(
+                lambda: _plan_memory().keep(reference, {"rules": list(used)}), timeout_s=0.75,
+            )
+        except (OSError, SqliteError, TimeoutError):
+            retained = False
 
     rendered = dumps(proof["result"], ensure_ascii=False)
     intermediate = ", ".join(
@@ -62,7 +142,8 @@ async def _compute_kept_chain(said: str, owner: str, condition: str, label: str)
     text = f"The kept rules predict **{label}** = {rendered}."
     if intermediate:
         text += f"\n\nThe intermediate results are {intermediate}."
-    evidence = (request_digest, proof["receipt_sha256"], *(step["rule_receipt"] for step in proof["steps"]))
+    stamp = sha256(_chain_application(label, condition, used).encode()).hexdigest()
+    evidence = (request_digest, proof["receipt_sha256"], "sha256:" + stamp, *((reference,) if retained else ()))
     return OperationOutput(text, complete=True, status="native_problem_checked", computation_evidence=evidence,
                            value=rendered)
 
@@ -106,7 +187,7 @@ def _recent_question(
                 if closed is None or closed > window.messages[0][2]:
                     return None
             return *query, chain
-        if not read_input_revision(words):
+        if not _input_changes(words):
             return None
     return None
 
@@ -118,14 +199,21 @@ def _application(reference: str, label: str, source: str) -> str:
 def _revised(
     source: str, label: str, reference: str, chain: list[dict[str, Any]], said: str,
 ) -> str | None:
+    return _revised_source(source, chain, said, lambda current: _application(reference, label, current))
+
+
+def _revised_source(
+    source: str, chain: list[dict[str, Any]], said: str, notation: Callable[[str], str],
+) -> str | None:
     from interface.routes.chat_floor_analysis import _checked_observation_source
 
     values = read_application_inputs(source)
     for entry, words in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
-        if not _checked_observation_source(entry, notation=_application(reference, label, source)):
+        if not _checked_observation_source(entry, notation=notation(source)):
             return None
-        changes = read_input_revision(words)
-        if not changes or any(type(values.get(name)) is not int for name in changes):
+        changes = _input_changes(words)
+        if not changes or any(name not in values or type(values[name]) is not type(new)
+                              for name, new in changes.items()):
             return None
         values.update(changes)
         source = ", ".join(f"{key}={dumps(value)}" for key, value in values.items())
@@ -148,11 +236,18 @@ async def recall_measurement_rule(said: str, recent: list[dict[str, Any]]) -> JS
     chain = []
     if query := _question(said):
         condition, label = query
-    elif read_input_revision(said) and (previous := _recent_question(recent, scope.session_id, custody.turn_id)):
+    elif _input_changes(said) and (previous := _recent_question(recent, scope.session_id, custody.turn_id)):
         condition, label, chain = previous
     else:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+
+    async def from_chain() -> JSONResponse | None:
+        combined = await _compute_kept_chain(said, owner, condition, label, chain)
+        if combined is None:
+            return None
+        return await _deliver_source_computation(said, combined, "kept rules and the supplied inputs", scope.session_id)
+
     try:
         candidates = await run_blocking_io(
             lambda: _named_procedures(owner, label, condition, exact_inputs=True), timeout_s=0.75,
@@ -160,14 +255,9 @@ async def recall_measurement_rule(said: str, recent: list[dict[str, Any]]) -> JS
     except (OSError, SqliteError, TimeoutError):
         return None
     if not candidates:
-        if chain:
-            return None
-        combined = await _compute_kept_chain(said, owner, condition, label)
-        if combined is None:
-            return None
-        return await _deliver_source_computation(said, combined, "kept rules and the supplied inputs", scope.session_id)
+        return await from_chain()
     if chain and len(candidates) != 1:
-        return None
+        return await from_chain()
     if len(candidates) != 1:
         result = _open(f"Several kept procedures predict **{label}** from these inputs. Which reference should I use?")
     else:
@@ -177,7 +267,7 @@ async def recall_measurement_rule(said: str, recent: list[dict[str, Any]]) -> JS
         if chain:
             updated = _revised(condition, label, reference, chain, said)
             if updated is None:
-                return None
+                return await from_chain()
             condition = updated
         # Reopen the exact receipt under this owner. An indexed match alone
         # can neither supply the calculation nor select a replacement.
