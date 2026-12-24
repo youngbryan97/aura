@@ -9,7 +9,17 @@ making progress.
 """
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
+import os
+import time
+from typing import Any
+
+from core.runtime import resource_psutil as psutil
+from core.runtime.errors import record_degradation
+from core.runtime.response_policy import what_is_left_of_their_wait
+from core.runtime.shutdown_coordinator import is_shutdown_requested
 
 logger = logging.getLogger("Aura.InferenceGate")
 
@@ -18,18 +28,8 @@ logger = logging.getLogger("Aura.InferenceGate")
 _LAST_EXPLICIT_DEFERRED_PREWARM_REFUSAL_AT = 0.0
 _LAST_EXPLICIT_DEFERRED_PREWARM_REFUSAL_REASON = ""
 
-import asyncio
-import copy
-import os
-import time
-from typing import Any
-
-from core.runtime import resource_psutil as psutil
-
 #: The facade's own memory reader, to tell it from a probe put in its place.
 _FACADE_VIRTUAL_MEMORY = psutil.virtual_memory
-from core.runtime.errors import record_degradation
-from core.runtime.shutdown_coordinator import is_shutdown_requested
 
 
 class _WatchesTheCortexComeUp:
@@ -862,6 +862,11 @@ class _WatchesTheCortexComeUp:
         task is shielded, so Cortex keeps warming in the background and the
         NEXT turn gets it. AURA_FOREGROUND_RECOVERY_WARMUP_CAP_S=180 restores
         the old behavior if this ever needs reverting live.
+
+        Whoever said how long they will wait has asked for her and not for
+        speed, so their turn waits as long as a cold load may take. LIVE 24
+        December 2026: her model was 56 s from ready, somebody was waiting 40
+        minutes, and after 15 s the turn went to the smallest one on the disk.
         """
         from .inference_gate import (
             InferenceGate,
@@ -869,9 +874,11 @@ class _WatchesTheCortexComeUp:
 
         was_ever_ready = float(lane_status.get("last_ready_at", 0.0) or 0.0) > 0.0
         if was_ever_ready:
-            return InferenceGate._env_float(
+            cap = InferenceGate._env_float(
                 "AURA_FOREGROUND_RECOVERY_WARMUP_CAP_S", 15.0
             )
+            left = what_is_left_of_their_wait()
+            return cap if left is None else max(cap, min(left, max(180.0, float(primary_timeout))))
         # A lane held by SOMEONE ELSE is not a cold boot, and waiting the cold
         # budget for it waits for something that cannot happen.
         #
@@ -894,6 +901,22 @@ class _WatchesTheCortexComeUp:
         # [STABILITY v56] Cold 32B load can take 150s; give it at least 180s
         # or the primary timeout, whichever is greater.
         return max(180.0, float(primary_timeout))
+
+    async def _lane_for_another_try(self) -> dict[str, Any]:
+        """The lane as it stands after an answer that did not come, waited for where the asker said they would wait.
+
+        LIVE 24 December 2026: memory ran short for two seconds, her model was stopped in the middle of an answer to keep the machine
+        safe, and the turn ended after 13 s of the 2,400 it had been given. Her model was back 52 s later.
+        """
+        lane = self.get_conversation_status()
+        left = what_is_left_of_their_wait()
+        if left is None or self._lane_can_attempt_visible_conversation_turn(lane) or self._lane_only_busy(lane):
+            return lane
+        try:
+            return await self.ensure_foreground_ready(timeout=left)
+        except (RuntimeError, TimeoutError) as exc:
+            logger.info("Her model did not come back while they waited (%s).", str(exc) or type(exc).__name__)
+            return self.get_conversation_status()
 
     async def _await_warmup_deferral_clear(
         self,

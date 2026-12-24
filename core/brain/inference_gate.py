@@ -9881,7 +9881,7 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                                     local_label,
                                 )
                                 return ""
-                            lane_status = self.get_conversation_status()
+                            lane_status = await self._lane_for_another_try()
                             if not (self._lane_can_attempt_visible_conversation_turn(lane_status) or self._lane_only_busy(lane_status)):
                                 logger.warning(
                                     "%s is not ready after the failed attempt (state=%s); "
