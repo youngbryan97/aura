@@ -1,0 +1,148 @@
+"""Read attributed trials and explicitly complete choices from a plain-language account."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.cognition.finite_trace_model import (
+    ActionInventoryObservation,
+    FiniteTraceSpec,
+    OutcomeInventoryObservation,
+    StateObservation,
+    TransitionObservation,
+)
+from core.language.typography import quotation_spans
+
+_QUOTE = r'(?:"[^"\r\n]{1,96}"|“[^”\r\n]{1,96}”)'
+_SEPARATOR = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+_LIST = rf"{_QUOTE}(?:{_SEPARATOR}{_QUOTE})*"
+_TOKEN = re.compile(_QUOTE)
+_QUESTION = re.compile(
+    rf"(?:(?:how (?:can|do) I (?:guarantee|ensure) reaching)|can I guarantee reaching)"
+    rf" (?P<goal>{_QUOTE}) (?:from|starting (?:at|from)) (?P<start>{_QUOTE})(?: given these trials)?\?",
+    re.IGNORECASE,
+)
+_AVAILABLE = re.compile(
+    rf"(?:at|in) (?P<state>{_QUOTE}),? (?:the (?:only|full set of) (?:choices|controls|actions) (?:was|were|is|are)"
+    rf"|I could (?:only|choose only)) (?P<items>{_LIST})\.",
+    re.IGNORECASE,
+)
+_STOPPED = re.compile(
+    rf"(?:(?:at|in) (?P<state>{_QUOTE}),? (?:the trial (?:ended|stopped)|there (?:are|were) no (?:controls|choices|actions))"
+    rf"|(?P<after>{_QUOTE}) was an end state)\.",
+    re.IGNORECASE,
+)
+_ATTEMPT = (
+    re.compile(
+        rf"(?:at|in|from) (?P<state>{_QUOTE}),? I (?:tried|chose|selected|used) (?P<action>{_QUOTE})"
+        rf" and (?:reached|got to|ended up at|landed in) (?P<after>{_QUOTE})\.",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"when I (?:tried|chose|selected|used) (?P<action>{_QUOTE}) (?:at|in|from) (?P<state>{_QUOTE}),? "
+        rf"I (?:reached|got to|ended up at|landed in) (?P<after>{_QUOTE})\.",
+        re.IGNORECASE,
+    ),
+)
+_OUTCOMES = re.compile(
+    rf"(?:at|in) (?P<state>{_QUOTE}),? (?P<action>{_QUOTE}) (?:can|could) only (?:lead to|reach) "
+    rf"(?P<items>{_LIST})\.",
+    re.IGNORECASE,
+)
+
+
+class TransitionAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    text: str = Field(min_length=1, max_length=4096)
+
+
+def transition_account_source(text: str) -> dict[str, str] | None:
+    return {"text": text} if read_transition_account(text) is not None else None
+
+
+def _label(quoted: str) -> str:
+    words = quoted[1:-1].strip()
+    if words and words.isprintable():
+        return words
+    raise ValueError("a state or control needs an exact name")
+
+
+def _sentences(text: str) -> tuple[str, ...]:
+    """Punctuation inside actual labels stays part of the label."""
+    protected = quotation_spans(text)
+    cursor = 0
+    sentences = []
+    for stop in re.finditer(r"[.?!]", text):
+        if any(start <= stop.start() < end for start, end in protected):
+            continue
+        sentences.append(text[cursor:stop.end()].strip())
+        cursor = stop.end()
+    if text[cursor:].strip():
+        return ()
+    return tuple(sentences)
+
+
+def _read_trials(sentences: tuple[str, ...], *, start: str, goal: str) -> FiniteTraceSpec | None:
+    names = {start, goal}
+    observed = []
+    stopped = set()
+    inventories = []
+    outcomes = []
+    for sentence in sentences:
+        if match := _AVAILABLE.fullmatch(sentence):
+            state = _label(match["state"])
+            items = [_label(item[0]) for item in _TOKEN.finditer(match["items"])]
+            inventories.append(ActionInventoryObservation(state=state, actions=items))
+            names.add(state)
+        elif match := _STOPPED.fullmatch(sentence):
+            state = _label(match["state"] or match["after"])
+            names.add(state)
+            stopped.add(state)
+        elif match := _OUTCOMES.fullmatch(sentence):
+            state, action = _label(match["state"]), _label(match["action"])
+            items = [_label(item[0]) for item in _TOKEN.finditer(match["items"])]
+            outcomes.append(OutcomeInventoryObservation(state=state, action=action, successors=items))
+        elif match := next((one for form in _ATTEMPT if (one := form.fullmatch(sentence)) is not None), None):
+            state, action, after = (_label(match[field]) for field in ("state", "action", "after"))
+            observed.append(TransitionObservation(before=state, action=action, after=after))
+            names.update((state, after))
+        else:
+            return None
+    if not observed:
+        return None
+    # Being asked to reach a label cannot supply an observation of a
+    # completed trial there. An unobserved goal retains its inventory gap.
+    if goal not in stopped:
+        return None
+    states = {name: StateObservation(
+        observation=name, terminal=(1 if name == goal else -1) if name in stopped else None,
+    ) for name in sorted(names)}
+    return FiniteTraceSpec(start=start, states=states, observations=observed, action_inventories=inventories,
+                           outcome_inventories=outcomes, require_outcome_inventories=bool(outcomes),
+                           show_policy=True)
+
+
+def read_transition_account(text: str) -> dict[str, Any] | None:
+    """Compile complete narrative clauses into the shared finite-world form."""
+    if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
+        return None
+    sentences = _sentences(text.strip())
+    if not 3 <= len(sentences) <= 48:
+        return None
+    questions = [(index, match) for index, sentence in enumerate(sentences)
+                 if (match := _QUESTION.fullmatch(sentence)) is not None]
+    if len(questions) != 1:
+        return None
+    index, question = questions[0]
+    try:
+        spec = _read_trials(
+            sentences[:index] + sentences[index + 1:],
+            start=_label(question["start"]), goal=_label(question["goal"]),
+        )
+    except ValueError:
+        return None
+    return spec.model_dump(mode="json") if spec is not None else None

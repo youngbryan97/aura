@@ -12,6 +12,8 @@ on:
       - core/cognition/finite_state_abstraction.py
       - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
+      - core/cognition/transition_account.py
+      - tests/test_transition_account.py
       - core/cognition/observed_task_learning.py
       - core/cognition/observed_route_memory.py
       - core/cognition/visual_probes.py
@@ -137,7 +139,8 @@ jobs:
         run: |
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
-            tests/test_prose_observations.py tests/test_count_relations.py tests/test_procedure_connections.py
+            tests/test_prose_observations.py tests/test_count_relations.py tests/test_procedure_connections.py \
+            tests/test_transition_account.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash
         run: |

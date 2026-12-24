@@ -884,7 +884,29 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
     ), receipt
 
 
-def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
+def _finite_transition_account(given: Mapping[str, Any]) -> _EngineAnswer:
+    from core.cognition.transition_account import TransitionAccount, read_transition_account
+
+    source = TransitionAccount.model_validate({key: value for key, value in given.items() if key != "within_s"})
+    spec = read_transition_account(source.text)
+    if spec is None:
+        return ("learn a finite transition model from observed trials", "model unresolved",
+                "The account needs identifiable trials with a stated goal and starting state.", {"status": "unresolved"})
+    asked, _, method, receipt = _finite_trace_model(spec, use_memory=False)
+    if receipt["status"] != "proved":
+        return asked, "The trials leave the question open.", method, receipt
+    proof = receipt["abstraction"]
+    value, _ = proof["outcomes"][proof["start_class"]]
+    conclusion = ("The model guarantees reaching the goal." if value == 1
+                  else "No policy guarantees reaching the goal in this model.")
+    premise = ("This assumes the listed outcomes are exhaustive." if spec["require_outcome_inventories"]
+               else "This assumes that repeating a choice in the same state always has the same result.")
+    return asked, conclusion, f"{premise} {method}", receipt
+
+
+def _finite_trace_model(
+    given: Mapping[str, Any], *, use_memory: bool = True,
+) -> tuple[str, str, str, dict[str, Any]]:
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.finite_trace_model import (
         FiniteTraceSpec,
@@ -892,11 +914,11 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
         winning_policy_diagram,
     )
 
-    memory = FiniteOutcomeMemory()
+    memory = FiniteOutcomeMemory() if use_memory else None
     asked = "learn a finite transition model from observed trials"
     spec = FiniteTraceSpec.model_validate({key: value for key, value in given.items() if key != "within_s"})
     try:
-        receipt = learn_finite_trace(spec, memory=memory)
+        receipt = learn_finite_trace(spec, memory=memory, retain_outcomes=use_memory)
     except ValueError as exc:
         return asked, "model unresolved", str(exc), {"status": "unresolved"}
     if receipt.get("contradictory_read") is not None:
@@ -979,8 +1001,9 @@ def _finite_trace_model(given: Mapping[str, Any]) -> _EngineAnswer:
             f" This check covers {receipt['states_in_scope']} states reached through observed trials."
             f" The inventory lists {receipt['states_in_inventory']} states."
         )
-    method += memory.report()
-    if spec.show_policy:
+    if memory is not None:
+        method += memory.report()
+    if spec.show_policy and receipt["status"] == "proved":
         if diagram := winning_policy_diagram(receipt):
             method += ("\n\nOne checked policy reaches the goal for every response in the model."
                        f"\n\n```aura-policy\n{diagram}\n```")
@@ -1842,6 +1865,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
     "finite predicate reading": solve_predicate_question,
+    "finite transition account": _finite_transition_account,
     "prediction from observations": _observation_prediction,
     "boolean expression": evaluate_boolean_expression,
     "boolean law": derive_boolean_law,
@@ -1896,6 +1920,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "grounded finite trace": _grounded_finite_trace,
     "observed task evaluation": _observed_task_evaluation,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
+    "finite transition account": _finite_transition_account,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,
     "finite abstraction transfer": _finite_abstraction_transfer,

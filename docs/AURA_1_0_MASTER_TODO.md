@@ -38,6 +38,18 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 24 policies from described trials
+
+An owner can describe trials, list the available controls separately
+and ask how to reach a named end state. The finite solver replays the
+account and returns a checked policy or identifies what is missing.
+The result assumes deterministic transitions unless the owner lists the
+possible outcomes of each choice. In that case each listed outcome
+needs its own trial and the policy must tolerate every outcome.
+This reader handles complete clauses with quoted labels. The account
+grants no authority to operate the controls it mentions.
+[Trial account checks](../tests/test_transition_account.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

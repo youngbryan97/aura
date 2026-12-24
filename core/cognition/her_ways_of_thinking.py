@@ -111,6 +111,7 @@ from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
 from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
+from core.cognition.transition_account import TransitionAccount, transition_account_source
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -672,6 +673,13 @@ async def grounded_finite_trace(concern: Concern) -> Worked | DeferredWork | Non
             "derives legal choices, behavior classes and a policy from observed action trials and a bounded inventory")
 async def finite_trace_model(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite trace model", FiniteTraceSpec, concern)
+
+
+@_exact_way("finite transition account", TransitionAccount, "checking a policy against described trials",
+            "reads the choices and outcomes of complete trial statements and checks a finite policy",
+            read_surface=transition_account_source)
+async def finite_transition_account(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite transition account", TransitionAccount, concern)
 
 
 @_exact_way("observed task evaluation", ObservedTaskEvaluation, "learning an evaluator from an observed task",
