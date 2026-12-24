@@ -27,7 +27,7 @@ _WRITTEN = re.compile(
     rf"\b{_LED}(?:(?P<month>{_MONTH})\s+(?:the\s+)?(?P<day>{_DAY})(?:,?\s+(?:of\s+)?(?P<year>\d{{4}})\b)?|(?P<day2>{_DAY})(?:\s+of)?\s+(?P<month2>{_MONTH})(?:,?\s+(?P<year2>\d{{4}})\b)?"
     rf"|(?P<iso>\d{{4}}-\d{{2}}-\d{{2}})\b|(?P<figures>\d{{1,2}}/\d{{1,2}}/\d{{4}})\b)", re.IGNORECASE)
 _PLACED = re.compile(
-    rf"\b(?:the\s+)?(?P<nth>{_NTH}|last|\d{{1,3}}(?:st|nd|rd|th))\s+(?P<of>day|{_WEEKDAY})\s+(?:of|in)\s+(?:the\s+)?(?:(?:month\s+of\s+)?(?P<month>{_MONTH})(?:,?\s+(?:of\s+|in\s+)?(?P<year>\d{{4}})\b)?"
+    rf"\b(?:the\s+)?(?P<nth>{_NTH}|last|\d{{1,3}}(?:st|nd|rd|th))\s+(?P<of>day|{_WEEKDAY})\s+(?:of|in)\s+(?:the\s+)?(?:(?:month\s+of\s+)?(?P<month>{_MONTH}|(?:{_NTH})\s+month(?=\s+(?:of|in)\s+\d{{4}}\b))(?:,?\s+(?:of\s+|in\s+)?(?P<year>\d{{4}})\b)?"
     rf"|(?:year\s+)?(?P<whole>\d{{4}})\b)", re.IGNORECASE)
 _KEPT = re.compile(r"\b(?:[A-Z][\w.]*(?:['’]s?)?\s+){0,3}(?:[A-Z][\w.]*(?:['’]s?)?)(?:\s+(?:day|eve)\b)?(?:,?\s+(?:of\s+|in\s+)?(?P<year>\d{4})\b)?")
 _RULE = re.compile(rf"(?P<nth>{_NTH}|last) (?P<of>{_WEEKDAY}) in (?P<month>{'|'.join(MONTHS)})(?: in (?:the )?(?P<where>[a-z]+(?: [a-z]+)?))?", re.IGNORECASE)
@@ -67,6 +67,10 @@ def ordinal(word: str) -> int | None:
 
 
 def _month(said: str) -> int:
+    first, _, then = said.lower().partition(" ")
+    if then.strip() == "month":
+        # "The third month of 1966".
+        return _ORDINALS[first]
     return next(at for at, one in enumerate(MONTHS, 1) if one.startswith(said.lower().rstrip(".")[:3]))
 
 

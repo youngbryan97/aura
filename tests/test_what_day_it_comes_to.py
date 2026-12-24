@@ -68,6 +68,42 @@ def test_other_ways_of_asking(words, expected):
     assert answer(words) == expected
 
 
+@pytest.mark.parametrize(("words", "expected"), [
+    ("It was May 1, 2021 a week ago. What is the date today?", "Saturday, May 8, 2021."),
+    ("It will be May 1, 2021 in three days. What is the date today?", "Wednesday, April 28, 2021."),
+    ("Today, May 4, 2021, is a day we will not forget. What is the date tomorrow?", "Wednesday, May 5, 2021."),
+    ("It is 11pm on May 4, 2004. What is the date tomorrow?", "Wednesday, May 5, 2004."),
+    ("The current local time is 3:02 pm of May 4, 2004. What is the date tomorrow?", "Wednesday, May 5, 2004."),
+    ("Today is the second day of the third month of 1966. What was the date yesterday?", "Tuesday, March 1, 1966."),
+    ("Ana thinks today is June 1, 2021, but Ben thinks it is June 2, 2021. Ben is right. What is the date tomorrow?", "Thursday, June 3, 2021."),
+    ("Ana thinks today is June 1, 2021, but Ben thinks it is June 2, 2021. Ana is correct. What is the date tomorrow?", "Wednesday, June 2, 2021."),
+    ("Ana thought today was June 1, 2021, but today is in fact June 2, which is one day later. What is the date tomorrow?", "Thursday, June 3, 2021."),
+    ("June 1, 2011 is like yesterday to Ana, but that is actually ten years ago. What is the date today?", "Tuesday, June 1, 2021."),
+    ("Today is June 1, 2021. Ana's visit will be 3 days later. What is the date tomorrow?", "Wednesday, June 2, 2021."),
+    ("Today is June 1, 2021. Ana came yesterday. What is the date tomorrow?", "Wednesday, June 2, 2021."),
+    ("Yesterday was June 30, 2021. Today could not be June 31, 2021 because June has only 30 days. What is the date today?", "Thursday, July 1, 2021."),
+])
+def test_what_a_text_says_of_today_in_other_ways(words, expected):
+    assert answer(words) == expected
+
+
+@pytest.mark.parametrize("words", [
+    "Ana thinks today is June 1, 2021, but Ben thinks it is June 2, 2021. What is the date tomorrow?",
+    "Ana thinks today is June 1, 2021, but Ben thinks it is June 2, 2021. Ana is wrong. What is the date tomorrow?",
+    "Ana thinks today is June 1, 2021. She is wrong. What is the date tomorrow?",
+    "Ana thought today was June 1, 2021, but today is in fact June 3, which is one day later. What is the date tomorrow?",
+    "Today is June 1, 2021. Ana's visit will be 3 days later. What is the date the day after that?",
+    "Today is June 1, 2021. Ana's visit is in 3 days. What is the date of Ana's visit?",
+    "Today is June 1, 2021. She eats one egg a day. She has 12 eggs. What is the date when she has none?",
+    "June 1, 2011 is like yesterday to Ana. What is the date tomorrow?",
+    "The meeting on May 4, 2021 was moved to tomorrow. What is the date today?",
+    "Today is not June 1, 2021. What is the date today?",
+    "It's 11pm on May 4, 2004. What is the date 2 hours later?",
+])
+def test_what_a_text_leaves_unsaid_of_today_is_left_open(words):
+    assert answer(words) is None
+
+
 @pytest.mark.parametrize("words", [
     "Ana thinks today is June 1, 2021. What is the date tomorrow?", "Today is not June 1, 2021. What is the date tomorrow?", "Today is 02/03/2021. What was the date yesterday?",
     "The shop is closed on Monday. What is the date in ten days?", "I have a meeting tomorrow. What should I wear?", "What is the best day to visit?", "How many days are in February?",

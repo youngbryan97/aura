@@ -15,145 +15,21 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from core.cognition.ways_a_day_is_named import (
-    DAYS_AND_MONTHS,
     NEAR_DAYS,
     THE_DAY,
-    Day,
     DayPhrase,
     NotFollowedError,
     OnTheCalendar,
-    count_in_words,
     the_one_day,
 )
+from core.cognition.what_is_said_of_today import BE, end_of, plainly, take_in
 from core.language.days_in_text import MONTHS, WEEKDAYS, days_in
 from core.language.options_offered import Offered, options_offered
 
 __all__ = ["OnTheCalendar", "asked_of_days"]
 
-_BE = frozenset({"is", "was", "were", "be", "are", "'s", "falls", "fell", "fall", "falling"})
 _FORMAT = re.compile(r"\(?\b(?:in|using|as|with)?\s*(?:the\s+)?(?:format\s+)?(MM/DD/YYYY|DD/MM/YYYY|YYYY-MM-DD)(?:\s+format)?\)?", re.IGNORECASE)
 _TOKEN = re.compile(r"\x00\d+\x00|\d+(?:st|nd|rd|th)\b|\d+|[a-z]+(?:-[a-z]+)*|'s|[?.,;:!]", re.IGNORECASE)
-
-
-def _end(words: Sequence[str]) -> int:
-    stop = len(words)
-    while stop and words[stop - 1] in "?.,!;:":
-        stop -= 1
-    return stop
-
-
-def _is_said(words: Sequence[str], told: OnTheCalendar) -> bool:
-    """Take in a sentence that says which day something is. False where it speaks of days in a way that is not read."""
-    if ",which" in ",".join(words).replace(",,,", ","):
-        # "The deadline is June 1, which is two days from now."
-        cut = next(place for place, one in enumerate(words) if one == "which")
-        return _is_said([one for one in words[:cut] if one != ","], told) and _is_said(["that", "day", *words[cut + 1:]], told)
-    stop, phrase = _end(words), DayPhrase(words, told)
-    at = next((place for place, one in enumerate(words[:stop]) if one in _BE), None)
-    if at is not None and words[at + 1:stop] and words[stop - 1] in WEEKDAYS and stop - at in (2, 3) and words[at + 1] in ("a", words[stop - 1]) and told.today is None and not told.named:
-        # Only the day of the week is told, so any such day will do.
-        told.weekday_only = True
-        some = dt.date(2001, 1, 1) + dt.timedelta(days=WEEKDAYS.index(words[stop - 1]))
-        return _is_today(told, lambda today: the_one_day(phrase.day(0), at, today), lambda _: some)
-    if at is not None:
-        left = [one for one in words[:at] if one not in (",", "so", "and", "but", "if", "suppose", "date", "the", "'s")]
-        right = at + 1
-        ends_today = words[stop - 1] == "today" and stop - 1 > right
-        if left in (["it"], ["today"], ["this"]) or left == [] and words[:at] and "date" in words[:at]:
-            sides = phrase.day(right)
-            for ends in ({stop, stop - 1} if ends_today and left == ["it"] else {stop}):
-                if any(where == ends for _, where in sides):
-                    return _is_today(told, lambda today: today, lambda today, ends=ends: the_one_day(sides, ends, today))
-        before, after = phrase.day(0), phrase.day(right)
-        if any(where == at for _, where in before) and any(where == stop for _, where in after):
-            return _is_today(told, lambda today: the_one_day(before, at, today), lambda today: the_one_day(after, stop, today))
-    return _day_beside(words[:stop], told) or _years_to_the_day(words[:stop], told) or _something_happened(words[:stop], told)
-
-
-def _speaks_of_days(words: Sequence[str]) -> list[int]:
-    return [at for at, one in enumerate(words) if one.startswith("\x00") or one in NEAR_DAYS or one.removesuffix("s") in DAYS_AND_MONTHS or one in WEEKDAYS or one in ("ago", "later", "earlier", "date")]
-
-
-def _is_denied(sentence: str) -> bool:
-    """Whether something in the sentence is said not to be so. True too while the grammar is loading, since nothing can be told then."""
-    from core.language.english_grammar import parse
-
-    read = parse(re.sub(r"\x00\d+\x00\s*", "May 1, 2001 ", sentence).strip())
-    return read is None or any(one.dep_ == "neg" for one in read)
-
-
-def _day_beside(words: Sequence[str], told: OnTheCalendar) -> bool:
-    """ "Yesterday, May 2, 2020, we went to the lake": a near day with its date beside it, and no other day in the sentence."""
-    speaks = _speaks_of_days(words)
-    if len(speaks) != 2 or words[speaks[0]] not in NEAR_DAYS or [one for one in words[speaks[0] + 1:speaks[1]] if one != ","]:
-        return False
-    if words[speaks[1] - 1] != "," and any(one in _BE for one in words):
-        return False
-    date = DayPhrase(words, told).a_date(speaks[1])
-    step = dt.timedelta(days=NEAR_DAYS[words[speaks[0]]])
-    return date is not None and _is_today(told, lambda today: today + step, date)
-
-
-def _years_to_the_day(words: Sequence[str], told: OnTheCalendar) -> bool:
-    """ "Today is their tenth anniversary", of the day last spoken of."""
-    from core.language.days_in_text import ordinal
-    from core.language.what_a_word_names import names_a_kind_of
-
-    speaks = _speaks_of_days(words)
-    if told.then is None or told.today is not None or len(speaks) not in (1, 2) or "today" not in words or not names_a_kind_of(words[-1] if words[-1] != "today" else words[-2], "day_of_remembrance"):
-        return False
-    counted = [much for one in words if (much := ordinal(one) or _years_long(one))]
-    if len(counted) != 1 or len(speaks) == 2:
-        return False
-    then = told.then
-    return _is_today(told, lambda today: today, told.going(lambda _: then, 0, 12 * counted[0]))
-
-
-def _years_long(word: str) -> int | None:
-    """ "5-year" and "five-year"."""
-    much, _, unit = word.partition("-")
-    return count_in_words(much) if unit in ("year", "years") else None
-
-
-def _is_today(told: OnTheCalendar, one: Day, other: Day) -> bool:
-    """Find the day today has to be for ``one`` and ``other`` to be the same day, where one of them does not go by today."""
-    tries = [dt.date(2000, 3, 14), dt.date(2003, 7, 9)]
-
-    def fixed(day: Day) -> dt.date | None:
-        try:
-            found = {day(today) for today in tries}
-        except NotFollowedError:
-            return None
-        return found.pop() if len(found) == 1 else None
-
-    for known, goes in ((fixed(one), other), (fixed(other), one)):
-        if known is not None and fixed(goes) is None:
-            near = known + (tries[0] - goes(tries[0]))
-            found = [day for step in range(-3, 4) if goes(day := near + dt.timedelta(days=step)) == known]
-            if len(found) != 1 or told.today not in (None, found[0]):
-                raise NotFollowedError("no one today")
-            told.today = told.then = found[0]
-            return True
-    raise NotFollowedError("neither is a day of the calendar")
-
-
-def _something_happened(words: Sequence[str], told: OnTheCalendar) -> bool:
-    """A sentence in which something was on a day: the day is kept as the one spoken of. One in which so many days went by since moves today."""
-    phrase = DayPhrase(words, told)
-    speaks = _speaks_of_days(words)
-    if not speaks:
-        return not any(one in MONTHS for one in words)
-    far = next(((far, at) for at in range(len(words)) if (far := phrase.how_far(at)) is not None), None)
-    if far is not None and told.then is not None and far[1] == 0 and list(words[far[0][2]:]) in (
-            ["have", "passed", "since", "then"], ["have", "gone", "by", "since", "then"], ["have", "passed", "since"], ["have", "passed"], ["has", "passed", "since", "then"], ["has", "passed"]):
-        return _is_today(told, lambda today: today, told.going(lambda _, then=told.then: then, far[0][0], far[0][1]))
-    for at in range(speaks[0] + 1):
-        for day, stop in phrase.day(at):
-            if all(place < stop for place in speaks) and all(place >= at for place in speaks):
-                if (at == 0 or words[at - 1] in ("on", "since")) and stop == len(words) or words[at].startswith("\x00"):
-                    told.then = day(told.today or told.clock or dt.date(2001, 1, 1)) if not words[at].startswith("\x00") or told.today or told.named[int(words[at].strip("\x00"))].year else None
-                    return told.then is not None
-    return False
 
 
 def _said_as(day: dt.date, how: str) -> str:
@@ -164,11 +40,11 @@ def _said_as(day: dt.date, how: str) -> str:
 
 def _asked(words: Sequence[str], told: OnTheCalendar, how: str) -> tuple[str, str]:
     """What a question comes to, and the working."""
-    stop, phrase = _end(words), DayPhrase(words, told)
+    stop, phrase = end_of(words), DayPhrase(words, told)
     words = words[:stop]
     if words[:2] == ["how", "many"]:
         return _how_long(words, phrase, told)
-    if words and words[0] in _BE:
+    if words and words[0] in BE:
         return _whether(words, phrase, told)
     at = 1 if words[:1] in (["what"], ["which"]) else 2 if words[:2] in (["on", "what"], ["on", "which"]) else 0
     if not at:
@@ -178,17 +54,17 @@ def _asked(words: Sequence[str], told: OnTheCalendar, how: str) -> tuple[str, st
     if rest[-1:] == ["date"] and rest[-2:-1] == ["'s"]:
         rest = [*rest[:-2]]
         asks_weekday, start = False, 0
-        rest = [one for one in rest if one not in _BE] if rest[:1] and rest[0] in _BE else rest
+        rest = [one for one in rest if one not in BE] if rest[:1] and rest[0] in BE else rest
     else:
         names = [place for place, one in enumerate(rest[:4]) if one in THE_DAY]
-        if not names or any(one not in {*_BE, "the", "will", "would"} for one in rest[:names[0]]):
+        if not names or any(one not in {*BE, "the", "will", "would"} for one in rest[:names[0]]):
             raise NotFollowedError(words)
         start = names[0] + 1
         asks_weekday = rest[names[0]] == "weekday" or rest[start:start + 3] == ["of", "the", "week"] or rest[names[0]] == "day" and rest[start:start + 2] != ["of", "the"]
         start += 3 if rest[start:start + 3] == ["of", "the", "week"] else 0
-        while start < len(rest) and rest[start] in {*_BE, "will", "would", "it", "does", "did"}:
+        while start < len(rest) and rest[start] in {*BE, "will", "would", "it", "does", "did"}:
             start += 1
-        while len(rest) > start and rest[-1] in {*_BE, "on"}:
+        while len(rest) > start and rest[-1] in {*BE, "on"}:
             rest.pop()
     inner = DayPhrase(rest, told)
     if told.weekday_only and not asks_weekday:
@@ -215,12 +91,12 @@ def _how_long(words: Sequence[str], phrase: DayPhrase, told: OnTheCalendar) -> t
     """ "How many days are there between A and B", "until B", "since A", and "in February 2024"."""
     unit = words[2].removesuffix("s") if len(words) > 2 else ""
     at = 3
-    while at < len(words) and words[at] in {*_BE, "there", "it", "left", "remain", "remaining", "have", "has", "passed", "will", "do", "we", "i", "to", "go", "away", "more", "gone", "by"}:
+    while at < len(words) and words[at] in {*BE, "there", "it", "left", "remain", "remaining", "have", "has", "passed", "will", "do", "we", "i", "to", "go", "away", "more", "gone", "by"}:
         at += 1
     if unit not in ("day", "week", "month", "year") or at >= len(words) or told.weekday_only:
         raise NotFollowedError(words)
     join, now = words[at], told.now()
-    if join == "ago" and at + 1 < len(words) and words[at + 1] in _BE:
+    if join == "ago" and at + 1 < len(words) and words[at + 1] in BE:
         join, at = "since", at + 1
     if join in ("between", "from"):
         halves = [(first, second) for first, where in phrase.day(at + 1) if phrase.low(where) in ("and", "to", "until", "till") for second, ends in phrase.day(where + 1) if ends == len(words)]
@@ -301,7 +177,7 @@ def asked_of_days(text: str, *, clock: dt.date | None = None) -> OnTheCalendar |
     for place, one in enumerate(named):
         marked += body[at:one.span[0]] + f"\x00{place}\x00" + " " * (one.span[1] - one.span[0] - len(f"\x00{place}\x00"))
         at = one.span[1]
-    marked += body[at:]
+    marked = plainly(marked + body[at:])
     if not named and not re.search(r"\b(?:today|tomorrow|yesterday|date|weekday|day of the week|ago|from now)\b", marked, re.IGNORECASE) or len(text) > 2000:
         return None
     try:
@@ -312,7 +188,7 @@ def asked_of_days(text: str, *, clock: dt.date | None = None) -> OnTheCalendar |
             if "?" in words:
                 if words[0] in ("if", "suppose") and "," in words:
                     # "If today is Monday, what day is it ten days from now?"
-                    if not _is_said(words[1:words.index(",")], told):
+                    if not take_in(words[1:words.index(",")], "", told):
                         return None
                     words = words[words.index(",") + 1:]
                     words = words[1:] if words[:1] == ["then"] else words
@@ -320,7 +196,7 @@ def asked_of_days(text: str, *, clock: dt.date | None = None) -> OnTheCalendar |
                 if offered is not None:
                     came = _offered_as(came, offered)
                 told.answers.append((sentence.span(), came))
-            elif told.answers or not _is_said(words, told) or _speaks_of_days(words) and _is_denied(sentence[0]):
+            elif told.answers or not take_in(words, sentence[0], told):
                 return None
     except NotFollowedError:
         return None

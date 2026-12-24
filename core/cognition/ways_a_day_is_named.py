@@ -35,13 +35,17 @@ class OnTheCalendar:
     weekday_only: bool = False
     #: A month had no such day, and its last one was taken.
     shortened: bool = False
+    #: What somebody in the text thinks today is, in its own words, by who they are.
+    thought: dict[str, list[str]] = field(default_factory=dict)
+    #: A sentence about when something else is was passed over, so "then" and "later" could be said of it.
+    aside: bool = False
     answers: list[tuple[tuple[int, int], str]] = field(default_factory=list)
     how: str = ""
 
     def now(self) -> dt.date:
         if self.today is not None:
             return self.today
-        if self.clock is None:
+        if self.clock is None or self.thought:
             raise NotFollowedError("no day is given")
         return self.clock
 
@@ -160,7 +164,7 @@ class DayPhrase:
             elif self.told.then is not None and self.told.today in (None, self.told.then):
                 then = self.told.then
                 found.append((self.told.going(lambda _: then, step * days, step * months), at + 1))
-            elif self.told.then is None:
+            elif self.told.then is None and not self.told.aside:
                 found.append((self.told.going(lambda today: today, step * days, step * months), at + 1))
         elif word in ("from", "after", "before", "past", "following", "since") or word == "prior" and self.low(at + 1) == "to":
             step = -1 if word in ("before", "prior") else 1
