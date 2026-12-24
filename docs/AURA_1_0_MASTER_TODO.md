@@ -59,6 +59,15 @@ procedure from named objects and applying it in a fresh exchange.
 The machine was returned to the scored evaluation after the check.
 [Signed run results](evidence/SIGNED_OBJECT_LEARNING_2026-12-24.json)
 
+### December 24 tabular measurements
+
+The procedure learner accepts CSV, TSV and Markdown measurement tables
+when the source names its outcome column. It binds every remaining
+column by name, checks the held-out rows and reopens the exact source
+when verifying the receipt. Governed file reads use the same reader.
+An incomplete row or embedded instruction leaves the derivation open.
+[Table acquisition checks](../tests/test_tabular_observations.py)
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body

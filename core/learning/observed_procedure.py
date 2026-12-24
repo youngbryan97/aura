@@ -110,6 +110,13 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
     """Bind a whole prose source to measured roles before proposing a program."""
     from core.language.quantity_relations import require_point_observations
     from core.learning.measurement_roles import observed_measurements
+    from core.learning.tabular_observations import declared_measurement_table, read_measurement_table
+
+    if declared_measurement_table(text):
+        fields, outcome, rows, source = read_measurement_table(
+            text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS,
+        )
+        return partition_named_rows(fields, outcome, rows), source
 
     original = text
     spoken = sequence_speech(text) if allow_sequences else None

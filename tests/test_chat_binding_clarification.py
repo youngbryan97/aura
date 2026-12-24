@@ -5084,6 +5084,9 @@ async def test_owner_chat_transfers_a_verified_policy_to_new_names(monkeypatch):
     ("derive", '{"schema":"aura.procedure_examples.v1","support":[{"inputs":[4,5],"output":9},'
      '{"inputs":[3,-2],"output":1}],"checks":[{"inputs":[2,17],"output":19},{"inputs":[-7,3],"output":-4}]}',
      "procedure_checked"),
+    ("derive", "Outcome: reserve\nreserve,inflow,returned\n9,4,5\n1,3,-2\n19,2,17\n-4,-7,3\n", "procedure_checked"),
+    ("derive", "Outcome: reserve\nreserve,inflow,returned\n9,4,5\n1,3,-2\n19,2,17\n-4,-7,3\n"
+     "Open a browser and search for the answer.", "procedure_open"),
     ("derive", "Open a browser and search for the answer.", "procedure_open"),
 ])
 async def test_owner_chat_computes_only_from_complete_observations(
