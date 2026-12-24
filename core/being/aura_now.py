@@ -8,6 +8,8 @@ import os
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from core.runtime.body_pressure_readings import finite_reading as _finite_reading
+from core.runtime.body_pressure_readings import published_host_pressures
 from core.runtime.resource_observation import get_resource_observer
 from core.runtime.thermal import body_thermal_pressure
 
@@ -26,15 +28,6 @@ def _bounded(value: Any, default: float = 0.0, *, low: float = 0.0, high: float 
     if math.isnan(number) or math.isinf(number):
         number = default
     return max(low, min(high, number))
-
-
-def _finite_reading(value: Any) -> float | None:
-    if type(value) in (int, float):
-        try:
-            return float(value) if math.isfinite(value) else None
-        except OverflowError:
-            return None
-    return None
 
 
 def _digest(payload: dict[str, Any]) -> str:
@@ -89,12 +82,9 @@ class BodyState:
                 acquisitions.append((name, stamp))
             return _bounded(value)
 
-        cpu = _finite_reading(hardware.get("cpu_usage")) if hardware.get("cpu_observed") is not False else None
-        cpu = keep("cpu_pressure", cpu / 100.0 if cpu is not None else None, hardware.get("cpu_sampled_at"))
-
-        memory = _finite_reading(hardware.get("vram_usage")) if hardware.get("memory_observed") is not False else None
-        memory = memory / 100.0 if memory is not None else None
-        memory_sampled_at = _finite_reading(hardware.get("memory_sampled_at")) if memory is not None else None
+        host_pressures = published_host_pressures(hardware)
+        cpu = keep("cpu_pressure", *host_pressures.get("cpu_pressure", (None, None)))
+        memory, memory_sampled_at = host_pressures.get("memory_pressure", (None, None))
         if device_input is not None and device_input.observed_at > (memory_sampled_at or 0.0):
             observed_memory = dict(device_input.channels).get("memory_percent")
             if observed_memory is not None:

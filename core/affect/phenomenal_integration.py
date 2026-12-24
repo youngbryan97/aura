@@ -45,6 +45,8 @@ from core.phenomenal_substrate.reporting import ExperienceReporter
 
 logger = logging.getLogger("Aura.PhenomenalIntegration")
 
+# One missed minute pulse can reuse an earlier measurement.
+_HEARTBEAT_FRESHNESS_S = 125.0
 _PHENOMENAL_RECOVERABLE_ERRORS = (
     ImportError,
     AttributeError,
@@ -54,6 +56,41 @@ _PHENOMENAL_RECOVERABLE_ERRORS = (
     OSError,
     asyncio.TimeoutError,
 )
+
+
+def _measured_body_pressures() -> dict[str, float]:
+    """Read the measurements already published by the running body."""
+    from core.runtime.body_pressure_readings import published_host_pressures
+    from core.runtime.service_registry import get_runtime_service
+
+    samples: list[dict[str, tuple[float, float | None]]] = []
+    try:
+        repository = get_runtime_service("state_repository", default=None)
+        latest = repository.cached_current() if repository is not None else None
+        if latest is not None:
+            hardware = getattr(getattr(latest, "soma", None), "hardware", {}) or {}
+            samples.append(published_host_pressures(hardware))
+    except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
+        logger.debug("Failed to read body pressure from cached state: %s", exc)
+    try:
+        runtime = get_runtime_service("being_runtime", default=None)
+        frame = getattr(runtime, "last_now", None)
+        if frame is not None and 0 <= time.monotonic() - frame.monotonic_time <= _HEARTBEAT_FRESHNESS_S:
+            times = dict(frame.body.pressure_acquisitions)
+            samples.append({name: (value, times.get(name)) for name, value in frame.body.pressure_vector().items()})
+    except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
+        logger.debug("Failed to read body pressure from the runtime: %s", exc)
+
+    wall_now = time.time()
+    measured: dict[str, tuple[float, float]] = {}
+    for samples_by_pressure in samples:
+        for channel, pressure in (("compute_pressure", "cpu_pressure"), ("memory_pressure", "memory_pressure")):
+            value, stamp = samples_by_pressure.get(pressure, (None, None))
+            if (value is not None and stamp is not None and 0 <= value <= 1
+                    and 0 <= wall_now - stamp <= _HEARTBEAT_FRESHNESS_S
+                    and stamp > measured.get(channel, (0.0, 0.0))[0]):
+                measured[channel] = stamp, value
+    return {channel: value for channel, (_, value) in measured.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +129,7 @@ def current_influence() -> Optional[HeartbeatInfluence]:
     """Read a published value without starting an engine. Allow one missed minute pulse."""
     integrator = PhenomenalIntegrator._instance
     value = integrator._published if integrator is not None else None
-    if value is not None and 0 <= time.monotonic() - value.captured <= 125:
+    if value is not None and 0 <= time.monotonic() - value.captured <= _HEARTBEAT_FRESHNESS_S:
         return value
     return None
 
@@ -486,21 +523,12 @@ class PhenomenalIntegrator:
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect uncertainty observation: %s", exc)
 
-            # Compute pressure: Runtime load
+            # The body already samples both pressures and records acquisition
+            # time. Consume that shared observation without sampling again.
             try:
-                runtime = orchestrator.runtime if hasattr(orchestrator, 'runtime') else None
-                if runtime and hasattr(runtime, 'compute_load'):
-                    observations["compute_pressure"] = runtime.compute_load()
+                observations.update(_measured_body_pressures())
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect compute_pressure observation: %s", exc)
-
-            # Memory pressure: Memory system pressure
-            try:
-                memory = orchestrator.memory if hasattr(orchestrator, 'memory') else None
-                if memory and hasattr(memory, 'pressure_score'):
-                    observations["memory_pressure"] = memory.pressure_score()
-            except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect memory_pressure observation: %s", exc)
+                logger.debug("Failed to read measured body pressure: %s", exc)
 
             # Error pressure: operationally-grounded nociception (accumulated, decaying
             # damage across memory/identity/tool/resource/governance channels). This

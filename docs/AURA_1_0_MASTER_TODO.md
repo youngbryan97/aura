@@ -49,6 +49,16 @@ procedure from named objects and applying it in a fresh exchange.
 The machine was returned to the scored evaluation after the check.
 [Signed run results](evidence/SIGNED_OBJECT_LEARNING_2026-12-24.json)
 
+### December 24 body measurements
+
+The heartbeat reads CPU and memory pressure from the timestamped body
+measurements already available to the runtime. It can use the latest
+cached sensor state between conversations. A missing channel leaves the
+other measurements available. A measured zero remains distinct from an
+expired or missing sample. The heartbeat tests show that changing these
+inputs changes the computed experience state.
+[Body measurement checks](../tests/test_phenomenal_body_pressure.py)
+
 ### December 23 signed chat checks
 
 The [later restart check](evidence/SIGNED_DIALOGUE_RESTART_2026-12-23.json)
