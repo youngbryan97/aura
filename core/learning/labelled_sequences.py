@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from core.learning.procedure_induction import Program
@@ -21,34 +22,50 @@ _NAME = re.compile(r"[\w]+(?:[ -][\w]+){0,5}")
 type LabelValues = dict[str, int | tuple[str, ...]]
 
 
-def _objects(body: str) -> tuple[str, ...]:
+def valid_object_name(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 64 and _NAME.fullmatch(value) is not None
+
+
+def read_object_list(body: str) -> tuple[str, ...]:
     if not body.strip():
         return ()
-    if '"' in body:
-        names = json.loads("[" + body + "]")
-    else:
-        names = [part.strip() for part in body.split(",")]
-        if any(not _BARE.fullmatch(word) or word.casefold() in {"true", "false"}
-               or spoken_integer_spans(word, measurement_separators=True) for word in names):
+    names = []
+    for part in body.split(","):
+        word = part.strip()
+        if word.startswith('"'):
+            names.append(json.loads(word))
+        elif (not _BARE.fullmatch(word) or word.casefold() in {"true", "false"}
+              or spoken_integer_spans(word, measurement_separators=True)):
             raise ValueError("Use quoted names for objects that might be readings.")
-    if (len(names) > MAX_SEMANTIC_SEQUENCE_ITEMS
-            or any(type(word) is not str or len(word) > 64 or not _NAME.fullmatch(word) for word in names)):
+        else:
+            names.append(word)
+    if len(names) > MAX_SEMANTIC_SEQUENCE_ITEMS or not all(map(valid_object_name, names)):
         raise ValueError("Each object needs a short literal name.")
     return tuple(names)
 
 
+def read_object_lists(text: str, replace: Callable[[str], str]) -> str:
+    brackets = text.count("[")
+    if not brackets or brackets != text.count("]"):
+        raise ValueError("Supply a complete series of labelled lists.")
+    matches = tuple(_LIST.finditer(text))
+    if len(matches) != brackets:
+        raise ValueError("Object lists must be complete and cannot be nested.")
+    return _LIST.sub(lambda match: replace(match[1]), text)
+
+
 def read_labelled_inputs(text: str) -> LabelValues:
     """Parse list literals first. The ordinary grammar must bind every list once."""
-    if len(text) > 4096 or "[" not in text or text.count("[") != text.count("]"):
+    if len(text) > 4096:
         raise ValueError("Supply a complete series of labelled lists.")
     lists = []
 
-    def point(match: re.Match) -> str:
-        lists.append(_objects(match[1]))
+    def point(body: str) -> str:
+        lists.append(read_object_list(body))
         return f"[{len(lists) - 1}]"
 
-    pointed = _LIST.sub(point, text)
-    if len(lists) != text.count("[") or not any(lists):
+    pointed = read_object_lists(text, point)
+    if not any(lists):
         raise ValueError("Supply a nonempty alphabet of objects.")
     assigned = read_named_values(pointed, allow_sequences=True)
     if [v for v in assigned.values() if isinstance(v, tuple)] != [(i,) for i in range(len(lists))]:

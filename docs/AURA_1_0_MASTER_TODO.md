@@ -384,6 +384,16 @@ builds above predate the changes.
   four names. Numeric sorting declined the same transfer.
   [Object transfer checks](../tests/test_labelled_sequences.py)
 
+- The same worker can learn from named object lists in ordinary
+  observation sentences. Fitting sees the names, so their order of
+  appearance supplies no numerical relationship. Two separate check
+  rows replay on the Floor before the rule is kept. A fresh exchange
+  can ask for the named result with new objects or with integers. The
+  regression tests cover an unseen name in an alleged outcome,
+  contradictory observations, equality counts, and a procedure
+  comparison that returns a counterexample using the original names.
+  [Object learning checks](../tests/test_object_observations.py)
+
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known
   values across fields and varying individual integers and lists. For

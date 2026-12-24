@@ -23,6 +23,13 @@ from core.learning.labelled_sequences import (
     read_labelled_inputs,
     result_kind,
 )
+from core.learning.object_observations import (
+    check_object_program,
+    object_rows,
+    read_object_observations,
+    reindex_objects,
+    validate_object_examples,
+)
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.prose_observations import (
     NamedValues,
@@ -108,6 +115,17 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
     spoken = sequence_speech(text) if allow_sequences else None
     if spoken is not None:
         text = spoken.text
+    if allow_sequences and "[" in text:
+        try:
+            fields, outcome, rows, names = read_object_observations(
+                text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS,
+            )
+        except ValueError:
+            pass
+        else:
+            return {**partition_named_rows(fields, outcome, rows), "object_names": names}, {
+                "object_names": names, **(spoken.evidence() if spoken is not None else {}),
+            }
     require_point_observations(text)
     source = spoken.evidence() if spoken is not None else {}
     try:
@@ -161,7 +179,7 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
         raise ValueError("The source needs a procedure example document.")
     schema = examples.get("schema")
     if schema == NAMED_EXAMPLES_SCHEMA:
-        if examples.keys() - {"notation"} != {"schema", "support", "checks", "fields", "outcome"}:
+        if examples.keys() - {"notation", "object_names"} != {"schema", "support", "checks", "fields", "outcome"}:
             raise ValueError("The named observations need input and outcome labels.")
         labels, outcome = examples["fields"], examples["outcome"]
         if (not isinstance(labels, list) or not 1 <= len(labels) <= MAX_SEMANTIC_PROGRAM_INPUTS
@@ -182,6 +200,10 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
         from core.learning.learned_layout import restore_layout
 
         restore_layout(examples)
+    if "object_names" in examples:
+        if "notation" in examples:
+            raise ValueError("The observations must supply one representation of the object lists.")
+        validate_object_examples((*support, *checks), examples["object_names"])
     return support, checks
 
 
@@ -199,7 +221,10 @@ def _check(program: Program, inputs: tuple[SemanticValue, ...], source_sha: str)
     return exact.result, exact.receipt["receipt_sha256"]
 
 
-def _check_rows(program: Program, rows: tuple[TaskInstance, ...], source_sha: str) -> list[str]:
+def _check_rows(
+    program: Program, rows: tuple[TaskInstance, ...], source_sha: str, names: list[str] | None = None,
+) -> list[str]:
+    check_object_program(program, rows, names)
     receipts = []
     for index, row in enumerate(rows, start=1):
         actual, receipt = _check(program, row.inputs, source_sha)
@@ -217,9 +242,10 @@ def _acquire(
     prior_artifacts: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     support, checks = _partitions(examples)
+    names = examples.get("object_names")
     prior = _reusable_program(examples, support, prior_artifacts)
     if prior is None:
-        fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(support)
+        fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(object_rows(support, names))
         if fitted.program is None:
             raise ValueError(fitted.refusal)
         program = fitted.program
@@ -229,8 +255,8 @@ def _acquire(
     # to adapt the candidate on this run.
     if program.depth > MAX_SEMANTIC_PROGRAM_STEPS:
         raise ValueError("The fitted procedure exceeds the instruction budget.")
-    evidence = _check_rows(program, checks, source_sha)
-    fitted_evidence = _check_rows(program, support, source_sha)
+    evidence = _check_rows(program, checks, source_sha, names)
+    fitted_evidence = _check_rows(program, support, source_sha, names)
     body = {
         "schema": ARTIFACT_SCHEMA,
         "source_sha256": source_sha,
@@ -280,7 +306,8 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
     # A digest checks integrity. Evaluation checks the actual computation
     # and confirms the receipt's declared coverage under this runtime.
     for rows, key in ((support, "support_receipts"), (checks, "check_receipts")):
-        if _check_rows(program, rows, artifact["source_sha256"]) != artifact[key]:
+        if _check_rows(program, rows, artifact["source_sha256"],
+                       artifact["examples"].get("object_names")) != artifact[key]:
             raise ValueError("The procedure's earlier checks could not be reproduced.")
     return program, (*support, *checks)
 
@@ -385,12 +412,18 @@ def _reusable_program(
     fields = tuple(examples.get("fields", ()))
     outcome = examples.get("outcome")
     parents = replay_parents(priors)
+    names = examples.get("object_names")
+    observed = object_rows(support, names)
     # Prefer a connection whose roles are explicitly shared across the
     # observations. Transfer through renamed roles remains a separate search.
-    if composed := composition_candidate(fields, outcome, support, parents):
-        return composed[0], "composition", composed[1]
-    if transferred := _transfer_candidate(fields, outcome, support, parents):
-        return transferred[0], "transfer", transferred[1]
+    for search, kind in ((composition_candidate, "composition"), (_transfer_candidate, "transfer")):
+        if candidate := search(fields, outcome, observed, parents):
+            program, relationship = candidate
+            try:
+                check_object_program(program, support, names)
+            except ValueError:
+                continue
+            return program, kind, relationship
     return None
 
 
@@ -434,6 +467,11 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
             raise ValueError("A retained procedure exceeds the comparison input budget.")
         first, first_rows = _restore(left)
         second, second_rows = _restore(right)
+        first_objects = left["examples"].get("object_names")
+        second_objects = right["examples"].get("object_names")
+        if (first_objects is None) != (second_objects is None):
+            raise ValueError("One procedure was observed on named objects and the other on numeric measurements.")
+        comparison_objects = list(dict.fromkeys((first_objects or []) + (second_objects or [])))
         first_signature = tuple(map(type, first_rows[0].inputs)), type(first_rows[0].output)
         second_signature = tuple(map(type, second_rows[0].inputs)), type(second_rows[0].output)
         left_names = tuple(left["examples"].get("fields", ()))
@@ -459,8 +497,12 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
                 polynomial = semantic_program_polynomial_key(first)
                 same_polynomial = polynomial is not None and polynomial == semantic_program_polynomial_key(second)
         left_for_right = tuple(sorted(range(len(right_for_left)), key=right_for_left.__getitem__))
-        observed = [row.inputs for row in first_rows]
-        observed.extend(tuple(row.inputs[index] for index in right_for_left) for row in second_rows)
+        common = {name: index for index, name in enumerate(comparison_objects)}
+        observed = [reindex_objects(row.inputs, first_objects, common) if first_objects else row.inputs
+                    for row in first_rows]
+        for row in second_rows:
+            values = reindex_objects(row.inputs, second_objects, common) if second_objects else row.inputs
+            observed.append(tuple(values[index] for index in right_for_left))
 
         checked = []
         counterexample = None
@@ -471,8 +513,14 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
                 raise ValueError("An observed input produced a different output type.")
             checked.append([proof_a, proof_b])
             if a != b and counterexample is None:
-                counterexample = {"inputs": [semantic_value_to_json(value) for value in inputs],
-                                  "left": semantic_value_to_json(a), "right": semantic_value_to_json(b)}
+                left_witness, right_witness = object_rows(
+                    (TaskInstance(inputs, a), TaskInstance(inputs, b)), comparison_objects or None,
+                )
+                def displayed(value: Any) -> Any:
+                    return list(value) if isinstance(value, tuple) else value
+
+                counterexample = {"inputs": list(map(displayed, left_witness.inputs)),
+                                  "left": displayed(left_witness.output), "right": displayed(right_witness.output)}
         if (same_structure or same_polynomial) and counterexample is not None:
             raise ValueError("The structural correspondence failed the cross-check.")
         if counterexample is not None:
@@ -522,10 +570,14 @@ def _apply_labels(request: LabelledApplication, source_sha: str) -> tuple[str, d
         if type(value) is not type(previous[0].output) or decode(kind, alphabet, value) != native:
             raise ValueError("Renaming the objects changed the result.")
         receipts.append(proof)
+    names = request.artifact["examples"].get("object_names")
     body = {"schema": APPLICATION_SCHEMA, "source_sha256": source_sha,
             "procedure_receipt_sha256": request.artifact["receipt_sha256"],
             "execution_sha256": receipts[0], "renaming_checks": receipts, "result_kind": kind,
-            "result": list(native) if isinstance(native, tuple) else native, "input_previously_checked": False}
+            "result": list(native) if isinstance(native, tuple) else native,
+            "input_previously_checked": names is not None and any(
+                row.inputs == request.arguments for row in object_rows(previous, names)
+            )}
     return f"The procedure on named objects computed {json.dumps(body['result'])}.", {
         **body, "receipt_sha256": _digest(body),
     }
@@ -548,7 +600,8 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
     body = {"schema": APPLICATION_SCHEMA, "source_sha256": source_sha,
             "procedure_receipt_sha256": request["artifact"]["receipt_sha256"],
             "execution_sha256": proof_sha, "result": semantic_value_to_json(value),
-            "input_previously_checked": any(row.inputs == inputs for row in previous)}
+            "input_previously_checked": ("object_names" not in request["artifact"]["examples"]
+                                         and any(row.inputs == inputs for row in previous))}
     summary = f"The checked procedure computed {json.dumps(body['result'])} on these inputs."
     return summary, {**body, "receipt_sha256": _digest(body)}
 
@@ -654,7 +707,8 @@ def verifies_observed_procedure_source(
             # selected. Reproduce the fitting choice without the checks.
             if "transfer" in receipt or "composition" in receipt:
                 return False
-            return ProcedureInducer(max_depth=MAX_DEPTH).induce(support).program == program
+            fitting = object_rows(support, request.get("object_names"))
+            return ProcedureInducer(max_depth=MAX_DEPTH).induce(fitting).program == program
         verified, kind, relationship = prior
         return program == verified and receipt.get(kind) == relationship
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
