@@ -84,3 +84,33 @@ def test_the_story_is_read_before_her_event_loop_asks_about_it():
     assert _put_to_her.cache_info().misses == 1
     assert not requests_a_brief_answer(f"{STORY}\n\n{QUESTION}")
     assert _put_to_her.cache_info().misses == 1
+
+
+HER_OWN = """I carried the ferry's books home in a tin box. The box had been my father's, and it smelled of tar.
+
+That morning I wrote the entry and shut the lid. There was no news from the island. I thought about the latest paper on the desk, and I asked Piet for his
+notes on our last conversation. He shrugged. My brother ran the engine. I could hear it from the quay. We waited for an hour."""
+
+
+def test_a_story_told_by_somebody_in_it_is_a_story():
+    asked = f"{HER_OWN} The gulls came back.\n\nWho ran the engine?"
+    assert what_is_put_to_her(asked) == "The gulls came back. Who ran the engine?"
+    assert needed_capabilities(asked) == () and not _is_retained_memory_evidence_request(asked)
+
+
+@pytest.mark.parametrize("message", [
+    "I was hoping for a short answer. The last one ran on. Who won?",
+    "I wanted a brief reply. It was far too long. Can we try once more?",
+    "I asked about the news yesterday. The answer came late. What did I ask?",
+    "My last question was about bread. It was a long day. What did I say?",
+    "I was wondering what tools are there. The list was long. Which one is best?",
+    "I need the latest news. My sister lives in Rome. What happened there?",
+    "I am on a MacBook. It has little room left. What takes up space?",
+    "I told you about my dog. We talked for an hour. What is he called?",
+    "We talked about bread. It was late. What did we decide?",
+    "I was looking for the news. The page was empty. Where is it?",
+    "I like short answers. It was a long day. What is an anvil?",
+    "I could use the latest figures. The old ones are from May. What are they?",
+])
+def test_what_somebody_says_of_themself_may_be_meant_for_her(message):
+    assert what_is_put_to_her(message).startswith(message.partition(". ")[0])
