@@ -19,6 +19,7 @@ from core.learning.measurement_roles import (
 )
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
+    ObservationValue,
     named_value_spans,
     observation_periods,
     read_named_values,
@@ -27,14 +28,18 @@ from core.learning.prose_observations import (
     valid_label,
 )
 from core.learning.repeated_observations import PassageReading, infer_passages
-from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
+from core.learning.semantic_program_ir import (
+    MAX_SEMANTIC_PROGRAM_INPUTS,
+    SemanticValue,
+    semantic_value_to_json,
+)
 
 if TYPE_CHECKING:
     from core.learning.active_procedure import ProcedureObservationPool
 
 _TEXT_LIMIT = 4096
 _COMPOSITION_ROUNDS = 2
-_OUTCOME = re.compile(r"what\s+(?:is|was|will be|would be)\s+(?:the\s+)?(?P<label>.+)", re.IGNORECASE)
+_OUTCOME = re.compile(r"what\s+(?:is|are|was|were|will be|would be)\s+(?:the\s+)?(?P<label>.+)", re.IGNORECASE)
 _QUANTITY = re.compile(r"(?:the\s+)?(?P<label>.+?)\s+(?:is|are|was|were)\s+how\s+(?:many|much)", re.IGNORECASE)
 
 
@@ -49,7 +54,7 @@ class _Question:
     target: str
     fields: tuple[str, ...]
     observations: tuple[TaskInstance, ...]
-    inputs: tuple[int | bool | Fraction, ...]
+    inputs: tuple[ObservationValue, ...]
     passage: PassageReading | None = None
     reference: str = ""
 
@@ -149,16 +154,33 @@ def _aligned_question(
     return _Question(target or passage.roles[passage.target_column], fields, observed, passage.inputs[-1], passage, reference)
 
 
+def _question_with_sequences(
+    label: str, fields: tuple[str, ...], rows: list[dict], inputs: tuple[ObservationValue, ...],
+) -> _Question:
+    cases = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
+    input_types = tuple(map(type, inputs))
+    output_type = type(cases[0].output)
+    if (any(kind not in (int, tuple) for kind in (*input_types, output_type))
+            or any(tuple(map(type, row.inputs)) != input_types or type(row.output) is not output_type for row in cases)):
+        raise ValueError("Each field must keep its whole-number or integer-list type across all cases.")
+    if len({row.inputs for row in cases}) != len(cases):
+        raise ValueError("Supply distinct observed cases so each observation is counted once.")
+    return _Question(label, fields, cases, inputs)
+
+
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
     require_point_observations(text)
-    boundaries = observation_periods(text)
+    lists = "[" in text or "]" in text
+    boundaries = observation_periods(text, allow_sequences=lists)
     if not boundaries:
         raise ValueError("The observations need a final question about a new case.")
     end = boundaries[-1]
     examples, question = text[:end], text[end + 1:]
     if not question.rstrip().endswith("?"):
+        if lists:
+            raise ValueError("After listing the cases, end with the complete question about the new inputs.")
         try:
             passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
         except ValueError:
@@ -171,10 +193,11 @@ def _read_question(text: str) -> _Question:
     # for two frames. Failed checks on named inputs must stay failures.
     try:
         fields, target, rows = read_observations(
-            examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, exact_rational=True,
+            examples, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
+            exact_rational=True, allow_sequences=lists,
         )
     except ValueError:
-        if re.search(r"[0-9][./][0-9]", text) or not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
+        if lists or re.search(r"[0-9][./][0-9]", text) or not re.search(r"\bhow\s+(?:many|much)\b", text, re.IGNORECASE):
             raise
         if question_names_condition(text):
             raise ValueError("The question asks for a condition rather than a measured outcome.") from None
@@ -197,7 +220,7 @@ def _read_question(text: str) -> _Question:
             target = "missing quantity"
         return _aligned_question(passage, fields=fields, target=target, reference=reference)
 
-    condition, outcome = split_conditional(question.strip().removesuffix("?"))
+    condition, outcome = split_conditional(question.strip().removesuffix("?"), allow_sequences=True)
     outcome_question = _OUTCOME.fullmatch(outcome.strip()) or _QUANTITY.fullmatch(outcome.strip())
     if outcome_question is not None:
         label = " ".join(outcome_question["label"].casefold().split())
@@ -208,9 +231,11 @@ def _read_question(text: str) -> _Question:
         raise ValueError("The question must name the outcome it asks for.")
     if not valid_label(label):
         raise ValueError("The question must name a single outcome.")
-    values = read_named_values(condition, exact_rational=True)
+    values = read_named_values(condition, exact_rational=True, allow_sequences=True)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
+    if lists:
+        return _question_with_sequences(label, fields, rows, tuple(values[field] for field in fields))
     kinds = {type(values[field]) for field in fields} | {type(value) for row in rows for value in row["inputs"]}
     outputs = {type(row["output"]) for row in rows}
     numeric = {int, Fraction}
@@ -228,7 +253,9 @@ def _read_question(text: str) -> _Question:
 
 def read_observation_prediction(said: str) -> dict[str, str] | None:
     """Bind the entire statement or let the ordinary turn handle it."""
-    if len(said) > _TEXT_LIMIT or said.count("?") != 1 or len(observation_periods(said)) < 4:
+    if len(said) > _TEXT_LIMIT or said.count("?") != 1:
+        return None
+    if len(observation_periods(said, allow_sequences=True)) < 4:
         return None
     try:
         _read_question(said)
@@ -358,10 +385,13 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
     return asked, "an unresolved result", method, proof
 
 
-def _calculation(program: Program, inputs: tuple[int, ...]) -> str:
-    """Show one checked integer witness on the question's actual operands."""
+def _calculation(program: Program, inputs: tuple[SemanticValue, ...]) -> str:
+    """Show one checked witness on the question's actual operands."""
     symbols = {"add": "+", "sub": "−", "mul": "×", "idiv": "//", "mod": "mod"}
-    registers = [str(number) if number >= 0 else f"({number})" for number in inputs]
+    registers = [
+        f"({value})" if type(value) is int and value < 0 else str(semantic_value_to_json(value))
+        for value in inputs
+    ]
     for step in program.instructions:
         args = [registers[i] for i in step.args]
         if step.op in symbols:
@@ -371,13 +401,13 @@ def _calculation(program: Program, inputs: tuple[int, ...]) -> str:
         elif step.op == "absv":
             term = f"abs({args[0]})"
         else:
-            raise ValueError("The witness uses an unsupported integer operation.")
+            term = f"{step.op.rstrip('_')}({', '.join(args)})"
         registers.append(term)
     return registers[program.result_register]
 
 
 def _disagreement(
-    question: _Question, viable: list[tuple[int, Program]], source: str, evidence: dict[str, Any],
+    question: _Question, viable: list[tuple[SemanticValue, Program]], source: str, evidence: dict[str, Any],
 ) -> str:
     """Check two incompatible predictions and, if possible, a different case separating them."""
     from core.learning.observed_procedure import _check, _check_rows
@@ -390,12 +420,12 @@ def _disagreement(
         result, receipt = _check(program, question.inputs, source)
         if result != expected:
             raise ValueError("The competing prediction failed replay.")
-        witnesses.append({"witness": program.to_dict(), "prediction": expected,
+        witnesses.append({"witness": program.to_dict(), "prediction": semantic_value_to_json(expected),
                           "observation_receipts": checks, "execution_sha256": receipt})
     evidence["disagreement"] = witnesses
     detail = (f"Two rules agree on all {len(question.observations)} observations but disagree here. "
-              f"One gives `{_calculation(first[1], question.inputs)} = {first[0]}` "
-              f"and the other gives `{_calculation(second[1], question.inputs)} = {second[0]}`.")
+              f"One gives `{_calculation(first[1], question.inputs)} = {semantic_value_to_json(first[0])}` "
+              f"and the other gives `{_calculation(second[1], question.inputs)} = {semantic_value_to_json(second[0])}`.")
     seen = {row.inputs for row in question.observations} | {question.inputs}
     for row in question.observations:
         for index, value in enumerate(question.inputs):
@@ -404,22 +434,24 @@ def _disagreement(
                 continue
             seen.add(probe)
             values = [program.run(probe) for _, program in (first, second)]
-            if any(type(output) is not int for output in values) or values[0] == values[1]:
+            if any(type(output) is not type(first[0]) for output in values) or values[0] == values[1]:
                 continue
             checked = [_check(program, probe, source) for _, program in (first, second)]
             evidence["proposed_observation"] = {
-                "fields": list(question.fields), "inputs": list(probe),
-                "predictions": [result for result, _ in checked],
+                "fields": list(question.fields), "inputs": [semantic_value_to_json(item) for item in probe],
+                "predictions": [semantic_value_to_json(result) for result, _ in checked],
                 "execution_receipts": [receipt for _, receipt in checked],
             }
-            fields = ", ".join(f"{label} = {v}" for label, v in zip(question.fields, probe, strict=True))
+            fields = ", ".join(
+                f"{label} = {semantic_value_to_json(v)}" for label, v in zip(question.fields, probe, strict=True)
+            )
             return detail + f" A new observation with {fields} would distinguish these two rules."
     return detail
 
 
 def _candidates(
-    observations: tuple[TaskInstance, ...], inputs: tuple[int, ...],
-) -> tuple[ProcedureObservationPool, list[tuple[Any, Program]]]:
+    observations: tuple[TaskInstance, ...], inputs: tuple[SemanticValue, ...],
+) -> tuple[ProcedureObservationPool, list[tuple[SemanticValue, Program]]]:
     from core.learning.active_procedure import compile_observation_pool
 
     rows = tuple(dict.fromkeys([*(one.inputs for one in observations), inputs]))
@@ -427,9 +459,10 @@ def _candidates(
     pool = compile_observation_pool(rows, depth=_COMPOSITION_ROUNDS)
     checks = [(positions[one.inputs], one.output) for one in observations]
     target = positions[inputs]
+    expected_type = type(observations[0].output)
     viable = [(values[target], program) for values, program in pool.hypotheses
-              if type(values[target]) is int
-              and all(type(values[index]) is int and values[index] == observed for index, observed in checks)]
+              if type(values[target]) is expected_type
+              and all(type(values[index]) is expected_type and values[index] == observed for index, observed in checks)]
     return pool, viable
 
 
@@ -596,11 +629,14 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         answers = sorted({result for result, _ in viable})
         evidence.update(source_sha256=source, composition_rounds=_COMPOSITION_ROUNDS,
                         candidate_value_evaluations=pool.evaluated, complete_search=pool.complete,
-                        distinct_predictions=answers[:8], prediction_count=len(answers),
+                        distinct_predictions=[semantic_value_to_json(item) for item in answers[:8]],
+                        prediction_count=len(answers),
                         observations=len(question.observations))
         if not pool.complete:
             return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
         if not answers:
+            if any(type(value) is tuple for value in (*question.inputs, question.observations[0].output)):
+                return asked, "an unresolved result", "No checked composition fits these named observations.", evidence
             # The short rules are ruled out, so the rules with numbers of their own are asked next.
             asked, result, method, proof = _predict_polynomial(question, asked, source)
             return asked, result, _what_was_read(question, text) + method, {
@@ -610,13 +646,14 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         value, program = viable[0]
         observation_checks = _check_rows(program, question.observations, source)
         verified, execution = _check(program, question.inputs, source)
-        if type(verified) is not int or verified != value:
+        if type(verified) is not type(value) or verified != value:
             raise ValueError("The prediction disagrees with the exact replay.")
-        evidence.update(status="proved", result=verified, witness=program.to_dict(),
+        result = semantic_value_to_json(verified)
+        evidence.update(status="proved", result=result, witness=program.to_dict(),
                         observation_receipts=observation_checks, execution_sha256=execution)
         reading = _what_was_read(question, text)
-        return asked, str(verified), (
-            reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {verified}`. "
+        return asked, str(result), (
+            reading + f"One rule that fits gives `{_calculation(program, question.inputs)} = {result}`. "
             f"Every rule I could form in {_COMPOSITION_ROUNDS} rounds that fits all {len(question.observations)} "
             "observations and is defined on these inputs gives the same prediction. "
             "The Floor replayed the calculation on every case."
@@ -668,14 +705,14 @@ def read_input_revision(said: str) -> dict[str, int] | None:
 def _question_input_span(previous: str, question: _Question, role: str) -> tuple[int, int, int] | None:
     reading = question.passage
     if reading is None:
-        end = observation_periods(previous)[-1] + 1
+        end = observation_periods(previous, allow_sequences=True)[-1] + 1
         clause = previous[end:].strip().removesuffix("?")
-        condition, _ = split_conditional(clause)
+        condition, _ = split_conditional(clause, allow_sequences=True)
         if clause.count(condition) != 1 or role not in question.fields:
             return None
         question_text = previous[end:]
         offset = end + len(question_text) - len(question_text.lstrip()) + clause.index(condition)
-        left, right = named_value_spans(condition)[role]
+        left, right = named_value_spans(condition, allow_sequences=True)[role]
         return question.fields.index(role), offset + left, offset + right
     if reading.question_span is None or not reading.units:
         return None
@@ -764,9 +801,9 @@ def is_observation_note(said: str) -> bool:
     try:
         require_point_observations(said)
         read_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
-                          exact_rational=True, min_rows=1)
+                          exact_rational=True, min_rows=1, allow_sequences=True)
     except ValueError:
-        if not said.rstrip().endswith("."):
+        if "[" in said or "]" in said or not said.rstrip().endswith("."):
             return False
         try:
             observed_measurements(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, min_rows=1)
@@ -783,12 +820,12 @@ def _closed_note(note: str) -> str:
 
 def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, str] | None:
     """Read one new question over the measurements already supplied as whole notes."""
-    if len(notes) < 2 or question.count("?") != 1 or observation_periods(question):
+    if len(notes) < 2 or question.count("?") != 1 or observation_periods(question, allow_sequences=True):
         return None
     if not all(is_observation_note(note) for note in notes):
         return None
     combined = " ".join((*(_closed_note(note) for note in notes), question.strip()))
-    if len(combined) > _TEXT_LIMIT or len(observation_periods(combined)) < 4:
+    if len(combined) > _TEXT_LIMIT or len(observation_periods(combined, allow_sequences=True)) < 4:
         return None
     try:
         bound = _read_question(combined)
@@ -828,6 +865,12 @@ def _same_source_rows(before: _Question, examples: str) -> bool:
     )
 
 
+def _proposed_value(value: Any) -> ObservationValue:
+    if isinstance(value, str):
+        return Fraction(value)
+    return tuple(value) if isinstance(value, list) else value
+
+
 def continue_observations(
     previous: str, said: str, *, allow_new_frame: bool = True, allow_input_revision: bool = False,
 ) -> str | None:
@@ -847,14 +890,14 @@ def continue_observations(
         examples = previous[:start] + " " + previous[stop:]
         earlier_question = previous[start:stop]
     else:
-        end = observation_periods(previous)[-count] + 1
+        end = observation_periods(previous, allow_sequences=True)[-count] + 1
         examples, earlier_question = previous[:end], previous[end:]
     asking = "?" in said
     if asking:
         combined = examples + " " + said.strip()
     else:
         note = _closed_note(said) if count == 1 and is_observation_note(said) else said.strip()
-        if type(before.inputs[0]) is bool or len(observation_periods(note)) != count:
+        if type(before.inputs[0]) is bool or len(observation_periods(note, allow_sequences=True)) != count:
             return None
         combined = examples + " " + note + " " + earlier_question.strip()
     if read_observation_prediction(combined) is None:
@@ -876,7 +919,6 @@ def continue_observations(
         prior = predict_from_observations({"text": previous})[3]
         proposal = prior.get("proposed_observation")
         if (len(after.observations) != len(before.observations) + 1 or before.inputs != after.inputs
-                or not proposal or tuple(Fraction(value) if isinstance(value, str) else value
-                                         for value in proposal["inputs"]) != after.observations[-1].inputs):
+                or not proposal or tuple(_proposed_value(value) for value in proposal["inputs"]) != after.observations[-1].inputs):
             return None
     return combined

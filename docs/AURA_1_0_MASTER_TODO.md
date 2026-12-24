@@ -229,6 +229,11 @@ builds above predate the changes.
   separate measurements, including an empty list and a wrapped list.
   [Chat procedure checks](../tests/test_chat_observed_procedure.py) ·
   [Sequence checks](../tests/test_observed_sequence_procedures.py)
+  A complete question can also derive a prediction from the list
+  observations directly. It checks agreement across the supported
+  compositions and replays competing results when they disagree. A
+  spoken correction to a separate number preserves the list.
+  [List prediction checks](../tests/test_sequence_prediction.py)
 
 - A successful partial exploration can now guide a later browser trial.
   Only fingerprints of observed readings and actions are retained under

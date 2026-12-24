@@ -118,14 +118,15 @@ def read_named_values(text: str, *, exact_rational: bool = False, allow_sequence
     return values
 
 
-def named_value_spans(text: str) -> dict[str, tuple[int, int]]:
+def named_value_spans(text: str, *, allow_sequences: bool = False) -> dict[str, tuple[int, int]]:
     """Return the exact value spans of a complete named condition."""
     spans = {}
     start = 0
-    for boundary in (*_CONJUNCTION.finditer(text), None):
+    layout = _hide_sequence_punctuation(text, allow_sequences)
+    for boundary in (*_CONJUNCTION.finditer(layout), None):
         stop = len(text) if boundary is None else boundary.start()
         clause = text[start:stop]
-        label, _ = _valued_clause(clause, exact_rational=True)
+        label, _ = _valued_clause(clause, exact_rational=True, allow_sequences=allow_sequences)
         if label in spans:
             raise ValueError(f"The value for {label!r} was given twice.")
         match = _COPULA.fullmatch(clause.strip())
