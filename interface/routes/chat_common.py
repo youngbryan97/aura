@@ -9,19 +9,18 @@ modules, then chat.py — and never back into chat.py.
 
 from __future__ import annotations
 
-from typing import Any
-
-import time
-
-import collections
-
-import dataclasses
-
-from contextvars import ContextVar
-from fastapi import APIRouter, Depends, HTTPException, Request
 import asyncio
+import collections
+import dataclasses
 import json
 import logging
+import time
+from contextvars import ContextVar
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from core.conversation.continuation import MOST_PIECES
 from core.runtime import resource_psutil as psutil
 
 _CHAT_BLOCKING_PREFLIGHT_TIMEOUT_S = 2.0
@@ -44,8 +43,7 @@ _CHAT_RECOVERABLE_ERRORS = (
 
 # Who is speaking in this request. Kept in core, so the kernel task a turn starts, which inherits this context, can read
 # whose pins it may recall (core/memory/what_she_was_asked_to_keep.py).
-from core.conversation.continuation import MOST_PIECES
-from core.memory.what_she_was_asked_to_keep import THE_PERSON as _CHAT_REQUEST_PRINCIPAL  # noqa: E402, F401 - re-exported
+from core.memory.what_she_was_asked_to_keep import THE_PERSON as _CHAT_REQUEST_PRINCIPAL  # noqa: E402, F401, I001 - re-exported
 from core.memory.what_she_was_asked_to_keep import THEIR_SURFACE as _CHAT_REQUEST_SURFACE  # noqa: E402, F401 - re-exported
 
 _MAX_CONVERSATION_LOG_EXCHANGES = 500
@@ -438,9 +436,13 @@ def _continuation_made_semantic_progress(
     previous: object,
     candidate: object,
     prompt_shape: object | None,
-    *, checked_parts: frozenset[str] = frozenset(),
+    *, checked_parts: frozenset[str] = frozenset(), asked: object = "",
 ) -> bool:
     """Return whether an append-only retry retired a typed obligation.
+
+    Where ``asked`` sets a number of words and the reply is past it, more words
+    only take it further off. LIVE 23 December 2026 a reply already past its
+    count was asked four more times to go on.
 
     Character growth remains meaningful for a single open sentence. A
     multipart request has a stronger state contract: another segment must
@@ -459,6 +461,10 @@ def _continuation_made_semantic_progress(
         after = frozenset()
     if before:
         return after < before
+    from core.conversation.response_reliability_requests import is_past_the_words_asked_for
+
+    if is_past_the_words_asked_for(asked, candidate):
+        return False
     return len(str(candidate or "").rstrip()) > len(str(previous or "").rstrip())
 
 _ORGAN_ABSENCE_STREAKS: dict[str, int] = {}

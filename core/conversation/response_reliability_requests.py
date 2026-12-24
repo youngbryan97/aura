@@ -695,6 +695,16 @@ def has_requested_word_count_contract(user_message: Any) -> bool:
     return any(limit.of == "word" for limit in how_long_a_reply_is_to_be(str(user_message or "")) or ())
 
 
+def is_past_the_words_asked_for(user_message: Any, reply_text: Any) -> bool:
+    """Whether a reply already has more words than the request allows, as an exact count or as a limit ("in under 40 words")."""
+    from core.cognition.how_much_is_allowed import how_long_a_reply_is_to_be
+
+    exact = _requested_word_count_range(user_message)
+    limits = how_long_a_reply_is_to_be(str(user_message or "")) or ()
+    most = [*([exact[1]] if exact else []), *(limit.most for limit in limits if limit.of == "word")]
+    return bool(most) and _word_count(reply_text) > min(most)
+
+
 def _requested_list_item_count(user_message: Any) -> int:
     from .response_reliability import (
         _BULLET_REQUEST_RE,

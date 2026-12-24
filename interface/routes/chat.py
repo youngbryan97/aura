@@ -4081,7 +4081,7 @@ async def _run_cognitive_engine_chat_turn(
                 rejected_reply,
                 retry_text,
                 shape,
-                checked_parts=checked_parts,
+                checked_parts=checked_parts, asked=visible,
             )
             remaining = _unanswered_user_surface_obligations(retry_text, shape, checked_parts=checked_parts)
             physical_failure = _reply_has_physical_completion_failure(
@@ -7476,7 +7476,10 @@ async def _api_chat_turn_crash_safe_persistence(_chat_session_id, _qualified_sta
         )
     return effective_user_message, referential_anchor, named_url_evidence
 
-def _api_chat_turn_part_7(_owner_evidence, candidate_contract):
+def _api_chat_turn_part_7(_owner_evidence, candidate_contract, refused):
+    if _her_own_words_can_serve(candidate_contract):
+        from core.conversation.surface_disposition import preserve_draft
+        preserve_draft(refused)  # For the last exit, where the choice is between it and another model's words.
     logger.error(
         "Desktop CognitiveEngine candidate did not prove authorship "
         "(missing: %s); failing closed instead of serving repair "
@@ -7515,9 +7518,7 @@ def _api_chat_turn_part_7(_owner_evidence, candidate_contract):
         "; ".join(_owner_evidence) or "no receipt",
         len(_owner_evidence),
     )
-    reply_text = None
-    reply_source = ""
-    return reply_source, reply_text
+    return "", None
 
 def _api_chat_turn_desktop_speech_must(_semantic_user_message):
     # Live desktop speech must be the full CognitiveEngine path or an
@@ -10210,7 +10211,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                                             _found.get("applied", "-"),
                                         )
                                     )
-                                reply_source, reply_text = _api_chat_turn_part_7(_owner_evidence, candidate_contract)
+                                reply_source, reply_text = _api_chat_turn_part_7(_owner_evidence, candidate_contract, reply_text)
                                 lane = contract_lane
                         else:
                             lane = contract_lane
