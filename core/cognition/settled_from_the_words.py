@@ -218,6 +218,12 @@ def _in_marks(request: str) -> ReadThrough | None:
     return asked_of_truth_values(request) or asked_of_brackets(request)
 
 
+def _on_the_calendar(request: str) -> ReadThrough | None:
+    from core.cognition.which_day_it_comes_to import asked_of_days
+
+    return asked_of_days(request)
+
+
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
 
@@ -549,3 +555,4 @@ DESCRIBED = _Whole("picking out what is described", _what_is_there)
 TABLED = _Whole("reading a table", _told_in_a_table)
 MARKED = _Whole("working out what is written in marks", _in_marks)
 SPELLED = _Whole("taking words as they are written", _of_words)
+DATED = _Whole("working out days on the calendar", _on_the_calendar)

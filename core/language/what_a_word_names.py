@@ -45,7 +45,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "leaves_it_the_kind_it_was", "name_one_thing",
+__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "leaves_it_the_kind_it_was", "name_one_thing",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
@@ -671,6 +671,17 @@ def can_name_a_thing(noun: str) -> bool | None:
     """Whether ``noun`` has any sense that names a physical thing; None where WordNet does not have it or is not here."""
     counted = senses_with_a_body(noun)
     return None if counted is None else counted[0] > 0
+
+
+@functools.lru_cache(maxsize=512)
+def dates_beside(name: str) -> tuple[tuple[str, ...], str]:
+    """The names of days WordNet has for the same day as ``name``, and how it says which day that is: "christmas eve" is "dec 24"."""
+    nouns = _nouns()
+    if nouns is None:
+        return (), ""
+    plain = name.lower().replace("’", "'").replace(" ", "_")
+    senses = [at for at in nouns.senses(plain) if is_a(at, "day") or is_a(at, "holiday") or is_a(at, "calendar_day")]
+    return tuple(one.replace("_", " ") for at in senses for one in nouns.words_at(at)), " ".join(nouns.definition_at(at) for at in senses)
 
 
 @functools.lru_cache(maxsize=16384)

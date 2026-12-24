@@ -14,9 +14,10 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from core.language.days_in_text import ordinal
+
 __all__ = ["Line", "a_line_of", "ends_named", "on_one_line", "stands", "those_placed"]
 
-_ORDINALS = {word: at for at, word in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split(), 1)}
 #: Words that stand for the two ends of an order in time, rank or height, and the two of a line seen from the front.
 _ENDS = (frozenset({"first", "before", "ahead", "earlier", "early", "above", "over", "top", "front"}),
          frozenset({"last", "after", "behind", "later", "late", "below", "under", "beneath", "bottom", "back", "end"}))
@@ -72,12 +73,6 @@ def _base(word: Any) -> str | None:
     return min(bases, key=lambda one: (len(one), one)) if bases else None
 
 
-def _ordinal(word: str) -> int | None:
-    if word in _ORDINALS:
-        return _ORDINALS[word]
-    return int(word[:-2]) if word[-2:] in ("st", "nd", "rd", "th") and word[:-2].isdigit() else None
-
-
 def stands(words: Sequence[Any], who: str, kind: str = "") -> list[Any] | None:
     """What ``words`` say of where ``who`` stands; None where they say no such thing, or more than that. ``kind`` is the word for what
     is put in order, and "the oldest book" says no more than "the oldest"."""
@@ -130,7 +125,7 @@ def _nth(words: Sequence[Any], low: Sequence[str], who: str) -> list[Any] | None
     """"Oldest", "second oldest", "least expensive", "leftmost", "third from the left", "second to last", "last"."""
     if not words:
         return None
-    number, at = (_ordinal(low[0]), 1) if len(low) > 1 and _ordinal(low[0]) else (1, 0)
+    number, at = (ordinal(low[0]), 1) if len(low) > 1 and ordinal(low[0]) else (1, 0)
     rest = low[at:]
     if low[:3] == ["next", "to", "last"] and len(low) == 3 or number > 1 and rest == ["to", "last"]:
         return ["stands", who, "last", 1, ["nth", max(2, number)]]
@@ -144,7 +139,7 @@ def _nth(words: Sequence[Any], low: Sequence[str], who: str) -> list[Any] | None
         return None
     if rest[0] == "last":
         return ["stands", who, "last", 1, ["nth", number]]
-    if not at and (alone := _ordinal(rest[0])) is not None:
+    if not at and (alone := ordinal(rest[0])) is not None:
         return ["stands", who, "first", 1, ["nth", alone]]
     # A grammar takes "youngest" in "third-youngest" for this and that. Its ending and WordNet say what it is.
     if rest[0].endswith("st") and (base := _base(words[at])) is not None:

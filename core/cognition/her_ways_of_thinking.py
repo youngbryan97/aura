@@ -93,6 +93,7 @@ from core.cognition.settled_from_the_words import (
     BY_DEFINITION,
     CHANGED_HANDS,
     COUNTED,
+    DATED,
     DESCRIBED,
     FILLING_IN,
     MARKED,
@@ -465,6 +466,12 @@ async def what_the_marks_come_to(concern: Concern) -> Worked | None:
     return await _read_and_settled(MARKED, concern)
 
 
+@a_way_she_can(DATED.producer, "works out dates, days of the week and how long it is from one day to another, from what is said of them or from her own clock",
+               available=lambda concern: bool(DATED.parts(concern.what)), exact_input=True)
+async def which_day_it_is(concern: Concern) -> Worked | None:
+    return await _read_and_settled(DATED, concern)
+
+
 @a_way_she_can(SPELLED.producer, "puts words in order, turns them round, and counts or picks out their letters, by how they are written",
                available=lambda concern: bool(SPELLED.parts(concern.what)), exact_input=True)
 async def how_words_are_written(concern: Concern) -> Worked | None:
@@ -477,7 +484,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
     return await _read_and_settled(TABLED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED):
     _reads_words(_reader)
 
 

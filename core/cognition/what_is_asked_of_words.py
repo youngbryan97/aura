@@ -150,6 +150,10 @@ def _in_order(items: Sequence[str], by: str, turned: bool) -> tuple[list[str], s
     return sorted(items, key=key, reverse=turned), f"{how}{', from the last to the first' if turned else ''}.{' Those that come out even stay as they were.' if ties else ''}"
 
 
+#: Every word round the words given has to be understood, so a text that says more than this is about something else and is not parsed.
+_LONGEST_ROUND = 300
+
+
 # ── what is wanted ─────────────────────────────────────────────────────
 
 
@@ -163,6 +167,8 @@ def _round(text: str, span: tuple[int, int]) -> tuple[list[Word], int] | None:
     from core.language.english_grammar import parse
 
     before, after = text[:span[0]].rstrip(), text[span[1]:].strip()
+    if len(before) + len(after) > _LONGEST_ROUND:
+        return None
     document = parse(f"{before} this {after}".strip())
     if document is None:
         return None
@@ -233,8 +239,9 @@ def _its_letters(said: str, words: Sequence[Word], at: int) -> tuple[str, str] |
     around = [one for place, one in enumerate(words) if place != at and one.root != "be" and (
         one.low not in _SMALL or one.low in ("word", "words") or one.text.lower() == "a" and (words[place - 1].low == "letter" or words[place + 1:] and words[place + 1].low in ("'s", "’s")))]
     # What stands next to it may only say what it is: "the word banana".
-    if at and around and words[at - 1] is around[-1 - sum(one.start > words[at].start for one in around)] and words[at - 1].low in _CALLED:
-        around.remove(words[at - 1])
+    before = [one for one in around if one.start < words[at].start]
+    if before and before[-1] is words[at - 1] and before[-1].low in _CALLED:
+        around.remove(before[-1])
     lows, roots = [one.low for one in around], [one.root for one in around]
     if len([one for one in lows if one in _BACKWARDS]) == 1 and all(one in _BACKWARDS or root in _SAYS for one, root in zip(lows, roots, strict=True)):
         return said[::-1], "The letters are read from the last to the first."
@@ -289,7 +296,7 @@ def asked_of_words(text: str) -> Spelled | None:
     for given in _given(text):
         said = _round(text, given.span)
         if said is None:
-            return None
+            continue
         found = _put_in_order(given, *said)
         if found is None and (one := text[slice(*given.span)].strip("\"“”`'‘’ ?.!")):
             listed = len(given.items) > 1 and any(word.low == "list" for word in said[0][:said[1]])
