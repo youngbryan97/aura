@@ -10,6 +10,8 @@ import re
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from core.language.told_and_asked import what_is_put_to_her
+
 if TYPE_CHECKING:
     from .response_reliability import (
         RequestedOutputContract,
@@ -486,6 +488,8 @@ def requested_output_contract(user_message: Any) -> RequestedOutputContract:
             confidence=1.0,
         )
 
+    # A story in which somebody was brief says nothing of how long the reply is to be.
+    raw = what_is_put_to_her(raw)
     word_range = _requested_word_count_range(raw)
     parts = _counted_answer_parts(raw)
     if parts:

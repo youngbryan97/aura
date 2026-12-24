@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from core.container import ServiceContainer
 from core.conversation.word_markers import names_any
 from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS as _CURRENT_SEARCH_DAYS
+from core.language.told_and_asked import what_is_put_to_her
 from core.language.whose_words import leaves_her_words_to_supply, the_words_are_there
 from core.runtime.errors import record_degradation
 from core.runtime.structured_input import (
@@ -1205,7 +1206,7 @@ def _only_hands_her_something_to_keep(user_message: str) -> bool:
 def _has_public_time_anchor(query: str) -> bool:
     from core.conversation.word_markers import names_any
 
-    return names_any(query, {
+    return names_any(what_is_put_to_her(query), {
         "today", "yesterday", "tonight", "tomorrow", "right now", "this morning",
         "this afternoon", "this evening", "last night", "this week", "latest news",
     })

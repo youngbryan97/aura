@@ -50,6 +50,7 @@ from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any
 
+from core.language.told_and_asked import what_is_put_to_her
 from core.runtime.tool_result_contracts import captured_output_channels, tool_receipt_is_unconfirmed
 
 __all__ = [
@@ -1025,7 +1026,7 @@ _REQUESTS_BREVITY_RE = re.compile(
 
 def requests_a_brief_answer(question: Any) -> bool:
     """Whether the person asked, in words, for a short reply."""
-    return bool(_REQUESTS_BREVITY_RE.search(str(question or "")))
+    return bool(_REQUESTS_BREVITY_RE.search(what_is_put_to_her(question)))
 
 
 #: Acknowledgements that answer nothing on their own.

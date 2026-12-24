@@ -28,6 +28,7 @@ from core.container import ServiceContainer
 from core.conversation.session_scope import (
     conversation_session_var as _CHAT_REQUEST_SESSION,  # noqa: N812
 )
+from core.language.told_and_asked import what_is_put_to_her
 from core.runtime.desktop_objective_intent import (
     looks_like_desktop_objective as _shared_looks_like_desktop_objective,
 )
@@ -269,7 +270,7 @@ async def reconcile_terminal_history(journal=None, *, limit: int = 20) -> bool:
 
 def _chat_evidence_profile(user_message: str, *, bounded_surface: bool) -> tuple[str, Any]:
     """Resolve which answer owner is allowed to consume evidence this turn."""
-
+    what_is_put_to_her(user_message)  # Read here, off her event loop, and remembered for the checks that ask on it.
     if bounded_surface:
         return _CHAT_EVIDENCE_PROFILE_CONTEXTUAL_LANGUAGE, None
     try:
@@ -1959,6 +1960,7 @@ def _asks_what_is_different(user_message: str) -> bool:
 
 def _is_explicit_capability_inventory_request(user_message: str) -> bool:
     """Whether this turn is asking what she can do, rather than asking her to."""
+    user_message = what_is_put_to_her(user_message)
     if _asks_what_is_different(user_message):
         # A question that names two times is not a question about now.
         #

@@ -12,6 +12,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from core.language.told_and_asked import what_is_put_to_her
 from core.runtime.errors import record_degradation
 from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E402
 from interface.routes.chat_common import (  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402  # noqa: E402
@@ -290,7 +291,7 @@ def _reply_assessment_requires_repair_with_memory_evidence(
 
 
 def _is_retained_memory_evidence_request(user_message: str) -> bool:
-    text = str(user_message or "")
+    text = what_is_put_to_her(user_message)
     if not text.strip():
         return False
     if _chat_memory_state._is_session_memory_recall_request(

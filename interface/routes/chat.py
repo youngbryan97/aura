@@ -67,6 +67,7 @@ from core.conversation.surface_disposition import (
 from core.conversation.surface_disposition import (
     PHYSICAL_COMPLETION_REASONS as _PHYSICAL_COMPLETION_REASONS,
 )
+from core.language.told_and_asked import what_is_put_to_her
 from core.reasoning.artifact_synthesis import response_satisfies_artifact_contract
 from core.runtime import response_policy
 from core.runtime.chat_delivery_journal import (
@@ -1760,8 +1761,6 @@ def _desktop_turn_needs_recent_context(user_message: str) -> bool:
     return bool(_RECENT_CONTEXT_NEEDED_RE.search(text))
 
 
-
-
 def _format_recent_conversation_context(
     exchanges: list[dict[str, str]],
     *,
@@ -2442,7 +2441,7 @@ async def _run_cognitive_engine_chat_turn_desktop_binding_finished_at(effective_
 
         _perception_brief = (
             get_observation_memory().sensory_brief_for_this_turn()
-            if not state_native_output_owner and _turn_may_concern_perception(visible)
+            if not state_native_output_owner and _turn_may_concern_perception(what_is_put_to_her(visible))
             else ""
         )
         if _perception_brief:
@@ -3229,7 +3228,7 @@ async def _run_cognitive_engine_chat_turn(
     # live-mind speech contract; execution, identity/self-process, long, and
     # multi-part turns are still excluded above and flow through deeper planning.
     recent_context_needed = bool(
-        not state_native_output_owner and _desktop_turn_needs_recent_context(visible)
+        not state_native_output_owner and _desktop_turn_needs_recent_context(what_is_put_to_her(visible))
     )
     # Several clauses can belong to one state report (for example, condition
     # plus known-versus-inferred evidence). Question count alone cannot decide
@@ -5031,7 +5030,7 @@ _ABOUT_HER_OWN_WORKINGS = re.compile(
 
 def _asked_about_her_own_workings(user_message: str) -> bool:
     """Whether the person asked about her, rather than about something else."""
-    return bool(_ABOUT_HER_OWN_WORKINGS.search(str(user_message or "")))
+    return bool(_ABOUT_HER_OWN_WORKINGS.search(what_is_put_to_her(user_message)))
 
 
 async def _run_recent_response_reasoning_audit(text: str) -> None:

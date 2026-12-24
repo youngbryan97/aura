@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterable
 
+from core.language.told_and_asked import what_is_put_to_her
+
 logger = logging.getLogger("Aura.CapabilityCondition")
 
 __all__ = [
@@ -122,7 +124,7 @@ _CAPABILITY_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 def needed_capabilities(user_message: Any) -> tuple[str, ...]:
     """Capabilities this turn plausibly reaches for, in cue order."""
-    text = str(user_message or "").casefold()
+    text = what_is_put_to_her(user_message).casefold()
     if not text:
         return ()
     found: list[str] = []

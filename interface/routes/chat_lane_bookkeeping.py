@@ -30,6 +30,7 @@ from core.conversation.surface_disposition import (
     PHYSICAL_COMPLETION_REASONS as _PHYSICAL_COMPLETION_REASONS,
 )
 from core.conversation.word_markers import names_any
+from core.language.told_and_asked import what_is_put_to_her
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
 from core.utils.intent_normalization import normalize_memory_intent_text
@@ -1389,7 +1390,7 @@ def _resolve_chat_response_contract(user_message: str) -> Any | None:
 
 
 def _user_requested_research_memory_save(user_message: str) -> bool:
-    lowered = normalize_memory_intent_text(user_message)
+    lowered = normalize_memory_intent_text(what_is_put_to_her(user_message))
     memory_terms = ("save", "remember", "retain", "store", "record", "memory")
     evidence_terms = ("research", "finding", "fact", "source", "web_search", "search")
     return names_any(lowered, memory_terms) and names_any(lowered, evidence_terms)
