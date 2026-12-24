@@ -158,12 +158,19 @@ def _sentences(text: str) -> tuple[str, ...]:
     return tuple(sentences)
 
 
-def _read_trials(sentences: tuple[str, ...], *, start: str, goal: str) -> FiniteTraceSpec | None:
+def _read_trials(
+    sentences: tuple[str, ...], *, start: str, goal: str,
+) -> tuple[FiniteTraceSpec, str] | None:
+    from core.learning.paired_wording import learn_wording
+
     names = {start, goal}
     observed = []
     stopped = set()
     inventories = []
     outcomes = []
+    examples = []
+    unknown = []
+    explanation = ""
     for sentence in sentences:
         if match := _AVAILABLE.fullmatch(sentence):
             state = _label(match["state"])
@@ -182,8 +189,32 @@ def _read_trials(sentences: tuple[str, ...], *, start: str, goal: str) -> Finite
             state, action, after = (_label(match[field]) for field in ("state", "action", "after"))
             observed.append(TransitionObservation(before=state, action=action, after=after))
             names.update((state, after))
+        elif sentence.endswith(").") and " (" in sentence:
+            long, _, short = sentence[:-2].rpartition(" (")
+            event = next((one for form in _ATTEMPT if (one := form.fullmatch(long + "."))), None)
+            if event is None:
+                return None
+            state, action, after = (_label(event[field]) for field in ("state", "action", "after"))
+            examples.append(((state, action, after), short))
+            observed.append(TransitionObservation(before=state, action=action, after=after))
+            names.update((state, after))
+        elif sentence.endswith("."):
+            unknown.append(sentence[:-1])
         else:
             return None
+    if examples or unknown:
+        if len(examples) < 3:
+            return None
+        wording = learn_wording(("before", "action", "after"), examples)
+        controls = {item for reading in inventories for item in reading.actions}
+        for phrase in unknown:
+            trial = TransitionObservation.model_validate(wording.read(phrase))
+            if trial.before not in names or trial.after not in names or trial.action not in controls:
+                return None
+            observed.append(trial)
+        order = ", ".join(role for _, role, _ in wording.bindings)
+        explanation = (f"The changing words give {order}, in that order. "
+                       f"I inferred this from {len(examples) - 1} paired trials and checked it on another. ")
     if not observed:
         return None
     # Being asked to reach a label cannot supply an observation of a
@@ -193,13 +224,19 @@ def _read_trials(sentences: tuple[str, ...], *, start: str, goal: str) -> Finite
     states = {name: StateObservation(
         observation=name, terminal=(1 if name == goal else -1) if name in stopped else None,
     ) for name in sorted(names)}
-    return FiniteTraceSpec(start=start, states=states, observations=observed, action_inventories=inventories,
-                           outcome_inventories=outcomes, require_outcome_inventories=bool(outcomes),
-                           show_policy=True)
+    spec = FiniteTraceSpec(start=start, states=states, observations=observed, action_inventories=inventories,
+                          outcome_inventories=outcomes, require_outcome_inventories=bool(outcomes),
+                          show_policy=True)
+    return spec, explanation
 
 
 def read_transition_account(text: str) -> dict[str, Any] | None:
     """Compile complete narrative clauses into the shared finite-world form."""
+    parsed = decode_account(text)
+    return parsed[0].model_dump(mode="json") if parsed else None
+
+
+def decode_account(text: str) -> tuple[FiniteTraceSpec, str] | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
     sentences = _sentences(text.strip())
@@ -211,10 +248,9 @@ def read_transition_account(text: str) -> dict[str, Any] | None:
         return None
     index, question = questions[0]
     try:
-        spec = _read_trials(
+        return _read_trials(
             sentences[:index] + sentences[index + 1:],
             start=_label(question["start"]), goal=_label(question["goal"]),
         )
     except ValueError:
         return None
-    return spec.model_dump(mode="json") if spec is not None else None

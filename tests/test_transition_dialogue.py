@@ -82,3 +82,10 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     result = await ask("I got to “archived”.", session)
     assert result["status"] == "native_problem_checked" and "```aura-policy" in result["response"]
     assert seen == [1, 2]
+
+    from tests.test_paired_wording import NOTES
+
+    learned = await ask(NOTES)
+    assert learned["status"] == "native_problem_checked", learned
+    assert "after, before, action" in learned["response"] and "```aura-policy" in learned["response"]
+    assert 'An optimal first action is "review".' in learned["response"]

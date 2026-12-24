@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from unicodedata import category
 
 from core.learning.measurement_words import MeasurementText, measurement_text
+from core.learning.paired_roles import TiedRolesError
+from core.learning.paired_roles import match_roles as _correspondence
 from core.learning.prose_observations import (
     _INTEGER,
     named_value_spans,
@@ -94,12 +96,6 @@ def _separator(symbol: str) -> bool:
     return symbol in {",", "|", ";"} or len(symbol) == 1 and category(symbol) == "So"
 
 
-class _TiedColumnsError(ValueError):
-    def __init__(self, groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]) -> None:
-        super().__init__("The paired observations do not identify a unique layout.")
-        self.groups = groups
-
-
 @dataclass(frozen=True)
 class LayoutGap:
     roles: tuple[str, ...]
@@ -118,30 +114,6 @@ class LayoutGap:
         )
         return (f"The paired readings leave a tie for {describe}. "
                 "Can you give one new example in both forms where those measurements differ?")
-
-
-def _correspondence(
-    roles: tuple[str, ...], slots: tuple[str, ...], pairs: list[tuple[tuple[int, ...], tuple[int, ...]]],
-) -> tuple[tuple[str, str], ...]:
-    if len(pairs) < 2 or len(roles) != len(slots) or len(set(slots)) != len(slots):
-        raise ValueError("Two independent paired observations and one slot per role are required.")
-    # Each column has a signature across events. Apart from shared names
-    # (fixed points), equal signatures leave all permutations possible.
-    fixed = set(roles).intersection(slots)
-    groups: dict[tuple[str, ...], list[str]] = {}
-    for index, slot in enumerate(slots):
-        possible = tuple(role for column, role in enumerate(roles)
-                         if (slot == role or (role not in fixed and slot not in fixed))
-                         and all(long[column] == short[index] for long, short in pairs))
-        groups.setdefault(possible, []).append(slot)
-    # Candidate groups are equal or disjoint by construction. A mismatch
-    # in multiplicity is a contradiction, never a request for more data.
-    if any(len(names) != len(keys) for names, keys in groups.items()):
-        raise ValueError("The paired observations disagree about the measurements.")
-    tied = tuple((tuple(keys), names) for names, keys in groups.items() if len(keys) > 1)
-    if tied:
-        raise _TiedColumnsError(tied)
-    return tuple((keys[0], names[0]) for names, keys in groups.items())
 
 
 def restore_layout(examples: dict) -> LearnedLayout:
@@ -291,7 +263,7 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
 
     try:
         mapping = _correspondence(roles, slots, pairs)
-    except _TiedColumnsError as tie:
+    except TiedRolesError as tie:
         if (not diagnose or len(records) >= max_rows
                 or len({row[:-1] for row in descriptions.values()}) != len(descriptions)):
             raise

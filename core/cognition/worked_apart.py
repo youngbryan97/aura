@@ -885,14 +885,16 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
 
 
 def settle_transition_account(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
-    from core.cognition.transition_account import TransitionAccount, read_transition_account, trial_question
+    from core.cognition.transition_account import TransitionAccount, decode_account, trial_question
 
     source = TransitionAccount.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    spec = read_transition_account(source.text)
-    if spec is None:
+    reading = decode_account(source.text)
+    if reading is None:
         return ("learn a finite transition model from observed trials", "model unresolved",
                 "The account needs identifiable trials with a stated goal and starting state.", {"status": "unresolved"})
-    asked, _, method, receipt = _finite_trace_model(spec, use_memory=False)
+    spec, explanation = reading
+    asked, _, method, receipt = _finite_trace_model(spec.model_dump(mode="json"), use_memory=False)
+    method = explanation + method
     if receipt["status"] != "proved":
         if question := trial_question(receipt.get("next_observation")):
             method += " " + question
@@ -901,7 +903,7 @@ def settle_transition_account(given: Mapping[str, Any]) -> tuple[str, str, str, 
     value, _ = proof["outcomes"][proof["start_class"]]
     conclusion = ("The model guarantees reaching the goal." if value == 1
                   else "No policy guarantees reaching the goal in this model.")
-    premise = ("This assumes the listed outcomes are exhaustive." if spec["require_outcome_inventories"]
+    premise = ("This assumes the listed outcomes are exhaustive." if spec.require_outcome_inventories
                else "This assumes that repeating a choice in the same state always has the same result.")
     return asked, conclusion, f"{premise} {method}", receipt
 

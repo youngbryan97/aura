@@ -57,6 +57,15 @@ speaker, reordered exchange or altered question breaks that chain.
 An unexpected result can contradict an earlier inventory.
 [Dialogue checks](../tests/test_transition_dialogue.py)
 
+The same role matching used with numeric records can learn one
+speaker's wording for a transition. It compares at least two trials
+written both ways. Another trial checks the proposed reading and
+cannot break a tie in the first examples. The finite solver can
+then use a trial written only in that wording. The words between
+the changing values must stay fixed, and the states and controls
+must already be named in this account.
+[Wording checks](../tests/test_paired_wording.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.
