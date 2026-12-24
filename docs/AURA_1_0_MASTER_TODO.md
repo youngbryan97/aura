@@ -375,6 +375,15 @@ builds above predate the changes.
   application identifies the missing named inputs and their types.
   [List prediction checks](../tests/test_sequence_prediction.py)
 
+- A procedure learned on integer lists can handle names when the
+  computation depends only on position, length or equality. Each
+  operation must preserve the distinction between an object and a
+  number. The worker runs the procedure on the names and checks the
+  result on the Floor with two opposite numberings when there are at
+  least two names. Indexing and reversal survived every permutation of
+  four names. Numeric sorting declined the same transfer.
+  [Object transfer checks](../tests/test_labelled_sequences.py)
+
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known
   values across fields and varying individual integers and lists. For

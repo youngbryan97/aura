@@ -15,6 +15,14 @@ from typing import Any, NamedTuple
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.learning.composed_procedure import CheckedParent, composition_candidate, replay_parents
+from core.learning.labelled_sequences import (
+    LabelledApplication,
+    LabelValues,
+    decode,
+    labelled_application,
+    read_labelled_inputs,
+    result_kind,
+)
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.prose_observations import (
     NamedValues,
@@ -500,7 +508,32 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
         return "open", (str(exc) or type(exc).__name__)[:240], {"status": "unresolved"}
 
 
+def _apply_labels(request: LabelledApplication, source_sha: str) -> tuple[str, dict[str, Any]]:
+    program, previous = _restore(request.artifact)
+    if tuple(map(type, request.arguments)) != tuple(map(type, previous[0].inputs)):
+        raise ValueError("The supplied object lists do not match the retained fields.")
+    kind = result_kind(program, request.arguments)
+    native = program.run(request.arguments)
+    receipts = []
+    # Re-number in reverse as a second execution check. The type argument
+    # above covers arbitrary permutations, including ones we never test.
+    for alphabet in dict.fromkeys((request.alphabet, request.alphabet[::-1])):
+        value, proof = _check(program, request.number(alphabet), source_sha)
+        if type(value) is not type(previous[0].output) or decode(kind, alphabet, value) != native:
+            raise ValueError("Renaming the objects changed the result.")
+        receipts.append(proof)
+    body = {"schema": APPLICATION_SCHEMA, "source_sha256": source_sha,
+            "procedure_receipt_sha256": request.artifact["receipt_sha256"],
+            "execution_sha256": receipts[0], "renaming_checks": receipts, "result_kind": kind,
+            "result": list(native) if isinstance(native, tuple) else native, "input_previously_checked": False}
+    return f"The procedure on named objects computed {json.dumps(body['result'])}.", {
+        **body, "receipt_sha256": _digest(body),
+    }
+
+
 def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
+    if isinstance(request, LabelledApplication):
+        return _apply_labels(request, source_sha)
     if (not isinstance(request, dict) or request.keys() != {"schema", "artifact", "inputs"}
             or request["schema"] != APPLICATION_SCHEMA or not isinstance(request["inputs"], list)
             or not 1 <= len(request["inputs"]) <= MAX_SEMANTIC_PROGRAM_INPUTS):
@@ -520,18 +553,23 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
     return summary, {**body, "receipt_sha256": _digest(body)}
 
 
-def read_application_inputs(text: str, *, examples: dict | None = None) -> NamedValues:
+def read_application_inputs(text: str, *, examples: dict | None = None) -> NamedValues | LabelValues:
     """Read only explicit roles and values in the current application."""
     if text.lstrip().startswith("(") and examples is not None and "notation" in examples:
         from core.learning.learned_layout import bind_record
 
         _partitions(examples)
         return bind_record(text, examples)
-    spoken = sequence_speech(text)
-    return read_named_values(spoken.text if spoken else text, allow_sequences=True)
+    try:
+        spoken = sequence_speech(text)
+        return read_named_values(spoken.text if spoken else text, allow_sequences=True)
+    except ValueError:
+        if "[" not in text:
+            raise
+        return read_labelled_inputs(text)
 
 
-def matches_application_inputs(artifact: dict[str, Any], values: NamedValues) -> bool:
+def matches_application_inputs(artifact: dict[str, Any], values: NamedValues | LabelValues) -> bool:
     """The recorded input roles and types must cover the entire request."""
     examples = artifact.get("examples")
     if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
@@ -579,6 +617,8 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
                     detail += " Unrecognized " + ("input " if len(extra) == 1 else "inputs ")
                     detail += ", ".join(f"“{name}”" for name in extra) + "."
                 raise ValueError(detail) from None
+            if labelled := labelled_application(retained_artifact, values, fields):
+                return labelled
             request = {"schema": INPUTS_SCHEMA, "inputs": [semantic_value_to_json(values[name]) for name in fields]}
         else:
             raise

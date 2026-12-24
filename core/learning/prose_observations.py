@@ -176,7 +176,9 @@ _PREDICTION = re.compile(r"what\s+(?:will|would)\s+(?:the\s+)?(?P<label>.+?)\s+b
 
 def named_question(question: str, *, forecast: bool = False) -> tuple[str, str]:
     """Separate a named result from the whole condition that supplies its inputs."""
-    condition, outcome = split_conditional(question.strip().removesuffix("?"), allow_sequences=True)
+    condition, outcome = split_conditional(
+        question.strip().removesuffix("?"), allow_sequences=True, allow_objects=forecast,
+    )
     requested = outcome.strip()
     form = _OUTCOME.fullmatch(requested) or _QUANTITY.fullmatch(requested) or _PREDICTION.fullmatch(requested)
     if forecast and (_ARROW.search(question) or re.search(r"\b(?:was|were)\b", requested, re.I)):
@@ -192,7 +194,9 @@ def named_question(question: str, *, forecast: bool = False) -> tuple[str, str]:
     return condition, label
 
 
-def split_conditional(sentence: str, *, allow_sequences: bool = False) -> tuple[str, str]:
+def split_conditional(
+    sentence: str, *, allow_sequences: bool = False, allow_objects: bool = False,
+) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))
     arrows = tuple(_ARROW.finditer(sentence))
@@ -213,7 +217,11 @@ def split_conditional(sentence: str, *, allow_sequences: bool = False) -> tuple[
         try:
             read_named_values(inputs, exact_rational=True, allow_sequences=allow_sequences)
         except ValueError as exc:
-            raise ValueError("A condition before its outcome needs one identifiable comma boundary.") from exc
+            if not allow_objects:
+                raise ValueError("A condition before its outcome needs one identifiable comma boundary.") from exc
+            from core.learning.labelled_sequences import read_labelled_inputs
+
+            read_labelled_inputs(inputs)
     else:
         inputs = sentence[marker.end():]
         output = sentence[:marker.start()].strip().removesuffix(",")
