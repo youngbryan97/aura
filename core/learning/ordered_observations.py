@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
+from core.learning.measurement_words import MeasurementText, measurement_text
 from core.learning.prose_observations import _INTEGER, valid_label
 from core.learning.repeated_observations import PassageReading
 
@@ -104,6 +105,7 @@ class Table:
     examples: tuple[tuple[int, ...], ...]
     spans: tuple[tuple[tuple[int, int], ...], ...]
     speech: AccountedSpeech
+    view: MeasurementText
     start: int
     aliases: dict[str, str]
 
@@ -145,18 +147,19 @@ def _rows(text: str, max_rows: int) -> Table:
     if speech.opening_end and _ORDER.match(text.lstrip()):
         # In an unparenthesized header even a discourse marker may be a column.
         speech = AccountedSpeech(text[:speech.opening_end] + speech.text[speech.opening_end:], speech.repairs, 0)
-    require_point_observations(speech.text)
-    fields, output, pos, aliases = _header(speech.text)
+    view = measurement_text(speech.text)
+    require_point_observations(view.text)
+    fields, output, pos, aliases = _header(view.text)
     examples, spans = [], []
     while True:
-        row = _ROW.match(speech.text, pos)
+        row = _ROW.match(view.text, pos)
         if row:
             if not output:
                 raise ValueError("The first report needs to name its observed quantity.")
             group = "before" if row["before"] else "inputs"
             result_group = "after" if row["before"] else "output"
         else:
-            row = next((accepted for form in _LABELED_ROWS if (accepted := form.match(speech.text, pos))), None)
+            row = next((accepted for form in _LABELED_ROWS if (accepted := form.match(view.text, pos))), None)
             if row is None:
                 break
             if row["label"]:
@@ -172,19 +175,19 @@ def _rows(text: str, max_rows: int) -> Table:
         if len(inputs) != len(fields) or len(examples) >= max_rows:
             raise ValueError("The row does not match the declared column count or exceeds the row limit.")
         coordinates = (*inputs, row.span(result_group))
-        spans.append(coordinates)
-        examples.append(tuple(int(speech.text[a:b]) for a, b in coordinates))
+        spans.append(tuple(map(view.span, coordinates)))
+        examples.append(tuple(int(view.text[a:b]) for a, b in coordinates))
         pos = row.end()
-    if speech.text[:pos].rstrip().lower().endswith(" and"):
+    if view.text[:pos].rstrip().lower().endswith(" and"):
         raise ValueError("The last reported row is incomplete.")
     if not output or len(examples) < 4 or len(set(row[:-1] for row in examples)) != len(examples):
         raise ValueError("Supply at least four distinct settings in the declared order.")
-    return Table(fields, output, tuple(examples), tuple(spans), speech, pos, aliases)
+    return Table(fields, output, tuple(examples), tuple(spans), speech, view, pos, aliases)
 
 
 def ordered_question(text: str, max_rows: int) -> PassageReading:
     table = _rows(text, max_rows)
-    source = table.speech.text
+    source = table.view.text
     question = _QUERY.fullmatch(source.rstrip(), table.start)
     if not question:
         raise ValueError("The table needs one fully named question.")
@@ -204,7 +207,7 @@ def ordered_question(text: str, max_rows: int) -> PassageReading:
         name = _name(item[name_group])
         field = table.aliases.get(name, name)
         if name != field:
-            links.append((name, field, offset + item.start(name_group), offset + item.end(name_group)))
+            links.append((name, field, *table.view.span((offset + item.start(name_group), offset + item.end(name_group)))))
         if field in assignments:
             raise ValueError("The question sets a column twice.")
         assignments[field] = (offset + item.start(value_group), offset + item.end(value_group))
@@ -220,17 +223,17 @@ def ordered_question(text: str, max_rows: int) -> PassageReading:
     return PassageReading(
         inputs=(*(row[:-1] for row in table.examples), values),
         outputs=tuple(row[-1] for row in table.examples),
-        spans=(*table.spans, (*query, question.span(target_group)
-                              if target else (question.end() - 1, question.end()))),
+        spans=(*table.spans, (*map(table.view.span, query), table.view.span(
+            question.span(target_group) if target else (question.end() - 1, question.end())))),
         input_columns=tuple(range(len(table.fields))), target_column=len(table.fields), sentences_per_case=1,
         roles=names, units=names, repairs=table.speech.repairs, opening_end=table.speech.opening_end,
-        correspondences=tuple(links), question_span=question.span(), ordered_rows=True,
+        correspondences=tuple(links), question_span=table.view.span(question.span()), ordered_rows=True,
     )
 
 
 def ordered_examples(text: str, max_rows: int) -> tuple[tuple[str, ...], str, list[dict], dict]:
     table = _rows(text, max_rows)
-    if table.speech.text[table.start:].strip() or text.rstrip().endswith(","):
+    if table.view.text[table.start:].strip() or text.rstrip().endswith(","):
         raise ValueError("Only complete observations may teach this procedure.")
     fields = tuple(sorted(table.fields))
     order = tuple(table.fields.index(name) for name in fields)

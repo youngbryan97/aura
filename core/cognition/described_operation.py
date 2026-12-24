@@ -107,7 +107,7 @@ def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
 
 
 def _with_spoken_numbers(said: str, written: tuple[Held, ...]) -> tuple[Held, ...]:
-    from core.voice.duplex.spoken_form import spoken_integer_spans
+    from core.utils.english_cardinals import spoken_integer_spans
 
     quoted = action_source(said).quoted
     occupied = (*quoted, *(one.at for one in written))

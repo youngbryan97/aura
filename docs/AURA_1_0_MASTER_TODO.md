@@ -286,6 +286,17 @@ builds above predate the changes.
   controls remained open.
   [Ordered report checks](../tests/test_ordered_observations.py)
 
+- The measurement readers accept English integer words in conditional
+  reports, ordered records, pairs, and short answers. The intervals in
+  the proof still point into the original message. In one development
+  test the owner changed two inputs, including the sign of an offset.
+  Every earlier offset was positive. A new measurement distinguished
+  subtraction from subtraction of the absolute value. The two possible
+  readings led to 29 and 17 respectively. The checks use typed text.
+  Recognition from microphone audio remains open.
+  [Measurement checks](../tests/test_spoken_measurements.py) ·
+  [Chat checks](../tests/test_separating_measurement.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

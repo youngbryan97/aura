@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from core.language.measured_speech import measured_speech
 from core.language.quantity_relations import require_point_observations
+from core.learning.measurement_words import measurement_text
 from core.learning.prose_observations import valid_label
 from core.learning.repeated_observations import PassageReading
 
@@ -148,7 +149,7 @@ def has_explicit_measurements(text: str, passage: PassageReading) -> bool:
 
 def question_names_condition(text: str) -> bool:
     """Never recover an unknown in a condition by using a weaker positional frame."""
-    last = text[text.rfind(".") + 1:]
+    last = measurement_text(text[text.rfind(".") + 1:]).text
     case = _SENTENCE.fullmatch(last.rstrip())
     if case is None:
         return False
@@ -176,7 +177,7 @@ def _link_label(phrase: str) -> str:
     return phrase
 
 
-def _partition(text: str, max_rows: int, offset: int) -> tuple[list[re.Match[str]], tuple[tuple[str, str, int, int], ...]]:
+def _partition(text: str, max_rows: int) -> tuple[list[re.Match[str]], tuple[tuple[str, str, int, int], ...]]:
     """Move just the question for alignment. Never sort or rewrite the evidence."""
     sentences = list(_SENTENCE.finditer(text))
     if "".join(sentence[0] for sentence in sentences) != text.rstrip():
@@ -198,7 +199,7 @@ def _partition(text: str, max_rows: int, offset: int) -> tuple[list[re.Match[str
         if alias == name or {alias, name} & used:
             raise ValueError("A role cannot participate in competing or chained analogies.")
         used.update((alias, name))
-        links.append((alias, name, offset + sentence.end() - len(words), offset + sentence.end()))
+        links.append((alias, name, sentence.end() - len(words), sentence.end()))
     if question is None or not 2 <= len(examples) <= max_rows:
         raise ValueError("The measurements need observations and a single question.")
     return [*examples, question], tuple(links)
@@ -284,10 +285,13 @@ def align_measurements(
         raise ValueError("The measurements need one question.")
     require_point_observations(text)
     speech = measured_speech(text)
-    text = speech.text
+    view = measurement_text(speech.text)
+    text = view.text
+    if view.boundaries:
+        require_point_observations(text)
     if re.search(r"[0-9],[0-9]", text):
         raise ValueError("A comma inside a number cannot separate two measurements.")
-    cases, links = _partition(text, max_rows + max_inputs, offset)
+    cases, links = _partition(text, max_rows + max_inputs)
     query = cases[-1]
     # A leading fragment can precede the question mark. A statement
     # after the question is necessarily an example. Use it as the frame
@@ -350,14 +354,19 @@ def align_measurements(
     values = tuple(tuple(row[column].value for column in inputs) for row in aligned)
     if len(set(values[:-1])) != len(records) - 1:
         raise ValueError("Supply distinct input measurements.")
+
+    def source(index: int) -> int:
+        return offset + view.original(index)
+
     return PassageReading(
         inputs=values, outputs=tuple(row[target].value for row in aligned[:-1]),
-        spans=tuple(tuple((offset + a, offset + b) for a, b in (item.span for item in row)) for row in aligned),
+        spans=tuple(tuple((source(a), source(b)) for a, b in (item.span for item in row)) for row in aligned),
         input_columns=inputs, target_column=target, sentences_per_case=1,
         roles=tuple(role.name() for role in roles), units=tuple(role.after for role in roles),
         repairs=tuple(tuple(offset + pos for pos in edit) for edit in speech.repairs),
-        opening_end=offset + speech.opening_end, correspondences=links,
-        question_span=(offset + query.end() - len(text[query_start:query.end()].lstrip()), offset + query.end()),
+        opening_end=offset + speech.opening_end,
+        correspondences=tuple((alias, name, source(a), source(b)) for alias, name, a, b in links),
+        question_span=(source(query.end() - len(text[query_start:query.end()].lstrip())), source(query.end())),
         recovered_frame=recovered,
     )
 
@@ -378,10 +387,13 @@ def observed_measurements(
     opening = measured_speech(text)
     if opening.opening_end > speech.opening_end and _CONTEXT.match(opening.text, opening.opening_end):
         speech = opening
-    cases = list(_SENTENCE.finditer(speech.text))
-    if not min_rows <= len(cases) <= max_rows or "".join(case[0] for case in cases) != speech.text.rstrip():
+    view = measurement_text(speech.text)
+    if view.boundaries:
+        require_point_observations(view.text)
+    cases = list(_SENTENCE.finditer(view.text))
+    if not min_rows <= len(cases) <= max_rows or "".join(case[0] for case in cases) != view.text.rstrip():
         raise ValueError("The source must consist of complete measurements.")
-    records = [_sentence(speech.text, case) for case in cases]
+    records = [_sentence(view.text, case) for case in cases]
     roles = tuple(item.role for item in records[0])
     targets = [role for role in roles if not role.context]
     if len(targets) != 1 or not 2 <= len(roles) <= max_inputs + 1:
@@ -398,7 +410,7 @@ def observed_measurements(
         if len(assigned) != len(case) or set(assigned) != set(roles) or any(item.value is None for item in case):
             raise ValueError("A source observation changed or repeated a measured role.")
         rows.append({"inputs": [assigned[role].value for role in ordered[:-1]], "output": assigned[target].value})
-        spans.append([list(assigned[role].span) for role in ordered])
+        spans.append([list(view.span(assigned[role].span)) for role in ordered])
     return names[:-1], names[-1], rows, {
         **speech.evidence(), "roles": [role.name() for role in ordered], "value_spans": spans,
     }

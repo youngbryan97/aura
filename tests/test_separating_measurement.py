@@ -98,6 +98,8 @@ def test_a_mention_or_guess_cannot_supply_the_observation(words):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("source", "answer", "expected"), [
     (MAGNITUDE, "I got 10.", "9"), (MAGNITUDE, "-10", "-9"),
+    (MAGNITUDE.replace("is -9?", "is minus nine?"), "I got ten.", "9"),
+    (COUPLED, ("I got two.", "It was one."), "2"),
     (REORDER, "It was [1, 6].", "[1, 6]"), (REORDER, "[6, 6, 1]", "[6, 1, 6]"),
     (COUPLED, ("I got 2.", "It was 1."), "2"),
     (ORDERED, "I got 18.", "18"),

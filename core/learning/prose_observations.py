@@ -12,6 +12,7 @@ from fractions import Fraction
 
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
+from core.learning.measurement_words import measurement_text
 from core.learning.semantic_program_ir import MAX_SEMANTIC_SEQUENCE_ITEMS
 
 type Scalar = int | bool | Fraction
@@ -80,7 +81,13 @@ _REPORTED_VALUE = re.compile(
 
 def reported_value(text: str) -> int | tuple[int, ...] | None:
     """A fragment may fill one measured outcome, never choose the question or input."""
-    if len(text) > 1024 or not (match := _REPORTED_VALUE.fullmatch(text.strip())):
+    if len(text) > 1024:
+        return None
+    try:
+        match = _REPORTED_VALUE.fullmatch(measurement_text(text.strip()).text)
+    except ValueError:
+        return None
+    if match is None:
         return None
     _, value = _valued_clause("reading=" + match["reading"], allow_sequences=True)
     return value if type(value) in (int, tuple) else None
@@ -126,7 +133,7 @@ def observation_periods(text: str, *, allow_sequences: bool = False) -> tuple[in
 def read_named_values(text: str, *, exact_rational: bool = False, allow_sequences: bool = False) -> NamedValues:
     """Read an exact conjunction of named values, allowing a final period."""
     values: NamedValues = {}
-    source = text.strip().removesuffix(".")
+    source = measurement_text(text.strip().removesuffix("."), named=True).text
     layout = _hide_sequence_punctuation(source, allow_sequences)
     start = 0
     for boundary in (*_CONJUNCTION.finditer(layout), None):
@@ -142,6 +149,8 @@ def read_named_values(text: str, *, exact_rational: bool = False, allow_sequence
 
 def named_value_spans(text: str, *, allow_sequences: bool = False) -> dict[str, tuple[int, int]]:
     """Return the exact value spans of a complete named condition."""
+    view = measurement_text(text, named=True)
+    text = view.text
     spans = {}
     start = 0
     layout = _hide_sequence_punctuation(text, allow_sequences)
@@ -154,7 +163,7 @@ def named_value_spans(text: str, *, allow_sequences: bool = False) -> dict[str, 
         match = _COPULA.fullmatch(clause.strip())
         offset = start + len(clause) - len(clause.lstrip())
         left, right = match.span("value")
-        spans[label] = (offset + left, offset + right)
+        spans[label] = view.span((offset + left, offset + right))
         if boundary is not None:
             start = boundary.end()
     return spans
@@ -206,6 +215,7 @@ def read_observations(
     tuple[str, ...], str, list[dict[str, list[ObservationValue] | ObservationValue]],
 ]:
     """Align every observation by field name, or decline the whole source."""
+    text = measurement_text(text, named=True).text
     require_point_observations(text)
     body = text.strip().removesuffix(".")
     boundaries = observation_periods(body, allow_sequences=allow_sequences)

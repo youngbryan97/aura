@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
 from core.language.word_forms import same_lexeme_inflected
+from core.learning.measurement_words import MeasurementText, measurement_text
 from core.learning.prose_observations import _INTEGER, _SEQUENCE, reported_value, valid_label
 from core.learning.semantic_program_ir import SemanticValue, semantic_value_to_json
 
@@ -297,12 +298,22 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
             or any(ch in text for ch in '"“”\x60!')):
         raise ValueError("The full source needs one clear observation task.")
     speech = measured_speech(text, punctuated_opening=True, lists=True)
-    require_point_observations(speech.text)
-    literals = tuple(_LITERAL.finditer(speech.text))
+    try:
+        return _read_pairs(speech, MeasurementText(speech.text), asking, max_rows)
+    except ValueError:
+        view = measurement_text(speech.text)
+        if not view.boundaries:
+            raise
+        return _read_pairs(speech, view, asking, max_rows)
+
+
+def _read_pairs(speech: AccountedSpeech, view: MeasurementText, asking: bool, max_rows: int) -> PairReading:
+    require_point_observations(view.text)
+    literals = tuple(_LITERAL.finditer(view.text))
     paired = len(literals) - int(asking)
     if not 8 <= paired <= 2 * max_rows or paired % 2:
         raise ValueError("At least four complete observations must fit the reading budget.")
-    masked = _LITERAL.sub("@", speech.text)
+    masked = _LITERAL.sub("@", view.text)
     if re.search(r"[\d\[\]]", masked):
         raise ValueError("A measurement was only partly read.")
     items = []
@@ -383,7 +394,7 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
         if frame.relation and shares_anchor and not reverse:
             action_seen |= not clause.removeprefix("then ").startswith("@")
         rows.append((value(first), value(second)))
-        spans.append((first.span(), second.span()))
+        spans.append((view.span(first.span()), view.span(second.span())))
     if frame.relation and frame.action and not action_seen:
         raise ValueError("The input action must occur in the reports.")
     if (not linked or (frame.relation and anchors < 2) or len({x for x, _ in rows}) != len(rows)
@@ -394,5 +405,5 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
     if request and type(given) is not type(rows[0][0]):
         raise ValueError("The new input must have the observed type.")
     return PairReading(frame.field, frame.outcome, tuple(rows), tuple(spans),
-                       request.span() if request else None, given, speech, tuple(layouts.items()),
+                       view.span(request.span()) if request else None, given, speech, tuple(layouts.items()),
                        frame.verb if frame.relation else "")

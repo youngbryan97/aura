@@ -18,6 +18,7 @@ from core.learning.measurement_roles import (
     observed_measurements,
     question_names_condition,
 )
+from core.learning.measurement_words import measurement_text
 from core.learning.observation_pairs import PairReading, read_pairs
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
@@ -303,7 +304,7 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
     if len(said) > _TEXT_LIMIT or said.count("?") != 1:
         return None
     try:
-        if len(re.findall(r"[.\n;]", said)) < 4 and len(re.findall(r"[0-9]+|\[\s*\]", said)) < 9:
+        if len(re.findall(r"[.\n;]", said)) < 4 and len(re.findall(r"[0-9]+|\[\s*\]", measurement_text(said).text)) < 9:
             return None
         _read_question(said)
     except ValueError:
@@ -679,6 +680,11 @@ def read_input_revision(said: str) -> dict[str, int] | None:
     statement = rest.removesuffix(" instead")
     if not lead and statement == rest:
         return None
+    try:
+        named = bool(re.search(r"\b(?:is|was|are|were)\b|[:=]", statement))
+        statement = measurement_text(statement, named=named).text
+    except ValueError:
+        return None
     parts = re.split(r"(?: and |\s*[,;]\s*)", statement)
     if len(parts) > MAX_SEMANTIC_PROGRAM_INPUTS:
         return None
@@ -763,7 +769,7 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
         if site is None:
             return None
         index, start, stop = site
-        supplied = previous[start:stop].replace("−", "-")
+        supplied = measurement_text(previous[start:stop].replace("−", "-")).text
         if (index in assigned or type(before.inputs[index]) is not int
                 or not re.fullmatch(r"[+-]?[0-9]{1,10}", supplied) or int(supplied) != before.inputs[index]):
             return None
@@ -802,10 +808,12 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
 
 def potential_observation_followup(said: str) -> bool:
     """Limit history reads to questions with values or potential measurements."""
-    if not 0 < len(said) <= _TEXT_LIMIT or not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
+    if not 0 < len(said) <= _TEXT_LIMIT:
         return False
     if read_input_revision(said) is not None:
         return True
+    if not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
+        return False
     questions = said.count("?")
     if questions == 1:
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+|(?:->|=>|→)", said, re.I))
