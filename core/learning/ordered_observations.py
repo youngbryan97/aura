@@ -10,7 +10,13 @@ from dataclasses import dataclass
 
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
-from core.learning.learned_layout import LearnedLayout, compact_question, learn_layout, record_spans
+from core.learning.learned_layout import (
+    LayoutGap,
+    LearnedLayout,
+    compact_question,
+    learn_layout,
+    record_spans,
+)
 from core.learning.measurement_words import MeasurementText, measurement_text
 from core.learning.prose_observations import _INTEGER, valid_label
 from core.learning.repeated_observations import PassageReading
@@ -155,6 +161,7 @@ def _rows(text: str, max_rows: int) -> Table:
         fields, output, pos, aliases = _header(view.text)
     except ValueError:
         inferred = learn_layout(view, max_rows)
+        assert not isinstance(inferred, LayoutGap)
         return Table(inferred.fields, inferred.outcome, inferred.examples, inferred.spans,
                      speech, view, inferred.end, {}, inferred.layout)
     examples, spans = [], []
@@ -226,6 +233,45 @@ def _assignments(table: Table) -> tuple[dict[str, tuple[int, int]], tuple[int, i
     if phrase.rstrip().lower().endswith((",", " and")) or pos != len(phrase) or set(assignments) != set(table.fields):
         raise ValueError("Name all inputs in this measurement.")
     return assignments, question.span(target_group) if target else (question.end() - 1, question.end()), links
+
+
+def layout_gap(text: str) -> LayoutGap | None:
+    """Only a well-formed named question can be put on hold for another witness."""
+    from core.learning.active_procedure import _MAX_ROWS
+
+    if len(text) > 4096 or text.count("?") != 1 or text.count("(") < 4:
+        return None
+    try:
+        speech = measured_speech(text, punctuated_opening=True)
+        view = measurement_text(speech.text)
+        require_point_observations(view.text)
+        gap = learn_layout(view, _MAX_ROWS - 1, diagnose=True)
+        if isinstance(gap, LayoutGap):
+            _assignments(Table(gap.roles[:-1], gap.roles[-1], (), (), speech, view, gap.end, {}))
+            return gap
+    except ValueError:
+        return None
+    return None
+
+
+def complete_layout(previous: str, delivered: str, said: str) -> str | None:
+    """Use one new paired example to resolve the delivered request, with fresh source spans."""
+    from core.learning.active_procedure import _MAX_ROWS
+
+    gap = layout_gap(previous)
+    example = said.strip().removesuffix(".").rstrip()
+    if (not gap or gap.question() != delivered or example.count("(") != 1
+            or not example.endswith(")") or example.startswith("(")):
+        return None
+    combined = previous[:gap.insert_at] + example + ". " + previous[gap.insert_at:]
+    try:
+        reading = ordered_question(combined, _MAX_ROWS - 1)
+    except ValueError:
+        return None
+    if (not reading.layout or gap.roles != reading.roles or len(reading.outputs) != gap.count + 1
+            or 1 not in dict(reading.layout.events)):
+        return None
+    return combined
 
 
 def ordered_question(text: str, max_rows: int) -> PassageReading:

@@ -157,7 +157,7 @@ async def work_out_native_problem(
         # A word may start a sentence with a capital. "f(7)" may not: F is another name.
         asked = result.asked[:1].upper() + result.asked[1:] if result.asked.partition(" ")[0].isalpha() else result.asked
         if (backend == "prediction from observations" and not complete
-                and (result.evidence or {}).get("proposed_observation")):
+                and ((result.evidence or {}).get("proposed_observation") or (result.evidence or {}).get("proposed_layout"))):
             words = result.how
         elif backend == "finite predicate reading":
             words = f"**{result.answer}**. {result.how}" if complete else result.how

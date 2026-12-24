@@ -314,6 +314,14 @@ builds above predate the changes.
   on a gauge reporting gains and losses. Signed verification remains open.
   [Reading and reuse checks](../tests/test_learned_layout.py)
 
+- When two or more columns agree across the paired training records,
+  Aura can identify the tied measurements and ask for a new example in
+  both forms. The owner chat route checked the delivered question,
+  incorporated the new pair, predicted a result and handled a revised
+  input. The two original check cases stayed separate. Contradictory
+  readings, incomplete examples and replies from another session did
+  not resolve the question. [Inquiry checks](../tests/test_layout_inquiry.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

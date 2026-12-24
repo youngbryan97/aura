@@ -80,9 +80,9 @@ from core.cognition.invoking_herself import Concern, a_way_she_can
 from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
+from core.cognition.observation_prediction import ObservationPrediction, read_prediction_or_inquiry
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.observed_task_learning import ObservedTaskEvaluation
-from core.cognition.observation_prediction import ObservationPrediction, read_observation_prediction
 from core.cognition.paired_delimiters import PairedDelimiters, read_paired_delimiters
 from core.cognition.plot_integer_function import IntegerFunctionPlot
 from core.cognition.predicate_reading import PredicateQuestion, read_predicate_question
@@ -666,7 +666,7 @@ async def count_relations(concern: Concern) -> Worked | DeferredWork | None:
 
 @_exact_way("prediction from observations", ObservationPrediction, "predicting an outcome from observed cases",
             "induces a bounded family of rules from named observations and checks whether they agree on the new case",
-            read_surface=read_observation_prediction)
+            read_surface=read_prediction_or_inquiry)
 async def prediction_from_observations(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("prediction from observations", ObservationPrediction, concern)
 

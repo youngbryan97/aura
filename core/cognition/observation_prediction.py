@@ -22,6 +22,7 @@ from core.learning.measurement_roles import (
 )
 from core.learning.measurement_words import measurement_text
 from core.learning.observation_pairs import PairReading, read_pairs
+from core.learning.ordered_observations import layout_gap, ordered_question
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     ObservationValue,
@@ -203,8 +204,6 @@ def _read_question(text: str) -> _Question:
         try:
             reading = read_pairs(text, asking=True, max_rows=_MAX_ROWS - 1)
         except ValueError:
-            from core.learning.ordered_observations import ordered_question
-
             try:
                 return _aligned_question(ordered_question(text, _MAX_ROWS - 1))
             except ValueError:
@@ -313,6 +312,11 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
     except ValueError:
         return None
     return {"text": said}
+
+
+def read_prediction_or_inquiry(said: str) -> dict[str, str] | None:
+    """Reserve the same specialist for a recoverable measurement ambiguity."""
+    return read_observation_prediction(said) or ({"text": said} if layout_gap(said) else None)
 
 
 def _predict_boolean(question: _Question, asked: str, source: str) -> tuple[str, str, str, dict[str, Any]]:
@@ -607,7 +611,13 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
     evidence: dict[str, Any] = {"status": "unresolved"}
     try:
         text = ObservationPrediction.model_validate(given).text
-        question = _read_question(text)
+        try:
+            question = _read_question(text)
+        except ValueError:
+            if gap := layout_gap(text):
+                evidence.update(proposed_layout=gap.evidence(), source_sha256=canonical_request_hash({"statement": text}))
+                return asked, "an unresolved result", gap.question(), evidence
+            raise
         asked = "the requested quantity" if question.passage and question.passage.roles else f"the predicted {question.target}"
         source = canonical_request_hash({"statement": text})
         if question.pairs:
@@ -779,6 +789,8 @@ def potential_observation_followup(said: str) -> bool:
     if not re.search(r"\b(?:true|false|[0-9]+)\b", view, re.I):
         return False
     questions = said.count("?")
+    if not questions and said.count("(") == 1 and said.rstrip().endswith(")"):
+        return True
     if questions == 1:
         if compact_question(said.strip()):
             return True

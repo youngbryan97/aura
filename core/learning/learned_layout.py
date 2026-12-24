@@ -94,6 +94,32 @@ def _separator(symbol: str) -> bool:
     return symbol in {",", "|", ";"} or len(symbol) == 1 and category(symbol) == "So"
 
 
+class _TiedColumnsError(ValueError):
+    def __init__(self, groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]):
+        super().__init__("The paired observations do not identify a unique layout.")
+        self.groups = groups
+
+
+@dataclass(frozen=True)
+class LayoutGap:
+    roles: tuple[str, ...]
+    groups: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
+    insert_at: int
+    end: int
+    count: int
+
+    def evidence(self) -> dict:
+        return {"groups": [{"slots": list(slots), "roles": list(names)} for slots, names in self.groups],
+                "insert_at": self.insert_at, "observations": self.count, "roles": list(self.roles)}
+
+    def question(self) -> str:
+        describe = ", ".join(
+            f"{' and '.join(names)} in slots {' and '.join(keys)}" for keys, names in self.groups
+        )
+        return (f"The paired readings leave a tie for {describe}. "
+                "Can you give one new example in both forms where those measurements differ?")
+
+
 def _correspondence(
     roles: tuple[str, ...], slots: tuple[str, ...], pairs: list[tuple[tuple[int, ...], tuple[int, ...]]],
 ) -> tuple[tuple[str, str], ...]:
@@ -102,17 +128,20 @@ def _correspondence(
     # Each column has a signature across events. Apart from shared names
     # (fixed points), equal signatures leave all permutations possible.
     fixed = set(roles).intersection(slots)
-    mapping = {}
+    groups: dict[tuple[str, ...], list[str]] = {}
     for index, slot in enumerate(slots):
-        possible = {role for column, role in enumerate(roles)
-                    if (slot == role or (role not in fixed and slot not in fixed))
-                    and all(long[column] == short[index] for long, short in pairs)}
-        if len(possible) != 1:
-            raise ValueError("The paired observations do not identify a unique layout.")
-        mapping[slot], = possible
-    if set(mapping.values()) != set(roles):
-        raise ValueError("Two slots identify the same measurement.")
-    return tuple(mapping.items())
+        possible = tuple(role for column, role in enumerate(roles)
+                         if (slot == role or (role not in fixed and slot not in fixed))
+                         and all(long[column] == short[index] for long, short in pairs))
+        groups.setdefault(possible, []).append(slot)
+    # Candidate groups are equal or disjoint by construction. A mismatch
+    # in multiplicity is a contradiction, never a request for more data.
+    if any(len(names) != len(keys) for names, keys in groups.items()):
+        raise ValueError("The paired observations disagree about the measurements.")
+    tied = tuple((tuple(keys), names) for names, keys in groups.items() if len(keys) > 1)
+    if tied:
+        raise _TiedColumnsError(tied)
+    return tuple((keys[0], names[0]) for names, keys in groups.items())
 
 
 def restore_layout(examples: dict) -> LearnedLayout:
@@ -197,7 +226,7 @@ def bind_record(text: str, examples: dict) -> dict[str, int]:
     return {field: int(source[slice(*positions[field])]) for field in examples["fields"]}
 
 
-def learn_layout(view: MeasurementText, max_rows: int) -> DecodedRecords:
+def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False) -> DecodedRecords | LayoutGap:
     from core.learning.measurement_roles import observed_measurements
     from core.learning.observed_procedure import support_size
 
@@ -260,7 +289,15 @@ def learn_layout(view: MeasurementText, max_rows: int) -> DecodedRecords:
             pairs.append((values, short))
             events.append((index, short))
 
-    mapping = _correspondence(roles, slots, pairs)
+    try:
+        mapping = _correspondence(roles, slots, pairs)
+    except _TiedColumnsError as tie:
+        if (not diagnose or len(records) >= max_rows
+                or len({row[:-1] for row in descriptions.values()}) != len(descriptions)):
+            raise
+        # Reserve all the original check rows. Inserting just after the
+        # first event keeps the new witness on the training side.
+        return LayoutGap(roles, tie.groups, view.original(records[0].end()), cursor, len(records))
     keys = {role: key for key, role in mapping}
     positions = tuple(tuple(record[keys[role]] for role in roles) for record in readings)
     examples = tuple(tuple(int(text[a:b]) for a, b in slots) for slots in positions)

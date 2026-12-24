@@ -125,10 +125,11 @@ async def _work_observed_native_problem(
     if evidence and answer.backend == "prediction from observations":
         evidence += ("sha256:" + answer.receipt["source_sha256"],)
     measurement = ""
-    proposal = (answer.receipt.get("worker_evidence") or {}).get("proposed_observation")
+    worker = answer.receipt.get("worker_evidence") or {}
+    proposal = worker.get("proposed_observation")
     if (medium == "operator" and answer.backend == "prediction from observations"
             and status == "native_problem_unresolved"
-            and isinstance(proposal, dict) and proposal.get("selected_trial")):
+            and ((isinstance(proposal, dict) and proposal.get("selected_trial")) or worker.get("proposed_layout"))):
         measurement = answer.receipt["source_sha256"]
     return OperationOutput(answer.text, answer.complete, status=status,
                            computation_deferred=answer.receipt["status"] == "deferred",
@@ -272,8 +273,9 @@ def _continued_prediction(
         continue_observations,
         is_observation_note,
         prediction_from_notes,
-        read_observation_prediction,
+        read_prediction_or_inquiry,
     )
+    from core.learning.ordered_observations import complete_layout, layout_gap
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.utils.injected_blocks import is_stamped_runtime_payload
 
@@ -298,7 +300,7 @@ def _continued_prediction(
         text = item["user"]
         if is_observation_note(text):
             notes.append(text)
-        elif read_observation_prediction(text) is not None and len(notes) < 2:
+        elif read_prediction_or_inquiry(text) is not None and len(notes) < 2:
             # A single measurement can answer an earlier request for
             # the observation that separates two possible laws.
             combined = text
@@ -336,18 +338,26 @@ def _continued_prediction(
     chain = [anchor, *reversed(latest)]
     responses = [item["user"] for item in chain[1:]] + [said]
     values = [reported_value(words) for words in responses]
-    if any(value is not None for value in values):
-        if not _admit_measurements(exchanges, chain, values, session, answering_turn):
+    needs_example = layout_gap(combined) is not None
+    requested = [value is not None for value in values]
+    requested[0] |= needs_example
+    if any(requested):
+        if not _admit_measurements(exchanges, chain, requested, session, answering_turn):
             return None
         reference = canonical_request_hash({"readings": reference, "questions": [
-            item["dialogue_binding"] for item, value in zip(chain, values, strict=True) if value is not None
+            item["dialogue_binding"] for item, required in zip(chain, requested, strict=True) if required
         ]})
 
     for prior, words, value in zip(chain, responses, values, strict=True):
         notation = notation_of(combined)
         if notation is None:
             return None
-        if value is not None:
+        if needs_example:
+            if prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest():
+                return None
+            combined = complete_layout(combined, prior["aura"], words)
+            needs_example = False
+        elif value is not None:
             from core.cognition.observation_prediction import measurement_reply, read_input_revision
 
             if prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest():
@@ -370,7 +380,7 @@ def _continued_prediction(
 
 
 def _admit_measurements(
-    exchanges: list[dict[str, Any]], chain: list[dict[str, Any]], values: list[Any], session: str, turn: str,
+    exchanges: list[dict[str, Any]], chain: list[dict[str, Any]], requested: list[bool], session: str, turn: str,
 ) -> bool:
     from core.conversation.answer_provenance import AnswerProvenance
     from core.conversation.rolling_dialogue import MAX_PAIRS, admitted_dialogue
@@ -389,8 +399,8 @@ def _admit_measurements(
         closed = recorded_time(boundary.get("timestamp")) if isinstance(boundary, dict) else None
         if closed is not None and closed > window.messages[0][2]:
             return False
-    for item, value in zip(chain, values, strict=True):
-        if value is None:
+    for item, required in zip(chain, requested, strict=True):
+        if not required:
             continue
         origin = AnswerProvenance.from_value(item.get("answer_provenance"))
         if (origin is None or origin.model_native_inference or origin.response_path != "native_problem_unresolved"
