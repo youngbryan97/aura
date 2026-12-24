@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from unicodedata import category
 
 from core.learning.measurement_words import MeasurementText, measurement_text
+from core.learning.number_wording import phrase_mapping, phrase_slots, write_phrase
 from core.learning.paired_roles import TiedRolesError
 from core.learning.paired_roles import match_roles as _correspondence
 from core.learning.prose_observations import (
@@ -36,9 +37,11 @@ class LearnedLayout:
     separator: str
     witnesses: tuple[Span, ...]
     events: tuple[tuple[int, tuple[int, ...]], ...]
+    wording: tuple[str, ...] = ()
 
     def record(self) -> dict:
         return {"slots": [key for key, _ in self.slots], "separator": self.separator,
+                **({"wording": list(self.wording)} if self.wording else {}),
                 "events": [{"index": index, "readings": list(row)} for index, row in self.events]}
 
     def evidence(self) -> dict:
@@ -56,7 +59,9 @@ class LearnedLayout:
         return self.encode({**values, examples["outcome"]: "_"}).removesuffix(".")
 
     def encode(self, values: dict[str, int | str]) -> str:
-        if self.separator:
+        if self.wording:
+            body = write_phrase(self.wording, tuple(str(values[role]) for _, role in self.slots))
+        elif self.separator:
             body = f" {self.separator} ".join(str(values[role]) for _, role in self.slots)
         else:
             body = ", ".join(f"{key}={values[role]}" for key, role in self.slots)
@@ -73,13 +78,16 @@ class DecodedRecords:
     end: int
 
 
-def _slots(text: str) -> tuple[str, dict[str, Span]]:
+def _slots(text: str) -> tuple[str, dict[str, Span], tuple[str, ...]]:
     """A key or an exact position identifies a value. Never mix the two."""
     if "=" in text or ":" in text:
         spans = named_value_spans(text)
         if not all(_NUMBER.fullmatch(text[a:b]) for a, b in spans.values()):
             raise ValueError("A compact reading must be a whole number.")
-        return "", spans
+        return "", spans, ()
+    if any(c.isalpha() for c in text):
+        wording, spans = phrase_slots(text)
+        return "", spans, wording
     items = tuple(_NUMBER.finditer(text))
     if len(items) < 2 or text[:items[0].start()].strip() or text[items[-1].end():].strip():
         raise ValueError("The compact record needs a complete series of readings.")
@@ -89,7 +97,7 @@ def _slots(text: str) -> tuple[str, dict[str, Span]]:
     symbol, = separators
     if not _separator(symbol):
         raise ValueError("The readings need an unambiguous column separator.")
-    return symbol, {str(i): item.span() for i, item in enumerate(items, 1)}
+    return symbol, {str(i): item.span() for i, item in enumerate(items, 1)}, ()
 
 
 def _separator(symbol: str) -> bool:
@@ -119,16 +127,20 @@ class LayoutGap:
 def restore_layout(examples: dict) -> LearnedLayout:
     """Re-induce the mapping using only the paired support readings, even after a restart."""
     data = examples.get("notation")
-    if not isinstance(data, dict) or data.keys() != {"slots", "separator", "events"}:
+    if not isinstance(data, dict) or data.keys() - {"wording"} != {"slots", "separator", "events"}:
         raise ValueError("The recorded layout is incomplete.")
     fields, outcome = examples["fields"], examples["outcome"]
     roles = (*fields, outcome)
     keys, sep, events = data["slots"], data["separator"], data["events"]
+    wording = data.get("wording", [])
+    if "wording" in data and (not isinstance(wording, list) or not wording or sep):
+        raise ValueError("The recorded wording is incomplete.")
     support = examples["support"]
     if (not isinstance(sep, str) or not isinstance(keys, list) or len(keys) != len(roles)
             or not isinstance(events, list) or len(events) > len(support)
-            or (sep and (not _separator(sep) or keys != [str(i + 1) for i in range(len(roles))]))
-            or (not sep and not all(map(valid_label, keys)))):
+            or (sep and not _separator(sep))
+            or ((sep or wording) and keys != [str(i + 1) for i in range(len(roles))])
+            or (not sep and not wording and not all(map(valid_label, keys)))):
         raise ValueError("The recorded slots are invalid.")
     pairs = []
     observed = []
@@ -146,8 +158,8 @@ def restore_layout(examples: dict) -> LearnedLayout:
             raise ValueError("Each recorded observation needs one integer per slot.")
         pairs.append((long, tuple(values)))
         observed.append((index, tuple(values)))
-    mapping = _correspondence(roles, tuple(keys), pairs)
-    return LearnedLayout(mapping, sep, (), tuple(observed))
+    mapping = phrase_mapping(roles, tuple(wording), pairs) if wording else _correspondence(roles, tuple(keys), pairs)
+    return LearnedLayout(mapping, sep, (), tuple(observed), tuple(wording))
 
 
 _QUESTION = re.compile(
@@ -178,8 +190,8 @@ def record_spans(text: str, layout: LearnedLayout, outcome: str, *, question: bo
         body, offset = text[1:-1], 1
     # An isolated placeholder allows the very same parser to check a new
     # record. Never turn a partial number or identifier into a blank.
-    sep, positions = _slots(body.replace("_", "0").replace("?", "0"))
-    if sep != layout.separator or set(positions) != dict(layout.slots).keys():
+    sep, positions, wording = _slots(body.replace("_", "0").replace("?", "0"))
+    if sep != layout.separator or wording != layout.wording or set(positions) != dict(layout.slots).keys():
         raise ValueError("The record does not match the learned layout.")
     spans = {}
     for key, name in layout.slots:
@@ -219,14 +231,14 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
     roles = ()
     frame = None
     for index, record in enumerate(records):
-        separator, positions = _slots(record["short"])
+        separator, positions, wording = _slots(record["short"])
         offset = record.start("short")
         compact = {key: (offset + a, offset + b) for key, (a, b) in positions.items()}
         if not index:
-            slots, delimiter = tuple(compact), separator
+            slots, delimiter, phrasing = tuple(compact), separator, wording
         if readings and compact.keys() != readings[0].keys():
             raise ValueError("The records do not use the same slots.")
-        if separator != delimiter:
+        if separator != delimiter or wording != phrasing:
             raise ValueError("The records use different separators.")
         readings.append(compact)
         description = _AGAIN.sub("", record["long"]).strip()
@@ -262,9 +274,9 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
             events.append((index, short))
 
     try:
-        mapping = _correspondence(roles, slots, pairs)
+        mapping = phrase_mapping(roles, phrasing, pairs) if phrasing else _correspondence(roles, slots, pairs)
     except TiedRolesError as tie:
-        if (not diagnose or len(records) >= max_rows
+        if (phrasing or not diagnose or len(records) >= max_rows
                 or len({row[:-1] for row in descriptions.values()}) != len(descriptions)):
             raise
         # Reserve all the original check rows. Inserting just after the
@@ -277,6 +289,6 @@ def learn_layout(view: MeasurementText, max_rows: int, *, diagnose: bool = False
         raise ValueError("A later event contradicts the learned correspondence.")
     if len({row[:-1] for row in examples}) != len(examples):
         raise ValueError("Each observation needs a different set of inputs.")
-    layout = LearnedLayout(mapping, delimiter, tuple(witnesses), tuple(events))
+    layout = LearnedLayout(mapping, delimiter, tuple(witnesses), tuple(events), phrasing)
     return DecodedRecords(roles[:-1], roles[-1], examples,
                           tuple(tuple(map(view.span, row)) for row in positions), layout, cursor)

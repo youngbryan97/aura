@@ -63,6 +63,8 @@ on:
       - core/learning/learned_layout.py
       - core/learning/paired_roles.py
       - core/learning/paired_wording.py
+      - core/learning/number_wording.py
+      - tests/test_number_wording.py
       - tests/test_paired_wording.py
       - core/learning/labelled_sequences.py
       - core/learning/object_observations.py
@@ -143,7 +145,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
             tests/test_prose_observations.py tests/test_count_relations.py tests/test_procedure_connections.py \
-            tests/test_transition_account.py tests/test_paired_wording.py
+            tests/test_transition_account.py tests/test_paired_wording.py tests/test_number_wording.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash
         run: |

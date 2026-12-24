@@ -66,6 +66,14 @@ the changing values must stay fixed, and the states and controls
 must already be named in this account.
 [Wording checks](../tests/test_paired_wording.py)
 
+Paired records can teach a recurring whole-number phrase as well.
+The last paired event checks the interpretation. Two other records
+check the computation independently. The owner can reopen the phrase
+in another session and leave the measured result blank. Changes to
+the relation or an ambiguous slot prevent reuse.
+[Number reading](../tests/test_number_wording.py) ·
+[Owner isolation](../tests/test_number_wording_chat.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.
