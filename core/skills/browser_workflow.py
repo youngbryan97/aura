@@ -131,6 +131,13 @@ class BrowserWorkflowSkill(BaseSkill):
         actions = receipt["replay"]["actions"]
         text = (f"Learned a {len(actions)}-action workflow and confirmed {completion} "
                 "after replay in a fresh browser context.")
+        probes = receipt["acquisition"].get("route_search", {})
+        if probes.get("proposed"):
+            text += f" An earlier route guided {probes['proposed']} of the new trials."
+        if probes.get("refuted"):
+            text += " The new readings ruled out an earlier route."
+        if receipt.get("route_retained"):
+            text += " Saved the checked route for later trials."
         memory = receipt.get("outcome_memory", {})
         if memory.get("reused_decisions"):
             text += f" Reused {memory['reused_decisions']} checked decision classes from earlier tasks."

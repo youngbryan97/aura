@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Mapping
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.cognition.finite_state_abstraction import (
     FiniteObservationWorld,
@@ -24,6 +24,9 @@ from core.cognition.floor_policy_memory import FloorPolicyMemory
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
+
+if TYPE_CHECKING:
+    from core.cognition.observed_route_memory import ObservedRouteMemory
 
 _FAMILY = "aura.anonymous_outcome_classes.v1"
 _MAX_CLASSES = 128
@@ -122,6 +125,13 @@ class FiniteOutcomeMemory:
     def for_conversation(cls) -> FiniteOutcomeMemory | None:
         scope = finite_outcome_scope()
         return cls(scope=scope) if scope and scope != "unresolved" else None
+
+    def routes(self, *, instrument: str, goal: str) -> ObservedRouteMemory | None:
+        from core.cognition.observed_route_memory import ObservedRouteMemory
+
+        if not self._retention_allowed or self._family == _FAMILY:
+            return None
+        return ObservedRouteMemory(self.store, self._family, instrument, goal)
 
     def boundary(self, world: FiniteObservationWorld, partition: Mapping[str, int]) -> dict[int, Outcome]:
         """Recheck sources, match structure, then lift only matching decisions into this task."""

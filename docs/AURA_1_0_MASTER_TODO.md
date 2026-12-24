@@ -217,6 +217,15 @@ builds above predate the changes.
   [Procedure tests](../tests/test_prose_observations.py) ·
   [Task integration](../tests/test_autonomous_task_engine_runtime.py)
 
+- A successful partial exploration can now guide a later browser trial.
+  Only fingerprints of observed readings and actions are retained under
+  the principal, instrument, goal and initial reading. A four-visit trial
+  ran out of observations before learning. After one longer run it met
+  the same budget with rearranged controls. A changed intermediate screen
+  ruled out the old continuation, and fresh exploration verified a different
+  second step. The complete inventory stayed open.
+  [Route checks](../tests/test_browser_observation_trials.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

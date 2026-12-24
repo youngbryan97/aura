@@ -465,9 +465,10 @@ async def run_browser_observation_trial(
 
     def learn() -> dict[str, Any]:
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
+        routes = memory.routes(instrument="isolated_browser.v1", goal=canonical_request_hash(goal_identity)) if memory else None
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
-            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=not close_inventory,
+            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=not close_inventory, route_memory=routes,
         )
         if acquisition["status"] != "proved":
             return {"status": "unresolved", "reason": acquisition["termination"], "acquisition": acquisition}
@@ -486,6 +487,8 @@ async def run_browser_observation_trial(
         except TraceReadStopped as exc:
             return {"status": "unresolved", "reason": str(exc), "acquisition": acquisition}
         outcome = {"status": replay["status"], "reason": replay["reason"], "acquisition": acquisition, "replay": replay}
+        if routes is not None:
+            outcome["route_retained"] = routes.keep(trace, replay)
         if memory is not None and task is not None:
             if replay["status"] == "verified" and replay["reason"] == "goal_confirmed":
                 memory.keep(task.world, task.certificate)

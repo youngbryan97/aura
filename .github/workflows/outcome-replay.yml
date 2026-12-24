@@ -12,6 +12,7 @@ on:
       - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
       - core/cognition/observed_task_learning.py
+      - core/cognition/observed_route_memory.py
       - tests/test_observed_task_learning.py
       - core/cognition/browser_observation_trials.py
       - tests/test_browser_observation_trials.py

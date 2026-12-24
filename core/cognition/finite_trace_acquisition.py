@@ -23,6 +23,7 @@ from core.runtime.chat_delivery_journal import canonical_request_hash
 
 if TYPE_CHECKING:
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.observed_route_memory import ObservedRouteMemory
 
 
 class FiniteTraceAcquisitionSpec(BaseModel):
@@ -134,6 +135,7 @@ def acquire_finite_trace(
     require_outcome_inventories: bool = False,
     read_outcome_inventory: Callable[[tuple[TransitionObservation, ...], str], TraceVisit] | None = None,
     memory: FiniteOutcomeMemory | None = None,
+    route_memory: ObservedRouteMemory | None = None,
 ) -> dict[str, Any]:
     """Follow evidenced routes to acquire a missing reading, then verify the model.
 
@@ -169,6 +171,11 @@ def acquire_finite_trace(
         if gap is None or gap["kind"] in {"reconcile", "reconcile_actions", "reconcile_outcomes"}:
             reason = "conflicting_or_unreachable_observations"
             break
+        if (route_memory is not None and stop_at_success and history_depth is not None
+                and gap["kind"] == "observe" and not spec.unavailable_actions):
+            gap = route_memory.suggest(
+                spec, depth=history_depth, visits=observation_budget - count, transitions=transition_budget - cost,
+            ) or gap
         inspect_controls = gap["kind"] == "observe_actions"
         conditional = bool(gap.get("conditional_route"))
         inventory_action = gap["action"] if gap["kind"] == "observe_outcome_inventory" else None
@@ -285,6 +292,8 @@ def acquire_finite_trace(
         if changed_path:
             reason = "changed_observed_path"
             break
+        if route_memory is not None:
+            route_memory.observe(merged)
         if (stop_at_success and rejection is None and reading.reading.terminal == 1
                 and all(spec.states[edge.before].owner == "hers" for edge in reading.transitions)):
             if count == observation_budget or len(steps) > transition_budget - cost:
@@ -450,6 +459,7 @@ def acquire_public_history(
     read_controls: Callable[[tuple[str, ...]], PublicTraceRead] | None = None,
     instrument: PublicHistoryInstrument | None = None,
     memory: FiniteOutcomeMemory | None = None,
+    route_memory: ObservedRouteMemory | None = None,
 ) -> dict[str, Any]:
     """Construct states from observable action histories within a reset episode.
 
@@ -540,10 +550,12 @@ def acquire_public_history(
                                   transition_budget=transition_budget, history_depth=history_depth,
                                   stop_at_success=stop_at_success,
                                   discover_controls=partial(visit, controls=True) if can_read_controls else None,
-                                  memory=memory)
+                                  memory=memory, route_memory=route_memory)
     body = {key: value for key, value in result.items() if key != "receipt_sha256"}
     body.update(state_representation="public_action_history", history_depth=history_depth,
                 histories={name(path): list(path) for path in histories})
+    if route_memory is not None:
+        body["route_search"] = {"proposed": route_memory.proposed, "refuted": route_memory.refuted}
     if instrument is not None:
         body["instrument_activity"] = instrument_activity
     return {**body, "receipt_sha256": canonical_request_hash(body)}

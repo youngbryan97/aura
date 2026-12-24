@@ -401,7 +401,8 @@ def test_verified_browser_outcomes_are_reused_in_another_document_and_scoped_to_
 
     asyncio.run(run())
 
-def test_browser_policy_is_retained_only_after_independent_goal_confirmation(tmp_path):
+@pytest.mark.parametrize("close_inventory", [True, False])
+def test_browser_policy_is_retained_only_after_independent_goal_confirmation(tmp_path, close_inventory):
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
     async def run():
@@ -413,7 +414,8 @@ def test_browser_policy_is_retained_only_after_independent_goal_confirmation(tmp
         memory = FiniteOutcomeMemory(tmp_path / "classes.sqlite3", scope="trial")
         async with _host(tmp_path, markup) as (fresh, load, _):
             receipt = await run_browser_observation_trial(fresh, load, storage_key="out", expected_value="1",
-                                                          close_inventory=True, memory=memory)
+                                                          close_inventory=close_inventory, memory=memory)
+        assert not receipt["route_retained"]
         assert receipt["status"] == "unresolved" and receipt["reason"] == "independent_goal_unconfirmed"
         assert not memory.retained and not (tmp_path / "classes.sqlite3").exists()
 
@@ -704,3 +706,61 @@ def test_punctuation_inside_a_goal_literal_preserves_the_value():
     from core.cognition.surface_goal import read_surface_goal
 
     assert read_surface_goal('Display “Saved @ home; ready.”').text == "Saved @ home; ready."
+
+
+def test_verified_route_guides_fresh_probes_and_yields_to_changed_readings(tmp_path):
+    """Learning changes which branches fit in a later trial's budget."""
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    def identity(name):
+        return canonical_request_hash(["button", name])
+
+    controls = sorted(["Line feed", "Rescan", "Prepare rolls"], key=identity)
+    exits = sorted(["Split", "Splice"], key=identity)
+    db = tmp_path / "route.sqlite3"
+
+    async def trial(*, scope="owner", goal="Aligned", budget=12, changed=False, reverse=False, close=False):
+        reveal = "this.parentElement.hidden=true;document.querySelector('section').hidden=false"
+        front = ""
+        for label in (reversed(controls) if reverse else controls):
+            effect = reveal if label == controls[-1] else "document.body.textContent='Idle'"
+            front += f'<button onclick="{effect}">{label}</button>'
+        back = "".join(
+            f"""<button onclick="document.body.textContent='{result}'">{label}</button>"""
+            for label, result in zip(exits, ["Aligned", "Idle"] if changed else ["Idle", "Aligned"], strict=True)
+        )
+        markup = f"<main>{front}</main><section hidden>{'Manual' if changed else 'Auto'}{back}</section>"
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            return await run_browser_observation_trial(
+                fresh, load, surface_goal=VisibleTextGoal(kind="visible_text", text=goal), observation_budget=budget,
+                history_depth=2, transition_budget=20, memory=FiniteOutcomeMemory(db, scope=scope),
+                close_inventory=close,
+            )
+
+    async def run():
+        before = await trial(budget=4)
+        assert before["status"] == "unresolved" and not db.exists()
+        cold = await trial()
+        assert cold["status"] == "verified" and cold["route_retained"]
+        assert cold["acquisition"]["visits"] > 4
+        assert cold["replay"]["actions"] == [identity(controls[-1]), identity(exits[-1])]
+        assert all(word.encode() not in db.read_bytes() for word in [*controls, *exits, "Aligned"])
+        for args in ({"scope": "elsewhere"}, {"goal": "Second target"}, {"close": True}):
+            miss = await trial(budget=4, **args)
+            assert miss["status"] == "unresolved"
+            assert miss["acquisition"]["route_search"]["proposed"] == 0
+        warm = await trial(budget=4, reverse=True)
+        assert warm["status"] == "verified" and warm["replay"]["reason"] == "goal_confirmed"
+        assert warm["acquisition"]["route_search"] == {"proposed": 2, "refuted": 0}
+        assert warm["acquisition"]["visits"] == 4
+        assert warm["acquisition"]["model"]["status"] == "unresolved"
+        assert warm["replay"]["actions"] == cold["replay"]["actions"]
+        revised = await trial(changed=True)
+        assert revised["acquisition"]["route_search"] == {"proposed": 1, "refuted": 1}
+        assert revised["status"] == "verified" and revised["route_retained"]
+        assert revised["replay"]["actions"] == [identity(controls[-1]), identity(exits[0])]
+        later = await trial(budget=4, changed=True)
+        assert later["status"] == "verified" and later["replay"]["actions"] == revised["replay"]["actions"]
+
+    asyncio.run(run())
