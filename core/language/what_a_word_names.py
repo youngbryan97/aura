@@ -532,6 +532,15 @@ def name_one_thing(noun: str, other: str) -> bool:
 
 
 @functools.lru_cache(maxsize=16384)
+def can_name_a_text(noun: str) -> bool | None:
+    """Whether a sense of ``noun`` is something said or written, or a part of it: "sentence", "passage", "line". None where WordNet does not
+    have it."""
+    nouns = _nouns()
+    senses = nouns.senses(noun) if nouns is not None else []
+    return any(nouns.data[at:at + 16].split()[1] == _SAID_OR_WRITTEN for at in senses) if nouns is not None and senses else None
+
+
+@functools.lru_cache(maxsize=4096)
 def first_sense_is_a(noun: str, *kinds: str) -> bool | None:
     """Whether the sense ``noun`` is most often met in is, or is a kind of, a sense of any of ``kinds``; None where
     WordNet does not have it. A name it does not have whole is read by its head, the last word."""
@@ -580,6 +589,8 @@ def an_act_of(verb: str, *, most: int = 1, usually: bool = False, **meant: int) 
 
 #: WordNet's files for verbs of thought, speech, feeling and perception, by number.
 _OF_THE_MIND = frozenset({b"31", b"32", b"37", b"39"})
+#: Its file for nouns of what is said and written.
+_SAID_OR_WRITTEN = b"10"
 
 
 @functools.lru_cache(maxsize=1024)

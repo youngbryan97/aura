@@ -28,7 +28,7 @@ _SAYS_SO, _MAY_BE_AN_ORDER = ("VBZ", "VBP", "VBD"), ("VB", "VBP")
 _IS_TO_BE, _HAS_TO = frozenset({"must", "should", "shall", "ought"}), frozenset({"need", "have", "ought"})
 
 
-def _quoted(text: str) -> tuple[tuple[int, int], ...]:
+def quotations(text: str) -> tuple[tuple[int, int], ...]:
     """The quotations of each line. A mark left open in one line is not closed by the next."""
     return tuple((line.start() + begins, line.start() + ends) for line in re.finditer(r"[^\n]+", text) for begins, ends in quotation_spans(line.group()))
 
@@ -149,7 +149,7 @@ def _put_to_her(text: str) -> str:
             return text
         for sentence in document.sents if document else ():
             sentences.append(sentence)
-            found.append(_told(sentence, _quoted(block)))
+            found.append(_told(sentence, quotations(block)))
     told = _with_what_stands_around(found)
     if all(told) or not any(told):
         return text

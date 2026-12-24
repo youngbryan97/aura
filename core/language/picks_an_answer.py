@@ -1,7 +1,8 @@
 """Whether a reply made of the request's own words names an answer to it: "Vienna" to "Was it signed in Paris or Vienna?".
 
 The words of such an answer are all in the request, so counting new ones cannot tell it from a question handed back. How they stand there
-can. An answer is one of several things the request sets beside each other, or something it tells of outside its question.
+can. An answer is one of several things the request sets beside each other, something it tells of outside its question, or a piece of a
+text it gave her to change or to look through: "The dog barked" to "The dog barked at the cat. Shorten the sentence."
 """
 from __future__ import annotations
 
@@ -18,6 +19,10 @@ _FOR_AN_ACCOUNT = frozenset({"how", "why"})
 _OFFERS = frozenset({"between", "from", "of", "with", "as"})
 #: The marks an order may end at before what it offers.
 _LEADS_UP_TO = frozenset({":", ",", ";", "-", "\u2013", "\u2014"})
+#: What is done to a text that leaves a piece of it for an answer, each as a verb and which of its senses, the most often met first: it is
+#: changed, put right, cut, taken from, written again, said again, or something in it is chosen or found.
+_DONE_TO_A_TEXT = (("change", 0), ("change", 1), ("cut", 0), ("remove", 0), ("write", 1), ("repeat", 0), ("choose", 0), ("find", 0))
+_POINT_BACK = frozenset({"it", "this", "that", "these", "those", "them"})
 
 
 def _said(document: Any) -> list[Any]:
@@ -50,6 +55,50 @@ def _is_offered(span: Any, orders: frozenset[int]) -> bool:
         # "Answer with one of these: I agree or I do not agree." The parser hangs the order on the clause that follows it, so it is read alone.
         before = parse(span.doc[sentence.start:mark.i].text)
         if before is not None and any(_is_to_choose_or_say(before[at]) for at in requested_predicates(before)):
+            return True
+    return False
+
+
+def _is_given_to_her(word: Any) -> bool:
+    """Whether ``word`` points at a text that is already there: "the sentence", "this paragraph", "it". "The story of my dog" is still to be told."""
+    if word.pos_ == "PRON":
+        return word.dep_ == "dobj" and word.morph.get("Person") != ["1"] and word.lower_ in _POINT_BACK
+    return (word.pos_ == "NOUN" and wordnet.can_name_a_text(word.lemma_.lower()) is True
+            and any(one.dep_ == "poss" or one.morph.get("Definite") == ["Def"] or one.morph.get("PronType") == ["Dem"] for one in word.children)
+            and not any(one.dep_ == "prep" and one.lower_ in ("of", "about") for one in word.children))
+
+
+def _is_done_to_a_text(verb: Any) -> bool:
+    """Whether an order is one to change a text, to say it again, or to find something in it. To explain one is none of these."""
+    word = str(verb.lemma_).lower()
+    return any(wordnet.an_act_of(word, usually=True, most=3, **{act: sense}) is True for act, sense in _DONE_TO_A_TEXT)
+
+
+def _is_out_of(text: list[Any], reply: list[Any]) -> bool:
+    """Whether ``reply`` is ``text`` with something left out: every word of it in its order, and not all of them."""
+    rest = iter(one.lower_ for one in text)
+    return len(reply) < len(text) and all(any(one.lower_ == other for other in rest) for one in reply)
+
+
+def _is_out_of_the_text(document: Any, reply: list[Any], orders: frozenset[int], asking: list[Any]) -> bool:
+    """Whether ``reply`` is a piece, and not the whole, of a text the request gives and has an order for."""
+    from core.language.english_grammar import parse
+    from core.language.told_and_asked import quotations
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    acts = [document[at] for at in orders if _is_done_to_a_text(document[at])]
+    if any(_is_out_of(_said(document.char_span(*ends, alignment_mode="contract") or ()), reply) for ends in quotations(document.text) if acts):
+        return True
+    if any(_is_given_to_her(one) for verb in acts for one in verb.subtree):
+        told = [_said(one) for one in document.sents if one not in asking and not any(one.start <= at < one.end for at in orders)]
+        if len(reply) < sum(map(len, told)) and any(_is_out_of(one, reply) or [word.lower_ for word in one] == [word.lower_ for word in reply]
+                                                    for one in told):
+            return True
+    for mark in (word for word in document if word.text == ":" and word.i + 1 < len(document)):
+        # "Shorten this: The dog barked at the cat." What comes after the mark may be read as one sentence with the order.
+        before = parse(document[mark.sent.start:mark.i].text)
+        if (before is not None and _is_out_of(_said(document[mark.i + 1:mark.sent.end]), reply)
+                and any(_is_done_to_a_text(before[at]) for at in requested_predicates(before))):
             return True
     return False
 
@@ -95,4 +144,4 @@ def picks_an_answer(request: str, reply: str) -> bool:
         thing = next((one for one in span.root.children if one.dep_ == "pobj"), span.root)
         if openly and thing.pos_ in ("NOUN", "PROPN", "NUM") and thing.lemma_.lower() not in in_question:
             return True
-    return False
+    return _is_out_of_the_text(document, named, orders, asking)

@@ -1069,7 +1069,7 @@ def _apply_aura_voice_shaping_compat(text: str, user_message: str = "") -> str:
         return _chat_desktop_repair._apply_aura_voice_shaping(text)
 
 
-def _servable_draft_or_none(draft: Any, user_message: Any = "", turn_id: Any = "") -> str:
+def _servable_draft_or_none(draft: Any, user_message: Any = "", turn_id: Any = "", ended: bool = False) -> str:
     """The draft, if everything wrong with it is a shortfall rather than a leak.
 
     Used at the last-resort refusal site: a reply that three gates already
@@ -1115,7 +1115,7 @@ def _servable_draft_or_none(draft: Any, user_message: Any = "", turn_id: Any = "
         raw_model_draft(),
         suppressed,
     ):
-        if not _worth_more_than_a_refusal(candidate, user_message):
+        if not _worth_more_than_a_refusal(candidate, user_message, ended and candidate == str(draft or "").strip()):
             continue
         try:
             assessment = assess_user_facing_reply(user_message, candidate)
@@ -1698,7 +1698,7 @@ def _replace_unified_transcript_aura_reply(
         )
 
 
-def _worth_more_than_a_refusal(candidate: str, user_message: Any = "") -> bool:
+def _worth_more_than_a_refusal(candidate: str, user_message: Any = "", ended: bool = False) -> bool:
     """Is this substantial enough to beat "ask me again in a moment"?
 
     The old rule was 80 characters and 12 words, and it discarded correct
@@ -1732,7 +1732,7 @@ def _worth_more_than_a_refusal(candidate: str, user_message: Any = "") -> bool:
     # and answers the question. LIVE 2026-09-07: a 26-character cortex reply
     # at confidence=high was discarded here and the turn said the cortex was
     # unavailable while the cortex had just answered.
-    finished = text[-1] in ".!?\"')"
+    finished = ended or text[-1] in ".!?\"')"  # ``ended``: her model ended it, so four words without a full stop are whole too.
     if finished and str(user_message or "").strip():
         # Finished, and there is a question it finished answering.
         return True

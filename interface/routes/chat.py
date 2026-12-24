@@ -52,6 +52,7 @@ from core.brain.llm.latent_cortex.output_quality import (
 from core.container import ServiceContainer
 from core.conversation.adds_no_answer import stand_by
 from core.conversation.continuation import continuation_state_text, goes_on, space_between, stopped_for_room
+from core.conversation.how_a_reply_ended import the_turn_ended_it
 from core.conversation.persistence import ConversationRevisionConflictError
 from core.conversation.requested_artifact import the_file_this_turn_saved
 from core.conversation.session_scope import (
@@ -8727,10 +8728,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 logger.debug("Could not report the gate veto: %s", exc)
 
             salvaged = await asyncio.to_thread(
-                _servable_draft_or_none,
-                rejected_reply,
-                _semantic_user_message,
-                _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",
+                _servable_draft_or_none, rejected_reply, _semantic_user_message,
+                _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "", the_turn_ended_it(_live_turn_trace),
             )
             salvaged = await _what_her_record_leaves(
                 _semantic_user_message, salvaged, _live_turn_trace, deterministic_only=True,

@@ -34,6 +34,14 @@ def it_was_finished(stop_reason: Any) -> bool:
     return _name(stop_reason) in FINISHED
 
 
+def the_turn_ended_it(trace: Any) -> bool:
+    """Whether nothing was left to say in the last generation a turn's trace tells of."""
+    told = trace if isinstance(trace, dict) else {}
+    receipt = told.get("live_mind_surface_control_receipt")
+    return (isinstance(receipt, dict) and it_was_finished(receipt.get("generation_stop_reason"))
+            and not told.get("reply_generation_incomplete"))
+
+
 _ONLY_CLOSES_IT = re.compile(r"""(?=\S)[*_`]{0,3}[.!?]?["'”’)\]}*_`]{0,4}""")
 
 
@@ -47,4 +55,4 @@ def only_closes_it(more: Any) -> bool:
     return bool(_ONLY_CLOSES_IT.fullmatch(str(more or "").strip()))
 
 
-__all__ = ["ENDED_BY_HER_MODEL", "FINISHED", "her_model_ended_it", "it_was_finished", "only_closes_it"]
+__all__ = ["ENDED_BY_HER_MODEL", "FINISHED", "her_model_ended_it", "it_was_finished", "only_closes_it", "the_turn_ended_it"]

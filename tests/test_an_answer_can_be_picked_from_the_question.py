@@ -29,6 +29,31 @@ def test_one_of_the_things_offered_is_an_answer(request_, reply):
 
 
 @pytest.mark.parametrize("request_, reply", [
+    ("The road was closed because the bridge had flooded. The boss wants the reason gone. Edit the sentence to drop it.", "The road was closed"),
+    ("The harbour is quiet and the boats are in. Shorten the sentence.", "The harbour is quiet."),
+    ("Rewrite this sentence without its second half: The harbour is quiet and the boats are in.", "The harbour is quiet"),
+    ("Shorten \"The dog barked loudly at the cat\" to three words.", "The dog barked"),
+    ("A gull stole my lunch. The ferry was late. Find the sentence that names a bird.", "A gull stole my lunch."),
+    ("The harbour, which is small, is quiet. Remove the clause between the commas.", "The harbour is quiet"),
+])
+def test_a_piece_of_a_text_she_was_given_is_an_answer_to_what_is_done_with_it(request_, reply):
+    """24 December 2026, 03:47: asked to change a sentence she gave the part of it that was left, and a smaller model's words were sent."""
+    assert REFUSED not in assess_user_facing_reply(request_, reply).reasons
+
+
+@pytest.mark.parametrize("request_, reply", [
+    ("The road was closed because the bridge had flooded. Explain the sentence.", "The road was closed."),
+    ("The road was closed because the bridge had flooded. Edit the sentence to drop the reason.", "Edit the sentence."),
+    ("The road was closed because the bridge had flooded. Edit the sentence.", "The road was closed because the bridge had flooded."),
+    ("My dog is brown. Write the story of my dog.", "My dog is brown."),
+    ("My budget is large. Cut the budget.", "My budget"),
+    ("The road was closed because the bridge had flooded. Why was it closed? Explain the sentence.", "The road was closed."),
+])
+def test_what_she_was_given_is_no_answer_where_nothing_is_done_with_it(request_, reply):
+    assert REFUSED in assess_user_facing_reply(request_, reply).reasons
+
+
+@pytest.mark.parametrize("request_, reply", [
     ("There is a bug in the parser. What would you check first before patching it?", "Check it."),
     ("How does the kettle work?", "The kettle."),
     ("How do I choose between a cello and a viola?", "A cello and a viola."),
