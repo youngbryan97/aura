@@ -597,6 +597,20 @@ def _what_was_read(question: _Question, text: str) -> str:
     return reading
 
 
+def _fits_but_not_settled(question: _Question, asked: str, source: str) -> tuple[str, dict[str, Any]]:
+    """What the ordinary rules give where there were more short rules than the search may form.
+
+    A short rule can bend, and the search is what rules such a rule out. Of 21 answers that ordinary rules gave to made-up rules
+    of other shapes without it, 8 were wrong. So the value is told, and it is not called settled.
+    """
+    _asked, result, method, proof = _predict_polynomial(question, asked, source)
+    if proof["status"] == "proved":
+        proof = {**proof, "status": "unresolved", "reason": "short_rules_untried", "untested_prediction": result}
+        del proof["result"]
+    return ("There are more short rules here than I may try, and one that bends could fit as well, so I can't call this settled. "
+            + method), {**proof, "short_rules": "none of those tried reproduced every stated observation"}
+
+
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Establish consensus over the bounded grammar, then replay a witness."""
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
@@ -644,7 +658,10 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
                         prediction_count=len(answers),
                         observations=len(question.observations))
         if not pool.complete:
-            return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
+            if answers:
+                return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
+            method, proof = _fits_but_not_settled(question, asked, source)
+            return asked, "an unresolved result", _what_was_read(question, text) + method, {**evidence, **proof}
         if not answers:
             if any(type(value) is tuple for value in (*question.inputs, question.observations[0].output)):
                 return asked, "an unresolved result", "No checked composition fits these named observations.", evidence

@@ -518,3 +518,37 @@ def test_two_sources_may_repeat_a_reading_but_cannot_disagree_on_it():
     assert pool.complete and {value for value, _ in viable} == {14}
     pool, viable = _candidates((*observed, TaskInstance((-3,), 6)), (7,))
     assert pool.complete and not viable
+
+
+def _fares(weights, rows, asked):
+    names = ("miles", "wait", "bags", "stops", "seats", "tolls")[:len(weights)]
+    def told(row):
+        return " and ".join(f"{name} is {value}" for name, value in zip(names, row, strict=True))
+    fare = {row: 7 + sum(w * value for w, value in zip(weights, row, strict=True)) for row in (*rows, asked)}
+    said = " ".join(f"When {told(row)}, fare is {fare[row]}." for row in rows)
+    return {"text": f"{said} What is fare when {told(asked)}?"}, str(fare[asked])
+
+
+def test_three_quantities_are_settled_by_one_reading_more_than_the_rule_needs():
+    rows = [(6, 19, 39), (8, 37, 5), (28, 19, 24), (16, 25, 2)]
+    given, value = _fares((3, 2, 5), rows, (9, 39, 12))
+    _asked, result, _why, proof = predict_from_observations(given)
+    assert proof["reason"] == "untested" and proof["untested_prediction"] == value and result == "an unresolved result"
+    given, value = _fares((3, 2, 5), [*rows, (3, 4, 9)], (9, 39, 12))
+    _asked, result, _why, proof = predict_from_observations(given)
+    assert proof["complete_search"] and proof["status"] == "proved" and result == value
+
+
+def test_six_quantities_do_not_end_where_the_short_rules_run_out():
+    """There are more short rules over six whole numbers than the search may form. It stopped there, and the ordinary rules were never asked."""
+    rows = [(6, 19, 39, 4, 11, 2), (8, 37, 5, 21, 3, 9), (28, 19, 24, 7, 30, 5), (16, 25, 2, 13, 8, 33), (3, 4, 9, 26, 17, 12), (31, 2, 14, 5, 22, 10), (12, 33, 27, 18, 6, 1)]
+    weights, asked = (3, 2, 5, 4, 6, 8), (9, 39, 12, 3, 7, 20)
+    given, _value = _fares(weights, rows, asked)
+    _asked, result, why, proof = predict_from_observations(given)
+    assert proof["reason"] == "untested" and not proof["complete_search"] and result == "an unresolved result"
+    assert "more short rules here than I may try" in why
+    given, value = _fares(weights, [*rows, (22, 15, 6, 9, 1, 28)], asked)
+    _asked, result, why, proof = predict_from_observations(given)
+    # The value is told. It is not called settled, because a rule that bends was never ruled out.
+    assert proof["status"] == "unresolved" and "result" not in proof and result == "an unresolved result"
+    assert proof["untested_prediction"] == value and f"gives {value}" in why and "can't call this settled" in why
