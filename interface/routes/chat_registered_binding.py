@@ -607,6 +607,7 @@ async def _compute_from_results(
 ) -> OperationOutput:
     from core.agency.task_procedure_transforms import (
         observed_procedure_result_ports,
+        observed_text_result_matches,
         procedure_input_digest,
     )
     from core.learning.observed_procedure import MAX_SOURCE_BYTES
@@ -632,6 +633,8 @@ async def _compute_from_results(
             or not isinstance(evidence, dict) or result.get("input_digests") != input_digests):
         reason = result.get("reason") or result.get("error") or "The calculation returned no evidence for the selected inputs."
         return OperationOutput(reason, status="procedure_open")
+    if not observed_text_result_matches(operation.adapter, values, result, input_digests):
+        return OperationOutput("The calculation did not match the observed text.", status="procedure_open")
     available = observed_procedure_result_ports(operation.adapter)
     retained = {name: available[name].restore(available[name].capture(result, max_bytes=MAX_SOURCE_BYTES))
                 for name in requested_ports}

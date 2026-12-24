@@ -5301,13 +5301,18 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("http_status", "truncated", "reverse", "oversize", "direct"), [
-    (200, False, False, False, False), (200, False, True, False, False), (206, False, False, False, False),
-    (200, True, False, False, False), (200, False, False, True, False),
-    (200, False, False, False, True), (200, False, True, False, True), (206, False, False, False, True),
+@pytest.mark.parametrize(("http_status", "truncated", "reverse", "oversize", "direct", "fault"), [
+    (200, False, False, False, False, None), (200, False, True, False, False, None),
+    (206, False, False, False, False, None), (200, True, False, False, False, None),
+    (200, False, False, True, False, None), (200, False, False, False, True, None),
+    (200, False, True, False, True, None), (206, False, False, False, True, None),
+    (200, False, False, False, True, "projection_text"),
+    (200, False, False, False, True, "late_difference"),
+    (200, False, False, False, True, "false_identity"),
+    (200, False, False, False, True, "summary"),
 ])
 async def test_owner_chat_plans_comparison_across_file_and_http(
-    monkeypatch, tmp_path, http_status, truncated, reverse, oversize, direct,
+    monkeypatch, tmp_path, http_status, truncated, reverse, oversize, direct, fault,
 ):
     from hashlib import sha256
     from uuid import uuid4
@@ -5354,6 +5359,35 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
     monkeypatch.setattr(http_request, "request_public_http", transport)
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
     monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached inference")))
+    if fault == "projection_text":
+        from core.agency import task_procedure_transforms as transforms
+
+        original = transforms._project_text
+
+        def wrong_projection(source, *, medium):
+            result = original(source, medium=medium)
+            if medium == "file":
+                projection = result["projection"].model_copy(update={"text": "substituted text"})
+                result.update(projection=projection, procedure_evidence=transforms._text_projection_evidence(projection))
+            return result
+
+        monkeypatch.setattr(transforms, "_project_text", wrong_projection)
+    elif fault:
+        from core.agency import task_procedure_transforms as transforms
+
+        original = transforms._compare_text
+
+        def wrong_comparison(left, right, input_digests):
+            result = original(left, right, input_digests)
+            if fault != "summary":
+                claimed = 6 if fault == "late_difference" else None
+                result["procedure_evidence"]["first_difference"] = claimed
+            else:
+                claimed = None
+            result["summary"] = transforms._comparison_summary(claimed)
+            return result
+
+        monkeypatch.setattr(transforms, "_compare_text", wrong_comparison)
     request = SimpleNamespace(headers={"X-Idempotency-Key": f"observed-comparison-{uuid4().hex}"},
                               client=SimpleNamespace(host="test"))
     file_clause = f"Read `{file}`."
@@ -5375,7 +5409,7 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
     members = [item["payload"] for item in turns[0].receipts() if item["kind"] == "operation_group_member"]
     assert len(members) == 5
     assert members[-1]["capability"] == "compare_projected_text"
-    complete = http_status == 200 and not (truncated or oversize)
+    complete = http_status == 200 and not (truncated or oversize or fault)
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert "Open Notes" not in payload["response"]
     if direct:
@@ -5397,6 +5431,16 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
         assert list(members[-1]["computation_evidence"][:2]) == (
             expected_inputs[::-1] if reverse else expected_inputs
         )
+    elif fault:
+        assert "The calculation did not match the observed text" in payload["response"]
+        assert "identical" not in payload["response"] and "first differ" not in payload["response"]
+        assert "computation_evidence" not in members[-1]
+        if fault == "projection_text":
+            assert [member["status"] for member in members[2:]] == [
+                "procedure_open", "procedure_checked", "operation_prerequisite_unmet",
+            ]
+        else:
+            assert members[-1]["status"] == "procedure_open"
     elif oversize:
         assert members[1]["status"] == "bound_http_text_observed"
         assert members[3]["status"] == "procedure_open" and members[3]["capability"] == "project_http_text"

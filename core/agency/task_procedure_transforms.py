@@ -98,18 +98,21 @@ async def apply_retained_procedure(artifact: CheckedProcedureArtifact, source: O
     return await _work(source, apply=True, artifact=artifact)
 
 
+def _comparison_summary(first_difference: int | None) -> str:
+    if first_difference is None:
+        return "The observed texts are identical."
+    return f"The observed texts first differ at character {first_difference}."
+
+
 def _compare_text(left: str, right: str, input_digests: dict[str, str]) -> dict[str, Any]:
-    if left == right:
-        first_difference = None
-        summary = "The observed texts are identical."
-    else:
+    first_difference = None
+    if left != right:
         first_difference = next(
             (index for index, (a, b) in enumerate(zip(left, right, strict=False), start=1) if a != b),
             min(len(left), len(right)) + 1,
         )
-        summary = f"The observed texts first differ at character {first_difference}."
     return {
-        "ok": True, "verified": True, "summary": summary,
+        "ok": True, "verified": True, "summary": _comparison_summary(first_difference),
         "input_digests": input_digests,
         "procedure_evidence": {
             "schema": "aura.observed_text_comparison.v1",
@@ -173,6 +176,39 @@ def checked_text_projection(result: Any) -> ObservedComparisonText:
             or result.get("procedure_evidence") != _text_projection_evidence(value)):
         raise ValueError("The text projection could not be matched to its observation.")
     return value
+
+
+def observed_text_result_matches(
+    adapter: Any, inputs: Mapping[str, Any], result: Mapping[str, Any], input_digests: Mapping[str, str],
+) -> bool:
+    """Recheck the content of a text projection or the witness of its first difference."""
+    if adapter in (project_file_text, project_http_text):
+        source = inputs["source"]
+        medium = "file" if adapter is project_file_text else "http"
+        try:
+            projection = checked_text_projection(result)
+        except ValueError:
+            return False
+        return (projection.medium, projection.text, projection.source_sha256) == (
+            medium, source.text, input_digests["source"],
+        )
+    if adapter not in (compare_observed_text, compare_projected_text):
+        return True
+    evidence = result["procedure_evidence"]
+    if (evidence.keys() != {"schema", "inputs", "first_difference"}
+            or evidence["schema"] != "aura.observed_text_comparison.v1"
+            or evidence["inputs"] != [input_digests["left"], input_digests["right"]]):
+        return False
+    left, right = inputs["left"].text, inputs["right"].text
+    first = evidence["first_difference"]
+    if first is None:
+        matches = left == right
+    elif type(first) is int and 1 <= first <= min(len(left), len(right)) + 1:
+        before = first - 1
+        matches = left[:before] == right[:before] and left[before:first] != right[before:first]
+    else:
+        return False
+    return matches and result.get("summary") == _comparison_summary(first)
 
 
 async def compare_retained_procedures(left: CheckedProcedureArtifact, right: CheckedProcedureArtifact) -> dict[str, Any]:

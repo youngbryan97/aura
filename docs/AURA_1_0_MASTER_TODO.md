@@ -189,6 +189,13 @@ builds above predate the changes.
   returns its checked finding.
   [Direct comparison checks](../tests/test_chat_binding_clarification.py)
 
+- The chat planner now checks the projected text against its source and
+  checks the first-difference witness against both inputs. Fault injection
+  with matching digests withheld replaced text, a late difference, a false
+  match, and a summary that disagreed with the evidence. The independent
+  projection still ran when the other projection failed.
+  [Owner-route checks](../tests/test_chat_binding_clarification.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its
