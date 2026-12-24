@@ -13,6 +13,7 @@ from core.being.policy_coupler import ClosedLoopPolicy
 
 
 def test_heartbeat_reaches_actual_readers_without_orchestrator_stubs(monkeypatch):
+    from core.affect import nociception
     from core.agency.agency_core import AgencyCore
     from core.consciousness.attention_gate import AttentionGate
     from core.container import ServiceContainer
@@ -21,6 +22,9 @@ def test_heartbeat_reaches_actual_readers_without_orchestrator_stubs(monkeypatch
 
     integrator = PhenomenalIntegrator()
     monkeypatch.setattr(PhenomenalIntegrator, "_instance", integrator)
+    # Session setup can record model discovery faults. This case measures
+    # the heartbeat's consumers starting from an undamaged substrate.
+    monkeypatch.setattr(nociception, "_engine", nociception.NociceptionEngine())
     monkeypatch.setattr(ServiceContainer, "get", lambda *args, **kwargs: None)
     attention = AttentionGate()
     identity = SelfModel(id="test")

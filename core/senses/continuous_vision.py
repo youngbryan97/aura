@@ -13,6 +13,7 @@ from core.runtime.boot_safety import main_process_camera_policy
 from core.runtime.errors import record_degradation
 from core.runtime.shutdown_coordinator import is_shutdown_requested
 from core.security.screen_capture_policy import evaluate_screen_capture_admission_async
+from core.senses.captured_visual_frame import CapturedVisualFrame, VisualSource
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger(__name__)
@@ -85,12 +86,14 @@ class ContinuousSensoryBuffer:
             logger.warning("[VISION] mss not found. Continuous Sensory Buffer will be disabled.")
 
         self.frame_buffer = deque(maxlen=6)
+        self._measured_frames: dict[VisualSource, CapturedVisualFrame] = {}
         self._capture_task = None
         self._is_active = False
         # The device handle is the camera authority's, never this
         # object's. Holding it here was how two subsystems ended up
         # opening the same camera with neither able to see the other.
         self._camera_lease: Any | None = None
+        self._frame_lease: Any | None = None
         self._last_camera_denial: str | None = None
 
         from core.config import get_config
@@ -214,6 +217,7 @@ class ContinuousSensoryBuffer:
     def stop(self):
         """Stops the capture loop."""
         self._is_active = False
+        self._discard_frames()
         if self._camera_lease is not None:
             try:
                 from core.perception.camera_authority import get_camera_authority
@@ -615,7 +619,7 @@ class ContinuousSensoryBuffer:
                             )
                             # A prior public frame must not masquerade as the
                             # current private screen.
-                            self.frame_buffer.clear()
+                            self._discard_frames()
                             self._last_native_frame_receipt = {}
                             capture_result = None
                         else:
@@ -648,7 +652,7 @@ class ContinuousSensoryBuffer:
                                     ScreenBackendState.PRIVACY_DEFERRED,
                                     str(exc),
                                 )
-                                self.frame_buffer.clear()
+                                self._discard_frames()
                                 self._last_native_frame_receipt = {}
                                 capture_result = None
                             except (OSError, ConnectionError, RuntimeError, TypeError, ValueError) as exc:
@@ -667,7 +671,13 @@ class ContinuousSensoryBuffer:
                                 capture_result = None
 
                     if capture_result:
+                        captured_at = time.monotonic()
+                        surface = "monitor"
                         if isinstance(capture_result, bytes):
+                            native_receipt = getattr(self, "_last_native_frame_receipt", {})
+                            if captured_ns := int(native_receipt.get("captured_monotonic_ns", 0) or 0):
+                                captured_at = captured_ns / 1_000_000_000
+                            surface = "foreground_window"
                             png_bytes = capture_result
                         else:
                             import mss.tools
@@ -682,7 +692,7 @@ class ContinuousSensoryBuffer:
                                 capture_result.rgb,
                                 capture_result.size,
                             )
-                        self.frame_buffer.append(("image/png", png_bytes))
+                        self._publish_frame("screen", "image/png", png_bytes, captured_at, surface)
                         # A frame IS the evidence for "I can see your screen".
                         # Recorded so the reliability gate can tell a real
                         # observation from an invented one without needing a
@@ -738,8 +748,9 @@ class ContinuousSensoryBuffer:
                             self._last_camera_denial = None
                             self._camera_lease = acquired
 
-                    if self._camera_lease is not None:
-                        frame = await asyncio.to_thread(authority.read, self._camera_lease)
+                    lease = self._camera_lease
+                    if lease is not None:
+                        frame = await asyncio.to_thread(authority.read, lease)
                     else:
                         frame = None
                     if frame is None:
@@ -750,17 +761,69 @@ class ContinuousSensoryBuffer:
                             await asyncio.to_thread(authority.release, self._camera_lease)
                             self._camera_lease = None
                     else:
+                        captured_at = time.monotonic()
                         jpeg_bytes = await asyncio.to_thread(
                             authority.jpeg_bytes,
-                            self._camera_lease,
+                            lease,
                             frame,
                         )
-                        self.frame_buffer.append(("image/jpeg", jpeg_bytes))
+                        if lease is self._camera_lease and lease.active:
+                            self._publish_frame("camera", "image/jpeg", jpeg_bytes, captured_at, "camera_frame")
             except (ImportError, AttributeError, RuntimeError) as e:
                 record_degradation('continuous_vision', e)
                 logger.error("Sensory Buffer capture failed: %s", e)
 
             await asyncio.sleep(budget.interval_s)
+
+    def _publish_frame(
+        self, source: VisualSource, media_type: str, data: bytes, captured_at: float, surface: str,
+    ) -> None:
+        if not isinstance(data, bytes) or not data:
+            return
+        if not hasattr(self, "_measured_frames"):
+            self._measured_frames = {}
+        self._measured_frames[source] = CapturedVisualFrame(source, media_type, data, captured_at, surface)
+        self.frame_buffer.append((media_type, data))
+        if source == "camera":
+            self._frame_lease = self._camera_lease
+        # Never extend the rolling buffer's retention for a source that
+        # has gone quiet while the other source keeps publishing.
+        for kind, frame in tuple(self._measured_frames.items()):
+            if not any(payload is frame.data for _, payload in self.frame_buffer):
+                del self._measured_frames[kind]
+                if kind == "camera":
+                    self._frame_lease = None
+
+    def _discard_frames(self) -> None:
+        self.frame_buffer.clear()
+        self._frame_lease = None
+        if hasattr(self, "_measured_frames"):
+            self._measured_frames.clear()
+
+    async def recent_measured_frame(self, source: VisualSource) -> CapturedVisualFrame | None:
+        """Resolve one recent admitted frame without opening a sensor or using the model."""
+        if not self._is_active or is_shutdown_requested():
+            return None
+        if source == "screen":
+            admission = await evaluate_screen_capture_admission_async()
+            if not admission.allowed or self._screen_backend_state is not ScreenBackendState.READY:
+                return None
+        elif source == "camera":
+            from core.runtime.permission_gates import camera_allowed
+
+            lease = self._camera_lease
+            if lease is None or lease is not self._frame_lease or not lease.active:
+                return None
+            if not self.camera_capture_enabled or not camera_allowed():
+                return None
+        else:
+            return None
+        frame = self._measured_frames.get(source) if hasattr(self, "_measured_frames") else None
+        if frame is None or not 0 <= time.monotonic() - frame.captured_at <= 4.0:
+            return None
+        if not any(media_type == frame.media_type and data is frame.data for media_type, data in self.frame_buffer):
+            return None
+        return frame
 
     def get_visual_context_parts(self) -> list:
         """Return the rolling visual buffer in Aura's local multimodal format."""

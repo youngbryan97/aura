@@ -1124,3 +1124,18 @@ The goal concerns the displayed pixels. Claims about what an application
 stored, whether a visual element is an intended control, and the complete
 set of possible actions require their own evidence. This instrument
 keeps the action inventory open.
+
+The current screen and camera buffer can supply the same measurement.
+Each newly captured image records which sensor supplied it, when it was
+captured, and whether it is a window, monitor or camera image. The visual
+context skill checks the sensor's current permission and the frame's age
+before reading it. It checks the frame again before returning an answer.
+A receipt binds the predicate to the captured bytes and reports the
+largest region whose matching pixels touch along their edges. The camera
+route reads an existing authorized feed.
+
+The [sensor tests](../tests/test_vision.py) inject PNG and JPEG frames with
+separate capture records. They verify presence and absence, reject a stale
+frame and a revoked camera lease, and exercise the existing registered
+chat route without a model. They do not exercise camera hardware or a
+signed desktop capture session.

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import io
 import re
+from dataclasses import dataclass
 from typing import Literal
 
-import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -44,24 +44,47 @@ def read_pixel_goal(words: str) -> PixelColorGoal:
                           minimum_pixels=int(match["area"]), tolerance=int(match["tolerance"] or 0))
 
 
-def pixel_goal_matches(png: bytes, viewport: tuple[int, int], goal: PixelColorGoal) -> bool:
-    """Test a connected pixel region independently of any clickable targets."""
+@dataclass(frozen=True, slots=True)
+class PixelGoalMeasurement:
+    size: tuple[int, int]
+    largest_connected_pixels: int
+
+
+def measure_pixel_goal(
+    picture: bytes, goal: PixelColorGoal, *, media_type: str = "image/png",
+    expected_size: tuple[int, int] | None = None, maximum_pixels: int = 2_100_000,
+    maximum_bytes: int = 10_000_000,
+) -> PixelGoalMeasurement:
+    """Measure connected color from a bounded frame in its declared format."""
+    import numpy as np
     from PIL import Image
     from scipy import ndimage
 
-    wide, tall = viewport
-    if min(wide, tall) < 1 or wide * tall > 2_100_000 or len(png) > 10_000_000:
-        raise ValueError("unbounded screenshot")
-    with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
-        if image.size != viewport:
+    formats = {"image/png": "PNG", "image/jpeg": "JPEG"}
+    if len(picture) > maximum_bytes or media_type not in formats:
+        raise ValueError("unsupported or unbounded frame")
+    with Image.open(io.BytesIO(picture), formats=[formats[media_type]]) as image:
+        wide, tall = image.size
+        if min(wide, tall) < 1 or wide * tall > maximum_pixels:
+            raise ValueError("unbounded frame dimensions")
+        if expected_size is not None and image.size != expected_size:
             raise ValueError("unexpected screenshot dimensions")
-        rgb = np.asarray(image.convert("RGB"), dtype=np.int16)
-    color = np.array([int(goal.color[index:index + 2], 16) for index in (1,3,5)], dtype=np.int16)
-    matches = np.max(np.abs(rgb - color), axis=2) <= goal.tolerance
-    if matches.sum() < goal.minimum_pixels:
-        return False
+        if image.has_transparency_data and image.convert("RGBA").getextrema()[3][0] < 255:
+            raise ValueError("transparent pixels have no measured display background")
+        rgb = np.asarray(image.convert("RGB"))
+    color = [int(goal.color[index:index + 2], 16) for index in (1, 3, 5)]
+    matches = np.ones((tall, wide), dtype=bool)
+    for channel, value in enumerate(color):
+        plane = rgb[:, :, channel]
+        matches &= (plane >= max(0, value - goal.tolerance)) & (plane <= min(255, value + goal.tolerance))
     regions, count = ndimage.label(matches)
     if count > 8192:
         raise ValueError("too many color regions")
-    areas = np.bincount(regions.ravel())
-    return bool(areas.size > 1 and areas[1:].max() >= goal.minimum_pixels)
+    largest = int(np.bincount(regions.ravel())[1:].max()) if count else 0
+    return PixelGoalMeasurement((wide, tall), largest)
+
+
+def pixel_goal_matches(png: bytes, viewport: tuple[int, int], goal: PixelColorGoal) -> bool:
+    """Test a connected pixel region independently of any clickable targets."""
+    evidence = measure_pixel_goal(png, goal, expected_size=viewport)
+    return evidence.largest_connected_pixels >= goal.minimum_pixels
