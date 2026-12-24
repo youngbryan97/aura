@@ -86,7 +86,10 @@ def test_a_definition_cannot_replace_a_declaration_or_supply_a_user_value():
         assert not read_operations(bad, catalog)
     item, = read_operations("Compute a load index with crate readings [29, 8, 5].", catalog)
     assert item.pending and item.pending.missing == {"z1"} and item.arguments is None
-    from interface.routes.chat_operation_continuation import _advance_operation, continuation_receipt
+    from interface.routes.chat_operation_continuation import (
+        _advance_operation,
+        continuation_receipt,
+    )
 
     old = continuation_receipt(offered, item.pending, "owner")
     other = registration(STATEMENT.replace("scale offset", "machine offset"))
@@ -126,9 +129,58 @@ def test_a_bare_spoken_reply_uses_the_type_of_the_retained_question():
         assert not unresolved or unresolved.arguments is None
 
 
+class ParcelTallyInputs(BaseModel):
+    v7: list[str] = Field(min_length=1, max_length=4)
+    h2: int = Field(ge=1, le=10)
+
+
+PARCEL_DESCRIPTION = "Compute a parcel tally. The parcel names are v7 and the group count is h2."
+
+
+@pytest.mark.parametrize("array", ['["dawn", "bracken", "dawn"]', '`["dawn", "bracken", "dawn"]`'])
+def test_an_unfamiliar_contract_can_bind_a_literal_list_of_names_without_a_lesson(array):
+    tool = registration(PARCEL_DESCRIPTION, ParcelTallyInputs)
+    request = f"Compute a parcel tally with parcel names {array} and group count of two."
+    asked, = read_operations(request, {tool.name: tool})
+    assert asked.arguments == {"v7": ["dawn", "bracken", "dawn"], "h2": 2}
+    assert asked.pending is None
+
+
+@pytest.mark.parametrize("array", [
+    '["dawn", 3]', "[1, 2]", '["dawn", true]', '["dawn", ["pine"]]', "[]",
+    '["dawn", "pine", "kelp", "reed", "fir"]', "'[\"dawn\", \"pine\"]'",
+])
+def test_received_data_cannot_change_array_element_types_or_scope(array):
+    tool = registration(PARCEL_DESCRIPTION, ParcelTallyInputs)
+    request = f"Compute a parcel tally with parcel names {array} and group count of 2."
+    assert not read_operations(request, {tool.name: tool})
+
+
+def test_reply_to_one_missing_list_uses_the_registered_field_and_keeps_text_literal():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    tool = registration(PARCEL_DESCRIPTION, ParcelTallyInputs)
+    asked, = read_operations("Compute a parcel tally with group count of 2.", {tool.name: tool})
+    assert asked.pending and asked.pending.missing == {"v7"}
+    supplied = '["twelve", "what if we sent it"]'
+    filled, _, gap = _advance_operation(asked, supplied)
+    assert not gap and filled.arguments == {"v7": ["twelve", "what if we sent it"], "h2": 2}
+    assert not read_operations(
+        'She said, “Compute a parcel tally with parcel names ["dawn"] and group count of 2.”',
+        {tool.name: tool},
+    )
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wording", [REQUEST, REQUEST.removesuffix("7.") + "seven."])
-async def test_installed_runtime_implementation_runs_through_the_capability_engine(tmp_path, monkeypatch, wording):
+@pytest.mark.parametrize(("wording", "revision"), [
+    (REQUEST, REQUEST.replace("7.", "8.")),
+    (REQUEST.removesuffix("7.") + "seven.", REQUEST.replace("7.", "8.")),
+    ('Compute a parcel tally with parcel names ["pine", "ash", "pine"] and group count of 2.',
+     'Compute a parcel tally with parcel names ["pine", "ash", "pine"] and group count of 3.'),
+])
+async def test_installed_runtime_implementation_runs_through_the_capability_engine(
+    tmp_path, monkeypatch, wording, revision,
+):
     import json
 
     from core.capability_engine import CapabilityEngine
@@ -150,8 +202,21 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
             calls.append(self.given(params))
             return await super().execute(params, context)
 
+    class ParcelTally(BaseSkill):
+        name = "parcel_tally"
+        description = PARCEL_DESCRIPTION
+        input_model = ParcelTallyInputs
+        effect_scope = "pure_compute"
+
+        async def execute(self, params, context):
+            data = self.given(params)
+            calls.append(data)
+            value = len(set(data.v7)) * data.h2
+            return {"ok": True, "message": str(value), "value": value, "effect_verified": True}
+
     engine = CapabilityEngine()
-    assert engine.register_skill(Installed)
+    is_parcel = wording.startswith("Compute a parcel tally")
+    assert engine.register_skill(ParcelTally if is_parcel else Installed)
     get = ServiceContainer.get
     monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs:
                         engine if name == "capability_engine" else get(name, *args, **kwargs))
@@ -167,11 +232,12 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
     challenge = await request(wording)
     assert challenge["status"] == "approval_required" and not challenge["response"]
     registry.authorize(challenge["approval"]["challenge_id"])
-    assert (await request(REQUEST.replace("7.", "8.")))["status"] == "approval_required"
+    assert (await request(revision))["status"] == "approval_required"
     assert not calls
     content = await request(wording)
     assert content["status"] == "bound_operation_observed", content
-    assert content["response"] == "22", content["response"]
+    assert content["response"] == ("4" if is_parcel else "22"), content["response"]
     assert content["live_turn_contract"]["model_generation_used"] is False
     assert (await request(wording))["status"] == "approval_required"
-    assert calls == [Inputs(z1=7, y0=[29, 8, 5])]
+    expected = ParcelTallyInputs(v7=["pine", "ash", "pine"], h2=2) if is_parcel else Inputs(z1=7, y0=[29, 8, 5])
+    assert calls == [expected]

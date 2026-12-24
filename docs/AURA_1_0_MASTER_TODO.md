@@ -508,6 +508,11 @@ builds above predate the changes.
   test covers a changed amount after an approval and requires a fresh
   approval before running it.
   [Spoken operand checks](../tests/test_documented_input_definitions.py)
+  A pure computation can also declare a list of text values. A list
+  supplied in the owner's request or reply preserves spelling, order,
+  and duplicates. The binder rejects mixed element types and enforces
+  the registered length limit. The approval test confirms that the
+  tool receives exactly the list and count the owner authorized.
   A second sentence can map unfamiliar identifiers to roles in either
   order. A conflict with the registered form stops binding. In an
   [isolated capability engine test](../tests/test_documented_input_definitions.py)

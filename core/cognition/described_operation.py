@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Annotated, Any, get_args, get_origin
 
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
@@ -60,20 +61,20 @@ def _intent(phrase: str) -> tuple[str, str] | None:
     return root.lemma_.casefold(), role
 
 
-def _integer_list(annotation: Any) -> bool:
+def _list_item_type(annotation: Any) -> type | None:
     if get_origin(annotation) is not list:
-        return False
+        return None
     arguments = get_args(annotation)
     if len(arguments) != 1:
-        return False
+        return None
     item, = arguments
     if get_origin(item) is Annotated:
         item = get_args(item)[0]
-    return item is int
+    return item if item in (int, str) else None
 
 
 def _addressed_literals(said: str) -> tuple[Held, ...]:
-    """Keep an addressed integer array and its optional inline code delimiters whole."""
+    """Keep an addressed array and its optional inline code delimiters whole."""
     exact = exact_in(said, held_in(said))
     quoted = action_source(said).quoted
     literals: list[Held] = []
@@ -81,14 +82,20 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
         if one.at is None or one.sort not in {"quoted words", "number", "data"}:
             return ()
         if one.sort == "data":
-            if type(one.value) is not list or any(type(item) is not int for item in one.value):
+            if type(one.value) is not list:
+                return ()
+            types = {type(item) for item in one.value}
+            if len(types) > 1 or not types <= {int, str}:
                 return ()
             start, end = one.at
-            overlap = [(left, right) for left, right in quoted if left < end and start < right]
-            if overlap:
-                if len(overlap) != 1:
+            # JSON owns quote spans contained inside the array. A quote
+            # around the array itself cannot supply an operator argument.
+            wrappers = [(left, right) for left, right in quoted
+                        if left < end and start < right and not (start <= left and right <= end)]
+            if wrappers:
+                if len(wrappers) != 1:
                     return ()
-                (left, right), = overlap
+                (left, right), = wrappers
                 if said[left:start] != "`" or said[end:right] != "`":
                     return ()
                 one = replace(one, at=(left, right))
@@ -97,11 +104,13 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
 
 
 def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
-    list_field = _integer_list(info.annotation)
-    if list_field != (one.sort == "data"):
+    item_type = _list_item_type(info.annotation)
+    if (item_type is not None) != (one.sort == "data"):
         return False, None
     fits, value = _could_be(one, info)
-    if list_field and (type(value) is not list or any(type(item) is not int for item in value) or value != one.value):
+    if item_type is not None and (
+        type(value) is not list or any(type(item) is not item_type for item in (*one.value, *value)) or value != one.value
+    ):
         return False, None
     return fits, value
 
@@ -117,7 +126,7 @@ def _with_spoken_numbers(said: str, written: tuple[Held, ...]) -> tuple[Held, ..
     if not spoken:
         return written
     expanded = tuple(sorted((*written, *spoken), key=lambda one: one.at))
-    for left, right in zip(expanded, expanded[1:]):
+    for left, right in pairwise(expanded):
         if left.sort == right.sort == "number" and re.fullmatch(
             r"\s*(?:point|to|or|through|over|[./])\s*", said[left.at[1]:right.at[0]], re.I,
         ):
@@ -167,7 +176,7 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
-        if (info.annotation not in (str, int, float) and not _integer_list(info.annotation)):
+        if info.annotation not in (str, int, float) and _list_item_type(info.annotation) is None:
             return None
         if _semantic_type(info) is not None or info.default_factory is not None:
             return None
