@@ -224,6 +224,12 @@ def _on_the_calendar(request: str) -> ReadThrough | None:
     return asked_of_days(request)
 
 
+def _of_free_time(request: str) -> ReadThrough | None:
+    from core.cognition.when_it_is_free import asked_when_free
+
+    return asked_when_free(request)
+
+
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
 
@@ -556,3 +562,4 @@ TABLED = _Whole("reading a table", _told_in_a_table)
 MARKED = _Whole("working out what is written in marks", _in_marks)
 SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
+FREED = _Whole("finding when somebody is free", _of_free_time)

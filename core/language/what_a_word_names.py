@@ -45,7 +45,7 @@ from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "leaves_it_the_kind_it_was", "name_one_thing",
+__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
@@ -602,6 +602,16 @@ def only_of_the_mind(verb: str) -> bool | None:
     if verbs is None or not senses:
         return None
     return all(verbs.data[at:at + 16].split()[1] in _OF_THE_MIND for at in senses)
+
+
+@functools.lru_cache(maxsize=1024)
+def is_thinking_so(verb: str) -> bool:
+    """Whether what is most often meant by ``verb`` is thought or feeling, so that what somebody does it about need not be so: "think",
+    "believe" and "hope", where "see" and "say" are not. WordNet's files of verbs of thought and of feeling have the first ones. What is
+    known is so."""
+    verbs = _verbs()
+    senses = verbs.senses("_".join(verb.lower().split())) if verbs is not None else []
+    return verbs is not None and bool(senses) and verbs.data[senses[0]:senses[0] + 16].split()[1] in (b"31", b"37") and not an_act_of(verb, most=0, know=0)
 
 
 #: Its files for verbs of change, thought and perception.

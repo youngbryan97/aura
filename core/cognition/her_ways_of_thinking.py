@@ -96,6 +96,7 @@ from core.cognition.settled_from_the_words import (
     DATED,
     DESCRIBED,
     FILLING_IN,
+    FREED,
     MARKED,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
@@ -472,6 +473,12 @@ async def which_day_it_is(concern: Concern) -> Worked | None:
     return await _read_and_settled(DATED, concern)
 
 
+@a_way_she_can(FREED.producer, "finds when somebody or something is free, from what they are at, when a place is open, and what hours are asked about",
+               available=lambda concern: bool(FREED.parts(concern.what)), exact_input=True)
+async def when_it_is_free(concern: Concern) -> Worked | None:
+    return await _read_and_settled(FREED, concern)
+
+
 @a_way_she_can(SPELLED.producer, "puts words in order, turns them round, and counts or picks out their letters, by how they are written",
                available=lambda concern: bool(SPELLED.parts(concern.what)), exact_input=True)
 async def how_words_are_written(concern: Concern) -> Worked | None:
@@ -484,7 +491,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
     return await _read_and_settled(TABLED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED):
     _reads_words(_reader)
 
 
