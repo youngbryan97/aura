@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
+from core.learning.learned_layout import LearnedLayout, compact_question, learn_layout, record_spans
 from core.learning.measurement_words import MeasurementText, measurement_text
 from core.learning.prose_observations import _INTEGER, valid_label
 from core.learning.repeated_observations import PassageReading
@@ -108,6 +109,7 @@ class Table:
     view: MeasurementText
     start: int
     aliases: dict[str, str]
+    layout: LearnedLayout | None = None
 
 
 def _header(text: str) -> tuple[tuple[str, ...], str, int, dict[str, str]]:
@@ -149,7 +151,12 @@ def _rows(text: str, max_rows: int) -> Table:
         speech = AccountedSpeech(text[:speech.opening_end] + speech.text[speech.opening_end:], speech.repairs, 0)
     view = measurement_text(speech.text)
     require_point_observations(view.text)
-    fields, output, pos, aliases = _header(view.text)
+    try:
+        fields, output, pos, aliases = _header(view.text)
+    except ValueError:
+        inferred = learn_layout(view, max_rows)
+        return Table(inferred.fields, inferred.outcome, inferred.examples, inferred.spans,
+                     speech, view, inferred.end, {}, inferred.layout)
     examples, spans = [], []
     while True:
         row = _ROW.match(view.text, pos)
@@ -185,9 +192,13 @@ def _rows(text: str, max_rows: int) -> Table:
     return Table(fields, output, tuple(examples), tuple(spans), speech, view, pos, aliases)
 
 
-def ordered_question(text: str, max_rows: int) -> PassageReading:
-    table = _rows(text, max_rows)
-    source = table.view.text
+def _assignments(table: Table) -> tuple[dict[str, tuple[int, int]], tuple[int, int], list]:
+    source = table.view.text.rstrip()
+    if table.layout and compact_question(source, table.start):
+        spans = record_spans(source[table.start:], table.layout, table.output, question=True)
+        assigned = {key: (a + table.start, b + table.start) for key, (a, b) in spans.items()}
+        hole = assigned.pop(table.output)
+        return assigned, hole, []
     question = _QUERY.fullmatch(source.rstrip(), table.start)
     if not question:
         raise ValueError("The table needs one fully named question.")
@@ -214,6 +225,13 @@ def ordered_question(text: str, max_rows: int) -> PassageReading:
         pos = item.end()
     if phrase.rstrip().lower().endswith((",", " and")) or pos != len(phrase) or set(assignments) != set(table.fields):
         raise ValueError("Name all inputs in this measurement.")
+    return assignments, question.span(target_group) if target else (question.end() - 1, question.end()), links
+
+
+def ordered_question(text: str, max_rows: int) -> PassageReading:
+    table = _rows(text, max_rows)
+    source = table.view.text.rstrip()
+    assignments, hole, links = _assignments(table)
     query = tuple(assignments[k] for k in table.fields)
     values = tuple(int(source[a:b]) for a, b in query)
     for i, value in enumerate(values):
@@ -223,11 +241,11 @@ def ordered_question(text: str, max_rows: int) -> PassageReading:
     return PassageReading(
         inputs=(*(row[:-1] for row in table.examples), values),
         outputs=tuple(row[-1] for row in table.examples),
-        spans=(*table.spans, (*map(table.view.span, query), table.view.span(
-            question.span(target_group) if target else (question.end() - 1, question.end())))),
+        spans=(*table.spans, (*map(table.view.span, query), table.view.span(hole))),
         input_columns=tuple(range(len(table.fields))), target_column=len(table.fields), sentences_per_case=1,
         roles=names, units=names, repairs=table.speech.repairs, opening_end=table.speech.opening_end,
-        correspondences=tuple(links), question_span=table.view.span(question.span()), ordered_rows=True,
+        correspondences=tuple(links), question_span=table.view.span((table.start, len(source))), ordered_rows=True,
+        layout=table.layout,
     )
 
 
@@ -240,5 +258,6 @@ def ordered_examples(text: str, max_rows: int) -> tuple[tuple[str, ...], str, li
     rows = [{"inputs": [row[i] for i in order], "output": row[-1]} for row in table.examples]
     return fields, table.output, rows, {
         "schema": "aura.ordered_observations.v1", "column_order": list(table.fields),
+        **({**table.layout.evidence(), "notation": table.layout.record()} if table.layout else {}),
         "value_spans": [[list(span) for span in case] for case in table.spans], **table.speech.evidence(),
     }

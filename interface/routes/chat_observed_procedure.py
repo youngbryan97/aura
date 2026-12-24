@@ -95,10 +95,20 @@ def _named_procedures(owner: str, result: str, source: str) -> tuple[dict[str, A
         named_inputs = read_application_inputs(source)
     except ValueError:
         named_inputs = {}
-    if named_inputs:
+
+    def compatible(recipe: dict[str, Any]) -> bool:
+        if not same_result(recipe):
+            return False
+        try:
+            values = named_inputs or read_application_inputs(source, examples=recipe["examples"])
+        except (TypeError, ValueError, KeyError):
+            return False
+        return matches_application_inputs(recipe, values)
+
+    if named_inputs or source.lstrip().startswith("("):
         matching = memory.analogues(
             "", structure, limit=2, accepts_unindexed=owned_legacy,
-            compatible=lambda recipe: same_result(recipe) and matches_application_inputs(recipe, named_inputs),
+            compatible=compatible,
         )
         if matching:
             return matching
@@ -216,10 +226,17 @@ async def _compute(
                 reused += "I matched " + ", ".join(f"{a} to {b}" for a, b in mapping.items()) + ". "
             else:
                 reused += "Several input pairings gave the same computation. "
+        example = "…"
+        if "notation" in artifact["examples"]:
+            from core.learning.learned_layout import restore_layout
+
+            layout = restore_layout(artifact["examples"])
+            reused += layout.describe()
+            example = layout.blank_result(artifact["examples"])
         text = (
             f"{reused}I kept a procedure with inputs **{fields}**. It reproduced the training cases "
             f"and all {checks} distinct check cases.\n\n"
-            f"Use `Apply the kept procedure for “{result_name}” to …` with the new inputs. "
+            f"Use `Apply the kept procedure for “{result_name}” to {example}` with the new inputs. "
             f"The precise reference is `{receipt_id}`."
         )
     evidence = (request_digest, receipt_id)
@@ -243,7 +260,10 @@ def _previous_observations(
     from core.cognition.native_problem import read_native_request
     from core.cognition.observation_prediction import procedure_examples_from_prediction
     from core.utils.injected_blocks import is_stamped_runtime_payload
-    from interface.routes.chat_floor_analysis import _checked_observation_source, _continued_prediction
+    from interface.routes.chat_floor_analysis import (
+        _checked_observation_source,
+        _continued_prediction,
+    )
 
     if not exchanges:
         return None

@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.cognition.prediction_disagreement import _calculation, disagreement
 from core.language.quantity_relations import require_point_observations
+from core.learning.learned_layout import compact_question
+from core.learning.measurement_revision import read_input_revision
 from core.learning.measurement_roles import (
     align_measurements,
     has_explicit_measurements,
@@ -173,7 +175,8 @@ def procedure_examples_from_prediction(text: str) -> dict[str, Any]:
     order = tuple(reading.fields.index(name) for name in fields)
     rows = [{"inputs": [semantic_value_to_json(row.inputs[i]) for i in order],
              "output": semantic_value_to_json(row.output)} for row in reading.observations]
-    return partition_named_rows(fields, reading.target, rows)
+    layout = reading.passage.layout if reading.passage else None
+    return partition_named_rows(fields, reading.target, rows, notation=layout.record() if layout else None)
 
 
 def _question_with_sequences(
@@ -570,6 +573,8 @@ def _what_was_read(question: _Question, text: str) -> str:
                    + "The inputs were " + ", ".join(f"“{key}”" for key in question.fields) + ". ")
     if question.passage and question.passage.recovered_frame:
         reading = "I assumed each unit kept its earlier meaning in the shorter question. " + reading
+    if question.passage and question.passage.layout:
+        reading = question.passage.layout.describe() + reading
     if question.passage and question.passage.correspondences:
         pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
         alignment = "Assuming the same rule carries across your analogy" if question.reference else "I matched the names you supplied"
@@ -658,51 +663,6 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         ), evidence
     except (ValueError, TypeError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return asked, "an unresolved result", str(exc)[:240], evidence
-
-
-_REVISION_PREFIX = re.compile(r"^(?:what if(?: we had)?|same (?:except(?: for)?|with)) ")
-_REVISED_VALUE = re.compile(r"(?P<value>[+-]?[0-9]{1,10}) (?P<role>.+)")
-
-
-def read_input_revision(said: str) -> dict[str, int] | None:
-    """Read a complete conjunction of named replacement values."""
-    from core.language.formal_clauses import formal_clauses
-
-    if not 0 < len(said) <= 240 or re.search(r'["“”‘’\x60<>]', said):
-        return None
-    clauses = formal_clauses(said, limit=1)
-    if not clauses:
-        return None
-    clause, = clauses
-    words = clause.words.casefold().removeprefix("wait, ")
-    lead = _REVISION_PREFIX.match(words)
-    rest = words[lead.end():] if lead else words
-    statement = rest.removesuffix(" instead")
-    if not lead and statement == rest:
-        return None
-    try:
-        named = bool(re.search(r"\b(?:is|was|are|were)\b|[:=]", statement))
-        statement = measurement_text(statement, named=named).text
-    except ValueError:
-        return None
-    parts = re.split(r"(?: and |\s*[,;]\s*)", statement)
-    if len(parts) > MAX_SEMANTIC_PROGRAM_INPUTS:
-        return None
-    values = {}
-    for part in parts:
-        if (quantity := _REVISED_VALUE.fullmatch(part)) and valid_label(quantity["role"]):
-            role, value = quantity["role"], int(quantity["value"])
-        else:
-            try:
-                (role, value), = read_named_values(part).items()
-            except ValueError:
-                return None
-            if type(value) is not int:
-                return None
-        if role in values:
-            return None
-        values[role] = value
-    return values
 
 
 def _question_input_span(previous: str, question: _Question, role: str) -> tuple[int, int, int] | None:
@@ -820,6 +780,8 @@ def potential_observation_followup(said: str) -> bool:
         return False
     questions = said.count("?")
     if questions == 1:
+        if compact_question(said.strip()):
+            return True
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+|(?:->|=>|→)", said, re.I))
     return questions == 0 and bool(
         (said.rstrip().endswith(".") and (
@@ -920,8 +882,7 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
             or question != delivered or proposal["fields"] != list(before.fields)):
         return None
     if before.passage and before.passage.ordered_rows:
-        settings = ", ".join(map(str, proposal["inputs"]))
-        return _continue(previous, before, f"({settings}) -> {value}.", False, False, proof)
+        return _continue(previous, before, before.passage.reported_row(proposal["inputs"], value), False, False, proof)
     if before.pairs:
         extra = f"{before.fields[0]} {proposal['inputs'][0]} -> {before.target} {semantic_value_to_json(value)}."
         combined = previous.rstrip() + (" " if previous.rstrip().endswith(("?", ".")) else ". ") + extra
@@ -970,6 +931,8 @@ def _continue(
         examples, earlier_question = previous[:end], previous[end:]
     asking = "?" in said
     if asking:
+        if compact_question(said.strip()) and not (allow_input_revision and before.passage and before.passage.layout):
+            return None
         combined = examples + " " + said.strip()
     else:
         note = _closed_note(said) if count == 1 and is_observation_note(said) else said.strip()

@@ -111,7 +111,7 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
             from core.learning.ordered_observations import ordered_examples
 
             fields, outcome, rows, evidence = ordered_examples(original, max_rows=2 * MAX_ROWS)
-            return partition_named_rows(fields, outcome, rows), evidence
+            return partition_named_rows(fields, outcome, rows, notation=evidence.get("notation")), evidence
         if allow_sequences and text.partition("\n")[0].strip().endswith(":"):
             from core.learning.observation_pairs import read_pairs
 
@@ -139,11 +139,13 @@ def support_size(count: int) -> int:
     return min(MAX_ROWS, count - max(2, count // 3))
 
 
-def partition_named_rows(fields: tuple[str, ...], outcome: str, rows: list[dict]) -> dict[str, Any]:
+def partition_named_rows(
+    fields: tuple[str, ...], outcome: str, rows: list[dict], *, notation: dict | None = None,
+) -> dict[str, Any]:
     """Use the same partition for every grammar feeding the procedure learner."""
     first_check = support_size(len(rows))
     return {"schema": NAMED_EXAMPLES_SCHEMA, "support": rows[:first_check], "checks": rows[first_check:],
-            "fields": list(fields), "outcome": outcome}
+            "fields": list(fields), "outcome": outcome, **({"notation": notation} if notation is not None else {})}
 
 
 def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInstance, ...]]:
@@ -151,7 +153,7 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
         raise ValueError("The source needs a procedure example document.")
     schema = examples.get("schema")
     if schema == NAMED_EXAMPLES_SCHEMA:
-        if examples.keys() != {"schema", "support", "checks", "fields", "outcome"}:
+        if examples.keys() - {"notation"} != {"schema", "support", "checks", "fields", "outcome"}:
             raise ValueError("The named observations need input and outcome labels.")
         labels, outcome = examples["fields"], examples["outcome"]
         if (not isinstance(labels, list) or not 1 <= len(labels) <= MAX_SEMANTIC_PROGRAM_INPUTS
@@ -168,6 +170,10 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
         raise ValueError("All example inputs and outputs must have the same respective types.")
     if len({row.inputs for row in (*support, *checks)}) != len(support) + len(checks):
         raise ValueError("The support and check inputs must be distinct and disjoint.")
+    if "notation" in examples:
+        from core.learning.learned_layout import restore_layout
+
+        restore_layout(examples)
     return support, checks
 
 
@@ -514,8 +520,13 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
     return summary, {**body, "receipt_sha256": _digest(body)}
 
 
-def read_application_inputs(text: str) -> NamedValues:
+def read_application_inputs(text: str, *, examples: dict | None = None) -> NamedValues:
     """Read only explicit roles and values in the current application."""
+    if text.lstrip().startswith("(") and examples is not None and "notation" in examples:
+        from core.learning.learned_layout import bind_record
+
+        _partitions(examples)
+        return bind_record(text, examples)
     spoken = sequence_speech(text)
     return read_named_values(spoken.text if spoken else text, allow_sequences=True)
 
@@ -554,7 +565,7 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
                 raise ValueError("A procedure needs retained input names to accept a prose application.") from None
             support, _ = _partitions(examples)
             fields = examples["fields"]
-            values = read_application_inputs(text)
+            values = read_application_inputs(text, examples=examples)
             if values.keys() != set(fields):
                 missing = [
                     f"“{name}” ({'integer list' if type(value) is tuple else 'whole number'})"

@@ -297,6 +297,23 @@ builds above predate the changes.
   [Measurement checks](../tests/test_spoken_measurements.py) ·
   [Chat checks](../tests/test_separating_measurement.py)
 
+- A speaker can show the same event in words and in a shorter local
+  notation. Aura compares the values across paired records to find a
+  unique mapping from slots to measured roles. She can then interpret
+  rows with only the shorthand, including reordered keys. The calculation
+  and its check cases cannot break a tie. The stored procedure retains the
+  evidence so a later process can reconstruct the mapping and fill one
+  blank result. In a local SQLite trial a second Python process checked 20
+  new inputs and declined four malformed requests. The current grammar
+  needs at least two paired training events, whole numbers and a consistent
+  set of keys or positions. A separate exhaustive comparison covered
+  two binary events with three inputs and one output. All 576 unique
+  mappings agreed with enumeration. All 4,800 ambiguous cases stayed
+  open. Those counts test the mapping step alone. A transfer test
+  learned from a log of arrivals and departures and checked the result
+  on a gauge reporting gains and losses. Signed verification remains open.
+  [Reading and reuse checks](../tests/test_learned_layout.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

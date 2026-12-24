@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 
 from core.language.quantity_relations import require_point_observations
+from core.learning.learned_layout import LearnedLayout
 
 # Whole words and signed integers only. Splitting a range, a code or a
 # decimal into observations would change what the person actually supplied.
@@ -39,6 +40,12 @@ class PassageReading:
     recovered_frame: bool = False
     units: tuple[str, ...] = ()
     ordered_rows: bool = False
+    layout: LearnedLayout | None = None
+
+    def reported_row(self, values: list[int], result: int) -> str:
+        if self.layout:
+            return self.layout.encode(dict(zip(self.roles, (*values, result), strict=True)))
+        return f"({', '.join(map(str, values))}) -> {result}."
 
     def evidence(self) -> dict:
         """Each pair is a half-open character interval in the original turn."""
@@ -48,6 +55,7 @@ class PassageReading:
                 "repairs": [list(span) for span in self.repairs]} if self.roles else {}),
             **({"recovered_frame": "unique_units_and_direction"} if self.recovered_frame else {}),
             **({"ordered_rows": True} if self.ordered_rows else {}),
+            **(self.layout.evidence() if self.layout else {}),
             **({"question_span": list(self.question_span)} if self.question_span else {}),
             **({"correspondences": [
                 {"question_role": alias, "observed_role": name, "span": [a, b]}
