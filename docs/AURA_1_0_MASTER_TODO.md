@@ -52,6 +52,14 @@ function. This covers explicitly linked pure calculations with one required
 scalar result and the existing documented operand grammar.
 [Owner chat and refusal cases](../tests/test_documented_composition.py)
 
+The task engine also saves the chosen bindings, the source of each
+input and the scalar returned by each step. A second engine loaded
+the interrupted plan from disk, checked the first result and completed
+the two remaining calculations under the original owner's scope.
+Changing a role, a dependency, a receipt or the result invalidated
+replay in local tests. These tests used an isolated orchestrator.
+[Task recovery checks](../tests/test_task_documented_computation.py)
+
 ### December 24 policies from described trials
 
 An owner can describe trials, list the available controls separately

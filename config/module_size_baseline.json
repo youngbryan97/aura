@@ -22,8 +22,8 @@
       "max_class_methods": 57
     },
     "core/agency/autonomous_task_engine.py": {
-      "lines": 2974,
-      "max_class_methods": 56
+      "lines": 2918,
+      "max_class_methods": 53
     },
     "core/agency/task_commitment_verifier.py": {
       "lines": 1405,

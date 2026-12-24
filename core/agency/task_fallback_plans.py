@@ -876,6 +876,8 @@ class _BuildsAPlanWithoutTheModel:
 
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Compile complete registered clauses against current declared operation contracts."""
+        from core.agency.task_documented_computation import calculation_contract
+        from core.cognition.documented_composition import LinkedReading, linked_computations, references_result
         from core.cognition.inquiry_sources import share_inquiry_sources
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
         from core.cognition.operation_requests import (
@@ -917,8 +919,12 @@ class _BuildsAPlanWithoutTheModel:
             parts = clauses.parts if clauses is not None else (goal,)
             if len(parts) > self.MAX_STEPS:
                 groups = ()
+            elif clauses is not None and references_result(goal) and (linked := linked_computations(clauses, catalog)):
+                groups = tuple([item] for item in linked)
             else:
                 groups = tuple(read_part(part) for part in parts)
+                if references_result(goal) and any(item.effect_scope == "pure_compute" for item in groups[0]):
+                    return open_plan("A requested result could not be matched to its declared input.")
         if groups and not any(groups):
             return None
 
@@ -963,12 +969,22 @@ class _BuildsAPlanWithoutTheModel:
                 return open_plan("The operation inputs could not be retained for execution.")
             if len(groups) > 1 and contract.effect_scope not in {"read_only", "pure_compute"}:
                 return open_plan("This set includes an effect that needs its own operation.")
-            steps.append(TaskStep(
+            step = TaskStep(
                 step_id, f"Perform the observed {reading.operation} operation", reading.name,
                 reading.arguments, _what_it_has_to_come_to(contract.effect_scope),
                 depends_on=dependencies, bound_operation_digest=contract.digest,
                 inquiry_source=reading.inquiry_source, asked=parts[index],
-            ))
+            )
+            if isinstance(reading, LinkedReading):
+                step.depends_on = [steps[prior].step_id for prior in reading.prerequisites]
+                step.result_bindings = {key: ResultBinding(steps[prior].step_id, output)
+                                        for key, prior, output in reading.inputs}
+                step.calculation_output = reading.output
+                try:
+                    step.bound_operation_digest = calculation_contract(plan_id, goal, step, reading.registration)
+                except (TypeError, ValueError):
+                    return open_plan("The calculation's input or output declaration changed.")
+            steps.append(step)
             if open_steps.intersection(dependencies):
                 open_steps.add(step_id)
         if len(open_steps) == len(steps):
