@@ -1,0 +1,216 @@
+"""Connect requested pure computations through explicit, typed result references."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
+
+from core.agency.task_result_bindings import registered_result_input, registered_result_port
+from core.cognition.described_operation import _intent, registered_description_contract
+from core.cognition.explicit_role_addresses import noun_phrase_role
+from core.cognition.invoking_herself import _validated_skill_arguments, result_form_of
+from core.cognition.operation_requests import (
+    OperationClauses,
+    OperationReading,
+    read_operations,
+    registered_operation_contract,
+)
+from core.cognition.procedure import _same_constant
+from core.language.action_authority import action_source
+from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.runtime.tool_result_contracts import tool_execution_outcome
+from core.voice.duplex.spoken_form import two_digit_ordinal
+
+_REFERENCE = re.compile(
+    r"\s+(?:using|with|and)\s+(?:the\s+(?P<prior>[\w-]+)\s+result|result\s+(?P<number>[1-9]\d?))\s+as\s+", re.I,
+)
+_META = {"ok", "success", "status", "effect_verified", "verification", "message"}
+_SCALARS = (int, bool, float)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LinkedReading(OperationReading):
+    """The raw result of a step is never reparsed as a request."""
+
+    inputs: tuple[tuple[str, int, str], ...]
+    output: str
+    identity: str
+    resolved_identity: str = ""
+
+
+def _identity(name: str, registration: Any, arguments: dict[str, Any], words: str) -> str:
+    if registered_description_contract(registration, name) is None:
+        raise ValueError("The documented role mapping is unavailable.")
+    contract = registered_operation_contract(name, registration, arguments, words)
+    if contract.effect_scope != "pure_compute":
+        raise ValueError("Only pure computations may be linked.")
+    declared = getattr(registration, "skill_class", None) or getattr(registration, "instance", None)
+    if (getattr(declared, "effect_scope", None) != contract.effect_scope
+            or getattr(declared, "result_model", None) is not result_form_of(registration)):
+        raise ValueError("The implementation and published contract disagree.")
+    return canonical_request_hash([contract.digest, getattr(registration, "description", ""),
+                                   getattr(declared, "description", "")])
+
+
+def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
+    scope = action_source(part)
+    if not scope.allows(0, len(part)):
+        raise ValueError("This clause does not direct a computation.")
+    matches = [match for match in _REFERENCE.finditer(part)
+               if all(match.end() <= a or b <= match.start() for a, b in scope.quoted)]
+    if not matches:
+        return None
+    links = {}
+    for i, match in enumerate(matches):
+        prior = (match["prior"] or "").casefold()
+        ordinal = (int(match["number"]) if match["number"] else
+                   index if prior == "previous" else two_digit_ordinal(prior))
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(part)
+        label = part[match.end():end].strip().removesuffix(".")
+        role = noun_phrase_role(label)
+        if (not ordinal or not 1 <= ordinal <= index or not role or role in links
+                or not re.fullmatch(r"[\w ’'-]+", label)):
+            raise ValueError("A link needs one earlier result and one declared input role.")
+        links[role] = ordinal - 1
+    return part[:matches[0].start()].strip(), links
+
+
+def references_result(text: str) -> bool:
+    """Preserve an explicit reference when a simpler reading could otherwise drop it."""
+    if not _REFERENCE.search(text):
+        return False
+    scope = action_source(text)
+    return scope.allows(0, len(text)) and any(
+        all(m.end() <= a or b <= m.start() for a, b in scope.quoted) for m in _REFERENCE.finditer(text)
+    )
+
+
+def _documented_request(
+    text: str, catalog: Mapping[str, Any], links: dict[str, int],
+) -> tuple[str, dict[str, Any], dict[str, str]]:
+    readings = read_operations(text, catalog)
+    if readings:
+        if len(readings) != 1:
+            raise ValueError("More than one tool matches this request.")
+        reading, = readings
+        name = reading.name
+        contract = registered_description_contract(reading.registration, name)
+        if (contract is None or reading.effect_scope != "pure_compute" or reading.operation != name
+                or reading.observation is not None or reading.inquiry_source):
+            raise ValueError("Only documented computations can supply values.")
+        args = dict(reading.pending.observed) if reading.pending else reading.arguments
+        if args is None:
+            raise ValueError("The template did not bind the supplied arguments.")
+        return name, args, contract[2]
+    # A clause whose every operand is a reference has no literal for
+    # read_operations to bind. Require the entire remaining directive.
+    target = _intent(text) if links else None
+    if target is None:
+        raise ValueError("The computation is incomplete.")
+    candidates = [(name, contract[2]) for name, reg in catalog.items()
+                  if (contract := registered_description_contract(reg, name))
+                  and _intent(contract[1].partition(".")[0]) == target and contract[2].keys() == links.keys()]
+    if len(candidates) != 1:
+        raise ValueError("A computation must select exactly one registered contract.")
+    name, roles = candidates[0]
+    return name, {}, roles
+
+
+def linked_computations(
+    clauses: OperationClauses, catalog: Mapping[str, Any],
+) -> tuple[LinkedReading, ...] | None:
+    """Check the whole plan before dispatch. Every link points strictly backwards."""
+    if clauses.denied or not 2 <= len(clauses.parts) <= 12 or not any(_REFERENCE.search(p) for p in clauses.parts):
+        return None
+    steps: list[LinkedReading] = []
+    try:
+        for i, part in enumerate(clauses.parts):
+            request, links = _split(part, i) or (part, {})
+            name, args, roles = _documented_request(request, catalog, links)
+            registration = catalog[name]
+            if (not links.keys() <= roles.keys() or set(args) & {roles[r] for r in links}
+                    or set(args) | {roles[r] for r in links} != set(roles.values())):
+                return None
+            fields = result_form_of(registration)
+            if fields is None or len(outputs := fields.model_fields.keys() - _META) != 1:
+                return None
+            output, = outputs
+            field = fields.model_fields[output]
+            if field.annotation not in _SCALARS or not field.is_required() or field.alias or field.validation_alias:
+                return None
+            inputs = []
+            for role, source in links.items():
+                prior = steps[source]
+                port = registered_result_port(prior.registration, prior.output)
+                if registered_result_input(registration, roles[role]) is not port.annotation:
+                    return None
+                inputs.append((roles[role], source, prior.output))
+            dependencies = tuple(sorted(set(clauses.dependencies(i)) | set(links.values())))
+            if any(not 0 <= prior_index < i for prior_index in dependencies):
+                return None
+            steps.append(LinkedReading(
+                name, registration, name, "pure_compute", args, "", inputs=tuple(inputs), output=output,
+                prerequisites=dependencies,
+                identity=canonical_request_hash([_identity(name, registration, args, part), inputs, output, dependencies]),
+            ))
+    except (TypeError, ValueError):
+        return None
+    return tuple(steps) if any(step.inputs for step in steps) else None
+
+
+def resolve_computation(
+    step: LinkedReading, part: str, prior: list[dict[str, Any] | None],
+) -> LinkedReading:
+    """Validate the observed values after substitution and before ordinary authorization."""
+    if step.arguments is None or step.resolved_identity or step.identity != canonical_request_hash([
+        _identity(step.name, step.registration, step.arguments, part), step.inputs, step.output, step.prerequisites,
+    ]):
+        raise ValueError("The admitted computation changed.")
+    given = dict(step.arguments)
+    for key, ordinal, output in step.inputs:
+        if not 0 <= ordinal < len(prior):
+            raise ValueError("A required operation was not observed.")
+        values = prior[ordinal]
+        if values is None or output not in values or type(values[output]) is not registered_result_input(step.registration, key):
+            raise ValueError("A required scalar result was unavailable.")
+        given[key] = values[output]
+    checked, _ = _validated_skill_arguments(step.registration, given=given, inquiry="")
+    if checked is None or not _same_constant(checked, given):
+        raise ValueError("The next computation cannot accept those exact values.")
+    return replace(step, arguments=checked, resolved_identity=_identity(step.name, step.registration, checked, part))
+
+
+def check_invocation(step: LinkedReading, part: str) -> None:
+    from core.cognition.invoking_herself import discoverable_skills
+
+    if (step.arguments is None or not step.resolved_identity or discoverable_skills().get(step.name) is not step.registration
+            or step.resolved_identity != _identity(step.name, step.registration, step.arguments, part)):
+        raise ValueError("The proposed invocation no longer matches its registration.")
+
+
+def verified_scalar(registration: Any, output: str, result: Mapping[str, Any]) -> Any:
+    """Check the result against the producer's actual field and model constraints."""
+    if (not isinstance(result, Mapping) or result.get("ok") is not True or result.get("effect_verified") is not True
+            or result.get("truncated") or result.get("simulated") or result.get("success", True) is not True
+            or tool_execution_outcome(result) != "ok"):
+        raise ValueError("The calculation was not verified.")
+    port = registered_result_port(registration, output)
+    model = result_form_of(registration)
+    if model is None or port.annotation not in _SCALARS:
+        raise ValueError("The output declaration changed.")
+    value = port.capture(result, max_bytes=1024)
+    checked = model.model_validate({k: result[k] for k in model.model_fields if k in result}, strict=True)
+    if (not _same_constant(getattr(checked, output), value) or isinstance(value, float) and not math.isfinite(value)):
+        raise ValueError("The returned value failed the declared constraints.")
+    return value
+
+
+def capture_computation(step: LinkedReading, result: Mapping[str, Any]) -> tuple[Any, str]:
+    """Take a typed observation directly from the governed execution."""
+    value = verified_scalar(step.registration, step.output, result)
+    port = registered_result_port(step.registration, step.output)
+    evidence = canonical_request_hash([step.identity, step.arguments, step.inputs, port.identity(), value])
+    return value, evidence

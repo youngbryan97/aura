@@ -59,8 +59,7 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
     requested = requested_predicates(document)
     denied = denied_predicates(document)
     if len(sentences) > 1:
-        sentence_roots = {sentence.root.i for sentence in sentences}
-        if denied or not sentence_roots <= requested:
+        if denied:
             return None
         starts = [0, *(_back(written, sentence.start_char - ahead) for sentence in sentences[1:])]
         parts: list[str] = []
@@ -78,7 +77,18 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
             part = said[start:stop].strip()
             if not part:
                 return None
-            if (requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}
+            if sentence.root.i not in requested:
+                # Repetition can retag a leading imperative as a proper noun.
+                # Reparse that entire sentence alone, requiring the same
+                # verb as an earlier directive and no other reading.
+                if (first != sentence.root or first.pos_ not in {"NOUN", "PROPN"}
+                        or not any(s.root.i in requested and s.root.lower_ == first.lower_ for s in sentences[:index])
+                        or requested.intersection(range(sentence.start, sentence.end))):
+                    return None
+                clauses = _operation_clauses(part, recover_order=False, allow_single=True)
+                if clauses is None or clauses.denied or clauses.parts != (part,):
+                    return None
+            elif (requested.intersection(range(sentence.start, sentence.end)) == {sentence.root.i}
                     and not _has_leading_qualification(part) and not _qualification_markers(sentence, requested)):
                 clauses = OperationClauses((part,))
             else:

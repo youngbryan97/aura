@@ -10,6 +10,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.cognition.documented_composition import LinkedReading, linked_computations, references_result, resolve_computation
 from core.cognition.inquiry_sources import share_inquiry_sources
 from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import (
@@ -212,6 +213,11 @@ def _read_operation_group(
     file_registration = catalog.get(FileOperationSkill.name)
     readings: list[GroupMember] = []
     member_indices: list[int] = []
+    if not clauses.denied and references_result(said):
+        if len(clauses.parts) <= _MAX_GROUP_MEMBERS and (steps := linked_computations(clauses, catalog)):
+            return False, tuple(zip(clauses.parts, steps, strict=True))
+        if any(item.effect_scope == "pure_compute" for item in _read_operations(clauses.parts[0], catalog)):
+            return "Which earlier numeric or Boolean result supplies each input? I couldn't match the complete request."
     for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
         prerequisites = tuple(sorted({member_indices[prior] for prior in clauses.dependencies(index)}))
         identified = [item for item in _read_operations(part, catalog)
@@ -440,6 +446,9 @@ async def _execute_operation_group(
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
+                     **({"contract_digest": reading.identity, "linked_inputs": [
+                         {"input": key, "source": source + 1, "output": port} for key, source, port in reading.inputs
+                     ]} if isinstance(reading, LinkedReading) else {}),
                      **({"prerequisites": [index + 1 for index in reading.prerequisites]} if reading.prerequisites else {}),
                      **({"computation": operation.computation_name,
                          "source_clause_digest": sha256(operation.source_clause.encode()).hexdigest()}
@@ -485,6 +494,16 @@ async def _execute_operation_group(
                         )
                     elif isinstance(operation, ResultComputation):
                         output = await _compute_from_results(operation, outputs, requested_ports.get(ordinal, ()))
+                    elif isinstance(operation, LinkedReading):
+                        try:
+                            resolved = await asyncio.to_thread(
+                                resolve_computation, operation, clause, [item.calculation_outputs for item in outputs],
+                            )
+                        except (TypeError, ValueError):
+                            output = OperationOutput("The available values don't meet this calculation's input requirements.",
+                                                     status="operation_input_unavailable")
+                        else:
+                            output = await execute_bound_operation(clause, resolved, body_limit=body_limit)
                     elif "file_text" in requested_ports.get(ordinal, ()):
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_file_text=True)
                         if not display_source_text and output.status == "bound_file_observed":
@@ -781,7 +800,9 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
             if not identified_inquiries or (prior is not None and completes_arguments(prior, recovered)):
                 return await run_bound_inquiry(said, bound=retention, remember=True)
     asked: tuple[Asked, ...] | None = None
-    if (identified_count != 1 or requires_prior) and (group := await _group_in(said)) is not None:
+    if (identified_count != 1 or requires_prior or references_result(said)) and (group := await _group_in(said)) is not None:
+        if isinstance(group, tuple) and isinstance(group[1][0][1], LinkedReading):
+            return await _serve_operation_group(said, group)
         asked = () if requires_prior else await _asked_in_any_words(said, NOTHING_NAMED)
         if not is_fuller(said, asked, group):
             if (response := await _serve_operation_group(said, group)) is not None:

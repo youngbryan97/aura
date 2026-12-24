@@ -38,6 +38,20 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 24 linked calculations in ordinary requests
+
+An owner can use a previous or numbered result as a named input to
+another registered calculation. Several results can feed the same step.
+The reader checks the complete request against the current descriptions
+and schemas before the first dispatch. Each capability still passes
+through ordinary governance. The delivered number or Boolean comes from
+the checked field of the returned record. Text describing the result
+cannot supply a later input. The capability must attest to its computation.
+Schema checks alone cannot prove that an implementation computes the right
+function. This covers explicitly linked pure calculations with one required
+scalar result and the existing documented operand grammar.
+[Owner chat and refusal cases](../tests/test_documented_composition.py)
+
 ### December 24 policies from described trials
 
 An owner can describe trials, list the available controls separately

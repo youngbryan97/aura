@@ -556,9 +556,11 @@ def _skill_meta_for(name: str) -> Any:
         from core.container import get_container
         from core.service_names import ServiceNames
 
-        engine = get_container().try_get(ServiceNames.CAPABILITY_ENGINE)
-        skills = getattr(engine, "skills", None) or {}
-        return skills.get(name)
+        engine = get_container().peek(ServiceNames.CAPABILITY, default=None)
+        if engine is None:
+            return None
+        # Authority checks must not start discovery or construct a service.
+        return engine.registered_skill_snapshot(name)
     except _REGISTRY_LOOKUP_FAILURES as exc:
         logger.debug(
             "the capability registry holds no declaration for this skill (%s: %s)",
