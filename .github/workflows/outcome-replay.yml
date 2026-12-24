@@ -55,6 +55,7 @@ on:
       - core/learning/ordered_observations.py
       - core/learning/tabular_observations.py
       - core/cognition/browser_table_observation.py
+      - core/making/experiment_browser.py
       - core/skills/browser_measurements.py
       - core/skills/browser_measurement_receipt.py
       - core/learning/learned_layout.py
@@ -79,6 +80,32 @@ on:
 permissions:
   contents: read
 jobs:
+  sandboxed-measurements:
+    # Exercise the same sandboxed browser launcher as the desktop build.
+    # On the Ubuntu runner the browser closed before any table was read.
+    runs-on: macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0 snowballstemmer==3.0.1 \
+            playwright==1.58.0 Pillow==12.2.0 scipy==1.17.1 psutil==7.2.2
+          python -m playwright install chromium
+      - name: Reopen the measured table and check the derived rule
+        run: |
+          export AURA_STATE_ROOT="$RUNNER_TEMP/browser-measurement-state"
+          export AURA_LOG_DIR="$RUNNER_TEMP/browser-measurement-logs"
+          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
+            --junitxml=browser-measurements.xml tests/test_browser_measurements.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sandboxed-measurements
+          path: browser-measurements.xml
   replay:
     # Playwright 1.58.0 has Chromium dependencies for Ubuntu 24.04.
     runs-on: ubuntu-24.04
@@ -129,7 +156,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/browser-trial-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-browser.xml \
             tests/test_browser_observation_trials.py tests/test_scaled_pixel_trials.py tests/test_palette_pixel_trials.py \
-            tests/test_route_fragments.py tests/test_extra_controls.py tests/test_browser_measurements.py
+            tests/test_route_fragments.py tests/test_extra_controls.py
       - uses: actions/upload-artifact@v4
         with:
           name: outcome-replay

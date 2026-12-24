@@ -47,3 +47,4 @@ def test_browser_measurements_support_a_fresh_numerical_application():
 def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
     result = asyncio.run(learn(document))
     assert not result["ok"] and result["effect_verified"] is False and "receipt" not in result, result
+    assert "unavailable" not in result["error"] and "time limit" not in result["error"], result
