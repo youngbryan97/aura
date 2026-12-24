@@ -422,3 +422,52 @@ changed. The runs were started at 11:23 on 23 December, and their own check of t
 before a question was asked. It was fitted again on the same 898 invented examples (`core/understanding/examples.py`), in a copy of her
 that was asked nothing. None of the examples comes from a benchmark. The last of the practice runs, at `70e7387ca`, had gone without
 this reader. The one before it had it.
+
+### What is given beside each answer, and how strictly it was marked
+
+*Written on 23 December at 23:30. IFBench is under way, no question of MATH-500, BBEH Mini, MuSR or MMLU-Pro has been asked of the
+whole of her at this commit, and no score of the second asking has been worked out.* The headline counts stay as they are set above.
+This adds what a reader needs to check them.
+
+**What made the answer.** Each published line will say what wrote the reply: her language model, one of her exact programs, a passage
+from her library, or a mix of them. It will say how many times her model was asked, and what her app changed in the text afterward. All
+of this is read from the record kept with the reply.
+
+**How strictly it was marked.** A grader that accepts another way of writing the same answer has made a choice, and a reader should see how much hangs on
+it. So a second, stricter count goes beside each headline:
+
+| Benchmark | Headline | Stricter or looser count beside it |
+|---|---|---|
+| MATH-500 | the `grading` package of PRM800K, which takes 0.5 for 1/2 | the last boxed answer is the key, character for character, spaces aside |
+| BBEH Mini | its authors' rule, which takes `(A)` for `A` and 3.0 for 3 | the answer its authors' rule reads out of the reply is the key itself |
+| IFBench | loose, as its authors report | strict, on the reply as it stands |
+| SimpleQA | October's rule | the second reading described above, which is looser |
+| MuSR and MMLU-Pro | October's rule | the second reading, which looks past bold marks and a colon, and is looser |
+| Planning | the plan is carried out and has to reach the goal | none is needed |
+
+No answer is marked by hand, and no language model marks one. The same counts are given for her model alone, on the benchmarks it was asked.
+
+**What it was marked against.** These are the files, by SHA-256. Anyone who has them can mark the published answers again.
+
+| File | Version | SHA-256 |
+|---|---|---|
+| MATH-500 `test.jsonl` | | `35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132` |
+| IFBench `IFBench_test.jsonl` | `1c40f0c` | `d2ada7da94a38cfe406351614c4e686846ed2da6d1b339db95fa5ead19554a4a` |
+| BBEH Mini `data.json` | | `14e77b3d6be68faa008d268abf53b1f8d2420ffdd762504a304dafc3f8d43026` |
+| SimpleQA `simple_qa_test_set.csv` | | `feee3f7e7db3617e94e8fcf1977b756ec420ef8568f4e0fcbbe0e92e9d5fc032` |
+| MMLU-Pro `test-00000-of-00001.parquet` | `b189ec7` | `0e24a191921c2f453518a537a8b2117bd137e7714d4ef1565e9ba06c1ecb9ad8` |
+| MuSR `murder_mystery.csv` | `7c365b4` | `ce19b6dc0b953f698e79528c72705804bc97e772a4303734808971f63ce233a7` |
+| MuSR `object_placements.csv` | `7c365b4` | `98cd17d2c9ea53664e274365e901c90dfcaa40d17547dfbd369f1cd26fd2a81c` |
+| MuSR `team_allocation.csv` | `7c365b4` | `ddbef3bb61857a7cc3b73db62fac4605679e1b7ff4357d57fdfcf91f7caaa1f8` |
+| PlanBench, Blocksworld | `fc638a1` | `8dd4ce10bf082b580720a91001ae77b4cdc611e79122760fa6673186b28a3e21` |
+| PlanBench, Mystery Blocksworld | `fc638a1` | `11fc76918332cce89be6211475bc4afd100334f3777f66ca7b2c60c7b34825ed` |
+
+The questions are picked by `chosen` in `tools/run_g12_whole.py`, from the order given above. The 200 new planning puzzles come from
+`tools/new_planning_puzzles.py` with the whole hash of commit `1afc2b476` as the seed.
+
+**What she was sent.** Both arms get the same words: the question, and for MATH-500 and BBEH Mini the one line their runners add
+(`INSTRUCTION` in `tools/run_g12_math500.py`, `BBEH_SUFFIX` in `tools/run_g09_organ.py`). MuSR and MMLU-Pro are worded as in
+`tools/run_general_reasoning.py`. For her model alone that is all of it, inside the model's own chat
+template. The whole of her gets them as a message in a new conversation, and her app builds what her model then reads. That text
+differs from question to question, and it was not kept. The code that builds it is in this repository at the commit named on each line,
+and one full example, for a question made up for the purpose, will go out with the answers.
