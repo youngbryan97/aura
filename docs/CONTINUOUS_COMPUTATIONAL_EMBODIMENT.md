@@ -1100,3 +1100,27 @@ test](../tests/test_browser_observation_trials.py) reopens Chromium
 and the store for each attempt. These small tasks share a resettable
 browser and a visible text goal. The results establish specific routes.
 The full transition models remain unresolved.
+
+### Checking a goal directly from pixels
+
+An owner can supply a color, minimum connected area in viewport pixels and
+an optional channel tolerance. The exact statement is converted to a typed
+[visual predicate](../core/cognition/pixel_goal.py). A screenshot alone
+supplies both the trial locations and the observation that satisfies the
+goal. The latter is evaluated independently by measuring connected regions.
+Two small disconnected regions cannot be added to meet the threshold.
+
+In the [browser test](../tests/test_browser_observation_trials.py), the
+starting canvas contains two possible locations. The successful route
+changes the canvas twice and reaches a region of the requested color.
+A wrong branch displays enough pixels in total but splits them across two
+regions, so it cannot satisfy the condition. The checked route is replayed
+in a fresh browser context, and a separate final screenshot confirms the
+same terminal observation. A [chat test](../tests/test_chat_binding_clarification.py)
+delivers the one-action variant through the registered skill without a
+language generation call.
+
+The goal concerns the displayed pixels. Claims about what an application
+stored, whether a visual element is an intended control, and the complete
+set of possible actions require their own evidence. This instrument
+keeps the action inventory open.

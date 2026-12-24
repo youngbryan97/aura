@@ -1106,3 +1106,72 @@ def test_reacquire_separately_authored_workflows_from_a_goal_and_page(tmp_path):
             assert warm["acquisition"]["visits"] <= cold["acquisition"]["visits"]
 
     asyncio.run(run())
+
+
+def test_pixel_color_goal_reads_connected_area_and_canonical_rgb():
+    import io
+    from PIL import Image, ImageDraw
+    from core.cognition.pixel_goal import PixelColorGoal, pixel_goal_matches, read_pixel_goal
+
+    goal = read_pixel_goal("The viewport should contain a connected region of color #AA3300 covering at least 1200 pixels.")
+    assert goal == PixelColorGoal(kind="pixel_color_region", color="#aa3300", minimum_pixels=1200)
+    image = Image.new("RGB", (100, 100), "#ffffff")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((4, 4, 29, 29), fill="#aa3300")
+    draw.rectangle((64, 64, 90, 90), fill="#aa3300")
+
+    def png():
+        stream = io.BytesIO()
+        image.save(stream, format="PNG")
+        return stream.getvalue()
+
+    # The total area exceeds 1200. Neither connected region does.
+    assert not pixel_goal_matches(png(), (100, 100), goal)
+    draw.rectangle((3, 3, 39, 37), fill="#aa3300")
+    assert pixel_goal_matches(png(), (100, 100), goal)
+    with pytest.raises(ValueError, match="dimensions"):
+        pixel_goal_matches(png(), (101, 100), goal)
+    for bad in ("The page should show #aa3300.", "The page should not show a region of #aa3300 of at least 1200 pixels.",
+                "The page should contain a region of #aa3300 covering at least 0 pixels."):
+        with pytest.raises(ValueError):
+            read_pixel_goal(bad)
+
+
+def test_acquires_and_replays_a_route_to_a_pixel_only_terminal_condition(tmp_path):
+    from core.cognition.pixel_goal import read_pixel_goal
+
+    async def run():
+        markup = """
+            <canvas width=450 height=200></canvas>
+            <script>
+            const canvas = document.querySelector('canvas'), ctx=canvas.getContext('2d');
+            const paint = (x,y,w,h,color) => {ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
+            let step=0;
+            paint(32,40,60,60,'#3355cc'); paint(260,40,60,60,'#449955');
+            function blocked(){
+                ctx.clearRect(0,0,450,200);
+                paint(20,30,34,34,'#ea3511'); paint(350,30,34,34,'#ea3511');
+            }
+            canvas.onclick=e=>{
+                if(step===0 && e.offsetX>260 && e.offsetX<320){
+                    step=1; ctx.clearRect(0,0,450,200);
+                    paint(90,45,70,70,'#ab4488');
+                    paint(300,45,60,60,'#224488');
+                }else if(step===1 && e.offsetX>90 && e.offsetX<160){
+                    step=2; ctx.clearRect(0,0,450,200);
+                    paint(120,35,76,76,'#ea3511');
+                }else{step=3;blocked();}
+            };
+            </script>"""
+        goal = read_pixel_goal("The screen must show a region of #ea3511 covering at least 2000 pixels.")
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            result = await run_browser_observation_trial(fresh, load, observation="pixels", surface_goal=goal)
+            assert result["status"] == "verified", result
+            assert result["instrument"] == "viewport_pixels" and result["goal_observation"] == "pixel_color_region"
+            assert result["replay"]["reason"] == "goal_confirmed" and len(result["replay"]["actions"]) == 2
+            assert result["acquisition"]["model"]["status"] == "unresolved"
+            assert result["goal_sha256"] == canonical_request_hash(goal.model_dump(mode="json"))
+            with pytest.raises(ValueError, match="screenshot instrument"):
+                await run_browser_observation_trial(fresh, load, observation="controls", surface_goal=goal)
+
+    asyncio.run(run())

@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from core.cognition.pixel_goal import PixelColorGoal, read_pixel_goal
 from core.cognition.surface_goal import AllSurfaceGoals, SurfaceGoal, VisibleTextGoal, read_surface_goal
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.runtime.argument_types import ArgumentType, LocatedAction
@@ -73,7 +74,19 @@ class BrowserAdaptiveTrialSpec(BrowserSurfaceTrialSpec):
         return value
 
 
-_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec | BrowserAdaptiveTrialSpec)
+class BrowserPixelSurfaceTrialSpec(_BrowserTrialDocument):
+    observation: Literal["pixels"]
+    surface_goal: PixelColorGoal
+    close_inventory: Literal[False] = False
+
+    @field_validator("surface_goal", mode="before")
+    @classmethod
+    def read_goal_words(cls, value: Any) -> Any:
+        return read_pixel_goal(value) if isinstance(value, str) else value
+
+
+_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec
+                     | BrowserAdaptiveTrialSpec | BrowserPixelSurfaceTrialSpec)
 
 
 def _trial_source(value: str) -> dict[str, Any]:
@@ -83,7 +96,11 @@ def _trial_source(value: str) -> dict[str, Any]:
     words, separator, document = value.partition("\n")
     if not separator or not document.lstrip().startswith("<"):
         raise ValueError("Supply a goal line followed by an offline HTML document.")
-    goal = read_surface_goal(words)
+    try:
+        goal = read_surface_goal(words)
+    except ValueError:
+        read_pixel_goal(words)
+        return {"surface_goal": words, "document": document, "observation": "pixels"}
     return {"surface_goal": words, "document": document, **({"observation": "adaptive"} if _text_only(goal) else {})}
 
 
@@ -106,9 +123,8 @@ class BrowserWorkflowInput(BaseModel):
 class BrowserWorkflowSkill(BaseSkill):
     name = "browser_workflow"
     description = ("Learn the controls and state transitions of a supplied offline browser document. "
-                   "Explore its native controls, discover a route to an explicitly supplied storage or visible surface goal "
-                   "and verify that route in a fresh isolated context. For a storage goal, observation set to pixels "
-                   "discovers trial locations from the rendered viewport.")
+                   "Discover a route to an explicitly supplied stored record, visible surface state or measured "
+                   "pixel region and verify it in a fresh isolated context. Pixel trials discover locations in screenshots.")
     input_model = BrowserWorkflowInput
     effect_scope = "sandboxed_compute"
     timeout_seconds = 150.0
@@ -143,11 +159,15 @@ class BrowserWorkflowSkill(BaseSkill):
                 instrument = "viewport_pixels"
         else:
             goal_args = {"surface_goal": spec.surface_goal}
+            completion = "the requested visible surface state"
             if isinstance(spec, BrowserAdaptiveTrialSpec):
                 goal_args["observation"] = spec.observation
                 instrument = "adaptive"
+            elif isinstance(spec, BrowserPixelSurfaceTrialSpec):
+                goal_args["observation"] = spec.observation
+                instrument = "viewport_pixels"
+                completion = "the requested connected color region"
             goal_identity = spec.surface_goal.model_dump(mode="json")
-            completion = "the requested visible surface state"
         try:
             async with open_experiment_browser() as browser:
                 async def load(page: Any) -> Any:

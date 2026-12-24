@@ -14,6 +14,8 @@ on:
       - core/cognition/observed_task_learning.py
       - core/cognition/observed_route_memory.py
       - core/cognition/visual_probes.py
+      - core/cognition/pixel_goal.py
+      - core/skills/browser_workflow.py
       - tests/test_observed_task_learning.py
       - core/cognition/browser_observation_trials.py
       - core/cognition/browser_surface_observation.py

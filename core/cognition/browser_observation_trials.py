@@ -24,6 +24,7 @@ from core.cognition.finite_trace_acquisition import (
 )
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation
 from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+from core.cognition.pixel_goal import PixelColorGoal, pixel_goal_matches
 from core.cognition.procedure import Precondition
 from core.cognition.surface_goal import AllSurfaceGoals, ControlStateGoal, SurfaceCondition, SurfaceGoal, VisibleTextGoal
 from core.cognition.observed_task_learning import (
@@ -113,7 +114,7 @@ class _Episode:
     def __init__(
         self, context_factory: Callable[[], AbstractAsyncContextManager[Any]],
         load: Callable[[Any], Awaitable[Any]], key: str | None, value: str | None,
-        *, surface_goal: SurfaceGoal | None = None,
+        *, surface_goal: SurfaceGoal | PixelColorGoal | None = None,
     ) -> None:
         self.factory, self.load = context_factory, load
         self.key, self.value = key, value
@@ -262,6 +263,13 @@ class _PixelEpisode(_Episode):
             proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
         if self.surface_goal is None:
             reached = await self.matches_stored_goal()
+        elif isinstance(self.surface_goal, PixelColorGoal):
+            try:
+                reached = await asyncio.to_thread(
+                    pixel_goal_matches, image, (viewport["width"], viewport["height"]), self.surface_goal,
+                )
+            except (OSError, ValueError) as exc:
+                raise TraceReadStopped("unconfirmed_pixel_goal", {}) from exc
         else:
             _, _, reached = await super().read(text_only=True)
         self.check_scope()
@@ -354,7 +362,7 @@ async def run_browser_observation_trial(
     context_factory: Callable[[], AbstractAsyncContextManager[Any]],
     load: Callable[[Any], Awaitable[Any]],
     *, storage_key: str | None = None, expected_value: str | None = None,
-    surface_goal: SurfaceGoal | None = None, observation_budget: int = 24,
+    surface_goal: SurfaceGoal | PixelColorGoal | None = None, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
     memory: FiniteOutcomeMemory | None = None,
     observation: Literal["controls", "pixels", "adaptive"] = "controls",
@@ -381,13 +389,15 @@ async def run_browser_observation_trial(
         goal_identity = [storage_key, expected_value]
     else:
         if (storage_key is not None or expected_value is not None
-                or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals))):
+                or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals, PixelColorGoal))):
             raise ValueError("expected one admitted surface goal")
         goal_identity = surface_goal.model_dump(mode="json")
     if observation not in ("controls", "pixels", "adaptive"):
         raise ValueError("unknown observation instrument")
-    if observation == "pixels" and (close_inventory or surface_goal is not None):
-        raise ValueError("pixel trials need an independent storage goal and an open inventory")
+    if isinstance(surface_goal, PixelColorGoal) and observation != "pixels":
+        raise ValueError("a pixel goal requires the screenshot instrument")
+    if observation == "pixels" and (close_inventory or (surface_goal is not None and not isinstance(surface_goal, PixelColorGoal))):
+        raise ValueError("pixel trials require an independent stored or pixel goal and an open inventory")
     if observation == "adaptive":
         conditions = surface_goal.conditions if isinstance(surface_goal, AllSurfaceGoals) else (surface_goal,)
         if close_inventory or not all(isinstance(goal, VisibleTextGoal) for goal in conditions):

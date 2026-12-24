@@ -6358,3 +6358,50 @@ def test_plain_browser_trial_keeps_goal_authority_outside_the_document():
     assert _trial_source(words + '\n' + html) == {
         "surface_goal": words, "observation": "adaptive", "document": html,
     }
+
+
+@pytest.mark.asyncio
+async def test_chat_learns_an_independently_measured_pixel_condition(monkeypatch, tmp_path):
+    from core.cognition import finite_outcome_memory
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.browser_workflow import BrowserWorkflowInput, BrowserWorkflowSkill
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+
+    monkeypatch.setattr(finite_outcome_memory, "state_root", lambda: tmp_path)
+    words = "The viewport should show a connected region of color #e31590 covering at least 1800 pixels."
+    document = """
+        <canvas width=420 height=180></canvas><script>
+        const c=document.querySelector('canvas'), x=c.getContext('2d');
+        x.fillStyle='#2438ab'; x.fillRect(100,40,50,55);
+        c.onclick=e=>{if(e.offsetX>=100 && e.offsetX<=150 && e.offsetY>=40 && e.offsetY<=95){
+            x.clearRect(0,0,420,180);x.fillStyle='#e31590';x.fillRect(230,40,70,65);}};
+        </script>"""
+    source = words + "\n" + document
+    assert BrowserWorkflowInput(trial=source).trial == source
+    for invalid in (
+        {"document": document, "surface_goal": words, "observation": "pixels", "close_inventory": True},
+        {"document": document, "surface_goal": words, "observation": "adaptive"},
+        {"document": document, "surface_goal": words, "observation": "pixels", "storage_key": "fake", "expected_value": "done"},
+    ):
+        with pytest.raises(ValueError):
+            BrowserWorkflowInput(trial=json.dumps(invalid))
+    _registry(monkeypatch, _registration(BrowserWorkflowSkill, "sandboxed_compute"))
+    seen = []
+
+    async def dispatch(name, arguments, **context):
+        assert name == "browser_workflow" and arguments == {"trial": source}
+        assert context["extra_context"]["authorised_effect_scope"] == "sandboxed_compute"
+        result = await BrowserWorkflowSkill().safe_execute(arguments, {})
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding(f"Learn `{source}` in the browser.")
+    reply = json.loads(response.body)
+    assert reply["status"] == "bound_operation_observed" and not reply["live_turn_contract"]["model_generation_used"]
+    assert seen[0]["effect_verified"]
+    proof = seen[0]["receipt"]["trial"]
+    assert proof["goal_observation"] == "pixel_color_region" and len(proof["replay"]["actions"]) == 1
