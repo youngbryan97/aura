@@ -23,7 +23,7 @@ from core.language.learned_matcher import LearnedMatcher, embed_sentences
 
 logger = logging.getLogger("Aura.Self.HowSheDoesIt")
 
-__all__ = ["WAYS", "Way", "credits_her_model", "examples", "hold_ways", "how_she_does_it_block", "ways_about", "wrong_about_how"]
+__all__ = ["WAYS", "Way", "abilities_about", "credits_her_model", "examples", "hold_ways", "how_she_does_it_block", "ways_about", "wrong_about_how"]
 
 NO_PART, A_PART = "none", "a part"
 
@@ -194,16 +194,42 @@ _OF_HER_STATE: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
     ("", "how about that one?", (("user", "which paint for the hall?"), ("assistant", "The warm white."))),
 )
 
+#: A turn that asks what she is able to do, by the name her catalog of skills has for it. To be asked for the thing itself is no such turn,
+#: and is kept under this alone.
+CAN = "can:"
+_OF_WHAT_SHE_CAN: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("web_search", ("can you search the web?", "do you have internet access?", "are you online right now?", "is your search working?", "could you look things up if I asked?",
+                    "can you get live information, or only what you were trained on?", "are you able to check today's headlines yourself?", "how come you couldn't look that up?")),
+    ("computer_use", ("can you see my screen?", "are you able to control my mouse?", "which buttons can you press here?", "could you open programs on this Mac if I wanted?",
+                      "can you type into other apps?", "what in this window can you use?", "do you have access to my desktop?", "are you able to click things for me?")),
+    ("file_operation", ("can you read my files?", "are you able to save documents?", "do you have access to my folders?", "what kinds of files can you open?",
+                        "could you write something to my disk?", "are you allowed to look in my downloads?")),
+    ("code_execution", ("can you run code?", "are you able to execute Python?", "do you really run a program or only read it?", "can you test code yourself?",
+                        "do you have somewhere to run a script?", "would you be able to try that code out?")),
+    ("email_adapter", ("can you send email?", "are you able to see my inbox?", "do you have access to my mail?", "could you write to somebody for me if I asked?",
+                       "is my mail account connected to you?", "do messages you send really go out?")),
+    ("initiative", ("can you message me first?", "do you only speak when spoken to?", "would you ever start a conversation?", "can you text me without me writing to you?",
+                    "do you ever reach out without being asked?", "could you check in on me one day of your own accord?")),
+)
+_ASKED_TO_AND_NOT_WHETHER = (
+    "can you search for a hotel near the harbor?", "could you open the calendar for me?", "can you email Dana the agenda?", "can you run this script and show me what it prints?",
+    "could you read this file and tell me what it says?", "can my phone scan documents?", "can you believe the price of eggs?", "does this laptop have a camera?", "can dogs see color?",
+    "is the wifi down at your sister's place?", "what do I click to make the text bigger?", "how do I get my mail on a new phone?", "do you have a pen?", "can you send me the short version?",
+    "what was in the papers the week the bridge opened?", "who searched the wreck first?", "can I run in these shoes?", "is it going to rain in Porto tomorrow?", "save this as a text file",
+    "should I message her first?", "can you start with the second one?", "what files do I need for my visa?",
+)
+
 #: What the turn being answered is about, of what she does, as it was read; None where it was not.
 _ABOUT: contextvars.ContextVar[tuple[str, ...] | None] = contextvars.ContextVar("aura_what_of_hers_it_is_about", default=None)
 
 
 def examples() -> tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...]:
-    """Messages on record, each with which way it is about ("" for none) and what was said before it."""
+    """Messages on record, each with which way it is about ("" for none, ``CAN`` for no ability) and what was said before it."""
     rows: list[tuple[str, str, tuple[tuple[str, str], ...]]] = []
     for way in WAYS:
         rows += [(way.key, text, ()) for text in way.about] + [("", text, ()) for text in way.not_about]
     rows += [("", text, ()) for text in _OF_NOTHING_HERE]
+    rows += [(CAN + name, text, ()) for name, asked in _OF_WHAT_SHE_CAN for text in asked] + [(CAN, text, ()) for text in _ASKED_TO_AND_NOT_WHETHER]
     rows += [(key, said, before) for key, said, before in (*_GOING_ON, *_OF_HER_STATE)]
     return tuple(rows)
 
@@ -217,6 +243,11 @@ def ways_about() -> list[Way]:
     """What she does that the turn being answered is about, as it was read (core/understanding/what_of_hers.py)."""
     held = _ABOUT.get() or ()
     return [way for way in WAYS if way.key in held]
+
+
+def abilities_about() -> tuple[str, ...]:
+    """What the turn being answered asks whether she can do, by the name of the skill."""
+    return tuple(key.removeprefix(CAN) for key in _ABOUT.get() or () if key.startswith(CAN))
 
 
 def about_her_state() -> bool | None:

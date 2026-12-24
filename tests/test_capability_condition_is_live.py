@@ -26,6 +26,7 @@ from core.conversation.capability_condition import (
     condition_for,
     needed_capabilities,
 )
+from tests.a_turn_read_as import read_as
 from tests.chat_lane_support import chat_lane_source
 from tests.source_contract import family_text
 
@@ -48,13 +49,54 @@ NOT_BUILT = _Engine([{"name": "file_operation", "available": True}])
 
 
 class TestNoticingWhatTheTurnNeeds:
-    @pytest.mark.parametrize("message,expected", [
-        ("can you look up the weather in Lisbon?", "web_search"),
-        ("read the file at ~/notes.txt", "file_operation"),
-        ("run this for real and show the output", "code_execution"),
+    @pytest.mark.parametrize("message,effect,expected", [
+        ("can you look up the weather in Lisbon?", "known", "web_search"),
+        ("read the file at ~/notes.txt", "document_read", "file_operation"),
+        ("run this for real and show the output", "computed", "code_execution"),
+        ("tell Dana I'll be late", "sent", "email_adapter"),
     ])
-    def test_a_cue_is_recognised(self, message, expected):
-        assert expected in needed_capabilities(message)
+    def test_what_is_asked_for_is_done_with_something(self, message, effect, expected):
+        with read_as(message, effect):
+            assert expected in needed_capabilities(message)
+
+    def test_whether_she_can_is_a_question_about_the_thing_itself(self):
+        with read_as("are you able to get online?", asks_whether_she_can=("web_search",)) as asked:
+            assert needed_capabilities(asked) == ("web_search",)
+
+    @pytest.mark.parametrize("message", [
+        "What was in the news in 1912?", "The ferry was in the news. Who steered it?", "Who searched the wreck first?", "Why do people send email at night?",
+    ])
+    def test_a_word_a_skill_is_known_by_asks_nothing_of_it(self, message):
+        with read_as(message):
+            assert needed_capabilities(message) == ()
+
+    @pytest.mark.parametrize("found,reached_for", [(False, ("web_search",)), (True, ())])
+    def test_what_is_already_found_is_not_reached_for(self, monkeypatch, found, reached_for):
+        """Her library had the passage, and she was still told how her web search was."""
+        from core.conversation import supporting_evidence
+
+        monkeypatch.setattr(supporting_evidence, "has_supporting_reply_evidence", lambda: found)
+        with read_as("What was in the news in 1912?", "known") as asked:
+            assert needed_capabilities(asked) == reached_for
+
+    def test_whether_she_can_is_answered_whatever_was_found(self, monkeypatch):
+        from core.conversation import supporting_evidence
+
+        monkeypatch.setattr(supporting_evidence, "has_supporting_reply_evidence", lambda: True)
+        with read_as("are you able to get online?", asks_whether_she_can=("web_search",)) as asked:
+            assert needed_capabilities(asked) == ("web_search",)
+
+    def test_a_turn_that_was_not_read_reaches_for_nothing(self):
+        assert needed_capabilities("can you look up the weather in Lisbon?") == ()
+
+    def test_every_skill_named_is_one_her_catalog_or_her_own_record_can_answer_for(self):
+        from core.conversation import capability_condition
+        from core.self.how_she_does_it import _OF_WHAT_SHE_CAN
+        from core.understanding.effects import BY_NAME
+
+        done_with = capability_condition._DONE_WITH
+        assert done_with.keys() <= BY_NAME.keys()
+        assert {name for name, _ in _OF_WHAT_SHE_CAN} <= {"initiative", *(one for names in done_with.values() for one in names)}
 
     def test_an_ordinary_turn_needs_nothing(self):
         assert needed_capabilities("do you think preference is the right word?") == ()
@@ -86,19 +128,22 @@ class TestTheDistinctionThatMatters:
 
 class TestTheEvidenceReachesHerAsFacts:
     def test_transient_says_this_moment(self):
-        block = capability_condition_evidence("look up the weather", capability_engine=DOWN)
+        with read_as("look up the weather", "known") as asked:
+            block = capability_condition_evidence(asked, capability_engine=DOWN)
         assert "held, not available this moment" in block
         assert "no network right now" in block
         assert "may work again shortly" in block
 
     def test_absent_says_it_is_not_an_outage(self):
-        block = capability_condition_evidence("look up the weather", capability_engine=NOT_BUILT)
+        with read_as("look up the weather", "known") as asked:
+            block = capability_condition_evidence(asked, capability_engine=NOT_BUILT)
         assert "not held" in block
         assert "not a temporary outage" in block
 
     def test_the_evidence_is_not_a_script(self):
         """Facts only (F06): no ready-made apology, and no instruction on how to speak of it either."""
-        block = capability_condition_evidence("look up the weather", capability_engine=DOWN)
+        with read_as("look up the weather", "known") as asked:
+            block = capability_condition_evidence(asked, capability_engine=DOWN)
         for instruction in ("Say this", "Do not", "your own words", "Reason from"):
             assert instruction not in block
         for canned in ("I can't access", "I'm sorry", "Unfortunately", "I apologize"):

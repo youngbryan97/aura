@@ -33,6 +33,7 @@ from core.conversation.capability_condition import (
     capability_condition_evidence,
     condition_for,
 )
+from tests.a_turn_read_as import read_as
 
 pytestmark = pytest.mark.unit
 
@@ -126,17 +127,15 @@ class TestTheTwoAxesCompose:
 
 class TestWhatSheIsToldAboutIt:
     def test_the_evidence_separates_faculty_from_world(self, offline):
-        block = capability_condition_evidence(
-            "can you look up the weather", capability_engine=_Engine()
-        )
+        with read_as("can you look up the weather", "known") as asked:
+            block = capability_condition_evidence(asked, capability_engine=_Engine())
         assert "held, but it cannot work right now" in block
         assert "intact" in block
         assert "no network connection" in block
 
     def test_it_is_still_facts_not_a_script(self, offline):
-        block = capability_condition_evidence(
-            "can you look up the weather", capability_engine=_Engine()
-        )
+        with read_as("can you look up the weather", "known") as asked:
+            block = capability_condition_evidence(asked, capability_engine=_Engine())
         assert "Say this" not in block and "Do not" not in block  # facts only (F06)
         for canned in ("I can't access", "I'm sorry", "Unfortunately"):
             assert canned not in block

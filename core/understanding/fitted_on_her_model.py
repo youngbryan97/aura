@@ -71,6 +71,8 @@ class Fitted:
     told: float = 0.0
     told_asking: float = 0.0
     over: int = 0
+    #: Kinds fitted apart from these, over the same states. Theirs are given too, and what these say is as it was without them.
+    beside: Fitted | None = None
 
     def probabilities(self, state: np.ndarray) -> dict[str, float]:
         """The calibrated probability of each kind for one state of (depths, sketch)."""
@@ -80,7 +82,8 @@ class Fitted:
             total += _softmax(logits)
         mean_p = np.clip(total / len(self.parts), 1e-9, 1.0)
         tempered = _softmax(np.log(mean_p) / self.temperature)
-        return {name: float(p) for name, p in zip(self.classes, tempered, strict=True)}
+        apart = self.beside.probabilities(state) if self.beside is not None else {}
+        return {**apart, **{name: float(p) for name, p in zip(self.classes, tempered, strict=True)}}
 
 
 def _softmax(x: np.ndarray) -> np.ndarray:
@@ -183,6 +186,10 @@ class FittedOnHerModel:
 
     def examples(self) -> tuple[tuple[str, str], ...]:
         return tuple(self._examples())
+
+    def fit_over(self, states: np.ndarray, kinds: Sequence[str]) -> Fitted:
+        """The classifiers over the examples read, one state and one kind for each."""
+        return fit(states, kinds, kind_of_nothing=self._nothing)
 
     def _where(self, model: str) -> Path:
         from core.runtime.state_ownership import state_root
@@ -320,8 +327,7 @@ class FittedOnHerModel:
                 await self._save(model, {key: states[key] for key in wanted})
 
             def fit_cohort() -> Fitted:
-                return fit(np.stack([states[key] for key in wanted]),
-                           [kind for kind, _text in given], kind_of_nothing=self._nothing)
+                return self.fit_over(np.stack([states[key] for key in wanted]), [kind for kind, _text in given])
 
             fitted = await asyncio.to_thread(fit_cohort)
             if not same_basis():

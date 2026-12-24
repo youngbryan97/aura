@@ -155,8 +155,10 @@ class TestSheKnowsItIsHerOwnCapability:
     )
     def test_the_turn_routes_to_her_own_screen_capability(self, message):
         from core.conversation.capability_condition import needed_capabilities
+        from tests.a_turn_read_as import read_as
 
-        assert "computer_use" in needed_capabilities(message)
+        with read_as(message, asks_whether_she_can=("computer_use",)):
+            assert "computer_use" in needed_capabilities(message)
 
     def test_an_unrelated_turn_does_not(self):
         from core.conversation.capability_condition import needed_capabilities

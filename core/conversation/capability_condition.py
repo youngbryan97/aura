@@ -29,12 +29,9 @@ the canned reply it exists to replace.
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterable
-
-from core.language.told_and_asked import what_is_asked_of_her
 
 logger = logging.getLogger("Aura.CapabilityCondition")
 
@@ -85,78 +82,46 @@ class CapabilityCondition:
         return self.standing is not CapabilityStanding.ABSENT
 
 
-#: Which capability a turn is reaching for. Intentionally small: this is used
-#: to decide whether to LOOK at the catalog, not to route anything, so a miss
-#: costs nothing and a false positive only adds evidence nobody needed.
-_CAPABILITY_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("web_search", (
-        "search", "look up", "look it up", "google", "on the web", "online",
-        "latest", "current price", "weather", "news", "who won", "how much is",
-    )),
-    ("file_operation", (
-        "read the file", "open the file", "write a file", "save it to",
-        "in my folder", "on disk", "the directory",
-    )),
-    ("code_execution", (
-        "run this", "execute", "run the code", "calculate with python",
-        "run it for real",
-    )),
-    ("computer_use", (
-        "click", "open the app", "take a screenshot", "on my screen",
-        "my desktop",
-        # Asking what she can ACT on is a capability question with a factual
-        # answer — core/perception/element_inventory.py reads the frontmost
-        # window's controls. Without this cue the turn was answered from
-        # general knowledge about screens instead of from her own screen.
-        "what can you click", "what buttons", "what controls",
-        "clickable", "interact with the screen",
-    )),
-    ("email_adapter", ("email", "inbox", "send a message to")),
-    # Asking whether she has a mind of her own is a capability question, and
-    # it has a factual answer sitting in the initiative record.
-    ("initiative", (
-        "initiate", "unprompted", "spontaneous", "spontaneously",
-        "independent thought", "on your own", "by yourself", "first message",
-        "message me first", "start a conversation", "reach out",
-    )),
-)
+#: What each kind of thing somebody can want brought about is done with (core/understanding/effects.py), by the names in her catalog of skills.
+_DONE_WITH: dict[str, tuple[str, ...]] = {
+    "known": ("web_search",),
+    "found": ("web_search",),
+    "document_read": ("file_operation",),
+    "computed": ("code_execution",),
+    "on_machine": ("desktop_task", "computer_use"),
+    "sent": ("email_adapter",),
+}
+#: The kinds that are met by finding something out, wherever it is found.
+_LOOKED_UP = frozenset({"known", "found"})
 
 
 def needed_capabilities(user_message: Any) -> tuple[str, ...]:
-    """Capabilities this turn plausibly reaches for, in cue order."""
-    text = what_is_asked_of_her(user_message).casefold()
-    if not text:
+    """What this turn reaches for: what it asks whether she can do, then what doing what it asks takes.
+
+    Both are read of the turn by her model's states at its end (core/understanding), once, before anything acts on it. A
+    list of words stood here until 24 December 2026, and "The ferry was in the news in 1912" was a request to search. A
+    turn that was not read reaches for the desktop or for nothing.
+    """
+    from core.conversation.supporting_evidence import has_supporting_reply_evidence
+    from core.runtime.desktop_objective_intent import looks_like_desktop_objective
+    from core.runtime.what_this_turn_asks import asked_by
+    from core.self.how_she_does_it import abilities_about
+
+    if not str(user_message or "").strip():
         return ()
+    asked = asked_by(user_message)
     found: list[str] = []
-
-    # A cue is a WORD, not a substring. "Orca Research" contains "search",
-    # so a folder name was pulling web_search evidence into a turn that never
-    # mentioned the web. Measured 2026-07-28.
-    for name, cues in _CAPABILITY_CUES:
-        for cue in cues:
-            if re.search(rf"(?<!\w){re.escape(cue)}(?!\w)", text):
-                if name not in found:
-                    found.append(name)
-                break
-
-    # One definition of "this turn needs the desktop".
-    #
-    # The cue list missed "Open the Notes app and write a new note", so that
-    # turn carried NO capability evidence at all — and she answered "I can't
-    # actually open apps or write notes", denying a capability she has and
-    # was about to use. The router that decides a turn is a desktop objective
-    # already knows better; reusing it means these two can never disagree.
-    try:
-        from core.runtime.desktop_objective_intent import looks_like_desktop_objective
-
-        if looks_like_desktop_objective(user_message):
-            for name in ("desktop_task", "computer_use"):
-                if name not in found:
-                    found.append(name)
-    except (ImportError, RuntimeError, AttributeError) as exc:
-        logger.debug("Desktop-objective cue unavailable: %s", exc)
-
-    return tuple(found)
+    if asked is not None:
+        found += abilities_about()
+        # What was to be looked up may be found by now, in her library or by one of her own engines, and then nothing is
+        # reached for. A search that failed has a line of its own (supporting_evidence.public_search_gap).
+        if asked.decision != "talk" and not (asked.effect in _LOOKED_UP and has_supporting_reply_evidence()):
+            found += _DONE_WITH.get(asked.effect, ())
+    # The router that decides a turn is a desktop objective is asked and not copied, so the two can never disagree. "Open the
+    # Notes app and write a new note" once carried no evidence, and she denied what she was about to do.
+    if looks_like_desktop_objective(user_message):
+        found += _DONE_WITH["on_machine"]
+    return tuple(dict.fromkeys(found))
 
 
 def _initiative_evidence() -> str:

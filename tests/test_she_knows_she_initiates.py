@@ -27,6 +27,7 @@ from core.conversation.capability_condition import (
     capability_condition_evidence,
     needed_capabilities,
 )
+from tests.a_turn_read_as import read_as
 
 pytestmark = pytest.mark.unit
 
@@ -49,7 +50,8 @@ class TestTheQuestionIsRecognised:
         "do you ever reach out spontaneously?",
     ])
     def test_asking_about_initiative_pulls_the_record(self, question):
-        assert "initiative" in needed_capabilities(question)
+        with read_as(question, asks_whether_she_can=("initiative",)):
+            assert "initiative" in needed_capabilities(question)
 
     def test_an_ordinary_turn_does_not(self):
         assert "initiative" not in needed_capabilities("what do you think about entropy?")
@@ -60,14 +62,16 @@ class TestTheRecordAnswersForHer:
         proactive_presence.note_unprompted_message(
             "I noticed you went quiet. Everything alright?"
         )
-        block = capability_condition_evidence(ASKED)
+        with read_as(ASKED, asks_whether_she_can=("initiative",)):
+            block = capability_condition_evidence(ASKED)
         assert "STARTED 1 CONVERSATION(S) YOURSELF" in block
         assert "I noticed you went quiet" in block
         assert "Do not claim you only respond to prompts" in block
 
     def test_not_yet_this_session_is_not_a_denial(self):
         """"It hasn't happened yet" and "I can't" are different claims."""
-        block = capability_condition_evidence(ASKED)
+        with read_as(ASKED, asks_whether_she_can=("initiative",)):
+            block = capability_condition_evidence(ASKED)
         assert "proactive-presence faculty" in block
         assert "not about whether you have it" in block
 

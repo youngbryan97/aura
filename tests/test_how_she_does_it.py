@@ -72,7 +72,7 @@ def test_a_turn_about_it_is_given_how_it_is_done(about):
 def test_what_a_turn_is_about_is_read_by_her_models_states_once(tmp_path, monkeypatch):
     """The same states are read for what a turn asks and for what it is about."""
     asked: list[list[str]] = []
-    kinds = {key: i for i, key in enumerate([NONE, *[way.key for way in how.WAYS], how.HER_STATE])}
+    kinds = {key: i for i, key in enumerate(dict.fromkeys([NONE, *(key or NONE for key, _, _ in how.examples())]))}
     where = {}
 
     class Client:
@@ -82,7 +82,7 @@ def test_what_a_turn_is_about_is_read_by_her_models_states_once(tmp_path, monkey
             asked.append(list(texts))
             rng, out = np.random.default_rng(3), []
             for text in texts:
-                row = rng.normal(0, 0.05, (2, 12))
+                row = rng.normal(0, 0.05, (2, len(kinds) + 5))
                 row[:, where.get(text, 0)] += 3.0
                 out.append(row.astype(np.float32))
             return out
@@ -120,6 +120,30 @@ def test_what_a_turn_is_about_is_read_by_her_models_states_once(tmp_path, monkey
 
     first, again, passes = asyncio.run(go())
     assert first == again == ["play"] and passes == 2
+
+
+def test_what_she_can_do_is_fitted_apart_and_leaves_the_rest_as_it_was():
+    """Whether a turn asks if she is able to is a second question of it. Fitted in with the first, it took from what was told there."""
+    kinds = [key or NONE for key, _, _ in how.examples()]
+    where = {key: i for i, key in enumerate(dict.fromkeys(kinds))}
+    rng = np.random.default_rng(5)
+
+    def state(kind):
+        row = rng.normal(0, 0.3, (2, len(where) + 5))
+        row[:, where[kind]] += 3.0
+        return row
+
+    states = np.stack([state(kind) for kind in kinds])
+    older = [i for i, kind in enumerate(kinds) if not kind.startswith(how.CAN)]
+    both = WhatOfHers().fit_over(states, kinds)
+    alone = fitted_on_her_model.fit(states[older], [kinds[i] for i in older], kind_of_nothing=NONE)
+    for probe in ("play", how.CAN + "web_search", how.CAN, NONE):
+        said = both.probabilities(state(probe))
+        assert {how.CAN + "web_search", "play", NONE} <= set(said) and how.CAN not in said
+        assert (said[how.CAN + "web_search"] > 0.5) is (probe == how.CAN + "web_search")
+        seen = state(probe)
+        first = alone.probabilities(seen)
+        assert {key: both.probabilities(seen)[key] for key in first} == first
 
 
 def test_the_reading_is_taken_with_the_turn():

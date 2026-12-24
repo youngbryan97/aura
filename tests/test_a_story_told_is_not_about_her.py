@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from core.conversation.capability_condition import needed_capabilities
 from core.conversation.response_reliability import requested_output_contract
 from core.conversation.surface_disposition import requests_a_brief_answer
 from core.language.told_and_asked import what_is_put_to_her
@@ -34,7 +33,7 @@ def test_only_the_question_and_what_stands_before_it_is_put_to_her():
 def test_nothing_in_the_story_is_asked_of_her(asked):
     assert requested_output_contract(asked).kind == "none" and not requests_a_brief_answer(asked)
     assert not _is_retained_memory_evidence_request(asked) and not _user_requested_research_memory_save(asked)
-    assert needed_capabilities(asked) == () and not _has_public_time_anchor(asked) and not _capability_inventory_floor(what_is_put_to_her(asked))
+    assert not _has_public_time_anchor(asked) and not _capability_inventory_floor(what_is_put_to_her(asked))
 
 
 def test_what_is_asked_beside_the_story_is_still_heard():
@@ -42,7 +41,6 @@ def test_what_is_asked_beside_the_story_is_still_heard():
     assert requested_output_contract(f"{STORY}\n\n{QUESTION} Answer in five words or fewer.").word_max == 5
     assert requested_output_contract(f"{STORY}\n\nReply exactly: The ferry left.").exact_reply
     assert _is_retained_memory_evidence_request(f"{STORY}\n\nWhat do you remember of our last conversation?")
-    assert "web_search" in needed_capabilities(f"{STORY}\n\nSearch the web for the ferry's timetable.")
     assert _user_requested_research_memory_save(f"{STORY}\n\nSave these research findings to your memory.")
 
 
@@ -95,7 +93,7 @@ notes on our last conversation. He shrugged. My brother ran the engine. I could 
 def test_a_story_told_by_somebody_in_it_is_a_story():
     asked = f"{HER_OWN} The gulls came back.\n\nWho ran the engine?"
     assert what_is_put_to_her(asked) == "The gulls came back. Who ran the engine?"
-    assert needed_capabilities(asked) == () and not _is_retained_memory_evidence_request(asked)
+    assert not _is_retained_memory_evidence_request(asked)
 
 
 @pytest.mark.parametrize("message", [
@@ -123,7 +121,6 @@ I open the box on the bench. The entry is gone, and the gulls scream."""
 def test_a_story_told_as_it_happens_is_a_story():
     asked = f"{AS_IT_HAPPENS} The engine starts.\n\nWho runs after the paper?"
     assert what_is_put_to_her(asked) == "The engine starts. Who runs after the paper?"
-    assert needed_capabilities(asked) == ()
 
 
 @pytest.mark.parametrize("message", [
@@ -138,16 +135,3 @@ def test_a_story_told_as_it_happens_is_a_story():
 def test_what_somebody_wants_now_is_put_to_her_wherever_it_stands(message):
     said = message.split(". ")[1]
     assert said in what_is_put_to_her(message)
-
-
-@pytest.mark.parametrize(("message", "reached_for"), [
-    ("The ferry was in the news. Who steered it?", ()),
-    ("My sister sent an email about the harbour. How deep is it?", ()),
-    ("The latest ferry has two engines. Why does it need both?", ()),
-    ("The ferry sank. Can you search for who steered it?", ("web_search",)),
-    ("The ferry sank. What is the latest news on it?", ("web_search",)),
-    ("The page is open. Click the blue button.", ("computer_use",)),
-    ("What is the weather in Oslo?", ("web_search",)),
-])
-def test_what_stands_before_a_question_asks_nothing_of_her(message, reached_for):
-    assert tuple(one for one in needed_capabilities(message) if one != "desktop_task") == reached_for
