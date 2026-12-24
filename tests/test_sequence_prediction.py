@@ -61,3 +61,13 @@ def test_a_spoken_revision_preserves_the_entire_list():
     )
     proof = predict_from_observations({"text": revised})[3]
     assert proof["status"] == "proved" and proof["result"] == 23
+
+
+def test_a_short_revision_can_inflect_the_previous_field_name(grammars_loaded):
+    revised = continue_observations(MIXED, "What if 2 sample slots instead?", allow_input_revision=True)
+    assert revised is not None
+    assert revised.endswith(
+        "When the sample slot is 2 and the pulse readings are [40, -15, 23], what is the selected pulse?",
+    )
+    assert predict_from_observations({"text": revised})[3]["result"] == 23
+    assert continue_observations(MIXED, "What if 2 selected pulses instead?", allow_input_revision=True) is None

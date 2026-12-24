@@ -729,6 +729,26 @@ def _question_input_span(previous: str, question: _Question, role: str) -> tuple
     return reading.input_columns.index(column), start, stop
 
 
+def _revision_site(previous: str, before: _Question, role: str) -> tuple[int, int, int] | None:
+    exact = _question_input_span(previous, before, role)
+    if exact is not None:
+        return exact
+
+    from core.cognition.explicit_role_addresses import noun_phrase_role
+
+    nominal = noun_phrase_role(role)
+    if not nominal:
+        return None
+    # A result name can share the inflection of an input name. In that
+    # case the short revision doesn't have an unambiguous operand.
+    if nominal == noun_phrase_role(before.target):
+        return None
+    compatible = [name for name in before.fields if noun_phrase_role(name) == nominal]
+    if len(compatible) != 1:
+        return None
+    return _question_input_span(previous, before, compatible[0])
+
+
 def _revise_question(previous: str, before: _Question, values: dict[str, int]) -> str | None:
     """Replace only measured input spans and independently read the result back."""
     reading = before.passage
@@ -737,7 +757,7 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
     expected = list(before.inputs)
     assigned = set()
     for role, value in values.items():
-        site = _question_input_span(previous, before, role)
+        site = _revision_site(previous, before, role)
         if site is None:
             return None
         index, start, stop = site

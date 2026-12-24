@@ -232,7 +232,9 @@ builds above predate the changes.
   A complete question can also derive a prediction from the list
   observations directly. It checks agreement across the supported
   compositions and replays competing results when they disagree. A
-  spoken correction to a separate number preserves the list.
+  spoken correction to a separate number preserves the list. An
+  inflected field name can refer to that number when it identifies
+  one previous input and does not match the outcome.
   [List prediction checks](../tests/test_sequence_prediction.py)
 
 - A successful partial exploration can now guide a later browser trial.
