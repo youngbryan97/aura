@@ -98,6 +98,7 @@ from core.cognition.settled_from_the_words import (
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
     SEATED,
+    TABLED,
     WALKED,
     ReadsWords,
 )
@@ -456,7 +457,13 @@ async def what_was_described(concern: Concern) -> Worked | None:
     return await _read_and_settled(DESCRIBED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED):
+@a_way_she_can(TABLED.producer, "reads a table somebody writes out, and works out what is asked of its rows and columns from the cells",
+               available=lambda concern: bool(TABLED.parts(concern.what)), exact_input=True)
+async def what_a_table_told(concern: Concern) -> Worked | None:
+    return await _read_and_settled(TABLED, concern)
+
+
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED):
     _reads_words(_reader)
 
 

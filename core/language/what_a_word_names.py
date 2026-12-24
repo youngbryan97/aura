@@ -140,6 +140,14 @@ class _Nouns:
         """The verbs' senses this sense of a verb is said to cause."""
         return self._pointed_to(offset, (_CAUSES,), b"v")
 
+    def points_at(self, offset: int, how: bytes, pos_wanted: bytes) -> list[int]:
+        """The senses of the part of speech ``pos_wanted`` that the sense at ``offset`` is tied to by the pointer ``how``."""
+        return self._pointed_to(offset, (how,), pos_wanted)
+
+    def definition_at(self, offset: int) -> str:
+        """What the sense at ``offset`` is said to mean, without the examples of its use."""
+        return self.data[offset:self.data.find(b"\n", offset)].split(b" | ", 1)[1].decode().split('; "', 1)[0].strip()
+
     def _pointed_to(self, offset: int, symbols: tuple[bytes, ...], pos_wanted: bytes) -> list[int]:
         end = self.data.find(b"\n", offset)
         fields = self.data[offset:end].split(b" | ", 1)[0].split()
@@ -572,6 +580,17 @@ def an_act_of(verb: str, *, most: int = 1, **meant: int) -> bool | None:
 
 #: WordNet's files for verbs of thought, speech, feeling and perception, by number.
 _OF_THE_MIND = frozenset({b"31", b"32", b"37", b"39"})
+
+
+@functools.lru_cache(maxsize=1024)
+def told_by_the_verb(verb: str, noun: str) -> bool:
+    """Whether what somebody does by ``verb`` is told by ``noun``: "weigh" by weight, "earn" by salary, "cost" by price. WordNet makes one
+    from the other or from another word of the same sense, or says the verb by the noun ("have a certain weight")."""
+    verbs, nouns = _verbs(), _nouns()
+    if verbs is None or nouns is None:
+        return False
+    return verb == noun or any(noun in verbs.definition_at(sense).split() for sense in verbs.senses(verb)) or any(noun in nouns.words_at(of) for sense in verbs.senses(verb) for of in verbs.points_at(sense, _MADE_FROM, b"n")) or any(
+        verb in verbs.words_at(of) for sense in nouns.senses(noun) for of in nouns.points_at(sense, _MADE_FROM, b"v"))
 
 
 @functools.lru_cache(maxsize=4096)

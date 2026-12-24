@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from core.language.options_offered import Offered, options_offered
 from core.language.words_of_a_sentence import Word, names_in, words_of
 
-__all__ = ["Scene", "asked_of_what_is_there"]
+__all__ = ["Scene", "asked_of_what_is_there", "takes_away"]
 
 _ARTICLES = frozenset({"a", "an", "the", "all", "any", "of", "every", "each"})
 #: What a thing may be called whatever it is.
@@ -37,8 +37,6 @@ class Scene:
     things: list[tuple[str, ...]] = field(default_factory=list)
     in_a_row: bool = False
     place: str = ""
-    said: list[str] = field(default_factory=list)
-    beside: list[str] = field(default_factory=list)
     answers: list[tuple[tuple[int, int], str]] = field(default_factory=list)
     how: str = "Each thing was kept as it was told, and those the question describes were picked out."
 
@@ -267,7 +265,7 @@ def _answered(words: Sequence[Word], scene: Scene) -> str | int | bool:
         cut = lows.index(",")
         verb = next((at for at, one in enumerate(words[:cut]) if one.pos == "VERB"), 0)
         of = verb + 1 + (lows[verb + 1:verb + 2] in (["away"], ["off"], ["out"]))
-        if lows[1:verb] not in (["i"], ["you"], ["we"]) or not _takes_away(words[verb].root) or lows[of:of + 1] != ["all"]:
+        if lows[1:verb] not in (["i"], ["you"], ["we"]) or not takes_away(words[verb].root) or lows[of:of + 1] != ["all"]:
             raise _OpenError(lows)
         gone, words, lows = _those(scene, words[of:cut]), words[cut + 1:], lows[cut + 1:]
     if lows[:2] == ["how", "many"]:
@@ -310,7 +308,7 @@ def _where_or_like(scene: Scene, after: Sequence[Word], those: Sequence[int]) ->
 
 
 @functools.lru_cache(maxsize=512)
-def _takes_away(verb: str) -> bool:
+def takes_away(verb: str) -> bool:
     from core.language.what_a_word_names import an_act_of
 
     return bool(an_act_of(verb, remove=0, take=1))
@@ -338,7 +336,7 @@ def asked_of_what_is_there(text: str) -> Scene | None:
     from core.cognition.who_is_spoken_of import sentences_by_their_marks
     from core.language.english_grammar import parse
 
-    whole, offered = text, options_offered(text)
+    offered = options_offered(text)
     if "?" not in text or not re.search(r"\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d+) [\w-]+", text, re.IGNORECASE):
         return None
     if offered is not None:
@@ -358,8 +356,6 @@ def asked_of_what_is_there(text: str) -> Scene | None:
             asked.append(words)
         elif not _told(words, scene):
             return None
-        else:
-            scene.said.append(whole[span.start_char:span.end_char].strip())
     if not scene.things:
         return None
     for words in asked:
@@ -370,8 +366,6 @@ def asked_of_what_is_there(text: str) -> Scene | None:
         if not put:
             return None
         scene.answers.append(((words[0].start, words[-1].stop), put))
-    if offered is not None:
-        scene.beside.append(whole[slice(*offered.span)].strip())
     return scene if scene.answers else None
 
 

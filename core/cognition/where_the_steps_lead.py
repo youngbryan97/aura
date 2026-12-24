@@ -56,7 +56,6 @@ class Walk:
     moves: list[tuple[Any, ...]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
     asked: list[Asked] = field(default_factory=list)
-    beside: list[str] = field(default_factory=list)
     who: set[str] = field(default_factory=set)
     starts: set[str] = field(default_factory=set)
     unit: str = ""
@@ -345,7 +344,6 @@ def asked_of_a_walk(text: str) -> Walk | None:
         if not any(one.is_alpha for one in body):
             continue
         if asked and re.fullmatch(r"(?:\W*(?:options?|yes|no))+\W*", said, re.IGNORECASE):
-            walk.beside.append(said)
             continue
         words = words_of(body, None, names)
         if any(one.text == "?" for one in body[-3:]):
