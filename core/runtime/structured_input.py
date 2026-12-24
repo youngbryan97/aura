@@ -171,6 +171,11 @@ _SUPPLIED_MATERIAL_FENCE_PATTERNS = tuple(
         r"\"\"\"(?P<body>.*?)\"\"\"",
         # <<< ... >>>
         r"<<<(?P<body>.*?)>>>",
+        # [name] ... [/name], and <name> ... </name> on lines of their own. LIVE 24 December 2026: "draw(A--B);" in the
+        # [asy] block that sets a geometry problem's figure was read as an order for a picture, and a question about an
+        # area waited for a yes to paint one. Of 144 practice problems 12 were read so.
+        r"\[(?P<tag>[A-Za-z][\w-]*)\](?P<body>.*?)\[/(?P=tag)\]",
+        r"^[ \t]*<(?P<tag>[A-Za-z][\w-]*)>(?P<body>.*?)</(?P=tag)>[ \t]*$",
     )
 )
 
@@ -209,13 +214,13 @@ _MIN_SUPPLIED_MATERIAL_WORDS = 3
 
 
 def _is_substantive_material(body: str) -> bool:
-    """A block counts only if it carries prose, not just a link."""
+    """A block counts only if it carries more than a link: prose, or code. Code need not have a space in it."""
     stripped = _URL_RE.sub(" ", str(body or "")).strip()
     if not stripped:
         # A bare URL is a POINTER to content, not content. Fetching is the
         # right lane for those, so they must not read as supplied material.
         return False
-    return len(stripped.split()) >= _MIN_SUPPLIED_MATERIAL_WORDS
+    return len([word for word in re.split(r"[\s;,]+", stripped) if word]) >= _MIN_SUPPLIED_MATERIAL_WORDS
 
 
 @dataclass(frozen=True)

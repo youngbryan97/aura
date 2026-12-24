@@ -284,3 +284,24 @@ def test_detector_splits_instruction_from_material():
     assert "Q3 review" not in material.instruction_text
     assert len(material.blocks) == 1
     assert "Dana is out next week" in material.blocks[0]
+
+
+@pytest.mark.parametrize(("said", "instruction"), [
+    ("What is the area?\n[asy]\ndraw((0,0)--(4,0)--(4,3)--cycle);\n[/asy]", "What is the area?"),
+    ("Shorten this.\n<letter>\nWe leave at noon and eat on the way.\n</letter>", "Shorten this."),
+])
+def test_a_block_between_a_pair_of_tags_is_material(said, instruction):
+    material = extract_supplied_material(said)
+
+    assert material.has_material is True
+    assert material.instruction_text == instruction
+
+
+@pytest.mark.parametrize("said", [
+    "Put [draft] in front of the title.",
+    "Is <b>bold</b> closed properly in this line of the page?",
+    "Read [notes] and then [/other] for me please.",
+    "Summarise [ref]https://example.org/kites[/ref] for me.",
+])
+def test_a_tag_that_holds_nothing_to_read_is_not_material(said):
+    assert carries_supplied_material(said) is False

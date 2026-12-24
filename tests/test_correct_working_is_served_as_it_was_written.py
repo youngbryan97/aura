@@ -13,7 +13,10 @@ pytest.importorskip("spacy")
 
 from core.conversation.escaped_controls import repair_escaped_whitespace_artifacts
 from core.conversation.response_surface_checks import _has_function_word_starvation
-from core.conversation.the_arithmetic_in_an_answer import a_note_about_the_arithmetic, sums_that_do_not_hold
+from core.conversation.the_arithmetic_in_an_answer import (
+    a_note_about_the_arithmetic,
+    sums_that_do_not_hold,
+)
 from core.conversation.unbacked_work_claims import unbacked_work_claims
 from core.language.the_place_for_the_answer import answer_in_its_place
 

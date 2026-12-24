@@ -145,6 +145,41 @@ def test_what_is_there_to_be_looked_at_is_still_a_picture(monkeypatch, said, sho
     assert [(one.name, one.arguments["prompt"]) for one in operations] == [("image_gen", shown)]
 
 
+@pytest.mark.parametrize("said, shown", [
+    ("Rosa draws a row of six kites on the pavement. How many ways can she color them?", "a row of six kites"),
+    ("Five straight roads are drawn on a map. In how many places can they cross?", "Five straight roads"),
+])
+def test_what_is_told_in_a_question_about_others_is_no_order_for_a_picture(monkeypatch, said, shown):
+    """24 December 2026: 1 of the first 82 competition problems waited for a yes to paint what it told of."""
+    _points_at(monkeypatch, pointing({PICTURE[1][""].sentence: (said.split(". ")[0], 18.0), PICTURE[2]["prompt"]: (shown, 9.0)}))
+    asked = chat_request_reading.all_in_any_words(said, _catalog(ImageGenSkill))
+    assert asked and all(one.readings is None for one in asked)
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("Can you draw a row of six kites?", "a row of six kites"),
+    ("Draw a row of six kites. How many ways can they be colored?", "a row of six kites"),
+    ("I would like a picture of a row of six kites. Is that possible?", "a row of six kites"),
+])
+def test_a_picture_that_is_asked_for_beside_a_question_is_still_one(monkeypatch, said, shown):
+    _points_at(monkeypatch, pointing({PICTURE[1][""].sentence: (said.split(". ")[0], 18.0), PICTURE[2]["prompt"]: (shown, 9.0)}))
+    asked = chat_request_reading.all_in_any_words(said, _catalog(ImageGenSkill))
+    assert any(one.readings is not None for one in asked)
+
+
+def test_a_question_about_a_file_is_still_one_for_the_file_tool(monkeypatch):
+    said = "Does /tmp/kiln/repairs.txt exist?"
+    answers = {FILE[1]["exists"].sentence: (said, 8.0), FILE[2]["path"]: ("/tmp/kiln/repairs.txt", 9.0)}
+    _operations, file, _inquiries = _read(monkeypatch, said, _catalog(FileOperationSkill), answers)
+    assert file is not None
+
+
+def test_the_code_of_a_figure_orders_nothing(monkeypatch):
+    said = "What is the area of the kite?\n\n[asy]\ndraw((0,0)--(3,4)--(0,9)--(-3,4)--cycle);\n[/asy]"
+    answers = {PICTURE[1][""].sentence: ("draw((0,0)--(3,4)--(0,9)--(-3,4)--cycle)", 18.0), PICTURE[2]["prompt"]: ("(0,0)--(3,4)", 9.0)}
+    assert _read(monkeypatch, said, _catalog(ImageGenSkill), answers) is None
+
+
 def test_a_text_whose_size_or_style_is_given_is_painted(monkeypatch):
     operations, _, _ = _pictured(monkeypatch, "Create a poem about frost in watercolor", "a poem about frost", style="watercolor")
     assert operations[0].arguments["style"] == "watercolor"

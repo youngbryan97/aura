@@ -55,7 +55,7 @@ def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int,
     from core.cognition.invoking_herself import _validated_skill_arguments
 
     read = _of_what_there_is(read, registration)
-    if (_asks_the_world(said, at, read, registration) or _asks_for_words_instead(said, at, read, form)
+    if (_asks_the_world(said, at, read, registration, _kinds_it_makes(form)) or _asks_for_words_instead(said, at, read, form)
             or _was_given_the_order_itself(said, at, read)):
         return None
     if read.open:
@@ -67,7 +67,15 @@ def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int,
     return None if arguments is None else _as_theirs(read, registration, arguments, None)
 
 
-def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: Any) -> bool:
+def _kinds_it_makes(form: type) -> dict[str, list[str]]:
+    """What kind of thing each input of a tool has it make, where the tool declares one: a picture."""
+    from core.runtime.argument_types import LiteralAction
+
+    return {name: kinds for name, field in getattr(form, "model_fields", {}).items()
+            if (kinds := [one.object_kind for one in field.metadata if isinstance(one, LiteralAction) and one.object_kind])}
+
+
+def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: Any, makes: Mapping[str, Any]) -> bool:
     """Whether what was read as a job for a tool is part of a question that wants an answer and no tool.
 
     "According to the Holm wiki, how many years did the siege last?" says what it wants to know. It speaks of nobody here, orders
@@ -76,7 +84,10 @@ def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: An
     it to notes.txt" orders something.
 
     LIVE 23 December 2026: one of 300 questions of fact came back as "What is to be looked for? Which collection is it looked for
-    in?" and was never answered. Of 2,163 others, five were taken for a search or a notification."""
+    in?" and was never answered. Of 2,163 others, five were taken for a search or a notification.
+
+    A tool that makes a thing is not called for by what is told in such a question either. "John draws a star in the
+    sand. How many ways can he place ten shells on it?" was read as an order for a picture (24 December 2026)."""
     from core.cognition.inquiry_sources import registered_inquiry_sources
     from core.language.english_grammar import parse
     from core.language.what_she_is_asked_to_do import directed_predicates, question_operator
@@ -85,7 +96,7 @@ def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: An
 
     sources = registered_inquiry_sources(resolve_skill_target(registration))
     places = {name for source in sources for name, _ in source.parameters}
-    if not read.open and not (places and places.isdisjoint(read.given)):
+    if not makes and not read.open and not (places and places.isdisjoint(read.given)):
         return False
     if not sources and effect_scope_of(read.tool, registration) in {"pure_compute", "read_only"}:
         return False
@@ -94,7 +105,10 @@ def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: An
         return False
     about = [one for one in grammar.sents if one.start_char < at[1] and at[0] < one.end_char and one.text.strip()]
     ordered = [grammar[index].idx for index in directed_predicates(grammar)]
-    return (bool(about) and all(question_operator(one.text) for one in about) and not any(at[0] <= index < at[1] for index in ordered)
+    asks = [bool(question_operator(one.text)) or bool(makes) and one.text.rstrip().endswith("?") for one in (grammar.sents if makes else about)]
+    if not (any(asks) and all(any(word.dep_ in ("nsubj", "nsubjpass") for word in one) for one in about) if makes else all(asks)):
+        return False
+    return (bool(about) and not any(at[0] <= index < at[1] for index in ordered)
             and not any({"1", "2"} & set(word.morph.get("Person")) for one in about for word in one if word.pos_ in {"PRON", "DET"}))
 
 
@@ -104,10 +118,8 @@ def _asks_for_words_instead(said: str, at: tuple[int, int], read: Read, form: ty
     "Create a table with a seven day itinerary" was taken for a picture, so she stopped to ask whether she might paint it (23 December 2026).
     What kind of thing a tool makes is in its own declaration. A request that sets the size or style of what is made means the tool's kind."""
     from core.language.a_text_asked_for import is_words, only_words_are_to_be_made
-    from core.runtime.argument_types import LiteralAction
 
-    declared = {name: [one.object_kind for one in field.metadata if isinstance(one, LiteralAction) and one.object_kind]
-                for name, field in getattr(form, "model_fields", {}).items()}
+    declared = _kinds_it_makes(form)
     kinds = {kind for of_it in declared.values() for kind in of_it}
     return (bool(kinds) and not any(map(is_words, kinds)) and not any(name != read.selector and not declared.get(name) for name in read.given)
             and only_words_are_to_be_made(said, at))
