@@ -160,6 +160,21 @@ def _aligned_question(
     return _Question(target or passage.roles[passage.target_column], fields, observed, passage.inputs[-1], passage, reference)
 
 
+def procedure_examples_from_prediction(text: str) -> dict[str, Any]:
+    """Train on supplied measurements from the checked request. Omit its forecast."""
+    from core.learning.observed_procedure import partition_named_rows
+
+    reading = _read_question(text)
+    if (reading.reference or (reading.passage and not reading.passage.roles)
+            or not valid_label(reading.target) or not all(map(valid_label, reading.fields))):
+        raise ValueError("The reading needs one set of measured inputs and a named outcome.")
+    fields = tuple(sorted(reading.fields))
+    order = tuple(reading.fields.index(name) for name in fields)
+    rows = [{"inputs": [semantic_value_to_json(row.inputs[i]) for i in order],
+             "output": semantic_value_to_json(row.output)} for row in reading.observations]
+    return partition_named_rows(fields, reading.target, rows)
+
+
 def _question_with_sequences(
     label: str, fields: tuple[str, ...], rows: list[dict], inputs: tuple[ObservationValue, ...],
     speech: AccountedSpeech,

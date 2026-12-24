@@ -55,6 +55,22 @@ _RELATION = re.compile(
     rf"(?:(?:will|does|would|did) it|it(?:['’]ll| will| would| did)) (?P<verb>{_WORD}) "
     rf"(?:(?:if|when) i (?P<act>{_WORD}(?: in| on| into| up)?)|for|from|with) @"
 )
+_TRANSFORM_QUESTION = re.compile(
+    rf"what(?: (?:value|number|list|result))? "
+    rf"(?:(?:does|will|would|did) it (?P<direct>{_WORD}) @ (?P<marker>to|into)"
+    rf"|(?:does|will|would|did) it (?:give|produce|return) (?:when|if) it (?P<indirect>{_WORD}) @)"
+)
+_ACTION_QUESTION = re.compile(
+    rf"what(?: (?:value|number|list|result))? (?:will|would|did|do|should) i "
+    rf"(?:get|see|receive|read) (?:if|when) i (?P<action>{_WORD}) @"
+)
+_CONVERSION = re.compile(
+    rf"(?:(?P<actor>it|(?:the|my|our|a|an) {_ROLE}) )?(?:(?:also|even|then) )?"
+    rf"(?P<verb>{_WORD}) @ (?P<marker>to|into) @",
+)
+_RECEPTION = r"(?:get|got|receive|received|see|saw|read|observed|recorded|measured)"
+_GIVEN_ACTION = re.compile(rf"(?:when|after) i (?P<action>{_WORD}) @,? i {_RECEPTION} @")
+_RECEIVED_FIRST = re.compile(rf"(?P<receiver>i {_RECEPTION} )?@ (?:when|after) i (?P<action>{_WORD}) @")
 _SETUP = re.compile(rf"i (?:got (?:the|my) (?P<device>{_ROLE}) working|(?:tried|tested) (?:the|my) (?P<tested>{_ROLE}))")
 
 
@@ -90,9 +106,26 @@ class _Frame:
     verb: str = ""
     action: str = ""
     relation: bool = False
+    construction: str = ""
+    marker: str = ""
 
-    def direction(self, clause: str, records: set[str], devices: set[str]) -> tuple[bool, bool] | None:
+    def direction(
+        self, clause: str, records: set[str], devices: set[str], *,
+        inherits: bool = False,
+    ) -> tuple[bool, bool] | None:
         """Return (reversed, shares an anchor with the question)."""
+        if self.relation and clause == f"{self.field} @ -> {self.outcome} @":
+            return False, False
+        if self.construction == "conversion":
+            return _conversion_direction(self, clause, devices, inherits)
+        if self.construction == "condition":
+            clause = clause.removeprefix("then ")
+            if given := _GIVEN_ACTION.fullmatch(clause):
+                return (False, True) if same_lexeme_inflected(self.verb, given["action"]) else None
+            if received := _RECEIVED_FIRST.fullmatch(clause):
+                if (received["receiver"] or inherits) and same_lexeme_inflected(self.verb, received["action"]):
+                    return True, bool(received["receiver"])
+            return None
         if self.relation:
             return _relation_direction(self, clause)
         if same := re.fullmatch(rf"on the same (?P<device>{_ROLE}) i (?:also )?got @ from @", clause):
@@ -148,6 +181,27 @@ def _role(phrase: str) -> str:
     return phrase
 
 
+def _conversion_direction(
+    frame: _Frame, clause: str, devices: set[str], inherits: bool,
+) -> tuple[bool, bool] | None:
+    if reading := _CONVERSION.fullmatch(clause):
+        if not same_lexeme_inflected(frame.verb, reading["verb"]):
+            return None
+        if frame.marker and frame.marker != reading["marker"]:
+            return None
+        actor = reading["actor"]
+        if actor and actor != "it":
+            name = _role(actor.split(" ", 1)[1])
+            if devices and name not in devices:
+                return None
+            devices.add(name)
+        return False, True
+    markers = (frame.marker,) if frame.marker else ("to", "into")
+    if inherits and clause in {f"@ {marker} @" for marker in markers}:
+        return False, False
+    return None
+
+
 def _relation_direction(frame: _Frame, clause: str) -> tuple[bool, bool] | None:
     """Unify an utterance with the question before examining either number.
 
@@ -156,8 +210,6 @@ def _relation_direction(frame: _Frame, clause: str) -> tuple[bool, bool] | None:
     subject. A new named subject cannot take over an existing relation.
     """
     clause = clause.removeprefix("then ")
-    if clause == f"{frame.field} @ -> {frame.outcome} @":
-        return False, False
     backwards = re.fullmatch(rf"it (?P<verb>{_WORD}) @ (?:for|from|with) @", clause)
     if backwards and same_lexeme_inflected(frame.verb, backwards["verb"]):
         return True, True
@@ -178,6 +230,12 @@ def _relation_direction(frame: _Frame, clause: str) -> tuple[bool, bool] | None:
 def _frame(question: str) -> _Frame:
     if named := _NAMED.fullmatch(question):
         return _Frame(_role(named["name"]), _role(named["out"]))
+    if converted := _TRANSFORM_QUESTION.fullmatch(question):
+        verb = _role(converted["direct"] or converted["indirect"])
+        return _Frame("input", verb, verb=verb, relation=True,
+                      construction="conversion", marker=converted["marker"] or "")
+    if conditioned := _ACTION_QUESTION.fullmatch(question):
+        return _Frame("input", "result", verb=_role(conditioned["action"]), relation=True, construction="condition")
     if relation := _RELATION.fullmatch(question):
         return _Frame("input", _role(relation["verb"]), relation["verb"], relation["act"] or "", True)
     if not (ask := _QUESTION.fullmatch(question)):
@@ -282,9 +340,9 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
             record = context["record"] or context["notes"].split()[-1]
             records.add(record.removesuffix("s"))
             continue
-        for clause in _pieces(body):
+        for within_sentence, clause in enumerate(_pieces(body)):
             index = len(items) * 2 + int(query is not None)
-            items.append((clause, literals[index:index + 2]))
+            items.append((clause, literals[index:index + 2], within_sentence))
     if (masked[cursor:].strip() or not frame or frame.field == frame.outcome
             or len(items) * 2 + int(asking) != len(literals) or (query is not None) != asking):
         raise ValueError("The statement does not specify a unique pair of roles.")
@@ -308,14 +366,17 @@ def read_pairs(text: str, *, asking: bool, max_rows: int) -> PairReading:
         from core.learning.observed_procedure import support_size
 
         train = support_size(len(items))
-    for number, (clause, pair) in enumerate(items):
+    inherited = False
+    for number, (clause, pair, within_sentence) in enumerate(items):
         if len(pair) != 2:
             raise ValueError("A reported pair is incomplete.")
         order = None if frame.relation else _columns(frame, clause, layouts, learn=number < train)
-        reading = frame.direction(clause, records, devices) if order is None else (order, True)
+        reading = (frame.direction(clause, records, devices, inherits=bool(within_sentence and inherited))
+                   if order is None else (order, True))
         if not reading:
             raise ValueError("The direction of an observed pair is ambiguous.")
         reverse, shares_anchor = reading
+        inherited = shares_anchor or (bool(within_sentence) and inherited)
         first, second = reversed(pair) if reverse else pair
         linked |= shares_anchor
         anchors += int(shares_anchor)

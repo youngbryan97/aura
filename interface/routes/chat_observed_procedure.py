@@ -29,6 +29,10 @@ _COMMAND = re.compile(
     r" to\s+(?P<inputs>\S[\s\S]*)",
     re.IGNORECASE,
 )
+_KEEP_PREVIOUS = re.compile(
+    r"(?:(?:please )?|(?:can|could|would) you )"
+    r"(?:keep|remember) (?:that|this|the (?:last|previous)) (?:procedure|rule)[.!?]?", re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,11 +116,15 @@ def _open(text: str, *, deferred: bool = False) -> OperationOutput:
     return OperationOutput(text, status=status, computation_deferred=deferred)
 
 
-async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> OperationOutput:
+async def _compute(
+    asked: ProcedureRequest, owner: str, request_digest: str, *, observation_source: str = "",
+) -> OperationOutput:
     from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
     from core.learning.observed_procedure import verifies_observed_procedure_source
 
     origin = "owner-chat:" + request_digest
+    if observation_source:
+        origin += ":observation:" + observation_source
     reference = asked.reference
     retained = None
     prior = ()
@@ -208,6 +216,8 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
             f"The precise reference is `{receipt_id}`."
         )
     evidence = (request_digest, receipt_id)
+    if observation_source:
+        evidence += (observation_source,)
     if reference:
         evidence += (reference,)
     elif chain := artifact.get("composition"):
@@ -218,17 +228,77 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
                            computation_evidence=evidence)
 
 
+def _previous_observations(
+    exchanges: list[dict[str, Any]], session: str,
+) -> tuple[ProcedureRequest, str] | None:
+    from json import loads
+
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.observation_prediction import procedure_examples_from_prediction
+    from core.utils.injected_blocks import is_stamped_runtime_payload
+    from interface.routes.chat_floor_analysis import _checked_observation_source, _continued_prediction
+
+    if not exchanges:
+        return None
+    last = exchanges[-1]
+    if (not is_stamped_runtime_payload(last) or last.get("session_id") != session
+            or not last.get("exchange_id") or not _checked_observation_source(last)):
+        return None
+    notation = read_native_request(last["user"])
+    history = ""
+    if notation is None and (carried := _continued_prediction(exchanges[:-1], last["user"], session)):
+        notation, history = carried
+    if notation is None or not _checked_observation_source(last, notation=notation):
+        return None
+    source = loads(notation)
+    if source["backend"] != "prediction from observations":
+        return None
+    try:
+        examples = procedure_examples_from_prediction(source["inputs"]["text"])
+    except (ValueError, KeyError):
+        return None
+    receipt = canonical_request_hash({
+        "session": session, "exchange": last["exchange_id"], "turn": last["delivery_turn_id"],
+        "notation_sha256": sha256(notation.encode()).hexdigest(),
+        "delivered_sha256": last["delivered_response_sha256"], "conversation_sources": history,
+    })
+    return ProcedureRequest(dumps(examples, ensure_ascii=False), None), receipt
+
+
 async def run_chat_procedure(said: str) -> JSONResponse | None:
     from core.conversation.our_shared_past import current_shared_past_scope
     from interface.routes.chat_floor_analysis import _deliver_source_computation
     from interface.routes.chat_inquiry_clarification import _active_owner
 
-    if not _active_owner(said) or (asked := read_procedure_request(said)) is None:
+    if not _active_owner(said):
+        return None
+    asked = read_procedure_request(said)
+    previous = asked is None and _KEEP_PREVIOUS.fullmatch(" ".join(said.split())) is not None
+    if asked is None and not previous:
         return None
     if (scope := current_shared_past_scope()) is None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
-    result = await _compute(asked, owner, sha256(said.encode()).hexdigest())
+    observation_source = ""
+    if previous:
+        from interface.routes.chat_floor_analysis import _OBSERVATION_HISTORY
+        from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
+
+        exchanges = await _recent_completed_conversation_exchanges(
+            current_user_message=said, session_id=scope.session_id,
+            limit=_OBSERVATION_HISTORY, allow_cross_session=False,
+        )
+        try:
+            recovered = await run_interactive_cpu(_previous_observations, exchanges, scope.session_id, timeout_s=1.5)
+        except TimeoutError:
+            result = _open("I couldn't finish checking the earlier measurements in this turn.", deferred=True)
+            return await _deliver_source_computation(said, result, "the preceding exchange", scope.session_id)
+        if recovered is None:
+            result = _open("I couldn't find a checked measurement procedure in the preceding exchange.")
+            return await _deliver_source_computation(said, result, "the preceding exchange", scope.session_id)
+        asked, observation_source = recovered
+    result = await _compute(asked, owner, sha256(said.encode()).hexdigest(),
+                            observation_source=observation_source)
     source = ("the referenced procedure and the supplied inputs" if asked.reference or asked.result_name
               else "the supplied observations and the separate check cases")
     return await _deliver_source_computation(said, result, source, scope.session_id)

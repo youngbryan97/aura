@@ -33,7 +33,10 @@ def scoped_turn(principal, session, surface="owner"):
 
 
 @pytest.mark.asyncio
-async def test_chat_learns_and_applies_a_procedure_without_repeating_the_source(tmp_path, monkeypatch):
+@pytest.mark.parametrize("from_previous", [False, True])
+async def test_chat_learns_and_applies_a_procedure_without_repeating_the_source(
+    tmp_path, monkeypatch, from_previous,
+):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
 
@@ -44,15 +47,26 @@ async def test_chat_learns_and_applies_a_procedure_without_repeating_the_source(
     monkeypatch.setattr("core.ethics.conscience.get_conscience",
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
 
-    async def ask(words):
+    session = "keep-rule-" + uuid4().hex
+
+    async def ask(words, session_id=session):
         request = SimpleNamespace(headers={"X-Idempotency-Key": f"kept-{uuid4().hex}"},
                                   client=SimpleNamespace(host="test"))
-        res = await chat.api_chat(chat.ChatRequest(message=words), request, None, None)
+        res = await chat.api_chat(chat.ChatRequest(message=words, session_id=session_id), request, None, None)
         reply = json.loads(res.body)
         assert reply["live_turn_contract"]["model_generation_used"] is False, reply
         return reply
 
-    learned = await ask(LEARN)
+    if from_previous:
+        question = OBSERVATIONS + "\nWhen the hinge load is 17 and the shore offset is 4, what is the marker shift?"
+        solved = await ask(question)
+        assert solved["status"] == "native_problem_checked" and "yielded 13." in solved["response"]
+        foreign = await ask("Keep that rule.", session + "-other")
+        assert foreign["status"] == "native_problem_unresolved"
+        assert not (tmp_path / "data" / "owner_observed_procedures.sqlite3").exists()
+        learned = await ask("Could you keep that rule?")
+    else:
+        learned = await ask(LEARN)
     assert learned["status"] == "native_problem_checked", learned
     ref = re.search(r"\b[0-9a-f]{64}\b", learned["response"]).group()
     assert "all 2 distinct check cases" in learned["response"]

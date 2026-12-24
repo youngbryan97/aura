@@ -101,6 +101,7 @@ def test_a_mention_or_guess_cannot_supply_the_observation(words):
     (REORDER, "It was [1, 6].", "[1, 6]"), (REORDER, "[6, 6, 1]", "[6, 1, 6]"),
     (COUPLED, ("I got 2.", "It was 1."), "2"),
     (ORDERED, "I got 18.", "18"),
+    (ORDERED, "I got -18.", "-18"),
 ])
 async def test_a_fragment_binds_to_the_measurement_requested_in_the_delivered_reply(
     source, answer, expected, monkeypatch, tmp_path,
@@ -172,3 +173,18 @@ async def test_a_fragment_binds_to_the_measurement_requested_in_the_delivered_re
         revised = json.loads(response.body)
         assert revised["status"] == "native_problem_checked" and "yielded 12." in revised["response"]
         assert not revised["live_turn_contract"]["model_generation_used"]
+
+    if source == ORDERED and answer == "I got -18.":
+        async def turn(words):
+            request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
+                                      client=SimpleNamespace(host="test"))
+            response = await chat.api_chat(chat.ChatRequest(message=words, session_id=session), request, None, None)
+            return json.loads(response.body)
+
+        kept = await turn("Keep that rule.")
+        assert kept["status"] == "native_problem_checked", kept
+        assert "all 2 distinct check cases" in kept["response"]
+        applied = await turn('Apply procedure for "echo" to size=-9 and trim=2.')
+        assert "computes -18" in applied["response"]
+        assert "outcome hasn't been observed" in applied["response"]
+        assert not applied["live_turn_contract"]["model_generation_used"]

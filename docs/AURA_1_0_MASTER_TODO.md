@@ -257,6 +257,25 @@ builds above predate the changes.
   [Notebook checks](../tests/test_ordered_observations.py) ·
   [Dialogue checks](../tests/test_separating_measurement.py)
 
+- A separate synthetic check prepared before the checkpoint contained
+  twelve answerable requests and six controls. The earlier revision
+  `da35da9b7f` and `05d392406e` both left all eighteen open.
+  Development then added recognition of conversions and of reported
+  values on either side of a triggering action. On those now-exposed
+  cases, three results matched numerically and passed replay. One used
+  the exact rational representation of an integer. Nine requests still
+  went unread. All six controls remained open. This replay is
+  development evidence. No external benchmark questions were used.
+
+- After a checked prediction, the owner can say “keep that rule.”
+  The route recovers the exact preceding computation and its owner
+  and session, including the measurements supplied in follow-ups.
+  Training and check cases come from those observations. The predicted
+  value is excluded. The saved procedure remains subject to the same
+  support-only fitting, check replay, and owner-only access.
+  [Retention checks](../tests/test_chat_observed_procedure.py) ·
+  [Measurement continuation](../tests/test_separating_measurement.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

@@ -65,6 +65,44 @@ def test_ellipsis_can_coexist_with_a_list_and_a_correction():
     assert proof["reading"]["repairs"]
 
 
+CONVERSION = (
+    "The riveter narps -4 to 16 and 0 to 0. It narps 3 to 9 and 5 to 25. "
+    "What does it narp -7 to?"
+)
+ACTION = (
+    "When I plisken 5, I get 25. I saw 4 when I pliskened 2, "
+    "16 when I pliskened -4 and 0 when I pliskened 0. What should I get if I plisken -6?"
+)
+LIST_CONVERSION = (
+    "My sorter wuddles [2, 6, 1] into [1, 6, 2] and [4,-6] into [-6,4]. "
+    "It also wuddles [3,3,8] into [8,3,3] and [8,5,1] into [1,5,8]. "
+    "What list does it produce when it wuddles [4, -1, 7, 1]?"
+)
+
+
+@pytest.mark.parametrize("words, expected", [(CONVERSION, 49), (ACTION, 36), (LIST_CONVERSION, [1, 7, -1, 4])])
+def test_observations_can_use_conversion_or_conditional_argument_order(words, expected):
+    request = json.loads(read_native_request(words))
+    reply = predict_from_observations(request["inputs"])
+    proof = reply[3]
+    assert proof["status"] == "proved" and proof["result"] == expected
+    assert passes_required_replay(request["backend"], request["inputs"], reply)
+
+
+@pytest.mark.parametrize("words", [
+    CONVERSION.replace("and 0 to 0.", ". 0 to 0."),
+    CONVERSION.replace("It narps", "The lathe narps"),
+    CONVERSION.replace("3 to 9", "3 into 9"),
+    CONVERSION.replace("does it narp", "does it etch"),
+    ACTION.replace("16 when I pliskened", "16 when I sorted"),
+    ACTION.replace("I saw 4", "I expected 4"),
+    ACTION.replace("16 when I pliskened", "16 when she pliskened"),
+    LIST_CONVERSION.replace("It also wuddles", "My scanner wuddles"),
+])
+def test_ellipses_cannot_change_the_operation_speaker_or_observation(words):
+    assert read_native_request(words) is None
+
+
 def test_the_answer_to_a_distinguishing_question_extends_the_report():
     text = "3 blinked 3. 7 blinked 7. 4 blinked 4. 9 blinked 9. What will it blink for -9?"
     _, _, question, evidence = predict_from_observations({"text": text})
