@@ -15,8 +15,9 @@ import asyncio
 from core.brain.llm_health_router import HealthAwareLLMRouter, asks_for_a_reply
 
 
-def _dispatched(**kwargs) -> dict:
-    router = HealthAwareLLMRouter.__new__(HealthAwareLLMRouter)
+async def carried_by_think(router_class, said: str, **kwargs) -> dict:
+    """What `think` hands on for this call."""
+    router = router_class.__new__(router_class)
     seen: dict = {}
 
     async def core(*args, **call) -> dict:
@@ -28,8 +29,12 @@ def _dispatched(**kwargs) -> dict:
     router._background_suppression_result = lambda **_: None
     router._is_background_request = lambda **_: False
     router._maybe_route_expert_adapter = lambda *a, **k: None
-    asyncio.run(router.think("How are you feeling right now?", **kwargs))
+    await router.think(said, **kwargs)
     return seen
+
+
+def _dispatched(**kwargs) -> dict:
+    return asyncio.run(carried_by_think(HealthAwareLLMRouter, "How are you feeling right now?", **kwargs))
 
 
 def test_a_reply_to_a_person_is_not_marked_internal():

@@ -175,6 +175,38 @@ def test_the_wait_they_named_is_the_clock_of_a_plain_request_too(waits, needed, 
     assert InferenceGate._the_clock_is_to_be_set(needed, 103.0, {"answer_within_s": given}, answers_somebody=answers) is to_be_set
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("owes_an_answer", "waits", "least", "most"), [
+    (True, 2400, 2_300.0, 2_400.0),   # her reply at the desktop, to somebody who said how long they will wait
+    (True, None, 0.0, 200.0),         # to somebody who did not
+    (False, 2400, 0.0, 200.0),        # a call of her own on the way to it
+])
+async def test_the_wait_reaches_a_plain_reply_asked_for_the_way_the_desktop_asks(monkeypatch, owes_an_answer, waits, least, most) -> None:
+    from core.brain.llm_health_router import HealthAwareLLMRouter
+    from tests.test_her_reply_through_think_is_chat import carried_by_think
+
+    said = "Where is Dunbar, and what do the boats do there?"
+    held = await carried_by_think(HealthAwareLLMRouter, said, origin="desktop_quick_user", foreground_request=True, prefer_tier="primary",
+                                  messages=[{"role": "user", "content": said}], semantic_completion_contract=owes_an_answer)
+    assert held["internal_inference"] is True, "what think carries is marked as a call of her own"
+    seen: list[float] = []
+
+    class _Client:
+        async def generate_text_async(self, prompt, **kwargs):
+            seen.append(kwargs["deadline"].remaining)
+            return "Dunbar is on the coast east of Edinburgh, and its boats go out for crab and lobster."
+
+    monkeypatch.setattr(InferenceGate, "_model_now_serving", lambda *_a, **_k: NAME)
+    for _ in range(12):
+        thinking_reserve.record_decode_rate(generated_tokens=1000, elapsed_s=20.0, model=NAME)
+    gate = InferenceGate()
+    gate._mlx_client = _Client()
+    response_policy.the_asker_will_wait(waits)
+    await gate.generate(said, context={**held, "visible_user_message": said, "protected_foreground_lane": True,
+                                       "allow_mesh_cognition": False, "max_tokens": 512})
+    assert seen and least < seen[0] <= most
+
+
 def test_her_thinking_may_use_the_window_that_was_measured(monkeypatch) -> None:
     monkeypatch.setattr(mlx_worker, "_qualified_serving_limits_for_model", lambda path: _limits())
     monkeypatch.setattr(mlx_worker, "_seconds_left_on", lambda job: 3000.0)

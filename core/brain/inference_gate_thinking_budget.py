@@ -84,10 +84,17 @@ class _ThinkingBudgetMixin:
     def _the_clock_is_to_be_set(needed_s: float, clock_s: float, context: dict[str, Any], *, answers_somebody: bool) -> bool:
         """Whether this turn's clock is to be set again: it is too short for the answer, or this answers somebody who said
         how long they will wait and it is shorter than that. What they said counted only where private thinking had made the
-        turn long already: a plain request had a clock of 103 s, and the 1,072 tokens that fit it (LIVE 23 December 2026)."""
+        turn long already: a plain request had a clock of 103 s, and the 1,072 tokens that fit it (LIVE 23 December 2026).
+
+        Every reply at the desktop is asked for through ``router.think``, which marks what it carries as a call of her own, so
+        that was still so on the 24th: 162 of 290 replies had room for fewer than 3,000 tokens, and 51 of those took more than
+        one piece from her model, against 8 of the other 128. A call that owes somebody a whole answer is the reply to them,
+        whatever it came as.
+        """
         given = context.get("answer_within_s")
+        the_reply = answers_somebody or bool(context.get("semantic_completion_contract"))
         return needed_s > float(given or clock_s) or bool(
-            answers_somebody and not given and float(clock_s) < (how_long_the_asker_waits() or 0.0))
+            the_reply and not given and float(clock_s) < (how_long_the_asker_waits() or 0.0))
 
     @classmethod
     def _reasoning_reserve_for_generation(
