@@ -182,14 +182,18 @@ def test_new_questions_acquire_whole_measurement_notes_without_a_prior_solution(
 
 
 @pytest.mark.asyncio
-async def test_owner_note_acquisition_reaches_checked_delivery_without_model_generation(monkeypatch):
+@pytest.mark.parametrize("source", [
+    QUERY,
+    QUERY.replace("14", "fourteen").replace("19", "nineteen"),
+])
+async def test_owner_note_acquisition_reaches_checked_delivery_without_model_generation(monkeypatch, source):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_floor_analysis, chat_memory_state, chat_preflight
 
     session = "note-acquisition"
-    history, question = _split_observation_history(QUERY, session)
+    history, question = _split_observation_history(source, session)
     recent = AsyncMock(return_value=history)
     logged = AsyncMock()
     monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)

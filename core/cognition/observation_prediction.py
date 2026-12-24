@@ -812,14 +812,18 @@ def potential_observation_followup(said: str) -> bool:
         return False
     if read_input_revision(said) is not None:
         return True
-    if not re.search(r"\b(?:true|false|[0-9]+)\b", said, re.I):
+    try:
+        view = measurement_text(said).text
+    except ValueError:
+        return False
+    if not re.search(r"\b(?:true|false|[0-9]+)\b", view, re.I):
         return False
     questions = said.count("?")
     if questions == 1:
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+|(?:->|=>|→)", said, re.I))
     return questions == 0 and bool(
         (said.rstrip().endswith(".") and (
-            re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", said)) >= 3
+            re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", view)) >= 3
         )) or (re.search(r"\b(?:when|if)\s+|(?:->|=>|→)", said, re.I) and is_observation_note(said))
     )
 
