@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
 from core.learning.semantic_program_ir import MAX_SEMANTIC_SEQUENCE_ITEMS
 
@@ -69,6 +70,13 @@ def _valued_clause(
         except ZeroDivisionError as exc:
             raise ValueError("A rational reading needs a nonzero denominator.") from exc
     return label, int(value)
+
+
+def sequence_speech(text: str) -> AccountedSpeech | None:
+    """Account for explicit spoken replacements in a bounded list source."""
+    if 0 < len(text) <= 4096 and ("[" in text or "]" in text):
+        return measured_speech(text, punctuated_opening=True)
+    return None
 
 
 def _hide_sequence_punctuation(text: str, allow_sequences: bool) -> str:

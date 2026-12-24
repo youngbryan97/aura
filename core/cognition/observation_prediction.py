@@ -24,6 +24,7 @@ from core.learning.prose_observations import (
     observation_periods,
     read_named_values,
     read_observations,
+    sequence_speech,
     split_conditional,
     valid_label,
 )
@@ -35,6 +36,7 @@ from core.learning.semantic_program_ir import (
 )
 
 if TYPE_CHECKING:
+    from core.language.measured_speech import AccountedSpeech
     from core.learning.active_procedure import ProcedureObservationPool
 
 _TEXT_LIMIT = 4096
@@ -57,6 +59,7 @@ class _Question:
     inputs: tuple[ObservationValue, ...]
     passage: PassageReading | None = None
     reference: str = ""
+    speech: AccountedSpeech | None = None
 
 
 def _destination(text: str, start: int, arity: int, limit: int) -> PassageReading:
@@ -156,6 +159,7 @@ def _aligned_question(
 
 def _question_with_sequences(
     label: str, fields: tuple[str, ...], rows: list[dict], inputs: tuple[ObservationValue, ...],
+    speech: AccountedSpeech,
 ) -> _Question:
     cases = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
     input_types = tuple(map(type, inputs))
@@ -165,14 +169,17 @@ def _question_with_sequences(
         raise ValueError("Each field must keep its whole-number or integer-list type across all cases.")
     if len({row.inputs for row in cases}) != len(cases):
         raise ValueError("Supply distinct observed cases so each observation is counted once.")
-    return _Question(label, fields, cases, inputs)
+    return _Question(label, fields, cases, inputs, speech=speech)
 
 
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
+    speech = sequence_speech(text)
+    if speech is not None:
+        text = speech.text
     require_point_observations(text)
-    lists = "[" in text or "]" in text
+    lists = speech is not None
     boundaries = observation_periods(text, allow_sequences=lists)
     if not boundaries:
         raise ValueError("The observations need a final question about a new case.")
@@ -234,8 +241,8 @@ def _read_question(text: str) -> _Question:
     values = read_named_values(condition, exact_rational=True, allow_sequences=True)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")
-    if lists:
-        return _question_with_sequences(label, fields, rows, tuple(values[field] for field in fields))
+    if speech is not None:
+        return _question_with_sequences(label, fields, rows, tuple(values[field] for field in fields), speech)
     kinds = {type(values[field]) for field in fields} | {type(value) for row in rows for value in row["inputs"]}
     outputs = {type(row["output"]) for row in rows}
     numeric = {int, Fraction}
@@ -255,9 +262,11 @@ def read_observation_prediction(said: str) -> dict[str, str] | None:
     """Bind the entire statement or let the ordinary turn handle it."""
     if len(said) > _TEXT_LIMIT or said.count("?") != 1:
         return None
-    if len(observation_periods(said, allow_sequences=True)) < 4:
-        return None
     try:
+        spoken = sequence_speech(said)
+        layout = spoken.text if spoken is not None else said
+        if len(observation_periods(layout, allow_sequences=spoken is not None)) < 4:
+            return None
         _read_question(said)
     except ValueError:
         return None
@@ -584,6 +593,8 @@ def _what_was_read(question: _Question, text: str) -> str:
         pairs = ", ".join(f"“{alias}” → “{name}”" for alias, name, _, _ in question.passage.correspondences)
         reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
     repairs = question.passage.repairs if question.passage else ()
+    if question.speech is not None:
+        repairs = question.speech.repairs
     if question.reference:
         from core.learning.observed_procedure import read_procedure_examples
 
@@ -614,6 +625,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         source = canonical_request_hash({"statement": text})
         if question.passage is not None:
             evidence["reading"] = question.passage.evidence()
+        if question.speech is not None and (question.speech.opening_end or question.speech.repairs):
+            evidence["speech"] = question.speech.evidence()
         if type(question.inputs[0]) is bool:
             return _predict_boolean(question, asked, source)
         if type(question.observations[0].output) is bool:
@@ -705,12 +718,13 @@ def read_input_revision(said: str) -> dict[str, int] | None:
 def _question_input_span(previous: str, question: _Question, role: str) -> tuple[int, int, int] | None:
     reading = question.passage
     if reading is None:
-        end = observation_periods(previous, allow_sequences=True)[-1] + 1
-        clause = previous[end:].strip().removesuffix("?")
+        source = question.speech.text if question.speech is not None else previous
+        end = observation_periods(source, allow_sequences=True)[-1] + 1
+        clause = source[end:].strip().removesuffix("?")
         condition, _ = split_conditional(clause, allow_sequences=True)
         if clause.count(condition) != 1 or role not in question.fields:
             return None
-        question_text = previous[end:]
+        question_text = source[end:]
         offset = end + len(question_text) - len(question_text.lstrip()) + clause.index(condition)
         left, right = named_value_spans(condition, allow_sequences=True)[role]
         return question.fields.index(role), offset + left, offset + right
@@ -752,7 +766,8 @@ def _revision_site(previous: str, before: _Question, role: str) -> tuple[int, in
 def _revise_question(previous: str, before: _Question, values: dict[str, int]) -> str | None:
     """Replace only measured input spans and independently read the result back."""
     reading = before.passage
-    repairs = {(kept, end): begin for begin, kept, end in reading.repairs} if reading else {}
+    spans = reading.repairs if reading else before.speech.repairs if before.speech else ()
+    repairs = {(kept, end): begin for begin, kept, end in spans}
     edits = []
     expected = list(before.inputs)
     assigned = set()
@@ -910,7 +925,8 @@ def continue_observations(
         examples = previous[:start] + " " + previous[stop:]
         earlier_question = previous[start:stop]
     else:
-        end = observation_periods(previous, allow_sequences=True)[-count] + 1
+        layout = before.speech.text if before.speech is not None else previous
+        end = observation_periods(layout, allow_sequences=True)[-count] + 1
         examples, earlier_question = previous[:end], previous[end:]
     asking = "?" in said
     if asking:

@@ -76,3 +76,15 @@ async def test_owner_chat_keeps_and_applies_a_list_procedure(tmp_path, monkeypat
     answer = json.loads(applied.body)
     assert answer["status"] == "native_problem_checked", answer
     assert "computes [5, -5, 3]" in answer["response"]
+
+
+def test_a_kept_list_procedure_replays_against_the_actual_spoken_correction():
+    spoken = "Okay, " + LOOKUP.replace("sample slot was 1", "sample slot was 0, sorry, I meant 1")
+    status, detail, procedure = work_observed_procedure(spoken, "spoken cases", apply=False)
+    assert status == "checked", detail
+    request = "Okay, sample slot is 0, sorry, I meant 1 and pulse readings are [40, -15, 23]."
+    status, detail, receipt = work_observed_procedure(request, "new case", apply=True, retained_artifact=procedure)
+    assert status == "checked", detail
+    assert receipt["result"] == -15
+    assert verifies_observed_procedure_source(spoken, "spoken cases", procedure,
+                                             apply=False, retained_artifact=None)

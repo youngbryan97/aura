@@ -234,8 +234,17 @@ builds above predate the changes.
   compositions and replays competing results when they disagree. A
   spoken correction to a separate number preserves the list. An
   inflected field name can refer to that number when it identifies
-  one previous input and does not match the outcome.
+  one previous input and does not match the outcome. Explicit spoken
+  number replacements in a list question keep their original source
+  spans. The procedure reader uses the same replacements when learning
+  from observations and applying a saved procedure.
   [List prediction checks](../tests/test_sequence_prediction.py)
+
+  In a separate local replay, an SQLite inventory query and the system
+  sort utility supplied four fit cases and four separate check cases.
+  Aura acquired the same typed computation under different names.
+  The replay matched both instruments on fresh inputs. This checks
+  reuse for the shared list operation.
 
 - A successful partial exploration can now guide a later browser trial.
   Only fingerprints of observed readings and actions are retained under

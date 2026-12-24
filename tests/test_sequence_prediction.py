@@ -71,3 +71,21 @@ def test_a_short_revision_can_inflect_the_previous_field_name(grammars_loaded):
     )
     assert predict_from_observations({"text": revised})[3]["result"] == 23
     assert continue_observations(MIXED, "What if 2 selected pulses instead?", allow_input_revision=True) is None
+
+
+def test_spoken_repair_has_offsets_in_original_list_question_and_can_be_revised():
+    utterance = "Okay, " + MIXED.replace("sample slot is 1 and", "sample slot is 0, sorry, I meant 1 and")
+    asked = {"text": utterance}
+    claim = predict_from_observations(asked)
+    assert claim[3]["result"] == -15 and "0 → 1" in claim[2]
+    (start, kept, end), = claim[3]["speech"]["repairs"]
+    assert utterance[start:kept] == "0, sorry, I meant " and utterance[kept:end] == "1"
+    assert passes_required_replay("prediction from observations", asked, claim)
+    revised = continue_observations(utterance, "What if 2 sample slot instead?", allow_input_revision=True)
+    assert revised == "Okay, " + MIXED.replace("sample slot is 1 and", "sample slot is 2 and")
+    assert predict_from_observations({"text": revised})[3]["result"] == 23
+
+
+def test_typed_repair_does_not_turn_a_range_into_an_observation():
+    uncertain = MIXED.replace("sample slot is 1 and", "sample slot is around 0, sorry, I meant 1 and")
+    assert read_observation_prediction(uncertain) is None

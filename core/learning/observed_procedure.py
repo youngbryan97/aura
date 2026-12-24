@@ -15,7 +15,12 @@ from typing import Any, NamedTuple
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
-from core.learning.prose_observations import read_named_values, read_observations, valid_label
+from core.learning.prose_observations import (
+    read_named_values,
+    read_observations,
+    sequence_speech,
+    valid_label,
+)
 from core.learning.semantic_program_floor import (
     compile_source_independent_program_to_floor,
     execute_semantic_floor_program,
@@ -89,8 +94,11 @@ def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tupl
     from core.language.quantity_relations import require_point_observations
     from core.learning.measurement_roles import observed_measurements
 
+    spoken = sequence_speech(text) if allow_sequences else None
+    if spoken is not None:
+        text = spoken.text
     require_point_observations(text)
-    source = {}
+    source = spoken.evidence() if spoken is not None else {}
     try:
         fields, outcome, rows = read_observations(
             text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS, allow_sequences=allow_sequences,
@@ -413,7 +421,8 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
                 raise ValueError("A procedure needs retained input names to accept a prose application.") from None
             _partitions(examples)
             fields = examples["fields"]
-            values = read_named_values(text, allow_sequences=True)
+            spoken = sequence_speech(text)
+            values = read_named_values(spoken.text if spoken else text, allow_sequences=True)
             if values.keys() != set(fields):
                 raise ValueError("The new statement must account for each retained input name.") from None
             request = {"schema": INPUTS_SCHEMA, "inputs": [semantic_value_to_json(values[name]) for name in fields]}
