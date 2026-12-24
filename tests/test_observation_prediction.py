@@ -438,3 +438,67 @@ def test_note_blocks_are_not_silently_cut_to_the_history_window():
         }))
     assert _continued_prediction(history[:-1], question, "own")
     assert _continued_prediction(history, question, "own") is None
+
+# Explicit notebook notation can be mixed with sentences and repaired using
+# their original named inputs. These values were constructed for development.
+_NOTEBOOK = (
+    "feed count: 4, fixture shift = 5 -> total output: 9. "
+    "Total output was 1 when the fixture shift was -2 and the feed count was 3. "
+    "When fixture shift=17, feed count=2, total output=19. "
+    "feed count=-7; fixture shift:3 => total output=-4."
+)
+_NOTEBOOK_QUESTION = "fixture shift=14, feed count:19 → total output?"
+
+def test_mixed_notes_and_arrows_reach_the_same_checked_semantics():
+    from core.cognition.worked_apart import passes_required_replay
+
+    text = _NOTEBOOK + " " + _NOTEBOOK_QUESTION
+    inputs = {"text": text}
+    result = predict_from_observations(inputs)
+    assert result[1] == "33" and result[3]["status"] == "proved"
+    assert passes_required_replay("prediction from observations", inputs, result)
+    from core.cognition.observation_prediction import continue_observations
+
+    revised = continue_observations(text, "What if the feed count=7?", allow_input_revision=True)
+    assert revised and predict_from_observations({"text": revised})[1] == "21"
+
+
+def test_incomplete_punctuation_in_a_complete_measurement_note():
+    from core.cognition.observation_prediction import is_observation_note, prediction_from_notes
+    from core.learning.prose_observations import observation_periods
+
+    start, notes = 0, []
+    for stop in observation_periods(_NOTEBOOK):
+        notes.append(_NOTEBOOK[start:stop].strip())
+        start = stop+1
+    assert all(is_observation_note(note) for note in notes)
+    inputs = prediction_from_notes(tuple(notes), _NOTEBOOK_QUESTION)
+    assert inputs and predict_from_observations(inputs)[1] == "33"
+    assert prediction_from_notes(tuple(notes[:3] + ["some stuff changed"]), _NOTEBOOK_QUESTION) is None
+
+
+@pytest.mark.parametrize("unclear", [
+    "feed count about 4, fixture shift = 5 -> total output: 9",
+    "feed count=4, fixture shift > 5 -> total output: 9",
+    "feed count=4, fixture shift=5 -> total output possibly 9",
+    "feed count=4, fixture shift=5 -> total output=9 -> 10",
+    "feed count=4, feed count=5 -> total output=9",
+    "feed count=4, fixture shift=5 -> total output=9 and total output=10",
+])
+def test_notebook_notation_refuses_ambiguous_or_unasserted_rows(unclear):
+    from core.cognition.observation_prediction import is_observation_note, read_observation_prediction
+
+    assert not is_observation_note(unclear)
+    assert read_observation_prediction(_NOTEBOOK + " " + unclear + ". " + _NOTEBOOK_QUESTION) is None
+
+
+def test_omitted_periods_on_complete_notebook_lines_and_wrapped_clauses():
+    lines = "\n".join([
+        "feed count:4, fixture shift:5 -> total output:9",
+        "Total output was 1 when the fixture shift was -2\nand the feed count was 3.",
+        "When fixture shift=17, feed count=2, total output=19",
+        "feed count=-7; fixture shift:3 => total output=-4",
+        _NOTEBOOK_QUESTION,
+    ])
+    result = predict_from_observations({"text": lines})
+    assert result[1] == "33" and result[3]["status"] == "proved"

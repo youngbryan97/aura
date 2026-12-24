@@ -199,9 +199,13 @@ def _read_question(text: str) -> _Question:
 
     condition, outcome = split_conditional(question.strip().removesuffix("?"))
     outcome_question = _OUTCOME.fullmatch(outcome.strip()) or _QUANTITY.fullmatch(outcome.strip())
-    if outcome_question is None:
+    if outcome_question is not None:
+        label = " ".join(outcome_question["label"].casefold().split())
+    elif re.search(r"(?:->|=>|→)", question):
+        # An explicit arrow leaves the named output as the question's hole.
+        label = " ".join(outcome.strip().rstrip("=:").strip().casefold().removeprefix("the ").split())
+    else:
         raise ValueError("The question must name the outcome it asks for.")
-    label = " ".join(outcome_question["label"].casefold().split())
     if not valid_label(label):
         raise ValueError("The question must name a single outcome.")
     values = read_named_values(condition, exact_rational=True)
@@ -641,7 +645,7 @@ def read_input_revision(said: str) -> dict[str, int] | None:
     statement = rest.removesuffix(" instead")
     if not lead and statement == rest:
         return None
-    parts = statement.split(" and ")
+    parts = re.split(r"(?: and |\s*[,;]\s*)", statement)
     if len(parts) > MAX_SEMANTIC_PROGRAM_INPUTS:
         return None
     values = {}
@@ -743,9 +747,11 @@ def potential_observation_followup(said: str) -> bool:
         return True
     questions = said.count("?")
     if questions == 1:
-        return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+", said, re.I))
-    return questions == 0 and said.rstrip().endswith(".") and bool(
-        re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", said)) >= 3
+        return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+|(?:->|=>|→)", said, re.I))
+    return questions == 0 and bool(
+        (said.rstrip().endswith(".") and (
+            re.search(r"\b(?:when|if)\s+", said, re.I) or len(re.findall(r"\b[0-9]+\b", said)) >= 3
+        )) or (re.search(r"\b(?:when|if)\s+|(?:->|=>|→)", said, re.I) and is_observation_note(said))
     )
 
 
@@ -753,13 +759,15 @@ def is_observation_note(said: str) -> bool:
     """Recognize a complete note of named measurements before using it as evidence."""
     from core.learning.active_procedure import _MAX_ROWS
 
-    if not 0 < len(said) <= _TEXT_LIMIT or not said.rstrip().endswith("."):
+    if not 0 < len(said) <= _TEXT_LIMIT or "?" in said:
         return False
     try:
         require_point_observations(said)
         read_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
                           exact_rational=True, min_rows=1)
     except ValueError:
+        if not said.rstrip().endswith("."):
+            return False
         try:
             observed_measurements(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, min_rows=1)
         except ValueError:
@@ -767,11 +775,19 @@ def is_observation_note(said: str) -> bool:
     return True
 
 
+def _closed_note(note: str) -> str:
+    """Insert a sentence boundary only after the complete note was recognized."""
+    words = note.strip()
+    return words if words.endswith(".") else words + "."
+
+
 def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, str] | None:
     """Read one new question over the measurements already supplied as whole notes."""
     if len(notes) < 2 or question.count("?") != 1 or observation_periods(question):
         return None
-    combined = " ".join(part.strip() for part in (*notes, question))
+    if not all(is_observation_note(note) for note in notes):
+        return None
+    combined = " ".join((*(_closed_note(note) for note in notes), question.strip()))
     if len(combined) > _TEXT_LIMIT or len(observation_periods(combined)) < 4:
         return None
     try:
@@ -837,9 +853,10 @@ def continue_observations(
     if asking:
         combined = examples + " " + said.strip()
     else:
-        if type(before.inputs[0]) is bool or len(observation_periods(said)) != count:
+        note = _closed_note(said) if count == 1 and is_observation_note(said) else said.strip()
+        if type(before.inputs[0]) is bool or len(observation_periods(note)) != count:
             return None
-        combined = examples + " " + said.strip() + " " + earlier_question.strip()
+        combined = examples + " " + note + " " + earlier_question.strip()
     if read_observation_prediction(combined) is None:
         return None
     after = _read_question(combined)

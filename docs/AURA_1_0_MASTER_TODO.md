@@ -253,6 +253,15 @@ builds above predate the changes.
   [Reader](../core/cognition/described_operation.py) ·
   [Tests](../tests/test_described_operation.py).
 
+- Named observations can mix sentences with assignment notation, arrows,
+  and line breaks. The reader treats a line break as a boundary only
+  after a complete observation, and keeps a following conjunction with
+  its condition. It binds the same named quantities when the user revises
+  an earlier prediction. A mixed four-note example yielded 33, then 21
+  after one input changed. A range, duplicate assignment, uncertain
+  outcome, or competing arrow leaves the observation unread.
+  [Regression checks](../tests/test_observation_prediction.py).
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

@@ -10,16 +10,20 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from core.language.quantity_relations import require_point_observations
+
 type Scalar = int | bool | Fraction
 type NamedValues = dict[str, Scalar]
 
 _CONDITION = re.compile(r"\b(?:when|if)\s+", re.IGNORECASE)
-_CONJUNCTION = re.compile(r"\s+and\s+", re.IGNORECASE)
+_CONJUNCTION = re.compile(r"(?:\s+and\s+|\s*[,;]\s*)", re.IGNORECASE)
+_ARROW = re.compile(r"(?:->|=>|→)")
+_LINE_CONTINUATION = re.compile(r"\s*(?:(?:and|or)\b|[,;])", re.IGNORECASE)
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _LABEL = re.compile(rf"{_WORD}(?: {_WORD}){{0,5}}")
 _COPULA = re.compile(
     rf"(?:the\s+)?(?P<label>{_WORD}(?:\s+{_WORD}){{0,5}})"
-    r"\s+(?:is|are|was|were)\s+(?P<value>[+-]?[0-9]{1,10}(?:\.[0-9]{1,10}|/[0-9]{1,10})?|true|false)",
+    r"(?:\s+(?:is|are|was|were)\s+|\s*[:=]\s*)(?P<value>[+-]?[0-9]{1,10}(?:\.[0-9]{1,10}|/[0-9]{1,10})?|true|false)",
     re.IGNORECASE,
 )
 _SENTENCE_PERIOD = re.compile(r"(?<![0-9])\.|\.(?![0-9])")
@@ -55,8 +59,27 @@ def _valued_clause(clause: str, *, exact_rational: bool = False) -> tuple[str, S
 
 
 def observation_periods(text: str) -> tuple[int, ...]:
-    """Sentence periods, excluding the decimal points of measured values."""
-    return tuple(match.start() for match in _SENTENCE_PERIOD.finditer(text))
+    """Find explicit periods, or line breaks after a complete named observation."""
+    periods = tuple(match.start() for match in _SENTENCE_PERIOD.finditer(text))
+    boundaries = set(periods)
+    last = 0
+    period_index = 0
+    for newline in re.finditer(r"\r?\n", text):
+        while period_index < len(periods) and periods[period_index] < newline.start():
+            last = max(last, periods[period_index] + 1)
+            period_index += 1
+        # A line break in the middle of a condition supplies no boundary.
+        # Test the entire fragment before deciding that it is a row.
+        if (_LINE_CONTINUATION.match(text, newline.end())
+                or not text[last:newline.start()].strip()):
+            continue
+        try:
+            _read_observation(text[last:newline.start()].strip(), exact_rational=True)
+        except ValueError:
+            continue
+        boundaries.add(newline.end() - 1)
+        last = newline.end()
+    return tuple(sorted(boundaries))
 
 
 def read_named_values(text: str, *, exact_rational: bool = False) -> NamedValues:
@@ -92,13 +115,29 @@ def named_value_spans(text: str) -> dict[str, tuple[int, int]]:
 def split_conditional(sentence: str) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))
+    arrows = tuple(_ARROW.finditer(sentence))
+    if arrows:
+        if condition or len(arrows) != 1:
+            raise ValueError("Use one explicit condition-to-outcome relation.")
+        marker, = arrows
+        return sentence[:marker.start()], sentence[marker.end():]
     if len(condition) != 1:
         raise ValueError("Each observation needs one explicit condition and one outcome.")
     marker, = condition
     if marker.start() == 0:
-        inputs, separator, output = sentence[marker.end():].partition(",")
-        if not separator:
-            raise ValueError("A condition before its outcome needs a comma between them.")
+        trailing = sentence[marker.end():]
+        candidates = []
+        for comma in re.finditer(",", trailing):
+            earlier, later = trailing[:comma.start()], trailing[comma.end():]
+            try:
+                read_named_values(earlier, exact_rational=True)
+            except ValueError:
+                continue
+            if "," not in later:
+                candidates.append((earlier, later))
+        if len(candidates) != 1:
+            raise ValueError("A condition before its outcome needs one identifiable comma boundary.")
+        inputs, output = candidates[0]
     else:
         inputs = sentence[marker.end():]
         output = sentence[:marker.start()].strip().removesuffix(",")
@@ -120,8 +159,12 @@ def read_observations(
     tuple[str, ...], str, list[dict[str, list[Scalar] | Scalar]],
 ]:
     """Align every observation by field name, or decline the whole source."""
+    require_point_observations(text)
     body = text.strip().removesuffix(".")
-    sentences = _SENTENCE_PERIOD.split(body) if exact_rational else body.split(".")
+    boundaries = observation_periods(body)
+    sentences = [body[start:stop] for start, stop in zip(
+        (0, *(point + 1 for point in boundaries)), (*boundaries, len(body)), strict=True,
+    )]
     if not min_rows <= len(sentences) <= max_rows:
         raise ValueError(f"Supply {min_rows} to {max_rows} observations in separate sentences.")
     examples = [_read_observation(sentence.strip(), exact_rational=exact_rational) for sentence in sentences]
