@@ -5613,10 +5613,10 @@ def _mlx_worker_loop_why_ended_beside(_budget_applied, _spent_the_whole_budget, 
     if native_thinking is True and _spent_the_whole_budget and not deadline_hit:
         _record_budget_that_ran_out_thinking(_budget_applied, model_path)
 
-def _mlx_worker_loop_part_24(continuation_resume_handle, conversation_bind_eligible, conversation_resume_handle, final_prompt_cache, prompt_cache_lru, response_text, surface_control_state):
-    surface_control_state["continuation_resume_available"] = bool(
-        continuation_resume_handle
-    )
+def _mlx_worker_loop_part_24(continuation_resume_handle, conversation_bind_eligible, conversation_resume_handle, final_prompt_cache, prompt_cache_lru, response_text, surface_control_state, written=""):
+    from core.conversation.continuation import space_around
+    surface_control_state.update(space_around(written))  # stripped from the text, and needed where a next piece is joined to it
+    surface_control_state["continuation_resume_available"] = bool(continuation_resume_handle)
     if continuation_resume_handle:
         surface_control_state["continuation_resume_handle"] = (
             continuation_resume_handle
@@ -8922,7 +8922,7 @@ def _mlx_worker_loop(
                             generation_stop_reason,
                             resume_unavailable_reason,
                         )
-                    _mlx_worker_loop_part_24(continuation_resume_handle, conversation_bind_eligible, conversation_resume_handle, final_prompt_cache, prompt_cache_lru, response_text, surface_control_state)
+                    _mlx_worker_loop_part_24(continuation_resume_handle, conversation_bind_eligible, conversation_resume_handle, final_prompt_cache, prompt_cache_lru, response_text, surface_control_state, current_response)
                     generate_payload: dict[str, Any] = {
                         "id": job.get("id"),
                         "action": "generate",

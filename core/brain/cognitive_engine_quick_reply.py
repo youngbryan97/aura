@@ -1397,10 +1397,10 @@ class _AnswersTheDesktopDirectly:
                 "timeout": request_timeout,
             }
             if continuation_contract:
-                # One continuation owns the remaining surface. Keep enough
-                # capacity for any unserved obligations rather than splitting
-                # completion across a chain of progressively smaller decodes.
-                continuation_tokens = max(512, min(structural_answer_floor, 1024))
+                # One continuation owns the remaining surface.
+                from core.conversation.continuation import room_to_go_on
+
+                continuation_tokens = room_to_go_on(continuation_partial, structural_answer_floor)
                 router_kwargs["max_tokens"] = continuation_tokens
                 router_kwargs["num_predict"] = continuation_tokens
                 router_kwargs["user_surface_completion_floor"] = continuation_tokens

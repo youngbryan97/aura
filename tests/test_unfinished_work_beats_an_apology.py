@@ -60,7 +60,7 @@ def test_the_salvage_site_uses_the_salvage_test() -> None:
     body = chat_lane_source()
     start = body.index("Preserved no-reply draft remained ineligible for delivery")
     window = body[start - 500 : start + 900]
-    assert "_authored_answer_can_serve_unfinished(salvage_contract)" in window
+    assert "_her_own_words_can_serve(salvage_contract)" in window
     assert "unfinished authored work rather" in window
 
 

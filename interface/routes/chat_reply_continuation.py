@@ -39,19 +39,30 @@ def _continuation_restates(head: str, tail: str) -> bool:
     return numbers(tail) <= numbers(head)
 
 
+def _surface_receipt_in(metadata: dict) -> dict:
+    """The worker's receipt for the text a generation gave, under whichever of its two names it came."""
+    for name in ("live_mind_surface_control_receipt", "surface_control_receipt"):
+        if isinstance(metadata.get(name), dict):
+            return metadata[name]
+    return {}
+
+
 def _inside_word(text: str, at: int) -> bool:
     if not 0 < at < len(text):
         return False
     return all(character.isalnum() or character == "_" for character in text[at - 1:at + 1])
 
 
-def _merge_reply_continuation(partial: object, continuation: object) -> str:
+def _merge_reply_continuation(partial: object, continuation: object, between: str | None = None) -> str:
     """Join a same-model continuation without repeating its overlap.
 
     The continuation model may resume at the exact next token, repeat a short
     suffix for coherence, or ignore the contract and regenerate the complete
     answer. All three are valid model outputs; this deterministic merge only
     removes byte-identical overlap and never invents prose.
+
+    ``between`` is the white space that stood at the join, where the worker went on from the very token it stopped at: a
+    line break, a space, or nothing in the middle of a word. Then there is nothing to work out.
     """
     head = str(partial or "").rstrip()
     tail = str(continuation or "").lstrip()
@@ -59,6 +70,8 @@ def _merge_reply_continuation(partial: object, continuation: object) -> str:
         return tail
     if not tail:
         return head
+    if between is not None:
+        return f"{head}{between}{tail}"
     if tail.startswith(head):
         return tail
 

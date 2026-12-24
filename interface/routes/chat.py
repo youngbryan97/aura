@@ -50,7 +50,7 @@ from core.brain.llm.latent_cortex.output_quality import (
     evaluate_latent_output,
 )
 from core.container import ServiceContainer
-from core.conversation.continuation import continuation_state_text
+from core.conversation.continuation import continuation_state_text, goes_on, space_between, stopped_for_room
 from core.conversation.persistence import ConversationRevisionConflictError
 from core.conversation.requested_artifact import the_file_this_turn_saved
 from core.conversation.session_scope import (
@@ -647,6 +647,7 @@ from .chat_reply_shaping import (  # noqa: E402
     _project_self_condition_claims,
     _readable_result,
     _strip_unowned_affordance_controls,
+    _surface_receipt_in,
     _remove_self_denials_the_record_refutes,
     _shape_with_live_substrate,
     _strip_scaffolding_tags,
@@ -663,7 +664,7 @@ from .chat_lane_bookkeeping import (  # noqa: E402
     _assess_live_mind_snapshot,
     _audit_recent_response_reasoning_sync,
     _authored_answer_can_serve_unfinished,
-    _only_cue_words_stand_against_her,
+    _her_own_words_can_serve,
     _bound_stabilizer_generation_budget,
     _bounded_runtime_grounding_can_serve,
     _brevity_requested,
@@ -3607,6 +3608,7 @@ async def _run_cognitive_engine_chat_turn(
         *,
         completion_attempt: int = 0,
         obligation: _UserSurfaceObligation | None = None,
+        went_on: int = 0,
     ) -> str | None:
         from core.conversation.supporting_evidence import checked_question_parts
 
@@ -3933,7 +3935,7 @@ async def _run_cognitive_engine_chat_turn(
                 timeout_s,
             )
             return _retain_completion_incumbent("turn_transaction_budget_exhausted")
-        repair_timeout = min(
+        repair_timeout = remaining_turn_budget if went_on else min(
             remaining_turn_budget,
             timeout_s,
             _DESKTOP_COGNITIVE_REPAIR_TIMEOUT_S,
@@ -4005,7 +4007,8 @@ async def _run_cognitive_engine_chat_turn(
                     obligation,
                 )
             else:
-                retry_text = _merge_reply_continuation(rejected_reply, retry_text)
+                stood = space_between((turn_trace or {}).get("live_mind_surface_control_receipt") or {}, _surface_receipt_in(retry_metadata))
+                retry_text = _merge_reply_continuation(rejected_reply, retry_text, stood)
         retry_projection_trace: dict[str, Any] = {"live_mind_surface_control_receipt": {}}
         if self_condition_contract and self_condition_contract_covers_turn:
             retry_text = _project_self_condition_claims(
@@ -4013,12 +4016,7 @@ async def _run_cognitive_engine_chat_turn(
                 context.get("canonical_self_condition_projection"),
                 retry_projection_trace,
             )
-        retry_surface_receipt = retry_metadata.get("live_mind_surface_control_receipt")
-        if not isinstance(retry_surface_receipt, dict):
-            retry_surface_receipt = retry_metadata.get("surface_control_receipt")
-        retry_surface_receipt = (
-            retry_surface_receipt if isinstance(retry_surface_receipt, dict) else {}
-        )
+        retry_surface_receipt = _surface_receipt_in(retry_metadata)
         retry_stop_reason = str(
             retry_metadata.get("reply_generation_stop_reason")
             or retry_surface_receipt.get("generation_stop_reason")
@@ -4059,15 +4057,15 @@ async def _run_cognitive_engine_chat_turn(
         # can satisfy the final outstanding obligation on the same token that
         # exhausts a deadline. Conversely, a clean EOS cannot rescue a merged
         # answer that still omits a requested part.
+        ran_out_of_room = completion_only_retry and stopped_for_room(retry_stop_reason)
         retry_still_incomplete = bool(
-            retry_requires_repair
+            ran_out_of_room
+            or retry_requires_repair
             and (retry_metadata_incomplete or retry_assessment.blocking_reasons)
         )
         if completion_only_retry:
             if turn_trace is not None:
-                turn_trace["completion_retry_count"] = (
-                    int(turn_trace.get("completion_retry_count") or 0) + 1
-                )
+                turn_trace["completion_retry_count"] = int(turn_trace.get("completion_retry_count") or 0) + 1
             _adopt_generation_metadata(
                 retry_metadata,
                 source_label="desktop_chat_completion_live_mind_controls",
@@ -4076,6 +4074,9 @@ async def _run_cognitive_engine_chat_turn(
                 count_foreground_generation=False,
             )
         if retry_still_incomplete:
+            if ran_out_of_room and goes_on(rejected_reply, retry_text, completion_attempt + went_on + 1):
+                return await _attempt_repair_retry(
+                    retry_text, ("truncated_tail",), completion_attempt=completion_attempt, went_on=went_on + 1)
             made_progress = _continuation_made_semantic_progress(
                 rejected_reply,
                 retry_text,
@@ -7113,17 +7114,9 @@ def _json_safe_payload(value: Any, *, _depth: int = 0) -> Any:
     return str(value)[:500]
 
 
-
-
-
-
 # The desktop-objective gates, lifted out of _api_chat_turn where they were
 # closures. Their captured names are parameters; the bodies are unchanged, and
 # the handler keeps thin forwarders of the original names so no call site moved.
-
-
-
-
 
 
 async def _lifted_execute_narrow_desktop_objective_before_cognition(
@@ -7190,39 +7183,6 @@ async def _lifted_execute_narrow_desktop_objective_before_cognition(
                 status=str(executed.get("status") or "desktop_objective"),
             )
     return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 async def _api_chat_turn__grounded_recall_context(_chat_session_id, _defensive_context, _original_user_message, _profile_user_id, _semantic_user_message, body, conversation_only_surface, is_benchmark, request, calculation=None, asked_this_turn=None, floor_input=None):
@@ -8787,10 +8747,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                     ),
                 )
                 if not (
-                    salvage_output_proven
-                    and (_authored_answer_can_serve(salvage_contract)
-                         or _authored_answer_can_serve_unfinished(salvage_contract)
-                         or _only_cue_words_stand_against_her(salvage_contract, _semantic_user_message, salvaged))
+                    _her_own_words_can_serve(salvage_contract)
+                    or salvage_output_proven and _authored_answer_can_serve(salvage_contract)
                 ):
                     logger.warning("Preserved draft remained ineligible for delivery; withholding it (missing=%s).",
                         ",".join(
@@ -10473,7 +10431,6 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
                 salvaged_no_reply = _serve_or_withhold_the_salvaged_draft(
                     salvage_contract=salvage_contract,
-                    salvage_output_proven=salvage_output_proven,
                     salvaged_no_reply=salvaged_no_reply,
                 )
             # A refusal is not an answer to an instruction she can carry out.

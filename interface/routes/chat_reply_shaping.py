@@ -45,6 +45,7 @@ from .chat_lane_bookkeeping import (
 from .chat_reply_continuation import (  # noqa: F401  (re-exported: they were defined here)
     _continuation_restates,
     _merge_reply_continuation,
+    _surface_receipt_in,
 )
 
 

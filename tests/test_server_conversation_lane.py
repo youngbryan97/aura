@@ -12898,10 +12898,10 @@ async def test_truncated_completion_replacement_cannot_become_authoritative(monk
                 ),
                 2: " dictionary, then records each",
                 3: " position where active balances reach the",
-                4: " peak but still has no final result",
             }
             return SimpleNamespace(
-                content=fragments[self.calls],
+                # From the fourth on it says again what it has said.
+                content=fragments.get(self.calls, " names whose balance reaches zero from the"),
                 metadata=metadata,
             )
 
@@ -12940,11 +12940,11 @@ async def test_truncated_completion_replacement_cannot_become_authoritative(monk
     )
 
     assert reply is not None
-    assert reply.endswith("where active balances reach the")
-    assert engine.calls == 3
-    assert trace["completion_retry_count"] == 2
-    assert trace["foreground_model_generation_count"] == 3
-    assert trace["foreground_model_generation_segment_count"] == 3
+    assert "where active balances reach the" in reply
+    assert engine.calls == 5, "two more pieces that add nothing, and no more"
+    assert trace["completion_retry_count"] == 4
+    assert trace["foreground_model_generation_count"] == 5
+    assert trace["foreground_model_generation_segment_count"] == 5
     assert trace["foreground_model_generation_transaction_count"] == 1
     assert trace["completion_incumbent_preserved"] is True
     assert trace["completion_retry_exhausted"] is True
@@ -15824,24 +15824,21 @@ def test_mixed_timeout_and_semantic_defects_continue_instead_of_replacing_source
     )
 
 
-def test_known_incomplete_compound_draft_is_not_published_as_salvage(monkeypatch):
+def test_a_known_incomplete_draft_gives_way_to_a_whole_one_and_to_nothing_less(monkeypatch):
+    """It is the last thing kept: a whole answer of hers comes first, and it comes before a refusal or another model's words."""
+    from core.conversation import surface_disposition
     from interface.routes import chat as chat_routes
 
-    class Assessment:
-        reasons = ("unanswered_question_part",)
-
+    short, whole = "I answered sections one through four completely.", "Here are all five sections, each with its own answer."
     monkeypatch.setattr(
         "core.conversation.response_reliability.assess_user_facing_reply",
-        lambda *_args, **_kwargs: Assessment(),
+        lambda _asked, reply, **_kwargs: SimpleNamespace(reasons=("unanswered_question_part",) if reply == short else ()),
     )
-
-    assert (
-        chat_routes._servable_draft_or_none(
-            "I answered sections one through four completely.",
-            "Answer all five sections.",
-        )
-        == ""
-    )
+    kept = {"draft": whole}
+    monkeypatch.setattr(surface_disposition, "preserved_draft", lambda: kept["draft"])
+    assert chat_routes._servable_draft_or_none(short, "Answer all five sections.") == whole
+    kept["draft"] = ""
+    assert chat_routes._servable_draft_or_none(short, "Answer all five sections.") == short
 
 
 def test_compact_desktop_contract_allows_lightweight_live_recall_state_turn():

@@ -222,7 +222,6 @@ def _check_the_grounded_claims(
 def _serve_or_withhold_the_salvaged_draft(
     *,
     salvage_contract: Any,
-    salvage_output_proven: Any,
     salvaged_no_reply: Any,
 ) -> Any:
     """Serve unfinished authored work only where its salvage contract allows it; otherwise withhold it.
@@ -233,14 +232,11 @@ def _serve_or_withhold_the_salvaged_draft(
     1.
     """
     from .chat import (
-        _authored_answer_can_serve_unfinished,
+        _her_own_words_can_serve,
         logger,
     )
 
-    if not (
-        salvage_output_proven
-        and _authored_answer_can_serve_unfinished(salvage_contract)
-    ):
+    if not _her_own_words_can_serve(salvage_contract):
         logger.warning(
             "Preserved no-reply draft remained ineligible for delivery; "
             "withholding it (missing=%s).",

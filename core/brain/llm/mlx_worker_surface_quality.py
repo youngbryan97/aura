@@ -22,6 +22,7 @@ from core.brain.live_mind_contract import (
 from core.brain.llm.user_surface_recurrence import (
     admit_user_surface_recurrent_loops,
 )
+from core.conversation.continuation import space_kept
 from core.conversation.how_a_reply_ended import her_model_ended_it
 from core.conversation.user_surface_contract import (
     UserSurfacePromptResolution,
@@ -485,6 +486,7 @@ def _surface_generation_control_receipt(
         "applied": False,
     }
     receipt["text_mutation_count"] = len(receipt["text_mutations"])
+    receipt.update(space_kept(state))
     resume_handle = str(state.get("continuation_resume_handle") or "").strip().lower()
     if re.fullmatch(r"[0-9a-f]{32}", resume_handle):
         receipt["continuation_resume_handle"] = resume_handle

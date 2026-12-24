@@ -708,6 +708,15 @@ def _authored_answer_can_serve_unfinished(contract: Any) -> bool:
     )
 
 
+def _her_own_words_can_serve(contract: Any) -> bool:
+    """Whether the words are hers, whatever they fall short of. At the last exit the choice is between them and another model's.
+
+    23 December 2026 an answer of 4,215 characters was withheld for two parts of the request its check could not find in
+    it, and two of three sentences for their number. A model a tenth her size answered both people."""
+    return isinstance(contract, dict) and bool(contract.get("engine_authored_the_text")) and not any(
+        contract.get(one) for one in ("authorship_replacement_applied", "legacy_fallback_used", "bounded_contract_used"))
+
+
 def _admitted_draft_can_reach_delivery(
     trace: dict[str, Any], contract: dict[str, Any], final_reply: str, *, is_benchmark: bool
 ) -> bool:
@@ -728,20 +737,6 @@ def _admitted_draft_can_reach_delivery(
     )
 
 
-def _only_cue_words_stand_against_her(contract: Any, user_message: str, reply: str) -> bool:
-    """Her own answer stands at the last exit when the one objection left is the check that reads cue words in the request.
-
-    That check looks for words like "first" or "because" in the reply, so a right answer written as a table has none of
-    them. LIVE 18 November 2026 she ran the code, wrote the right table, and it was held back for that alone.
-    """
-    from core.conversation.response_reliability import assess_user_facing_reply
-
-    if not _authored_answer_can_serve_unfinished(contract):
-        return False
-    reasons = set(getattr(assess_user_facing_reply(user_message, reply), "reasons", ()) or ())
-    return reasons == {"missing_requested_objective_facets"}
-
-
 def _bounded_runtime_grounding_can_serve(contract: Any) -> bool:
     """Keep truthful runtime evidence without mislabeling it as model speech."""
 
@@ -754,10 +749,6 @@ def _bounded_runtime_grounding_can_serve(contract: Any) -> bool:
         and not contract.get("legacy_fallback_used")
         and contract.get("final_requested_output_contract_proven")
     )
-
-
-
-
 
 
 def _requested_visible_required_phrases(user_message: str) -> tuple[str, ...]:
@@ -999,8 +990,6 @@ def _audit_recent_response_reasoning_sync(text: str) -> None:
         )
 
 
-
-
 def _request_requires_cognitive_engine(
     request: Request, *, is_benchmark: bool = False
 ) -> tuple[bool, str]:
@@ -1034,30 +1023,6 @@ def _request_allows_legacy_orchestrator_fallback(request: Request) -> bool:
     """
     header = str(request.headers.get("X-Aura-Allow-Legacy-Orchestrator") or "").strip().lower()
     return header in {"1", "true", "yes", "allow"}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _has_first_person_anchor(text: str) -> bool:
@@ -1165,8 +1130,11 @@ def _servable_draft_or_none(draft: Any, user_message: Any = "", turn_id: Any = "
         }
         short = set(assessment.reasons or ()) & completion_failures
         if short:
-            if short == {"truncated_tail"} and not unfinished and draft_is_servable(set(assessment.reasons or ()) - short):
-                unfinished = _as_far_as_it_was_finished(candidate)
+            if not unfinished and draft_is_servable(assessment.reasons) and not set(assessment.reasons) & LOOPED_TEXT_REASONS:
+                # Kept in case nothing better is found. An answer that leaves something out is still hers, and what is
+                # served in its place says less or is another model's.
+                whole = short.isdisjoint({"truncated_tail", "incomplete_code_response"})
+                unfinished = "" if _only_says_what_she_would_do(candidate) else candidate if whole else _as_far_as_it_was_finished(candidate)
             continue
         if set(assessment.reasons or ()) & LOOPED_TEXT_REASONS:
             # Served here it is served as it stands, so the repeats are cut first, by the repair that changes nothing
@@ -1691,24 +1659,6 @@ def _schedule_late_regeneration_finalizer(
         )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def _replace_unified_transcript_aura_reply(
     *,
     exchange_id: str,
@@ -1745,8 +1695,6 @@ def _replace_unified_transcript_aura_reply(
             action="kept durable regeneration authoritative after live transcript update failed",
             extra={"exchange_id": exchange_id, "revision": revision},
         )
-
-
 
 
 def _worth_more_than_a_refusal(candidate: str, user_message: Any = "") -> bool:

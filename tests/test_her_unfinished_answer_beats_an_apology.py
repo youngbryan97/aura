@@ -115,7 +115,7 @@ def test_the_desktop_exit_consults_the_salvage():
     exits = [
         line
         for line in source.splitlines()
-        if "_authored_answer_can_serve_unfinished(" in line
+        if ("_authored_answer_can_serve_unfinished(" in line or "_her_own_words_can_serve(" in line)
         and not line.strip().startswith("#")
         and not line.strip().startswith("def ")
     ]

@@ -707,14 +707,13 @@ def _turn_contract_payload_part_a(
             and foreground_model_generation_count == 1 + completion_retry_count
         )
         or (
-            live_mind_generation_required
+            live_mind_generation_required  # one correction, and the pieces it went on in
             and response_path == "cognitive_engine_repair_retry"
-            and foreground_model_generation_consumed
-            and bool(foreground_model_generation_transaction_id)
+            and foreground_model_generation_consumed and bool(foreground_model_generation_transaction_id)
             and foreground_model_generation_transaction_count == 2
-            and repair_retry_attempt_count == 1
-            and foreground_model_generation_segment_count == 2
-            and foreground_model_generation_count == 2
+            and repair_retry_attempt_count == 1 and 0 <= completion_retry_count <= _MAX_USER_SURFACE_CONTINUATIONS
+            and foreground_model_generation_segment_count == 2 + completion_retry_count
+            and foreground_model_generation_count == 2 + completion_retry_count
         )
     )
     return single_owner_model_generation_proven

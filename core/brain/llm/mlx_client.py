@@ -78,7 +78,7 @@ from core.brain.llm.mlx_client_native_xml import (  # noqa: F401  (re-exported: 
 )
 from core.brain.llm.models_let_go_when_idle import held_when_let_go, hers_puts_off_what_she_does
 from core.brain.nonparametric_binding import principal_of_the_turn
-from core.conversation.continuation import continuation_state_text
+from core.conversation.continuation import continuation_state_text, space_kept
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
 from core.runtime.flags import FlagKind, declare
@@ -3231,7 +3231,7 @@ def _sanitize_surface_control_receipt(value: Any) -> dict[str, Any]:
         "exact_reply_native_capacity_sufficient",
         "applied",
     }
-    receipt = {key: value[key] for key in allowed if key in value}
+    receipt = {key: value[key] for key in allowed if key in value} | space_kept(value)
     resume_handle = str(value.get("continuation_resume_handle") or "").strip().lower()
     if re.fullmatch(r"[0-9a-f]{32}", resume_handle):
         receipt["continuation_resume_handle"] = resume_handle

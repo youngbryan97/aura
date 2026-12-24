@@ -127,17 +127,33 @@ def test_nothing_stands_against_her_right_table():
 
 
 def test_words_that_are_not_hers_do_not_stand():
-    from interface.routes.chat_lane_bookkeeping import _only_cue_words_stand_against_her
+    from interface.routes.chat_lane_bookkeeping import _her_own_words_can_serve
 
-    assert not _only_cue_words_stand_against_her({**_HER_WORDS, "legacy_fallback_used": True}, _ASKED, _THE_TABLE)
-    assert not _only_cue_words_stand_against_her({}, _ASKED, _THE_TABLE)
+    assert _her_own_words_can_serve(_HER_WORDS)
+    for not_hers in ("legacy_fallback_used", "authorship_replacement_applied", "bounded_contract_used"):
+        assert not _her_own_words_can_serve({**_HER_WORDS, not_hers: True})
+    assert not _her_own_words_can_serve({}) and not _her_own_words_can_serve(None)
 
 
-def test_a_voice_nobody_spoke_does_not_stand():
-    from interface.routes.chat_lane_bookkeeping import _only_cue_words_stand_against_her
+def test_an_answer_that_leaves_a_part_out_is_served_where_nothing_better_is(monkeypatch):
+    """23 December 2026: 4,215 characters of hers were put aside for two parts nobody could find in them, and another model answered."""
+    from interface.routes import chat as chat_routes
 
-    heard = "The voices. The small ones. They're whispering in my ear. Telling me things."
-    assert not _only_cue_words_stand_against_her(_HER_WORDS, "Hey Aura", heard)
+    said = {}
+
+    class Assessment:
+        def __init__(self, reasons):
+            self.reasons = reasons
+
+    monkeypatch.setattr("core.conversation.response_reliability.assess_user_facing_reply", lambda _asked, reply, **_: Assessment(said[reply]))
+    monkeypatch.setattr("core.conversation.surface_disposition.raw_model_draft", lambda: "")
+    monkeypatch.setattr("core.conversation.surface_disposition.preserved_draft", lambda: _THE_TABLE)
+    said.update({_TELESCOPES: ("unanswered_question_part", "missing_requested_phrase"), _THE_TABLE: ("unanswered_question_part", "raw_tool_result_fragment")})
+    assert chat_routes._servable_draft_or_none(_TELESCOPES, _ASKED) == _TELESCOPES
+    said[_THE_TABLE] = ()
+    assert chat_routes._servable_draft_or_none(_TELESCOPES, _ASKED) == _THE_TABLE, "one with nothing against it comes first"
+    said.update({_TELESCOPES: ("unanswered_question_part", "repetitive_phrase_loop"), _THE_TABLE: ("truncated_tail",)})
+    assert chat_routes._servable_draft_or_none(_TELESCOPES, _ASKED) != _TELESCOPES, "one that goes round does not come at all"
 
 
 _TELESCOPES = (
@@ -174,4 +190,4 @@ def test_what_she_had_finished_is_served_before_a_smaller_models_answer(monkeypa
 
     from interface.routes import chat
 
-    assert "or _authored_answer_can_serve_unfinished(salvage_contract)" in inspect.getsource(chat)
+    assert "_her_own_words_can_serve(salvage_contract)" in inspect.getsource(chat)

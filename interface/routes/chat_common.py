@@ -44,6 +44,7 @@ _CHAT_RECOVERABLE_ERRORS = (
 
 # Who is speaking in this request. Kept in core, so the kernel task a turn starts, which inherits this context, can read
 # whose pins it may recall (core/memory/what_she_was_asked_to_keep.py).
+from core.conversation.continuation import MOST_PIECES
 from core.memory.what_she_was_asked_to_keep import THE_PERSON as _CHAT_REQUEST_PRINCIPAL  # noqa: E402, F401 - re-exported
 from core.memory.what_she_was_asked_to_keep import THEIR_SURFACE as _CHAT_REQUEST_SURFACE  # noqa: E402, F401 - re-exported
 
@@ -302,7 +303,7 @@ _TOPIC_STOPWORDS = frozenset(
 # is derived below from the parsed obligation count; a fixed two-segment budget
 # cut off multipart answers after making measurable progress, while applying
 # this ceiling to every request would waste work on ordinary conversation.
-_MAX_USER_SURFACE_CONTINUATIONS = 12
+_MAX_USER_SURFACE_CONTINUATIONS = MOST_PIECES
 
 
 @dataclasses.dataclass(frozen=True)
