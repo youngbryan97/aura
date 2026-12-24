@@ -20,7 +20,7 @@ from core.cognition.finite_state_abstraction import (
     _outcome_source_boundaries,
     recheck_finite_outcomes,
 )
-from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.cognition.floor_policy_memory import _MAX_RECIPES, FloorPolicyMemory
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.errors import record_degradation
 from core.runtime.state_ownership import state_root
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
 _FAMILY = "aura.anonymous_outcome_classes.v1"
 _MAX_CLASSES = 128
-_MAX_CANDIDATES = 12
 _MAX_COMPOSED_SOURCES = 8
 
 
@@ -43,31 +42,48 @@ def _decision_signatures(states: Mapping[str, FiniteStateObservation]) -> Counte
                    for row in states.values() if row.transitions)
 
 
-def _source_order(
-    states: Mapping[str, FiniteStateObservation], sources: list[FiniteOutcomeSource],
-) -> list[FiniteOutcomeSource]:
-    """Look for more possible target coverage per source class checked.
+def _what_follows(
+    states: Mapping[str, FiniteStateObservation], seen: dict[tuple, int], steps: int | None = None,
+) -> tuple[Counter[int], int]:
+    """Count decisions by all that can follow from them within some number of steps, whatever anything is called.
 
-    Signatures give an upper bound on coverage. Only the joint partition
-    and policy verifier can establish that a source class actually applies.
+    With no number given it looks as far as telling the decisions of this world apart takes. ``seen`` numbers what has been met, so two
+    worlds read with the same one can be compared. Equal within those steps is necessary for two decisions to match, and the joint
+    partition still has to show that they do.
     """
-    original = _decision_signatures(states)
-    pending = original.copy()
-    options = [(source, set(_decision_signatures(source.world.states)) & pending.keys()) for source in sources]
-    options = [(source, coverage) for source, coverage in options if coverage]
-    chosen = []
-    while options and len(chosen) < _MAX_COMPOSED_SOURCES:
-        def utility(option: tuple[FiniteOutcomeSource, set[tuple]]) -> tuple[Fraction, Fraction]:
-            source, coverage = option
-            cost = len(source.world.states)
-            return (Fraction(sum(pending[mark] for mark in coverage), cost),
-                    Fraction(sum(original[mark] for mark in coverage), cost))
+    def told_apart(marks: Mapping[str, int] | None) -> dict[str, int]:
+        return {name: seen.setdefault(
+            (row.owner, row.terminal, None if marks is None else tuple(sorted({marks[at] for at in row.transitions.values()}))), len(seen))
+            for name, row in states.items()}
 
-        index = max(range(len(options)), key=lambda index: utility(options[index]))
-        source, coverage = options.pop(index)
-        chosen.append(source)
-        for mark in coverage:
-            pending.pop(mark, None)
+    marks, looked = told_apart(None), 0
+    while looked < (len(states) if steps is None else steps):
+        further = told_apart(marks)
+        settled = steps is None and len(set(further.values())) == len(set(marks.values()))
+        marks, looked = further, looked + 1
+        if settled:
+            break
+    return Counter(marks[name] for name, row in states.items() if row.transitions), looked
+
+
+def _source_order(
+    wanted: Counter[int], options: list[tuple[FiniteOutcomeSource, set[int]]], usable: Callable[[FiniteOutcomeSource], bool],
+) -> list[FiniteOutcomeSource]:
+    """Take the source that knows most of what is still wanted for its size, until nothing kept knows any more of it.
+
+    Only the joint partition and policy verifier can establish that a
+    source class actually applies.
+    """
+    pending = set(wanted)
+    options, chosen = list(options), []
+    while options and len(chosen) < _MAX_COMPOSED_SOURCES:
+        source, known = options.pop(max(range(len(options)), key=lambda index: Fraction(
+            sum(wanted[mark] for mark in options[index][1] & pending), len(options[index][0].world.states))))
+        if not known & pending:
+            break
+        if usable(source):
+            chosen.append(source)
+            pending -= known
     return chosen
 
 
@@ -148,37 +164,41 @@ class FiniteOutcomeMemory:
         self.retained = False
         if not self._retention_allowed:
             return {}
-        sources = []
         try:
             states = world.checked()
-            needed = _decision_signatures(states).keys()
-            if not needed:
+            seen: dict[tuple, int] = {}
+            wanted, steps = _what_follows(states, seen)
+            if not wanted:
                 return {}
+            options: list[tuple[FiniteOutcomeSource, set[int]]] = []
 
             def compatible(raw: dict[str, Any]) -> bool:
-                # This test only decides which retained candidates get read.
+                # This only decides which retained sources are worth checking.
                 # The full verifier still runs before using any outcome.
                 try:
                     source = FiniteOutcomeSource.model_validate(raw)
-                    return (len(source.world.states) <= _MAX_CLASSES
-                            and not needed.isdisjoint(_decision_signatures(source.world.checked())))
+                    if len(source.world.states) > _MAX_CLASSES:
+                        raise ValueError("invalid retained outcome source")
+                    known = wanted.keys() & _what_follows(source.world.checked(), seen, steps)[0].keys()
                 except (TypeError, ValueError, RecursionError):
                     self.rejected += 1
                     return False
+                if known:
+                    options.append((source, known))
+                return bool(known)
 
-            candidates = self.store.candidates(self._family) + self.store.analogues(
-                self._family, self._family, limit=_MAX_CANDIDATES, compatible=compatible,
-            )
-            for raw in candidates:
+            def usable(source: FiniteOutcomeSource) -> bool:
                 try:
-                    source = FiniteOutcomeSource.model_validate(raw)
-                    if len(source.world.states) > _MAX_CLASSES or not recheck_finite_outcomes(source.world, source.receipt):
-                        raise ValueError("invalid retained outcome source")
+                    held = recheck_finite_outcomes(source.world, source.receipt)
                 except (TypeError, ValueError, RecursionError):
-                    self.rejected += 1
-                    continue
-                sources.append(source)
-            chosen = _source_order(states, sources)
+                    held = False
+                self.rejected += not held
+                return held
+
+            for raw in self.store.candidates(self._family):
+                compatible(raw)
+            self.store.analogues(self._family, self._family, limit=_MAX_RECIPES, compatible=compatible)
+            chosen = _source_order(wanted, options, usable)
             if not chosen:
                 return {}
             matched = _outcome_source_boundaries(states, chosen)

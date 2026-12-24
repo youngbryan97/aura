@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/outcome-replay.yml
       - tools/replay_outcome_transfer.py
+      - tools/check_worlds_inside_a_world.py
       - core/cognition/finite_outcome_memory.py
       - core/cognition/floor_policy_memory.py
       - core/cognition/finite_state_abstraction.py
@@ -83,6 +84,9 @@ jobs:
       - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0 snowballstemmer==3.0.1
       - shell: bash
         run: python tools/replay_outcome_transfer.py | tee outcome-replay.json
+      - name: Know two solved worlds again inside a new one
+        shell: bash
+        run: python tools/check_worlds_inside_a_world.py 0 100 | tee worlds-inside-a-world.json
       - name: Learn, score and verify fresh SQLite transactions
         shell: bash
         run: |
@@ -122,6 +126,7 @@ jobs:
           name: outcome-replay
           path: |
             outcome-replay.json
+            worlds-inside-a-world.json
             outcome-sqlite.xml
             outcome-prose.xml
             outcome-measurements.xml
