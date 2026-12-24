@@ -463,6 +463,12 @@ builds above predate the changes.
   conversation cannot change which rules that revision rechecks.
   [Kept procedure revision checks](../tests/test_kept_procedure_revisions.py)
 
+- The owner can ask Aura to learn and keep a rule from a named file.
+  The governed read must return the entire text, and the rule must
+  reproduce independent measurements before it is kept. Another
+  session can use the retained rule after the original file changes.
+  [Governed source checks](../tests/test_chat_observed_procedure.py)
+
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known
   values across fields and varying individual integers and lists. For

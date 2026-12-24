@@ -33,6 +33,12 @@ _KEEP_PREVIOUS = re.compile(
     r"(?:(?:please )?|(?:can|could|would) you )"
     r"(?:keep|remember) (?:that|this|the (?:last|previous)) (?:procedure|rule)[.!?]?", re.IGNORECASE,
 )
+_LEARN_FILE = re.compile(
+    r"(?:(?:please\s+)|(?:(?:can|could|would) you\s+))?"
+    r"(?:learn and keep|derive and keep) a procedure from (?:the measurements in )?"
+    r"(?P<source>`[^`\r\n]+`)[.!?]?",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +269,49 @@ async def _compute(
                            computation_evidence=evidence)
 
 
+async def _learn_from_file(said: str, source: str, owner: str) -> OperationOutput:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.turn_outcome import current_turn
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes.chat_file_binding import execute_bound_file_operation, read_file_operation
+
+    name = FileOperationSkill.name
+    custody, turn = current_turn_evidence_custody(), current_turn()
+    registration = discoverable_skills().get(name)
+    if registration is None or custody is None or turn is None:
+        return _open("The current turn has no governed file reader.")
+    try:
+        reading = await run_interactive_cpu(
+            read_file_operation, f"Read {source}.", registration,
+            timeout_s=time_for_supporting_read(6.0),
+        )
+    except TimeoutError:
+        return _open("Checking the measurement file request reached its time limit.", deferred=True)
+    args = reading.arguments if reading is not None else None
+    if args is None or args.get("action") != "read":
+        return _open("I couldn't bind the named measurement file to a read.")
+    if (discoverable_skills().get(name) is not registration
+            or declared_action_scopes(resolve_skill_target(registration)).get("read") != "read_only"):
+        return _open("The registered reader could not authorize this read-only operation.")
+    if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:procedure-source"):
+        return _open("This turn already attempted a file read.")
+    output = await execute_bound_file_operation(said, name, args, effect_scope="read_only", observe_text=True)
+    if output.status != "bound_file_observed":
+        return output
+    if output.file_text is None:
+        return _open("Learning needs the whole measurement file. The reader returned only a preview.")
+    observation = canonical_request_hash(output.file_text.model_dump())
+    turn.record_receipt("computation_source_observed", {
+        "capability": name, "observation_sha256": observation,
+        "content_sha256": sha256(output.file_text.text.encode()).hexdigest(),
+        "computation": "keep_observed_procedure",
+    }, once=True)
+    return await _compute(ProcedureRequest(output.file_text.text, None), owner, sha256(said.encode()).hexdigest(),
+                          observation_source=observation)
+
+
 def _previous_observations(
     exchanges: list[dict[str, Any]], session: str,
 ) -> tuple[ProcedureRequest, str] | None:
@@ -311,13 +360,17 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
 
     if not _active_owner(said):
         return None
+    file_request = _LEARN_FILE.fullmatch(said.strip())
     asked = read_procedure_request(said)
     previous = asked is None and _KEEP_PREVIOUS.fullmatch(" ".join(said.split())) is not None
-    if asked is None and not previous:
+    if asked is None and not previous and file_request is None:
         return None
     if (scope := current_shared_past_scope()) is None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    if file_request is not None:
+        result = await _learn_from_file(said, file_request["source"], owner)
+        return await _deliver_source_computation(said, result, "the measured examples read from the file", scope.session_id)
     observation_source = ""
     if previous:
         from interface.routes.chat_floor_analysis import _OBSERVATION_HISTORY

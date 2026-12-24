@@ -127,6 +127,69 @@ def test_procedure_request_does_not_read_a_mention_or_an_unbalanced_reference():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["checked", "contradictory", "preview"])
+async def test_governed_file_learning_keeps_only_a_complete_checked_observation(tmp_path, monkeypatch, scenario):
+    from core.container import ServiceContainer
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.file_operation import FileOperationSkill
+    from tests.test_chat_binding_clarification import _registration, _registry
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached generation")))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *args, **kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"))
+    path = tmp_path / "hinge measurements.txt"
+    text = OBSERVATIONS
+    if scenario == "contradictory":
+        text = text.replace("the marker shift is 13", "the marker shift is 14")
+    if scenario == "preview":
+        text += " " * 61_000
+    path.write_text(text)
+    reads = []
+
+    async def execute(name, arguments, *, context):
+        assert (name, arguments["action"], arguments["path"]) == (FileOperationSkill.name, "read", str(path))
+        assert context["authorised_effect_scope"] == "read_only"
+        reads.append(arguments["path"])
+        return await skill.execute(arguments, context)
+
+    async def run(proposal, *, perceive, simulate, execute, assess):
+        result = await execute(proposal, {}, None)
+        return SimpleNamespace(outcome_assessment=await assess(proposal, {}, result))
+
+    services = {"capability_engine": SimpleNamespace(execute=execute), "agency_orchestrator": SimpleNamespace(run=run)}
+    get_service = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs:
+                        services[name] if name in services else get_service(name, *args, **kwargs))
+
+    async def ask(words):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex}, client=SimpleNamespace(host="test"))
+        message = chat.ChatRequest(message=words, session_id=uuid4().hex)
+        reply = json.loads((await chat.api_chat(message, request, None, None)).body)
+        assert reply["live_turn_contract"]["model_generation_used"] is False, reply
+        return reply
+
+    request = f"Learn and keep a procedure from the measurements in `{path}`."
+    outcome = await ask(request)
+    assert reads == [str(path)], outcome
+    if scenario != "checked":
+        assert outcome["status"] == "native_problem_unresolved", outcome
+        assert not (tmp_path / "state" / "data" / "owner_observed_procedures.sqlite3").exists()
+        return
+    assert outcome["status"] == "native_problem_checked", outcome
+    ref = re.search(r"\b[0-9a-f]{64}\b", outcome["response"]).group()
+    path.write_text("These are different contents.")
+    replay = await ask(f"Apply procedure {ref} to {INPUTS}")
+    assert "computes 13" in replay["response"] and reads == [str(path)]
+
+
+@pytest.mark.asyncio
 async def test_an_outcome_name_can_reopen_only_a_unique_procedure_for_the_same_owner(tmp_path, monkeypatch):
     monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
     monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
