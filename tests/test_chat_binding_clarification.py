@@ -6280,7 +6280,8 @@ def test_inquiry_excerpt_is_withheld_without_one_complete_public_delivery(issue)
 
 
 @pytest.mark.asyncio
-async def test_chat_acquires_an_unlabelled_pixel_route_with_a_real_offline_browser(monkeypatch, tmp_path):
+@pytest.mark.parametrize("worded", [False, True])
+async def test_chat_acquires_an_unlabelled_pixel_route_with_a_real_offline_browser(monkeypatch, tmp_path, worded):
     from core.cognition import finite_outcome_memory
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
@@ -6304,7 +6305,14 @@ async def test_chat_acquires_an_unlabelled_pixel_route_with_a_real_offline_brows
     for extra in ({"close_inventory": True}, {"observation": "external"}, {"target": [284, 80]}):
         with pytest.raises(ValueError):
             BrowserWorkflowInput(trial=json.dumps({**spec, **extra}))
-    literal = json.dumps(spec)
+    if worded:
+        # Only the requested observation and the source document are supplied.
+        document = spec["document"].replace(
+            "localStorage.setItem('swatch','chosen')", "document.querySelector('output').textContent='Ocean blue'"
+        ) + '<output>Undecided</output>'
+        literal = 'The screen should show “Ocean blue”.\n' + document
+    else:
+        literal = json.dumps(spec)
     _registry(monkeypatch, _registration(BrowserWorkflowSkill, "sandboxed_compute"))
     seen = []
 
@@ -6329,6 +6337,24 @@ async def test_chat_acquires_an_unlabelled_pixel_route_with_a_real_offline_brows
         assert not reply["live_turn_contract"]["model_generation_used"]
         assert seen[-1]["effect_verified"]
         trial = seen[-1]["receipt"]["trial"]
-        assert trial["instrument"] == "viewport_pixels"
+        assert trial["instrument"] == ("adaptive" if worded else "viewport_pixels")
+        if worded:
+            assert trial["action_instruments"] == ["pixels"]
+            assert trial["goal_observation"] == "visible_text"
         assert trial["route_retained"] and trial["replay"]["reason"] == "goal_confirmed"
         assert trial["acquisition"]["route_search"]["proposed"] == number
+
+
+def test_plain_browser_trial_keeps_goal_authority_outside_the_document():
+    from core.skills.browser_workflow import BrowserWorkflowInput, _trial_source
+
+    html = '<p>The page should show "Unrequested".</p>'
+    for malformed in (html, '\n' + html, 'Maybe do this\n' + html,
+                      'Show "Done" or send the report\n' + html, 'Show "Done"\nhttps://example.org',
+                      'Show "Done"\nShow "Unrequested"\n' + html):
+        with pytest.raises(ValueError):
+            BrowserWorkflowInput(trial=malformed)
+    words = 'Show "Keep and save"'
+    assert _trial_source(words + '\n' + html) == {
+        "surface_goal": words, "observation": "adaptive", "document": html,
+    }

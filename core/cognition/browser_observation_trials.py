@@ -15,6 +15,7 @@ from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from core.cognition.browser_surface_observation import READ_SURFACE
 from core.cognition.finite_trace_acquisition import (
     PublicHistoryInstrument,
     PublicObservation,
@@ -34,190 +35,11 @@ from core.cognition.observed_task_learning import (
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.lockdep import checked_async_lock
-from core.runtime.page_gateway import await_browser_call, get_page_gateway, page_script
+from core.runtime.page_gateway import await_browser_call, get_page_gateway
 
 _SOURCE = "cognition.browser_observation_trials"
 _ORIGIN = "https://work-experiment.invalid"
 _CONTROLS = 'button,input[type="checkbox"],input[type="radio"],select,option'
-# Retain element handles across the decision. Replacing a button with a
-# lookalike must not redirect a click to the replacement.
-_READ = page_script(r"""nodes => {
-    const fail = reason => ({reason});
-    const all = document.querySelectorAll('*');
-    if (all.length > 2048) return fail('surface_too_large');
-    const selector = 'button,input[type="checkbox"],input[type="radio"],select,option';
-    const controls = Array.from(document.querySelectorAll(selector));
-    if (nodes.length !== controls.length || nodes.some((n, i) => controls[i] !== n))
-        return fail('control_replaced');
-    const role = e => e.matches('button') ? 'button' : e.matches('select') ? 'combobox' :
-        e.matches('option') ? 'option' : e.type;
-    const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty: true,
-        visibilityProperty: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
-    for (const e of all) {
-        if (e.shadowRoot || e.matches('iframe,frame,object,embed,canvas'))
-            return fail('unsupported_surface');
-        if (!visible(e)) continue;
-        if (e.matches('select') && (e.multiple || e.size > 1)) return fail('unsupported_select');
-        if (e.matches(selector)) {
-            if (e.hasAttribute('role') && e.getAttribute('role') !== role(e))
-                return fail('unsupported_role');
-            continue;
-        }
-        if (e.tabIndex >= 0 || e.isContentEditable || e.onclick || e.matches(
-            'input,select,textarea,a[href],summary,audio[controls],video[controls],[draggable="true"],' +
-            '[role]:not([role="status"],[role="alert"],[role="heading"],[role="main"],[role="group"],[role="region"])'))
-            return fail('incomplete_control_inventory');
-    }
-    const normalized = text => (text || '').trim().replace(/\s+/g, ' ');
-    const fields = [], unconfirmedFields = [];
-    let phrase = '', unconfirmed = false, count = 0, characters = 0;
-    const range = document.createRange();
-    const finishPhrase = () => {
-        const value = normalized(phrase);
-        if (value) (unconfirmed ? unconfirmedFields : fields).push(value);
-        phrase = '';
-        unconfirmed = false;
-    };
-    const transparent = color => color === 'transparent'
-        || /(?:^rgba\([^)]*,|\/)\s*0(?:\.0+)?%?\)$/.test(color);
-    const hasEffect = (value, neutral = 'none') => !!value && value !== neutral;
-    const hasGeneratedContent = (element, pseudo) => {
-        const content = getComputedStyle(element, pseudo).content;
-        return !!content && !['none', 'normal', '""', "''"].includes(content);
-    };
-    const clipsOverflow = /^(?:auto|scroll|hidden|clip)$/;
-    const clipped = (rect, clips) => clips.some(({x, y, left, top, right, bottom}) =>
-        (x && (rect.left < left - 0.5 || rect.right > right + 0.5))
-        || (y && (rect.top < top - 0.5 || rect.bottom > bottom + 0.5)));
-    const readText = (node, inherited, depth = 0) => {
-        if (++count > 4096 || depth > 96) return false;
-        if (node.nodeType === Node.TEXT_NODE) {
-            const value = node.data;
-            let unsupported = false;
-            if (value.trim()) {
-                range.selectNodeContents(node);
-                const boxes = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
-                if (!boxes.length) return true;
-                unsupported = inherited.unsupported || inherited.unconfirmedColor
-                    || boxes.some(rect => clipped(rect, inherited.clips));
-            }
-            characters += value.length;
-            if (characters > 8192) return false;
-            const lines = inherited.keepLines ? value.split(/\r\n|\n|\r/) : [value];
-            lines.forEach((line, index) => {
-                if (index) finishPhrase();
-                unconfirmed ||= unsupported && !!line.trim();
-                phrase += line;
-            });
-            return true;
-        }
-        if (!(node instanceof Element)) return true;
-        if (node.matches('script,style,template,noscript,title,desc,defs,[hidden],[inert],[aria-hidden="true"]'))
-            return true;
-        const style = getComputedStyle(node);
-        if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0
-            || style.contentVisibility === 'hidden') return true;
-        if (node.matches('br,hr,button,input,select')) {
-            finishPhrase();
-            return true;
-        }
-        // Formatting a word does not create another field. Block boundaries,
-        // controls and explicit line breaks cannot create text by adjacency.
-        const separate = node.matches('svg,math') || (style.display !== 'inline' && style.display !== 'contents');
-        if (separate) finishPhrase();
-        const before = hasGeneratedContent(node, '::before')
-            || (style.display === 'list-item' && hasGeneratedContent(node, '::marker'));
-        const after = hasGeneratedContent(node, '::after');
-        const unsupportedPaint = hasEffect(style.clip, 'auto') || [
-            style.clipPath, style.webkitClipPath, style.maskImage, style.webkitMaskImage,
-            style.filter, style.webkitFilter, style.textTransform,
-        ].some(value => hasEffect(value));
-        const unsupported = inherited.unsupported || before || after || unsupportedPaint;
-        const x = separate && clipsOverflow.test(style.overflowX);
-        const y = separate && clipsOverflow.test(style.overflowY);
-        let clips = inherited.clips;
-        if (x || y) {
-            const bounds = node.getBoundingClientRect();
-            const left = bounds.left + node.clientLeft, top = bounds.top + node.clientTop;
-            clips = [...clips, {x, y, left, top, right: left + node.clientWidth, bottom: top + node.clientHeight}];
-        }
-        const textStyle = {
-            unsupported, clips, keepLines: /^(?:pre|break-spaces)/.test(style.whiteSpace),
-            unconfirmedColor: transparent(style.webkitTextFillColor || style.color),
-        };
-        // Generated inline content affects its neighbors, even without DOM text.
-        unconfirmed ||= before;
-        for (const child of node.childNodes) {
-            if (!readText(child, textStyle, depth + 1)) return false;
-        }
-        unconfirmed ||= after;
-        if (separate) finishPhrase();
-        return true;
-    };
-    if (!readText(document.body, {clips: [], unsupported: false})) return fail('surface_too_large');
-    finishPhrase();
-    if ([...fields, ...unconfirmedFields].join(' ').length > 4096) return fail('surface_too_large');
-    const ids = new Map();
-    for (const e of all) {
-        if (e.id) ids.set(e.id, ids.has(e.id) ? null : e);
-    }
-    let invalidReference = false;
-    const referencedName = element => {
-        if (!element.hasAttribute('aria-labelledby')) return null;
-        const names = normalized(element.getAttribute('aria-labelledby')).split(' ');
-        const targets = names.map(id => ids.get(id));
-        if (names.length > 8 || new Set(names).size !== names.length || targets.some(node =>
-            !node || node === element || !visible(node) || node.hasAttribute('aria-labelledby'))) {
-            invalidReference = true;
-            return '';
-        }
-        const terms = targets.map(node => labelText(node, true));
-        if (terms.some(text => !text)) invalidReference = true;
-        return normalized(terms.join(' '));
-    };
-    const context = element => {
-        const path = [];
-        for (let group = element.parentElement; group && group !== document.body; group = group.parentElement) {
-            if (!group.matches('fieldset,section,[role="group"],[role="region"]')) continue;
-            const legend = group.matches('fieldset') && group.querySelector(':scope > legend');
-            const name = referencedName(group) ??
-                normalized(group.getAttribute('aria-label') || (legend && visible(legend) && legend.innerText));
-            if (name) path.unshift(name);
-        }
-        return path;
-    };
-    const labelText = (label, insideControl = false) => {
-        const words = [];
-        const walk = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
-        while (walk.nextNode()) {
-            const parent = walk.currentNode.parentElement;
-            if (visible(parent) && !parent.closest('input,select,script,style')
-                    && (insideControl || !parent.closest('button')))
-                words.push(walk.currentNode.textContent);
-        }
-        return normalized(words.join(' '));
-    };
-    const controlName = e => referencedName(e) ?? normalized(e.getAttribute('aria-label') || (
-        e.matches('input,select') ? Array.from(e.labels).map(labelText).join(' ') : e.innerText));
-    const disabled = e => e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
-    const rows = nodes.map(e => {
-        if (e.matches('option')) {
-            const select = e.closest('select');
-            if (!select || !visible(select) || e.closest('[hidden],[inert],[aria-hidden="true"]')
-                    || getComputedStyle(e).display === 'none' || getComputedStyle(e).visibility === 'hidden') return null;
-            const group = e.closest('optgroup');
-            const path = [...context(select), controlName(select)];
-            if (group) path.push(normalized(group.label));
-            return [role(e), referencedName(e) ?? normalized(e.label), disabled(select) || disabled(e),
-                    e.selected, path, nodes.indexOf(select)];
-        }
-        if (!visible(e)) return null;
-        return [role(e), controlName(e), disabled(e),
-                e.matches('input') ? e.checked : e.getAttribute('aria-pressed'), context(e)];
-    });
-    return invalidReference ? fail('unresolved_control_label') : {fields, unconfirmedFields, rows};
-}""")
-
 
 
 def _control_for_goal(raw: dict[str, Any], goal: ControlStateGoal) -> int | None:
@@ -341,10 +163,25 @@ class _Episode:
                 or len(self.page.frames) != 1):
             raise TraceReadStopped("trial_surface_changed", {})
 
-    async def read(self) -> tuple[str, dict[str, _Target], bool]:
+    async def _observe_controls(self) -> None:
+        if await self.page.locator(_CONTROLS).count() > 32:
+            raise TraceReadStopped("too_many_controls", {})
+        self.elements = await self.page.query_selector_all(_CONTROLS)
+        if len(self.elements) > 32:
+            raise TraceReadStopped("too_many_controls", {})
+
+    async def read(self, *, text_only: bool = False) -> tuple[str, dict[str, _Target], bool]:
         self.check_scope()
-        raw = await get_page_gateway().read(self.page, _READ, self.elements, source=_SOURCE)
+        raw = await get_page_gateway().read(
+            self.page, READ_SURFACE, None if text_only else self.elements, source=_SOURCE,
+        )
         self.check_scope()
+        if reason := raw.get("reason"):
+            raise TraceReadStopped(reason, {})
+        if text_only:
+            if self.surface_goal is None:
+                raise TraceReadStopped("missing_surface_goal", {})
+            return canonical_request_hash(raw), {}, _surface_goal_matches(raw, self.surface_goal)
         reading, actions = _inventory(raw)
         reached = (_surface_goal_matches(raw, self.surface_goal) if self.surface_goal is not None
                    else await self.matches_stored_goal())
@@ -352,18 +189,21 @@ class _Episode:
         return reading, actions, reached
 
     async def observe(self) -> PublicObservation:
-        if await self.page.locator(_CONTROLS).count() > 32:
-            raise TraceReadStopped("too_many_controls", {})
-        self.elements = await self.page.query_selector_all(_CONTROLS)
+        await self._observe_controls()
         self.reading, self.actions, self.reached = await self.read()
         terminal = 1 if self.reached else -1 if not self.actions else None
         return PublicObservation(StateObservation(
             observation=self.reading, legal_actions=sorted(self.actions) if terminal is None else [], terminal=terminal,
         ))
 
-    async def attempt(self, action: str) -> tuple[bool, PublicObservation]:
-        if self.reached or action not in self.actions or await self.read() != (self.reading, self.actions, self.reached):
+    async def _check_current(self) -> None:
+        if await self.read() != (self.reading, self.actions, self.reached):
             raise TraceReadStopped("stale_control", {})
+
+    async def attempt(self, action: str) -> tuple[bool, PublicObservation]:
+        if self.reached or action not in self.actions:
+            raise TraceReadStopped("stale_control", {})
+        await self._check_current()
         target = self.actions[action]
         if isinstance(target, tuple):
             select, choice = target
@@ -371,7 +211,7 @@ class _Episode:
                                              source=_SOURCE, timeout=1500)
         else:
             if isinstance(target, _PixelPoint):
-                receiver, args, options = self.page.mouse, (target.x, target.y), {}
+                receiver, args, options = self.page.mouse, (target.x, target.y), {"after_move": self._check_current}
             else:
                 receiver, args, options = self.elements[target], (), {"timeout": 1500}
             await get_page_gateway().click(receiver, *args, source=_SOURCE, **options)
@@ -382,8 +222,7 @@ class _Episode:
         if self.surface_goal is not None:
             # Read the replay's current surface in one browser evaluation.
             # The replay's terminal flag does not supply the verification.
-            _, _, reached = await self.read()
-            return reached
+            return self.reached and await self.read() == (self.reading, self.actions, self.reached)
         await self.page.close()
         return not self.changed and await self.matches_stored_goal()
 
@@ -421,7 +260,10 @@ class _PixelEpisode(_Episode):
             fingerprint += ":" + canonical_request_hash(sorted(proposals))
         else:
             proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
-        reached = await self.matches_stored_goal()
+        if self.surface_goal is None:
+            reached = await self.matches_stored_goal()
+        else:
+            _, _, reached = await super().read(text_only=True)
         self.check_scope()
         return fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
 
@@ -431,6 +273,38 @@ class _PixelEpisode(_Episode):
             StateObservation(observation=self.reading, terminal=1 if self.reached else None),
             () if self.reached else tuple(sorted(self.actions)),
         )
+
+
+class _AdaptiveEpisode(_PixelEpisode):
+    """Test the native representation on each new surface, retaining an open inventory."""
+
+    async def observe(self) -> PublicObservation:
+        await self._observe_controls()
+        return await super().observe()
+
+    async def read(self) -> tuple[str, dict[str, _Target], bool]:
+        try:
+            reading, actions, reached = await _Episode.read(self)
+        except TraceReadStopped as exc:
+            if str(exc) not in {"unsupported_surface", "incomplete_control_inventory"}:
+                raise
+        else:
+            if reached or actions:
+                return "controls:" + canonical_request_hash(reading), actions, reached
+        # Scope errors, changed handles, ambiguous labels and unsupported
+        # paint never license a retry. The pixel path checks scope again.
+        frame, actions, reached = await super().read()
+        return "pixels:" + frame, actions, reached
+
+    @staticmethod
+    def project(reading: StateObservation) -> str | None:
+        if reading.terminal is not None:
+            return "terminal"
+        method, _, body = reading.observation.partition(":")
+        if method == "controls":
+            return reading.observation
+        crops = body.partition(":")[2]
+        return "pixels:" + crops if crops else None
 
 
 def _replay_success(
@@ -483,7 +357,7 @@ async def run_browser_observation_trial(
     surface_goal: SurfaceGoal | None = None, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
     memory: FiniteOutcomeMemory | None = None,
-    observation: Literal["controls", "pixels"] = "controls",
+    observation: Literal["controls", "pixels", "adaptive"] = "controls",
 ) -> dict[str, Any]:
     """Use trial_context(ExperimentBrowser(...)) and open_trial as host ports.
 
@@ -510,11 +384,15 @@ async def run_browser_observation_trial(
                 or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals))):
             raise ValueError("expected one admitted surface goal")
         goal_identity = surface_goal.model_dump(mode="json")
-    if observation not in ("controls", "pixels"):
+    if observation not in ("controls", "pixels", "adaptive"):
         raise ValueError("unknown observation instrument")
     if observation == "pixels" and (close_inventory or surface_goal is not None):
         raise ValueError("pixel trials need an independent storage goal and an open inventory")
-    episode_type = _PixelEpisode if observation == "pixels" else _Episode
+    if observation == "adaptive":
+        conditions = surface_goal.conditions if isinstance(surface_goal, AllSurfaceGoals) else (surface_goal,)
+        if close_inventory or not all(isinstance(goal, VisibleTextGoal) for goal in conditions):
+            raise ValueError("adaptive trials require visible text and an open inventory")
+    episode_type = {"controls": _Episode, "pixels": _PixelEpisode, "adaptive": _AdaptiveEpisode}[observation]
     episode = episode_type(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)
     loop = asyncio.get_running_loop()
     gate = checked_async_lock("cognition.browser_observation_trial")
@@ -536,10 +414,10 @@ async def run_browser_observation_trial(
 
     def learn() -> dict[str, Any]:
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
-        instrument = "isolated_browser_pixels.v1" if observation == "pixels" else "isolated_browser.v1"
+        instrument = "isolated_browser.v1" if observation == "controls" else f"isolated_browser_{observation}.v1"
         routes = memory.routes(
             instrument=instrument, goal=canonical_request_hash(goal_identity),
-            projection=_PixelEpisode.project if observation == "pixels" else None,
+            projection=episode.project if isinstance(episode, _PixelEpisode) else None,
         ) if memory else None
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
@@ -585,6 +463,13 @@ async def run_browser_observation_trial(
         result["goal_observation"] = surface_goal.kind
     if observation == "pixels":
         result["instrument"] = "viewport_pixels"
+    elif observation == "adaptive":
+        result["instrument"] = "adaptive"
+        replay = result.get("replay", {})
+        result["action_instruments"] = [
+            row["observation"].partition(":")[0]
+            for row in replay.get("observations", [])[:len(replay.get("actions", []))]
+        ]
     result["require_closed_inventory"] = close_inventory
     return {**result, "receipt_sha256": canonical_request_hash(result)}
 

@@ -26,6 +26,7 @@ import ipaddress
 import os
 import sys
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -137,8 +138,26 @@ class PageGateway:
         self._counts["type", source] += 1
         return target.type(*args, **options)
 
-    def click(self, target: Any, *args: Any, source: str, **options: Any) -> Any:
-        """Click a page's element or a locator."""
+    async def _press_at_point(
+        self, mouse: Any, x: int, y: int, *, source: str, after_move: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Recheck the observation after any hover effects, then press without another move."""
+        self._counts["move", source] += 1
+        await mouse.move(x, y)
+        await after_move()
+        self._counts["click", source] += 1
+        await mouse.down()
+        await mouse.up()
+
+    def click(
+        self, target: Any, *args: Any, source: str, after_move: Callable[[], Awaitable[None]] | None = None,
+        **options: Any,
+    ) -> Any:
+        """Click an element, locator or checked point in a trial viewport."""
+        if after_move is not None:
+            if len(args) != 2 or options or not callable(after_move):
+                raise PageRefused("A checked point needs two coordinates and one observation.")
+            return self._press_at_point(target, *args, source=source, after_move=after_move)
         self._counts["click", source] += 1
         return target.click(*args, **options)
 

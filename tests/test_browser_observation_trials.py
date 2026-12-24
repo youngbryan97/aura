@@ -484,6 +484,8 @@ def test_surface_goal_does_not_count_hidden_or_preexisting_content(tmp_path):
 
 @pytest.mark.parametrize("style", [
     ".status em { color: transparent }",
+    ".status { position: absolute; left: -3000px }",
+    ".status { position: absolute; top: 200vh }",
     ".status { -webkit-text-fill-color: transparent }",
     ".status { clip-path: inset(100%) }",
     ".status { width: 12px; white-space: nowrap; overflow: hidden }",
@@ -886,7 +888,7 @@ def test_pixel_trials_never_certify_absence_or_an_unconfirmed_write(tmp_path):
 def test_pixel_appearance_transfer_rebinds_moved_controls_and_rejects_lookalikes(tmp_path):
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
 
-    async def trial(order, *, changed=False, duplicate=False, budget=10):
+    async def trial(order, *, changed=False, duplicate=False, budget=10, shift=0):
         palette = ["#138ffc", "#be3e99", "#1cd2a0"]
         if duplicate:
             palette[2] = palette[0]
@@ -905,9 +907,9 @@ def test_pixel_appearance_transfer_rebinds_moved_controls_and_rejects_lookalikes
                 pen.clearRect(0,0,440,180);
                 if (!stage && order[choice] === 1) {{
                   pen.fillStyle = '{'#333388' if changed else '#334433'}';
-                  pen.fillRect(40 + order[0]*100,110,45,45);
+                  pen.fillRect(40 + order[0]*100 + {shift},110,45,45);
                   stage = 1;
-                }} else if (stage && e.offsetY > 110 && Math.abs(e.offsetX-62-order[0]*100)<20) {{
+                }} else if (stage && e.offsetY > 110 && Math.abs(e.offsetX-62-order[0]*100-{shift})<20) {{
                   localStorage.setItem('stage','accepted');
                 }}
               }});
@@ -923,6 +925,11 @@ def test_pixel_appearance_transfer_rebinds_moved_controls_and_rejects_lookalikes
     async def run():
         original = await trial([0, 1, 2])
         assert original["status"] == "verified" and original["route_retained"]
+        later = await trial([0, 1, 2], shift=70, budget=4)
+        assert later["status"] == "verified", later
+        assert later["acquisition"]["route_search"] == {"proposed": 2, "projected_probes": 1, "refuted": 1}
+        assert later["replay"]["observations"][0] == original["replay"]["observations"][0]
+        assert later["replay"]["observations"][1] != original["replay"]["observations"][1]
         moved = await trial([1, 2, 0], budget=4)
         assert moved["status"] == "verified", moved
         assert moved["replay"]["actions"] == original["replay"]["actions"]
@@ -940,5 +947,162 @@ def test_pixel_appearance_transfer_rebinds_moved_controls_and_rejects_lookalikes
         ambiguous = await trial([2, 1, 0], duplicate=True)
         assert ambiguous["acquisition"]["route_search"]["proposed"] == 0
         assert ambiguous["status"] == "verified"
+
+    asyncio.run(run())
+
+
+def test_one_goal_survives_a_switch_from_native_controls_to_pixels_and_back(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        markup = """
+          <button id="first">Load swatches</button>
+          <script>
+          document.getElementById('first').onclick = () => {
+            document.body.innerHTML = '<canvas width=430 height=150>Complete</canvas>';
+            const canvas = document.querySelector('canvas');
+            canvas.getContext('2d').fillRect(140,40,60,55);
+            canvas.onclick = e => {
+              if (e.offsetX > 140 && e.offsetX < 200 && e.offsetY > 40 && e.offsetY < 95) {
+                document.body.innerHTML = '<button id="last">Keep selection</button>';
+                document.getElementById('last').onclick = () => document.body.innerHTML = '<p>Complete</p>';
+              }
+            };
+          };
+          </script>
+        """
+        goal = VisibleTextGoal(kind="visible_text", text="Complete")
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(
+                fresh, load, surface_goal=goal, history_depth=3, observation="adaptive",
+            )
+            assert receipt["status"] == "verified", receipt
+            assert receipt["replay"]["reason"] == "goal_confirmed"
+            assert receipt["instrument"] == "adaptive"
+            assert receipt["action_instruments"] == ["controls", "pixels", "controls"]
+            assert receipt["acquisition"]["model"]["status"] == "unresolved"
+            assert receipt["require_closed_inventory"] is False
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("style", [
+    "p { color:transparent }",
+    "p { color:white }",
+    "body { background:#888 } p { color:#888 }",
+    "div { position:fixed; inset:155px 0 0; background:black; pointer-events:none }",
+    "p { position:absolute; top:150vh }",
+    "div { position:fixed; top:155px; left:0; right:0; bottom:0; background:black }",
+])
+def test_visible_goal_on_an_unlisted_surface_cannot_be_met_by_hidden_text(tmp_path, style):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        markup = """
+          <canvas onclick="document.querySelector('p').textContent='Approved'"></canvas>
+          <p>Pending</p><div></div>
+          <script>document.querySelector('canvas').getContext('2d').fillRect(40,40,60,55)</script>
+        """
+        markup += f"<style>{style}</style>"
+        goal = VisibleTextGoal(kind="visible_text", text="Approved")
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(
+                fresh, load, surface_goal=goal, history_depth=1, observation="adaptive",
+            )
+            assert receipt["status"] == "unresolved" and "route_retained" not in receipt
+            assert receipt["reason"] == "visible_text_appearance_unconfirmed"
+
+    asyncio.run(run())
+
+@pytest.mark.parametrize("style", ['aria-hidden="true"', 'inert', 'hidden style="display:inline"'])
+def test_visibly_negated_goal_cannot_drop_an_accessibility_excluded_word(tmp_path, style):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        markup = f"""
+          <p><span {style}>Not </span><em>Pending</em></p>
+          <button onclick="document.querySelector('em').textContent='Approved'; this.disabled=true">Check</button>
+        """
+        goal = VisibleTextGoal(kind="visible_text", text="Approved")
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert receipt["status"] == "unresolved"
+
+    asyncio.run(run())
+
+
+def test_pixel_hover_rechecks_the_frame_before_pressing(tmp_path):
+    from core.cognition.browser_observation_trials import _PixelEpisode
+
+    async def run():
+        document = """
+            <canvas onpointermove="this.getContext('2d').clearRect(30,20,140,110)"
+                    onpointerdown="localStorage.setItem('out','1')"></canvas>
+            <script>document.querySelector('canvas').getContext('2d').fillRect(50,50,80,45)</script>
+        """
+        async with _host(tmp_path, document) as (fresh, load, _):
+            episode = _PixelEpisode(fresh, load, "out", "1")
+            async with episode.resources:
+                sample = await episode.reset()
+                action, = sample.action_hints
+                with pytest.raises(TraceReadStopped, match="stale_control"):
+                    await episode.attempt(action)
+                assert not await episode.matches_stored_goal()
+
+    asyncio.run(run())
+
+
+def test_goal_confirmation_keeps_the_terminal_surface_bound(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        document = """
+            <button onclick="document.body.innerHTML='<p>Saved</p><p>Batch A</p>'">Commit</button>
+        """
+        async with _host(tmp_path, document) as (fresh, load, runs):
+            episode = _Episode(fresh, load, None, None, surface_goal=VisibleTextGoal(kind="visible_text", text="Saved"))
+            async with episode.resources:
+                sample = await episode.reset()
+                action, = sample.reading.legal_actions
+                await episode.attempt(action)
+                assert await episode.confirm()
+                await get_page_gateway().read(
+                    runs[-1], page_script("() => {document.querySelector('p:last-child').textContent='Batch B'}"),
+                    source="test.browser_trial",
+                )
+                assert not await episode.confirm()
+
+    asyncio.run(run())
+
+
+def test_reacquire_separately_authored_workflows_from_a_goal_and_page(tmp_path):
+    import json
+
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+    from core.cognition.surface_goal import read_surface_goal
+
+    async def trial(case):
+        goal = read_surface_goal(case["goal"])
+        async with _host(tmp_path, case["document"].removeprefix("<!doctype html>")) as (fresh, load, _):
+            result = await run_browser_observation_trial(
+                fresh, load, observation="adaptive", surface_goal=goal, history_depth=4,
+                observation_budget=24, transition_budget=64,
+                memory=FiniteOutcomeMemory(tmp_path / "routes.sqlite3", scope="owner"),
+            )
+            assert result["status"] == "verified", (case["title"], result["reason"])
+            assert result["replay"]["reason"] == "goal_confirmed"
+            assert len(result["replay"]["actions"]) == case["min_actions"]
+            assert result["acquisition"]["model"]["status"] == "unresolved"
+            return result
+
+    async def run():
+        cases = Path(__file__).parent / "fixtures" / "browser_workflows.json"
+        for case in json.loads(cases.read_text(encoding="utf-8")):
+            cold = await trial(case)
+            assert cold["route_retained"] and cold["acquisition"]["route_search"]["proposed"] == 0
+            warm = await trial(case)
+            assert warm["replay"]["actions"] == cold["replay"]["actions"]
+            assert warm["acquisition"]["route_search"] == {"proposed": case["min_actions"], "refuted": 0}
+            assert warm["acquisition"]["visits"] <= cold["acquisition"]["visits"]
 
     asyncio.run(run())

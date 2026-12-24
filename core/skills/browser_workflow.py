@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-from core.cognition.surface_goal import SurfaceGoal, read_surface_goal
+from core.cognition.surface_goal import AllSurfaceGoals, SurfaceGoal, VisibleTextGoal, read_surface_goal
 from core.cognition.structured_operation_arguments import read_json_literal
 from core.runtime.argument_types import ArgumentType, LocatedAction
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -56,7 +56,35 @@ class BrowserSurfaceTrialSpec(_BrowserTrialDocument):
         return read_surface_goal(value) if isinstance(value, str) else value
 
 
-_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec)
+def _text_only(goal: SurfaceGoal) -> bool:
+    conditions = goal.conditions if isinstance(goal, AllSurfaceGoals) else (goal,)
+    return all(isinstance(item, VisibleTextGoal) for item in conditions)
+
+
+class BrowserAdaptiveTrialSpec(BrowserSurfaceTrialSpec):
+    observation: Literal["adaptive"]
+    close_inventory: Literal[False] = False
+
+    @field_validator("surface_goal")
+    @classmethod
+    def text_only(cls, value: SurfaceGoal) -> SurfaceGoal:
+        if not _text_only(value):
+            raise ValueError("The adaptive instrument requires a visible text goal.")
+        return value
+
+
+_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec | BrowserAdaptiveTrialSpec)
+
+
+def _trial_source(value: str) -> dict[str, Any]:
+    """One owner goal line followed by the untouched trial document, or a typed JSON object."""
+    if value.lstrip().startswith("{"):
+        return read_json_literal(value)
+    words, separator, document = value.partition("\n")
+    if not separator or not document.lstrip().startswith("<"):
+        raise ValueError("Supply a goal line followed by an offline HTML document.")
+    goal = read_surface_goal(words)
+    return {"surface_goal": words, "document": document, **({"observation": "adaptive"} if _text_only(goal) else {})}
 
 
 class BrowserWorkflowInput(BaseModel):
@@ -64,13 +92,14 @@ class BrowserWorkflowInput(BaseModel):
 
     trial: Annotated[str, LocatedAction("learn", "in", "browser", "learn", ArgumentType.QUOTED_TEXT)] = Field(
         ..., min_length=1, max_length=60_000,
-        description="JSON containing document, a storage record (storage_key and expected_value) or a surface_goal, and optional trial bounds.",
+        description="A visible goal line followed by offline HTML, or JSON containing document and either "
+                    "surface_goal or a storage_key and expected_value, with optional trial bounds.",
     )
 
     @field_validator("trial")
     @classmethod
     def complete_trial(cls, value: str) -> str:
-        _TRIAL.validate_python(read_json_literal(value))
+        _TRIAL.validate_python(_trial_source(value))
         return value
 
 
@@ -102,16 +131,21 @@ class BrowserWorkflowSkill(BaseSkill):
         from playwright.async_api import Error as PlaywrightError
 
         params = BrowserWorkflowInput.model_validate(params)
-        supplied = read_json_literal(params.trial)
+        supplied = _trial_source(params.trial)
         spec = _TRIAL.validate_python(supplied)
+        instrument = None
         if isinstance(spec, BrowserTrialSpec):
             goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}
             goal_identity = [spec.storage_key, spec.expected_value]
             completion = "the requested stored record"
             if isinstance(spec, BrowserPixelTrialSpec):
                 goal_args["observation"] = spec.observation
+                instrument = "viewport_pixels"
         else:
             goal_args = {"surface_goal": spec.surface_goal}
+            if isinstance(spec, BrowserAdaptiveTrialSpec):
+                goal_args["observation"] = spec.observation
+                instrument = "adaptive"
             goal_identity = spec.surface_goal.model_dump(mode="json")
             completion = "the requested visible surface state"
         try:
@@ -137,7 +171,7 @@ class BrowserWorkflowSkill(BaseSkill):
         if receipt.get("receipt_sha256") != canonical_request_hash(
             {name: value for name, value in receipt.items() if name != "receipt_sha256"}
         ) or receipt.get("goal_sha256") != canonical_request_hash(goal_identity) or (
-            receipt.get("instrument") != ("viewport_pixels" if isinstance(spec, BrowserPixelTrialSpec) else None)
+            receipt.get("instrument") != instrument
             or receipt.get("require_closed_inventory") is not spec.close_inventory
         ):
             return {"ok": False, "effect_verified": False, "error": "The returned trial receipt failed custody checks."}
@@ -150,6 +184,10 @@ class BrowserWorkflowSkill(BaseSkill):
                 "after replay in a fresh browser context.")
         if receipt.get("instrument") == "viewport_pixels":
             text += " I found the trial locations in screenshots. Other controls may exist."
+        elif receipt.get("instrument") == "adaptive":
+            methods = receipt["action_instruments"]
+            if "pixels" in methods:
+                text += f" I located {methods.count('pixels')} of the {len(methods)} targets in screenshots."
         probes = receipt["acquisition"].get("route_search", {})
         if probes.get("proposed"):
             text += f" An earlier route guided {probes['proposed']} of the new trials."

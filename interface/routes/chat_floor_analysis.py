@@ -253,6 +253,10 @@ def _checked_observation_source(item: dict[str, Any], *, notation: str | None = 
     return False
 
 
+# Include a boundary beyond the maximum series to detect a truncated source.
+_OBSERVATION_HISTORY = 13
+
+
 def _continued_prediction(
     exchanges: list[dict[str, Any]], said: str, session: str,
 ) -> tuple[str, str] | None:
@@ -266,11 +270,18 @@ def _continued_prediction(
     from core.runtime.chat_delivery_journal import canonical_request_hash
     from core.utils.injected_blocks import is_stamped_runtime_payload
 
-    # The nearest complete source anchors a contiguous series of questions.
-    # An intervening turn cannot be skipped to find a more convenient answer.
+    def notation_of(text: str) -> str | None:
+        notation = read_native_request(text)
+        return notation if notation and json.loads(notation)["backend"] == "prediction from observations" else None
+
+    # Find the nearest source going backwards. A contiguous block of
+    # measurement notes can anchor either this question or a prior one.
+    # Never cross a gap, borrow an assistant reply or omit an older
+    # measurement from a block cut off at the read limit.
     latest: list[dict[str, Any]] = []
-    notes: list[tuple[str, str]] = []
+    notes: list[str] = []
     seen = set()
+    combined = None
     for item in reversed(exchanges):
         if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
                 or not isinstance(exchange_id := item.get("exchange_id"), str) or not exchange_id
@@ -278,38 +289,56 @@ def _continued_prediction(
             return None
         seen.add(exchange_id)
         text = item["user"]
-        if "?" in said and len(notes) == len(latest) and is_observation_note(text):
-            notes.append((exchange_id, text))
+        if is_observation_note(text):
+            notes.append(text)
+        elif read_observation_prediction(text) is not None and len(notes) < 2:
+            # A single measurement can answer an earlier request for
+            # the observation that separates two possible laws.
+            combined = text
+            notes.clear()
+        elif notes:
+            break
+        elif not text.strip() or len(text) > 4096:
+            return None
         latest.append(item)
-        if read_observation_prediction(text) is None:
-            continue
-        combined = text
-        checked = _checked_observation_source(item)
-        initial_notation = read_native_request(combined) if checked else None
-        prior_checked = initial_notation is not None and _checked_observation_source(item, notation=initial_notation)
-        prior_exchanges = list(reversed(latest[:-1]))
-        for exchange in prior_exchanges:
-            combined = continue_observations(
-                combined, exchange["user"], allow_new_frame=checked, allow_input_revision=prior_checked,
-            )
-            if combined is None:
-                return None
-            prior_notation = read_native_request(combined) if checked else None
-            prior_checked = prior_notation is not None and _checked_observation_source(exchange, notation=prior_notation)
-        final = continue_observations(combined, said, allow_new_frame=checked, allow_input_revision=prior_checked)
-        if final is None:
+        if combined is not None:
+            break
+    if not latest:
+        return None
+    sources = [(entry["exchange_id"], entry["user"]) for entry in reversed(latest)]
+    reference = canonical_request_hash({"session": session, "sources": sources})
+    if notes:
+        if len(latest) >= _OBSERVATION_HISTORY:
             return None
-        notation = read_native_request(final)
-        if notation is None or json.loads(notation)["backend"] != "prediction from observations":
+        del latest[-len(notes):]
+        question = latest[-1]["user"] if latest else said
+        inputs = prediction_from_notes(tuple(reversed(notes)), question)
+        if inputs is None:
             return None
-        sources = [(entry["exchange_id"], entry["user"]) for entry in reversed(latest)]
-        return notation, canonical_request_hash({"session": session, "sources": sources})
-    sources = tuple(reversed(notes))
-    if inputs := prediction_from_notes(tuple(text for _, text in sources), said):
-        notation = json.dumps({"schema": "aura.native_problem.v1", "backend": "prediction from observations",
-                               "inputs": inputs})
-        return notation, canonical_request_hash({"session": session, "sources": sources})
-    return None
+        combined = inputs["text"]
+        if not latest:
+            notation = notation_of(combined)
+            return (notation, reference) if notation else None
+    if combined is None:
+        return None
+    anchor = latest.pop()
+    initial = notation_of(combined) if _checked_observation_source(anchor) else None
+    checked = initial is not None and _checked_observation_source(anchor, notation=initial)
+    if notes and not checked:
+        return None
+    for exchange in reversed(latest):
+        combined = continue_observations(
+            combined, exchange["user"], allow_new_frame=checked, allow_input_revision=checked,
+        )
+        if combined is None:
+            return None
+        notation = notation_of(combined)
+        checked = notation is not None and _checked_observation_source(exchange, notation=notation)
+        if notes and not checked:
+            return None
+    final = continue_observations(combined, said, allow_new_frame=checked, allow_input_revision=checked)
+    notation = notation_of(final) if final else None
+    return (notation, reference) if notation else None
 
 
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
@@ -340,7 +369,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
 
         if possible_clarification(said) or potential_observation_followup(said):
             recent = await _recent_completed_conversation_exchanges(
-                current_user_message=said, session_id=scope.session_id, limit=4, allow_cross_session=False,
+                current_user_message=said, session_id=scope.session_id,
+                limit=4 if possible_clarification(said) else _OBSERVATION_HISTORY, allow_cross_session=False,
             )
             carry = clarified_predicate if possible_clarification(said) else _continued_prediction
             continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)

@@ -231,6 +231,14 @@ builds above predate the changes.
   and checked the resulting storage record after closing the page. The
   learner kept the inventory open. Verification in the signed app remains open.
 
+- A checked measurement question assembled from earlier owner messages
+  can now survive consecutive revisions. In a [conversation test](../tests/test_observation_prediction.py)
+  four notes followed by a question and two changes yielded 33, 21 and
+  13. The reader reconstructed each question from the original notes.
+  Changing a note, replacing a reply or losing its proof stopped reuse.
+  The reader looks back up to thirteen exchanges and withholds a result
+  when a note block could be truncated. Signed verification remains open.
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

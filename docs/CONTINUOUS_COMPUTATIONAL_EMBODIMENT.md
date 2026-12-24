@@ -1054,3 +1054,49 @@ They leave control identity across changes in rendering open.
 These development tasks use a resettable trial page and a specified
 success condition. They leave arbitrary desktop control discovery,
 animated backgrounds and independent evaluation on unfamiliar software open.
+
+### Choosing the instrument from the current page
+
+A quoted browser learning request can contain one goal line such as
+`The screen should show “Ocean blue”.` followed on the next line by
+the supplied offline HTML. The owner supplies the goal independently
+of the document. The existing structured form remains available.
+
+For a text goal the [trial](../core/cognition/browser_observation_trials.py)
+tries native controls again after every transition. A surface with
+unlisted controls can supply screenshot locations. The visible result
+still requires a separate rendered text reading. The path remains open
+to other actions, including on steps with native controls. A trial
+switches from a button to a canvas and back to a button in one replay.
+The [chat check](../tests/test_chat_binding_clarification.py) uses the
+same goal in two owner sessions with the registered skill and an
+isolated dispatcher. Neither request supplies a storage key or a
+control inventory.
+
+A pointer move can change the surface before a press. The browser checks
+the observation again after it moves the pointer and requires the terminal
+observation to match on confirmation. Trials include a moving target, a
+changed terminal field, a visible negation excluded from accessibility
+and an overlay that passes pointer events through. Text outside the
+viewport and text covered at sampled interior points remain unconfirmed.
+These checks use browser layout and hit testing.
+They cannot establish the legibility of every glyph or read words
+painted only into canvas pixels.
+
+A separate agent supplied [three new pages](../tests/fixtures/browser_workflows.json)
+without giving the implementer their contents before the first run. Each
+call to the browser skill supplied only the goal line and page. A new
+Python process reopened the same temporary store for a second owner
+session. Every route reached the requested text again in a fresh context.
+
+| Offline development page | Replay actions | First visits | Later visits |
+| --- | --- | ---: | ---: |
+| Archive scanner | Two buttons | 5 | 4 |
+| Harbor beacon assembly | Two pixel targets | 17 | 4 |
+| Optical patch bay | Button, pixel target, button | 15 | 5 |
+
+Visits count exploration, excluding the final replay. The [regression
+test](../tests/test_browser_observation_trials.py) reopens Chromium
+and the store for each attempt. These small tasks share a resettable
+browser and a visible text goal. The results establish specific routes.
+The full transition models remain unresolved.

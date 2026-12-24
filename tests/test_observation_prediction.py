@@ -202,7 +202,7 @@ async def test_owner_note_acquisition_reaches_checked_delivery_without_model_gen
     assert delivered["status"] == "native_problem_checked"
     assert "yielded 33." in delivered["response"]
     assert not delivered["live_turn_contract"]["model_generation_used"]
-    recent.assert_awaited_once_with(current_user_message=question, session_id=session, limit=4, allow_cross_session=False)
+    recent.assert_awaited_once_with(current_user_message=question, session_id=session, limit=13, allow_cross_session=False)
     logged.assert_awaited_once()
     receipt, = (row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem")
     assert len(receipt["observation_history_sha256"]) == 64
@@ -233,7 +233,7 @@ async def test_owner_followup_uses_prior_observations_and_binds_both_sources(mon
         assert await run_explicit_native_problem(said, allow_named=False) is None
         recent.assert_not_awaited()
         reply = await run_explicit_native_problem(said)
-    recent.assert_awaited_once_with(current_user_message=said, session_id=session, limit=4, allow_cross_session=False)
+    recent.assert_awaited_once_with(current_user_message=said, session_id=session, limit=13, allow_cross_session=False)
     delivered = json.loads(reply.body)
     assert delivered["status"] == "native_problem_checked"
     assert "yielded 12." in delivered["response"] and not delivered["live_turn_contract"]["model_generation_used"]
@@ -377,3 +377,64 @@ def test_revision_reuses_the_named_conditional_frame(outcome_first):
     assert passes_required_replay("prediction from observations", {"text": modified}, checked)
     assert continue_observations(prior, "What if the assembly count were 7 and the display total were 8?",
                                  allow_input_revision=True) is None
+
+@pytest.mark.asyncio
+async def test_revisions_after_separate_notes_reconstruct_every_original_operand(monkeypatch):
+    from copy import deepcopy
+    from hashlib import sha256
+
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes import chat_floor_analysis as analysis, chat_memory_state, chat_preflight
+
+    session = "continued-notes"
+    history, question = _split_observation_history(QUERY, session)
+    logged = AsyncMock()
+    monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", AsyncMock(return_value=history))
+    for text, value in ((question, 33), ("What if the assembly count were 7?", 21),
+                        ("What if the panel offset were 6?", 13)):
+        turn = TurnOutcome(origin="user_chat")
+        with (bind_turn(turn), bind_turn_evidence_custody(session_id=session, turn_id=turn.turn_id),
+              bind_shared_past_scope(SharedPastScope(session, "principal", "owner"))):
+            response = await analysis.run_explicit_native_problem(text)
+        assert response is not None, text
+        body = json.loads(response.body)
+        assert body["status"] == "native_problem_checked" and f"yielded {value}." in body["response"]
+        assert not body["live_turn_contract"]["model_generation_used"]
+        metadata = logged.await_args.kwargs["exchange_metadata"]
+        history.append(stamp_runtime_payload({
+            **metadata, "session_id": session, "user": text, "aura": body["response"],
+            "exchange_id": f"worked-{turn.turn_id}", "delivery_turn_id": turn.turn_id,
+            "delivered_response_sha256": sha256(body["response"].encode()).hexdigest(),
+        }))
+
+    revision = "What if the assembly count were 11?"
+    notation, _ = analysis._continued_prediction(history, revision, session)
+    assert "999" not in notation
+    assert predict_from_observations(json.loads(notation)["inputs"])[3]["result"] == 17
+    for index, field, replacement in [
+        (0, "user", history[0]["user"].replace("4", "14")),
+        (1, "session_id", "someone else"), (2, "user", "Now change the subject."),
+        (-3, "answer_provenance", {}), (-2, "aura", "I got 21."), (-1, "answer_incomplete", True),
+    ]:
+        wrong = deepcopy(history)
+        wrong[index][field] = replacement
+        assert analysis._continued_prediction(wrong, revision, session) is None
+    assert analysis._continued_prediction(history[1:], revision, session) is None
+
+
+def test_note_blocks_are_not_silently_cut_to_the_history_window():
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes.chat_floor_analysis import _continued_prediction, _OBSERVATION_HISTORY
+
+    history, question = _split_observation_history(QUERY, "own")
+    for i in range(4, _OBSERVATION_HISTORY):
+        history.append(stamp_runtime_payload({
+            "session_id": "own", "exchange_id": str(i),
+            "user": f"When the assembly count is {i} and the panel offset is 2, the display total is {i + 2}.",
+        }))
+    assert _continued_prediction(history[:-1], question, "own")
+    assert _continued_prediction(history, question, "own") is None

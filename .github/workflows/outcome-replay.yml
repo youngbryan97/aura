@@ -16,7 +16,10 @@ on:
       - core/cognition/visual_probes.py
       - tests/test_observed_task_learning.py
       - core/cognition/browser_observation_trials.py
+      - core/cognition/browser_surface_observation.py
+      - core/runtime/page_gateway.py
       - tests/test_browser_observation_trials.py
+      - tests/fixtures/browser_workflows.json
       - tools/run_browser_observation_trial.py
       - core/cognition/finite_game_history.py
       - core/cognition/what_a_small_world_comes_to.py

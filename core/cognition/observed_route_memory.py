@@ -43,7 +43,17 @@ class ObservedRouteMemory:
         self._prediction: tuple[_Route, str] | None = None
         self.transferred = 0
         self.proposed = 0
-        self.refuted = 0
+        self._refuted: set[tuple[str, ...]] = set()
+
+    @property
+    def refuted(self) -> int:
+        return len(self._refuted)
+
+    def _discard(self, route: _Route) -> None:
+        # Exact and abstract predictions of one sequence count once.
+        assert self._routes is not None
+        self._routes.remove(route)
+        self._refuted.add(route.actions)
 
     def _key(self, initial: str) -> str:
         return digest([self.family, initial])
@@ -110,7 +120,10 @@ class ObservedRouteMemory:
             record_degradation("observed_route_memory", exc, action="exploring from current readings")
             return []
         valid = []
-        for rows, field, expected in ((direct, "states", initial), (related, "classes", group)):
+        # A matching start can still lead to a later view whose controls
+        # moved. Try the same route's projection after all exact matches.
+        alternatives = (*direct, *related) if group else ()
+        for rows, field, expected in ((direct, "states", initial), (alternatives, "classes", group)):
             for row in rows:
                 states, actions = row.get(field), row.get("actions")
                 if (isinstance(actions, list) and 1 <= len(actions) <= _LIMIT
@@ -127,9 +140,7 @@ class ObservedRouteMemory:
             route, expected = self._prediction
             self._prediction = None
             if not self._matches(route, result, expected):
-                assert self._routes is not None
-                self._routes.remove(route)
-                self.refuted += 1
+                self._discard(route)
 
     def suggest(
         self, trace: FiniteTraceSpec, *, depth: int, visits: int, transitions: int,
@@ -149,8 +160,7 @@ class ObservedRouteMemory:
             for index, expected in enumerate(route.states):
                 row = trace.states.get(cursor)
                 if row is None or row.owner != "hers" or not self._matches(route, row, expected):
-                    self._routes.remove(route)
-                    self.refuted += 1
+                    self._discard(route)
                     break
                 if index == length or row.terminal is not None:
                     break
