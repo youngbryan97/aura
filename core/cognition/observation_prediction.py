@@ -26,6 +26,7 @@ from core.learning.ordered_observations import layout_gap, ordered_question
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     ObservationValue,
+    named_question,
     named_value_spans,
     observation_periods,
     read_named_values,
@@ -47,8 +48,6 @@ if TYPE_CHECKING:
 
 _TEXT_LIMIT = 4096
 _COMPOSITION_ROUNDS = 2
-_OUTCOME = re.compile(r"what\s+(?:is|are|was|were|will be|would be)\s+(?:the\s+)?(?P<label>.+)", re.IGNORECASE)
-_QUANTITY = re.compile(r"(?:the\s+)?(?P<label>.+?)\s+(?:is|are|was|were)\s+how\s+(?:many|much)", re.IGNORECASE)
 
 
 class ObservationPrediction(BaseModel):
@@ -270,17 +269,7 @@ def _structured_question(text: str) -> _Question:
             target = "missing quantity"
         return _aligned_question(passage, fields=fields, target=target, reference=reference)
 
-    condition, outcome = split_conditional(question.strip().removesuffix("?"), allow_sequences=True)
-    outcome_question = _OUTCOME.fullmatch(outcome.strip()) or _QUANTITY.fullmatch(outcome.strip())
-    if outcome_question is not None:
-        label = " ".join(outcome_question["label"].casefold().split())
-    elif re.search(r"(?:->|=>|→)", question):
-        # An explicit arrow leaves the named output as the question's hole.
-        label = " ".join(outcome.strip().rstrip("=:").strip().casefold().removeprefix("the ").split())
-    else:
-        raise ValueError("The question must name the outcome it asks for.")
-    if not valid_label(label):
-        raise ValueError("The question must name a single outcome.")
+    condition, label = named_question(question)
     values = read_named_values(condition, exact_rational=True, allow_sequences=True)
     if label != target or values.keys() != set(fields):
         raise ValueError("The question and observations must name the same inputs and outcome.")

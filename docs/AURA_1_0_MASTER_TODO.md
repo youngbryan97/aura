@@ -322,6 +322,13 @@ builds above predate the changes.
   readings, incomplete examples and replies from another session did
   not resolve the question. [Inquiry checks](../tests/test_layout_inquiry.py)
 
+- An ordinary conditional question in a fresh owner session can reuse
+  a saved rule when its output, input names and types identify one
+  procedure. A question with its own observations uses those first.
+  Each short revision must trace back through delivered computations
+  to the same saved reference. A new input produces a prediction.
+  [Owner recall checks](../tests/test_owner_rule_recall.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can

@@ -450,6 +450,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         return None
     reference = ""
     revision = None
+    recent = []
     if notation is None and allow_named:
         from core.cognition.observation_prediction import (
             potential_observation_followup,
@@ -478,6 +479,10 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
                 notation, reference = continuation
                 if carry is _continued_prediction:
                     revision = read_input_revision(said)
+    if notation is None and allow_named:
+        from interface.routes.chat_rule_recall import recall_measurement_rule
+
+        return await recall_measurement_rule(said, recent)
     if notation is None:
         return None
     result = await _work_observed_native_problem(

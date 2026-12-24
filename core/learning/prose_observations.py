@@ -169,6 +169,29 @@ def named_value_spans(text: str, *, allow_sequences: bool = False) -> dict[str, 
     return spans
 
 
+_OUTCOME = re.compile(r"what\s+(?:is|are|was|were|will be|would be)\s+(?:the\s+)?(?P<label>.+)", re.I)
+_QUANTITY = re.compile(r"(?:the\s+)?(?P<label>.+?)\s+(?:is|are|was|were)\s+how\s+(?:many|much)", re.I)
+_PREDICTION = re.compile(r"what\s+(?:will|would)\s+(?:the\s+)?(?P<label>.+?)\s+be", re.I)
+
+
+def named_question(question: str, *, forecast: bool = False) -> tuple[str, str]:
+    """Separate a named result from the whole condition that supplies its inputs."""
+    condition, outcome = split_conditional(question.strip().removesuffix("?"), allow_sequences=True)
+    requested = outcome.strip()
+    form = _OUTCOME.fullmatch(requested) or _QUANTITY.fullmatch(requested) or _PREDICTION.fullmatch(requested)
+    if forecast and (_ARROW.search(question) or re.search(r"\b(?:was|were)\b", requested, re.I)):
+        raise ValueError("An earlier observation cannot be supplied by prediction.")
+    if form is not None:
+        label = " ".join(form["label"].casefold().split())
+    elif _ARROW.search(question):
+        label = " ".join(requested.rstrip("=:").strip().casefold().removeprefix("the ").split())
+    else:
+        raise ValueError("The question must name the outcome it asks for.")
+    if not valid_label(label):
+        raise ValueError("The question must name a single outcome.")
+    return condition, label
+
+
 def split_conditional(sentence: str, *, allow_sequences: bool = False) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))

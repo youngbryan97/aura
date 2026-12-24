@@ -79,7 +79,9 @@ def _candidate_procedures(owner: str, source: str) -> tuple[dict[str, Any], ...]
     return candidate_records(source, records)
 
 
-def _named_procedures(owner: str, result: str, source: str) -> tuple[dict[str, Any], ...]:
+def _named_procedures(
+    owner: str, result: str, source: str, *, exact_inputs: bool = False,
+) -> tuple[dict[str, Any], ...]:
     from core.learning.observed_procedure import matches_application_inputs, read_application_inputs
 
     def same_result(recipe: dict[str, Any]) -> bool:
@@ -112,6 +114,8 @@ def _named_procedures(owner: str, result: str, source: str) -> tuple[dict[str, A
         )
         if matching:
             return matching
+    if exact_inputs:
+        return ()
     # A unique result can still ask for missing inputs. When several
     # results remain, the caller requests an exact procedure reference.
     return memory.analogues("", structure, limit=2, compatible=same_result, accepts_unindexed=owned_legacy)
@@ -143,6 +147,10 @@ async def _compute(
             retained = await run_blocking_io(lambda: _memory().get(_key(owner, reference)), timeout_s=0.75)
             if not retained or retained.get("receipt_sha256") != reference:
                 return _open("I couldn't find that kept procedure in your account.")
+            if asked.result_name:
+                examples = retained.get("examples")
+                if not isinstance(examples, dict) or examples.get("outcome") != asked.result_name:
+                    return _open("The saved reference describes a different result.")
         elif asked.result_name:
             matches = await run_blocking_io(_named_procedures, owner, asked.result_name, asked.source, timeout_s=0.75)
             if not matches:
@@ -192,7 +200,10 @@ async def _compute(
     parents = ()
     if reference:
         value = dumps(artifact["result"], ensure_ascii=False)
-        text = f"The kept procedure computes {value} for these inputs."
+        subject = "The kept procedure"
+        if asked.result_name and asked.reference:
+            subject += f" for **{asked.result_name}**"
+        text = f"{subject} computes {value} for these inputs."
         if not artifact["input_previously_checked"]:
             text += " This case is a prediction from the procedure. Its outcome hasn't been observed."
     else:
@@ -290,6 +301,7 @@ def _previous_observations(
         "delivered_sha256": last["delivered_response_sha256"], "conversation_sources": history,
     })
     return ProcedureRequest(dumps(examples, ensure_ascii=False), None), receipt
+
 
 
 async def run_chat_procedure(said: str) -> JSONResponse | None:

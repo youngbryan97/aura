@@ -1,0 +1,140 @@
+"""Let one whole measurement question select a previously checked owner rule."""
+from __future__ import annotations
+
+import re
+from hashlib import sha256
+from json import dumps
+from sqlite3 import Error as SqliteError
+from typing import Any
+
+from fastapi.responses import JSONResponse
+
+from core.conversation.our_shared_past import current_shared_past_scope
+from core.conversation.rolling_dialogue import MAX_PAIRS, admitted_dialogue
+from core.conversation.transcript_scope import recorded_time
+from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+from core.language.quantity_relations import require_point_observations
+from core.learning.measurement_revision import read_input_revision
+from core.learning.observed_procedure import read_application_inputs
+from core.learning.prose_observations import named_question
+from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.runtime.executors import run_blocking_io
+from interface.routes.chat_observed_procedure import (
+    ProcedureRequest,
+    _compute,
+    _named_procedures,
+    _open,
+)
+
+
+def _question(said: str) -> tuple[str, str] | None:
+    if len(said) > 4096 or not said.rstrip().endswith("?") or said.count("?") != 1:
+        return None
+    try:
+        require_point_observations(said)
+        condition, label = named_question(said, forecast=True)
+        read_application_inputs(condition)
+    except ValueError:
+        return None
+    return condition, label
+
+
+def _recent_question(
+    recent: list[dict[str, Any]], session: str, turn: str,
+) -> tuple[str, str, list[dict[str, Any]]] | None:
+    """Only a contiguous delivered series of revisions can lead back to the inputs."""
+    from interface.routes.chat_floor_analysis import _checked_observation_source
+
+    for size in range(1, min(MAX_PAIRS, len(recent)) + 1):
+        entry = recent[-size]
+        if (not isinstance(entry, dict) or entry.get("session_id") != session or entry.get("work_notices")
+                or not _checked_observation_source(entry)):
+            return None
+        words = entry["user"]
+        if query := _question(words):
+            chain = recent[-size:]
+            window = admitted_dialogue(chain, session, turn)
+            if window is None or window.partial_answers or len(window.messages) != 2 * size:
+                return None
+            # A reordered suffix can make a superseded question look
+            # current even when its own delivery is perfectly valid.
+            ids = {item["exchange_id"] for item in chain}
+            for earlier in recent[:-size]:
+                if not isinstance(earlier, dict) or earlier.get("exchange_id") in ids:
+                    return None
+                closed = recorded_time(earlier.get("timestamp"))
+                if closed is None or closed > window.messages[0][2]:
+                    return None
+            return *query, chain
+        if not read_input_revision(words):
+            return None
+    return None
+
+
+def _application(reference: str, label: str, source: str) -> str:
+    return dumps({"procedure": reference, "result": label, "condition": source}, sort_keys=True)
+
+
+def _revised(
+    source: str, label: str, reference: str, chain: list[dict[str, Any]], said: str,
+) -> str | None:
+    from interface.routes.chat_floor_analysis import _checked_observation_source
+
+    values = read_application_inputs(source)
+    for entry, words in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
+        if not _checked_observation_source(entry, notation=_application(reference, label, source)):
+            return None
+        changes = read_input_revision(words)
+        if not changes or any(type(values.get(name)) is not int for name in changes):
+            return None
+        values.update(changes)
+        source = ", ".join(f"{key}={dumps(value)}" for key, value in values.items())
+        try:
+            if read_application_inputs(source) != values:
+                return None
+        except ValueError:
+            return None
+    return source
+
+
+async def recall_measurement_rule(said: str, recent: list[dict[str, Any]]) -> JSONResponse | None:
+    """Try a saved computation after direct answers and active measurements."""
+    from interface.routes.chat_floor_analysis import _deliver_source_computation
+    from interface.routes.chat_inquiry_clarification import _active_owner
+
+    if (not _active_owner(said) or (scope := current_shared_past_scope()) is None
+            or (custody := current_turn_evidence_custody()) is None):
+        return None
+    chain = []
+    if query := _question(said):
+        condition, label = query
+    elif read_input_revision(said) and (previous := _recent_question(recent, scope.session_id, custody.turn_id)):
+        condition, label, chain = previous
+    else:
+        return None
+    owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    try:
+        candidates = await run_blocking_io(
+            lambda: _named_procedures(owner, label, condition, exact_inputs=True), timeout_s=0.75,
+        )
+    except (OSError, SqliteError, TimeoutError):
+        return None
+    if not candidates or (chain and len(candidates) != 1):
+        return None
+    if len(candidates) != 1:
+        result = _open(f"Several kept procedures predict **{label}** from these inputs. Which reference should I use?")
+    else:
+        reference = candidates[0].get("receipt_sha256")
+        if not isinstance(reference, str) or not re.fullmatch(r"[0-9a-f]{64}", reference):
+            return None
+        if chain:
+            updated = _revised(condition, label, reference, chain, said)
+            if updated is None:
+                return None
+            condition = updated
+        # Reopen the exact receipt under this owner. An indexed match alone
+        # can neither supply the calculation nor select a replacement.
+        asked = ProcedureRequest(condition, reference, label)
+        stamp = "sha256:" + sha256(_application(reference, label, condition).encode()).hexdigest()
+        result = await _compute(asked, owner, sha256(said.encode()).hexdigest(), observation_source=stamp)
+    return await _deliver_source_computation(said, result, "a kept procedure and the supplied inputs", scope.session_id)
