@@ -39,6 +39,10 @@ _LEARN_FILE = re.compile(
     r"(?P<source>`[^`\r\n]+`)[.!?]?",
     re.IGNORECASE,
 )
+_LEARN_BROWSER = re.compile(
+    r"(?:learn and keep|derive and keep) a procedure from this browser trial:\s*(?P<trial>\{[\s\S]*\})",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +140,18 @@ def _open(text: str, *, deferred: bool = False) -> OperationOutput:
     return OperationOutput(text, status=status, computation_deferred=deferred)
 
 
+async def _keep_checked_rule(owner: str, artifact: dict[str, Any]) -> bool:
+    result_name = artifact["examples"]["outcome"]
+    try:
+        return await run_blocking_io(
+            lambda: _memory().keep(_key(owner, artifact["receipt_sha256"]), artifact,
+                                   structure=_result_key(owner, result_name)),
+            timeout_s=0.75,
+        )
+    except (OSError, SqliteError, TimeoutError):
+        return False
+
+
 async def _compute(
     asked: ProcedureRequest, owner: str, request_digest: str, *, observation_source: str = "",
 ) -> OperationOutput:
@@ -216,14 +232,7 @@ async def _compute(
         if not (names := artifact["examples"].get("fields")):
             return _open("Name each input and the outcome in the observations so the procedure can be applied.")
         result_name = artifact["examples"]["outcome"]
-        try:
-            kept = await run_blocking_io(
-                lambda: _memory().keep(_key(owner, receipt_id), artifact, structure=_result_key(owner, result_name)),
-                timeout_s=0.75,
-            )
-        except (OSError, SqliteError, TimeoutError):
-            kept = False
-        if not kept:
+        if not await _keep_checked_rule(owner, artifact):
             return _open("The procedure passed its checks, but I couldn't confirm it was kept.")
         checks = len(artifact["check_receipts"])
         fields = ", ".join(names)
@@ -312,6 +321,61 @@ async def _learn_from_file(said: str, source: str, owner: str) -> OperationOutpu
                           observation_source=observation)
 
 
+async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOutput:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.structured_operation_arguments import read_json_literal
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.turn_outcome import current_turn
+    from core.skills.action_scope import resolve_skill_target
+    from core.skills.browser_measurement_receipt import verified_browser_rule
+    from core.skills.browser_workflow import BrowserMeasurementSpec, BrowserWorkflowSkill
+    from core.skills.catalog_policy import effect_scope_of
+    from interface.routes.chat_capability_inventory import _execute_governed_live_skill
+
+    try:
+        request = BrowserMeasurementSpec.model_validate(read_json_literal(source))
+    except ValueError:
+        return _open("Keeping a browser procedure needs the offline document, table caption and outcome column.")
+    name = BrowserWorkflowSkill.name
+    registration = discoverable_skills().get(name)
+    custody, turn = current_turn_evidence_custody(), current_turn()
+    if (registration is None or resolve_skill_target(registration) is not BrowserWorkflowSkill
+            or effect_scope_of(name, registration) != "sandboxed_compute" or custody is None or turn is None):
+        return _open("The current turn has no governed browser trial.")
+    if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:browser-procedure-source"):
+        return _open("This turn already attempted a browser trial.")
+    arguments = {"trial": source}
+    digest = sha256(said.encode()).hexdigest()
+    turn.record_receipt("operation_arguments_bound", {
+        "utterance_digest": digest, "capability": name, "operation": "learn",
+        "argument_digest": canonical_request_hash(arguments), "arguments": ["trial"],
+    }, once=True)
+    result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
+        "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
+        "authorised_effect_scope": "sandboxed_compute", "required_skills": (name,),
+    })
+    if result.get("ok") is not True or result.get("effect_verified") is not True:
+        return _open(str(result.get("error") or "The browser trial supplied no checked procedure."))
+    try:
+        artifact = await run_interactive_cpu(
+            verified_browser_rule, result.get("receipt"), request.document, request.caption, request.outcome,
+            timeout_s=2.0,
+        )
+    except TimeoutError:
+        return _open("Checking the browser procedure reached its time limit.", deferred=True)
+    if artifact is None:
+        return _open("The learned procedure could not be matched to the confirmed table.")
+    if not await _keep_checked_rule(owner, artifact):
+        return _open("The browser procedure passed its checks, but I couldn't confirm it was kept.")
+    ref, checks = artifact["receipt_sha256"], len(artifact["check_receipts"])
+    fields = ", ".join(artifact["examples"]["fields"])
+    text = (f"I kept a procedure for **{request.outcome}** with inputs **{fields}**. "
+            f"It reproduced the training cases and all {checks} distinct check cases. "
+            f"The precise reference is `{ref}`.")
+    evidence = (digest, result["receipt"]["receipt_sha256"], ref)
+    return OperationOutput(text, complete=True, status="native_problem_checked", computation_evidence=evidence)
+
+
 def _previous_observations(
     exchanges: list[dict[str, Any]], session: str,
 ) -> tuple[ProcedureRequest, str] | None:
@@ -361,9 +425,10 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
     if not _active_owner(said):
         return None
     file_request = _LEARN_FILE.fullmatch(said.strip())
+    browser_request = _LEARN_BROWSER.fullmatch(said.strip())
     asked = read_procedure_request(said)
     previous = asked is None and _KEEP_PREVIOUS.fullmatch(" ".join(said.split())) is not None
-    if asked is None and not previous and file_request is None:
+    if asked is None and not previous and file_request is None and browser_request is None:
         return None
     if (scope := current_shared_past_scope()) is None:
         return None
@@ -371,6 +436,9 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
     if file_request is not None:
         result = await _learn_from_file(said, file_request["source"], owner)
         return await _deliver_source_computation(said, result, "the measured examples read from the file", scope.session_id)
+    if browser_request is not None:
+        result = await _learn_from_browser(said, browser_request["trial"], owner)
+        return await _deliver_source_computation(said, result, "the confirmed measurements in the browser", scope.session_id)
     observation_source = ""
     if previous:
         from interface.routes.chat_floor_analysis import _OBSERVATION_HISTORY

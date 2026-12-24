@@ -56,6 +56,7 @@ on:
       - core/learning/tabular_observations.py
       - core/cognition/browser_table_observation.py
       - core/skills/browser_measurements.py
+      - core/skills/browser_measurement_receipt.py
       - core/learning/learned_layout.py
       - core/learning/labelled_sequences.py
       - core/learning/object_observations.py

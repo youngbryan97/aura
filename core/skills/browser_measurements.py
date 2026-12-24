@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import csv
 from hashlib import sha256
-from io import StringIO
 from typing import Any
 
 from playwright.async_api import Error as PlaywrightError
@@ -19,6 +17,7 @@ from core.making.experiment_browser import ExperimentBrowser, open_experiment_br
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.page_gateway import await_browser_call
+from core.skills.browser_measurement_receipt import measurement_source
 
 
 async def _observe(browser: ExperimentBrowser, document: str, caption: str) -> ObservedBrowserTable | None:
@@ -52,16 +51,11 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str) 
     except (OSError, PlaywrightError, TimeoutError) as exc:
         return _open(f"Browser measurements were unavailable ({type(exc).__name__}).")
 
-    buffer = StringIO(newline="")
-    buffer.write(f"Outcome: {outcome}\n")
-    writer = csv.writer(buffer)
-    writer.writerow(initial.columns)
-    writer.writerows(initial.rows)
-    measured = buffer.getvalue()
     observation = {
         "caption": caption, "document_sha256": sha256(document.encode()).hexdigest(),
         "columns": list(initial.columns), "rows": [list(row) for row in initial.rows],
     }
+    measured = measurement_source(observation, outcome)
     digest = canonical_request_hash(observation)
     source = f"browser-table:{digest}"
     worked = await worked_apart("observed_procedure", {"text": measured, "path": source, "apply": False}, within_s=6.0)

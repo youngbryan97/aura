@@ -93,6 +93,12 @@ rows and returns a source-bound receipt. Ambiguous captions, hidden
 rows and merged cells leave the task open.
 [Browser measurement checks](../tests/test_browser_measurements.py)
 
+When asked to keep a browser rule, Aura reconstructs the same
+table-shaped input from the browser receipt and rechecks the
+derived program before writing it to the owner's rule store.
+A separate conversation can apply that rule to new measurements.
+[Browser retention checks](../tests/test_browser_procedure_retention.py)
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 An unfamiliar computation's registered schema can supply Boolean
