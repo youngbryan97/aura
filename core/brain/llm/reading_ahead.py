@@ -20,9 +20,15 @@ from typing import Any
 
 from core.runtime.errors import record_degradation
 
-__all__ = ["as_a_job_of_the_worker", "read_through", "the_talk_so_far"]
+__all__ = ["GIVE_WAY_TO_A_PERSON", "THE_READING", "as_a_job_of_the_worker", "read_through", "the_talk_so_far"]
 
 logger = logging.getLogger("MLXWorker")
+
+#: The name this reading holds the model under, and the jobs that stop when a person's turn waits for the model. Both keep what
+#: they have done by then. LIVE 24 December 2026, after a reply of 40,662 characters the reading went on for 47 seconds; the next
+#: message waited its 12 seconds twice and was answered by the small spare model.
+THE_READING = "reading_ahead"
+GIVE_WAY_TO_A_PERSON = frozenset({THE_READING, "reasoning_nonparametric_ingest"})
 
 #: The turns that could come next, told apart from one another wherever they start: with readings, and without.
 _COULD_COME = (
@@ -132,7 +138,7 @@ class _ReadsAhead:
         try:
             raw = await self.generate_text_async(  # type: ignore[attr-defined]
                 str(messages[-1].get("content") or "")[-400:], read_ahead=True, messages=[dict(message) for message in messages], max_tokens=1, temperature=0.0,
-                origin="reading_ahead", internal_inference=True, foreground_request=True,
+                origin="reading_ahead", owner_label=THE_READING, internal_inference=True, foreground_request=True,
             )
             read = json.loads(str(raw or "[0, 0]"))
         except (RuntimeError, TypeError, ValueError, OSError, TimeoutError) as exc:

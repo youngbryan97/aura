@@ -48,8 +48,8 @@ def _delivered(served: Any) -> str:
 
 
 def stop_waiting_to_read() -> None:
-    """A turn has come: a reading still waiting its time is let go, and one under way is left to finish what that turn would
-    read."""
+    """A turn has come: a reading still waiting its time is let go. One under way goes on until that turn needs her model, and
+    keeps what it has read by then."""
     if _waiting is not None and not _waiting.done():
         _waiting.cancel()
 

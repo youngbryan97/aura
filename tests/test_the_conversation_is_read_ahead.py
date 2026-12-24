@@ -211,3 +211,33 @@ def test_only_the_latest_waiting_conversation_reads_after_the_active_one():
             assert replies == ["First", "Third"]
 
     asyncio.run(turn())
+
+
+def test_a_reading_under_way_stops_when_a_persons_turn_waits_for_her_model():
+    """LIVE 24 December 2026: after a reply of 40,662 characters it read on for 47 seconds, and the next message gave up waiting."""
+    from core.brain.llm.mlx_client import MLXLocalClient
+    from core.brain.llm.reading_ahead import THE_READING, _ReadsAhead
+    from core.utils.deadlines import get_deadline
+
+    class Asked(_ReadsAhead):
+        async def generate_text_async(self, _prompt, **how):
+            self.how = how
+            return "[64, 0]"
+
+    async def waits() -> None:
+        reader = Asked()
+        assert await reader.read_ahead([{"role": "user", "content": "and the mint?"}]) == (64, 0)
+        client = MLXLocalClient(model_path="/models/test-32b")
+        assert client._try_acquire_request_lock(owner_label=reader.how["owner_label"]) and reader.how["owner_label"] == THE_READING
+        client._mark_generation_started("the reading", request_seq=17)
+        turn = asyncio.create_task(client._acquire_request_lock(owner_label="Cortex", deadline=get_deadline(5.0), foreground_request=True))
+        for _ in range(100):
+            if int(client._cancel_seq.value) == 17:
+                break
+            await asyncio.sleep(0.01)
+        assert int(client._cancel_seq.value) == 17
+        client._release_request_lock()
+        assert await turn is True
+        client._release_request_lock()
+
+    asyncio.run(waits())

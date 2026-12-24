@@ -46,7 +46,7 @@ from .mlx_client_tool_results import (  # noqa: F401  (re-exported: they were de
     _what_the_loop_answers,
 )
 from .mlx_client_waiting import _WaitsForTheResult
-from .reading_ahead import _ReadsAhead
+from .reading_ahead import GIVE_WAY_TO_A_PERSON, _ReadsAhead
 from .what_is_being_written import watcher as a_watcher
 from .what_she_expects_next import _AsksWhatSheExpectsNext
 from .worker_exit import await_init_while_the_worker_loads
@@ -7083,16 +7083,16 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
             if (
                 foreground_request
                 and not maintenance_preempt_requested
-                and holder == "reasoning_nonparametric_ingest"
+                and holder in GIVE_WAY_TO_A_PERSON
             ):
                 receipt = self.soft_cancel_active_generation(
-                    reason="foreground_preemption_nonparametric_ingest"
+                    reason=f"foreground_preemption:{holder}"
                 )
                 maintenance_preempt_requested = bool(receipt.get("requested"))
                 if maintenance_preempt_requested:
                     logger.info(
-                        "[MLX] Foreground request preempted bounded "
-                        "non-parametric maintenance on %s.",
+                        "[MLX] A person's turn is waiting: %s was told to stop on %s.",
+                        holder,
                         os.path.basename(self.model_path),
                     )
 
