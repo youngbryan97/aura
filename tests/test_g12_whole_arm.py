@@ -46,6 +46,8 @@ def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     {"status": "supporting_evidence_delivered", "response_confidence": "observed"}, {"status": "supporting_computation_unresolved"},
     # LIVE 23 December 2026: something to be written was taken for a picture, and she asked whether she might paint it.
     {"status": "bound_operation_group_observed", "response_confidence": "observed", "approval": {"required": True}},
+    # The same day: something to be written was taken for work on the screen, and for a program to be built later.
+    {"status": "approval_required", "response_confidence": "observed"}, {"status": "work_admitted", "response_confidence": "observed"},
 ])
 def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> None:
     assert arm.what_broke({**ANSWERED, **change})

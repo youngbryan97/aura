@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.runtime.errors import record_degradation
+from core.runtime.response_policy import how_long_the_asker_waits
 from core.runtime.what_this_turn_asks import Asked, hold, this_turn
 from core.understanding.effects import BY_NAME
 from core.understanding.examples import Turn
@@ -444,6 +445,9 @@ async def _take_up(
     clarification = _delivered_clarification(settled.request, exchange) if previous_effect == "resume" else None
     # What a turn does for itself is carried out as work only where its own words do not say what is wanted.
     meant, by_the_turn = None, settled.request is None and asked.effect in carrying_out.BY_THE_TURN
+    if settled.request is None and not by_the_turn and how_long_the_asker_waits() is not None:
+        # They wait for this reply. Work done after it is told where they are not looking, so the turn answers.
+        return False
     if by_the_turn:
         meant = await asyncio.to_thread(what_it_goes_on_from, said, await _the_turns_before(session_id, said))
         if asked.acts and (meant is None or not await asyncio.to_thread(confirms_the_previous_act, typed, meant)):

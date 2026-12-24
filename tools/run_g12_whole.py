@@ -60,9 +60,9 @@ RUNNER_WAITS = 2700
 MORE_TO_ASK = 4
 #: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
 NO_ANSWER_OF_HERS = frozenset({"failed", "failed_closed", "fallback", "startup_reply"})
-#: What her app sends where it has no answer and stops there: what it found on the way, or that a sum could not be done. Its own
-#: words are that the rest of the request is still open.
-ENDED_WITH_THE_REQUEST_OPEN = frozenset({"supporting_evidence_delivered", "supporting_computation_unresolved"})
+#: What her app sends where it has no answer and stops there: what it found on the way, that a sum could not be done, that it waits
+#: for a yes, or that it put the request in Work for later. Its own words are that the rest of the request is still open.
+ENDED_WITH_THE_REQUEST_OPEN = frozenset({"supporting_evidence_delivered", "supporting_computation_unresolved", "approval_required", "work_admitted"})
 #: How a generation stops when something outside it stopped it.
 STOPPED_FROM_OUTSIDE = frozenset({"max_tokens", "length", "token_limit", "native_thinking_incomplete", "deadline_exceeded",
                                   "soft_cancelled", "sentinel_abort"})

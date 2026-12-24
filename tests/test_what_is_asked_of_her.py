@@ -885,6 +885,35 @@ def test_taking_up_opens_begins_and_records_the_call(tmp_path, monkeypatch):
     assert "Lanternfall" in json.dumps(recorded[-1])
 
 
+@pytest.mark.parametrize(("waits", "effect", "decision", "begins"), [
+    (None, "program", "act", True), (600.0, "program", "act", False), (600.0, "found", "ask_first", False),
+])
+def test_an_asker_who_waits_for_the_reply_is_answered_in_it(tmp_path, monkeypatch, waits, effect, decision, begins):
+    """LIVE 23 December 2026, 22:55: an asker that had said it would wait forty minutes was told that its request was queued
+    in Work, which it cannot see."""
+    from core.runtime import response_policy
+    from interface.routes import chat_carrying_out as chat
+
+    ledger = RequestsOfHer(tmp_path / "r.json")
+    monkeypatch.setattr(chat, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(chat, "_recorded", lambda *_a, **_k: None)
+
+    async def before(session, said):
+        return None
+
+    monkeypatch.setattr(chat, "_the_exchange_before", before)
+    begun: list[Request] = []
+    monkeypatch.setattr(carrying_out, "begin", lambda request, **kw: begun.append(request) or True)
+    said = "Write a small function that adds two numbers."
+
+    async def turn():
+        response_policy.the_asker_will_wait(waits)
+        hold(_read(said, effect, decision))
+        return await chat.take_up_what_is_asked(said, session_id="c", typed=said)
+
+    assert asyncio.run(turn()) is begins and bool(begun) is begins and bool(ledger.of("c")) is begins
+
+
 def test_the_turn_is_read_before_any_door_and_taken_up_before_any_lane():
     import inspect
 
