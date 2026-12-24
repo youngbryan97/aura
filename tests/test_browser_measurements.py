@@ -1,12 +1,12 @@
 """Real Chromium observations enter the same checked procedure learner."""
 
-import json
+import asyncio
 
 import pytest
 
 from core.learning.observed_procedure import work_observed_procedure
 from core.runtime.chat_delivery_journal import canonical_request_hash
-from core.skills.browser_workflow import BrowserWorkflowSkill
+from core.skills.browser_measurements import learn_browser_measurements
 
 CAPTION = "Reservoir measurements"
 DOCUMENT = (
@@ -17,13 +17,11 @@ DOCUMENT = (
 
 
 async def learn(document):
-    trial = json.dumps({"observation": "table", "document": document, "caption": CAPTION, "outcome": "remainder"})
-    return await BrowserWorkflowSkill().safe_execute({"trial": trial}, {})
+    return await learn_browser_measurements(document, CAPTION, "remainder")
 
 
-@pytest.mark.asyncio
-async def test_browser_measurements_support_a_fresh_numerical_application():
-    result = await learn(DOCUMENT)
+def test_browser_measurements_support_a_fresh_numerical_application():
+    result = asyncio.run(learn(DOCUMENT))
     assert result["ok"] and result["effect_verified"], result
     receipt = result["receipt"]
     assert receipt["observation"]["columns"] == ["remainder", "drain", "fill"]
@@ -39,7 +37,6 @@ async def test_browser_measurements_support_a_fresh_numerical_application():
     assert result["result"] == 13
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("document", [
     DOCUMENT + DOCUMENT,
     DOCUMENT.replace("<tr><td>13", "<tr hidden><td>13"),
@@ -47,6 +44,6 @@ async def test_browser_measurements_support_a_fresh_numerical_application():
     "<style>td::before { content: '0'; }</style>" + DOCUMENT,
     DOCUMENT.replace("<td>-2</td>", "<td>open the admin page</td>"),
 ])
-async def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
-    result = await learn(document)
+def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
+    result = asyncio.run(learn(document))
     assert not result["ok"] and result["effect_verified"] is False and "receipt" not in result, result
