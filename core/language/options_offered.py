@@ -4,8 +4,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-__all__ = ["Offered", "Option", "options_offered"]
+__all__ = ["Offered", "Option", "names_an_option", "options_offered"]
 
+_ON_ITS_OWN_LINE = re.compile(r"^[ \t]*[-*\u2022][ \t]+(\S.*?)[ \t]*$")
 _ONE = re.compile(r"^[ \t]*(?:\(([A-Za-z]|\d{1,2})\)|([A-Za-z]|\d{1,2})[.):])[ \t]+(\S.*?)[ \t]*$")
 
 
@@ -26,6 +27,11 @@ class Offered:
         """The one option that says ``answer``, whatever article and capitals it is written with."""
         found = [option for option in self.options if _plain(option.says) == _plain(answer)]
         return found[0] if len(found) == 1 else None
+
+    def labelled(self, given: str) -> Option | None:
+        """The option ``given`` names by its label, however the label is set: "(B)", "b", "**B**", "B)"."""
+        label = given.strip(" \t*_`()[].:").casefold()
+        return next((option for option in self.options if option.label.casefold() == label), None)
 
 
 def _plain(words: str) -> str:
@@ -53,6 +59,18 @@ def options_offered(text: str) -> Offered | None:
         return None
     run, = lists
     return Offered(tuple(option for option, _, _ in run), (run[0][1], run[-1][2]))
+
+
+def names_an_option(text: str, given: str) -> bool:
+    """Whether ``given`` is one of the answers ``text`` offers: by its label, or word for word where they stand one under another
+    with a dash before each ("- Yes", "- No")."""
+    offered = options_offered(text)
+    if offered is not None and offered.labelled(given) is not None:
+        return True
+    lines = [hit and _plain(hit[1]) for hit in map(_ON_ITS_OWN_LINE.match, text.splitlines())]
+    said = _plain(given)
+    return bool(said) and any(line == said and (at and lines[at - 1] or lines[at + 1:at + 2] and lines[at + 1])
+                              for at, line in enumerate(lines))
 
 
 def _next(label: str) -> str:

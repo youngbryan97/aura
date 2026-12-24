@@ -3140,7 +3140,7 @@ def numeric_answer_missing(user_message: Any, reply_text: Any) -> bool:
     this KIND is absent. It fails OPEN everywhere else: unless the question is
     unambiguously a request for a quantity, it says nothing at all.
     """
-    if not asks_for_a_number(user_message):
+    if not asks_for_a_number(user_message) or gives_the_answer_asked_for(user_message, reply_text):
         return False
     reply = str(reply_text or "")
     if not reply.strip():
@@ -3251,7 +3251,7 @@ def _compound_request_coverage_reasons(
 
     user = visible_user_request(user_message)
     reply = str(reply_text or "").strip()
-    if not user or not reply:
+    if not user or not reply or gives_the_answer_asked_for(user, reply):
         return []
     shape = analyze_prompt_shape(user)
     checked_parts = checked_question_parts(user, shape.question_segments) if shape.question_segments else frozenset()

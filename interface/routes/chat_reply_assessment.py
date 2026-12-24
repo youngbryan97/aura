@@ -224,7 +224,7 @@ def _is_actionably_stale_response(user_message: str, text: str) -> bool:
     # `assessment=` is empty: nothing was wrong with the reply. The person
     # asked a follow-up about the thing she had just done and got "I couldn't
     # get a clear enough answer together" over a memory she was holding.
-    if not _is_same_answer_different_prompt(user_message, text):
+    if not _says_the_same_to_another_prompt(user_message, text):
         logger.debug("Repetition is consistent with the question asked; not treating it as stale.")
         return False
     return True
@@ -239,7 +239,15 @@ def _replayed_reply_abandons_the_question(user_message: str, reply: str) -> bool
 
 
 def _is_same_answer_different_prompt(user_message: str, text: str) -> bool:
-    """Detect when different user prompts are getting the same response."""
+    """Detect when different user prompts are getting the same response. Two questions can both be answered "Yes", or both with
+    "(B)", so an answer of the kind asked for is not held against her for one other like it. A run of them still is, by
+    ``_is_actionably_stale_response``: a model that is stuck says "yes" to everything."""
+    from core.conversation.a_yes_or_a_no import gives_the_answer_asked_for
+
+    return not gives_the_answer_asked_for(user_message, text) and _says_the_same_to_another_prompt(user_message, text)
+
+
+def _says_the_same_to_another_prompt(user_message: str, text: str) -> bool:
     from .chat import (
         _conversation_quality_lock,
         _conversation_quality_state_locked,

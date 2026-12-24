@@ -671,6 +671,9 @@ def _has_truncated_tail(
     body = str(reply_text or "").strip()
     if unfulfilled_commitments(body):
         return True
+    # "The answer is: ]" is what a puzzle about brackets comes to, and her model stopped there by itself.
+    if her_model_ended_it(generation_stop_reason) and ends_on_its_answer(body):
+        return False
     # Grammar first, length second. A sentence left hanging on a conjunction
     # is cut whether it is 23 characters or 230, and the floor below is about
     # not demanding punctuation from a legitimately terse reply — a different

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["answer_in_its_place", "in_its_place", "place_for_the_answer"]
+from core.language.typography import quotation_spans
+
+__all__ = ["answer_in_its_place", "in_its_place", "place_for_the_answer", "what_stands_in_its_place"]
 
 _LEFT_OPEN = re.compile(r"\\[A-Za-z]+\s*\{\s*\}")
 _AN_EQUATION = re.compile(r"(?<![<>!=])=(?!=)")
@@ -50,6 +52,27 @@ def answer_in_its_place(request: str, reply: str) -> int | None:
     start = said.rfind("\n") + 1
     last = _WORDS_THEN_ANSWER.fullmatch(said[start:])
     return start if last is not None and start and _by_word(last["words"]) in _by_word(request) else None
+
+
+def what_stands_in_its_place(request: str, reply: str) -> str:
+    """What ``reply`` gives in the place ``request`` names for its answer: "(B)" for "The answer is: (B)." where the request quotes
+    those words as the way to give it, or what is between the braces it leaves open. "" where the reply gives nothing there."""
+    at = answer_in_its_place(request, reply)
+    place = place_for_the_answer(request)
+    if at is not None and place and reply.startswith(place[:-1], at):
+        inside = reply[at + len(place) - 1:]
+        depth = 1
+        for end, mark in enumerate(inside):
+            depth += (mark == "{") - (mark == "}")
+            if not depth:
+                return inside[:end].strip()
+        return ""
+    lines = reply.strip().splitlines()
+    last = _WORDS_THEN_ANSWER.fullmatch(lines[-1]) if lines else None
+    quoted = (request[start:end] for start, end in quotation_spans(request))
+    if last is None or not any(_by_word(last["words"]) in _by_word(way) for way in quoted):
+        return ""
+    return last["given"].strip().strip("*_`").rstrip(".").strip()
 
 
 def _the_value(found: str) -> str | None:
