@@ -5736,7 +5736,7 @@ async def test_session_pin_requires_a_direct_request_in_the_speakers_own_words(m
     ("Hold this thought", 0, None),
 ])
 async def test_a_paste_can_supply_a_pin_payload_but_cannot_authorize_the_write(
-    message, pasted_start, expected, monkeypatch,
+    message, pasted_start, expected, monkeypatch, grammars_loaded,
 ):
     from unittest.mock import AsyncMock
 

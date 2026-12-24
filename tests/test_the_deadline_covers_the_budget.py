@@ -93,12 +93,17 @@ def test_the_gate_extends_for_any_user_facing_budget() -> None:
 
 
 def test_the_extension_is_bounded_by_what_was_measured() -> None:
-    body = family_text_at(_GATE)
-    assert "(_decode_s + _read_s) * _generations" in body
-    assert "else min(_cap, _needed)" in body
-    # Against the time the world gives the turn when it says, else the turn's own deadline
-    # (core/brain/llm/an_answer_in_the_time_given.py).
-    assert 'if _needed > float(context.get("answer_within_s") or timeout_val):' in body
+    """What was measured, and the ceiling of the wait outside; the time the world gives an answer stands above both."""
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.response_policy import most_a_turn_may_take
+
+    def clock(needed: float) -> float:
+        return InferenceGate._generate_with_metadata_sink_part_26(needed - 30.0, 1, needed, 20.0, 700, 1_212, 512, 60.0)[1]
+
+    assert clock(130.0) == 130.0
+    assert clock(most_a_turn_may_take() + 500.0) == most_a_turn_may_take()
+    assert InferenceGate._the_clock_is_to_be_set(130.0, 60.0, {}, answers_somebody=True)
+    assert not InferenceGate._the_clock_is_to_be_set(130.0, 60.0, {"answer_within_s": 200.0}, answers_somebody=True)
 
 
 def test_the_rate_crosses_the_process_boundary() -> None:
@@ -202,18 +207,42 @@ def test_forgetting_removes_the_file_and_not_only_the_memory(
     assert thinking_reserve.seconds_to_decode(896) == 0.0
 
 
-def test_the_extension_reaches_the_clock_it_is_extending() -> None:
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tokens_a_second", "least", "most"), [(50.0, 1.0, 160.0), (5.0, 235.0, 480.0)])
+async def test_the_extension_reaches_the_clock_it_is_extending(monkeypatch, tokens_a_second, least, most) -> None:
     """A number raised beside the object that holds it changes nothing.
 
     LIVE, 2026-08-28: "deadline 96s → 217s" was computed, logged, and the
     request expired at 98 seconds, because request_deadline was built when the
     request was admitted and never rebuilt.
     """
+    from core.brain.inference_gate import InferenceGate
+    from core.runtime.the_turn_clock import close_the_turn_clock, open_a_turn_clock
 
-    body = family_text_at(_GATE)
-    assert "else min(_cap, _needed)" in body
-    assert "request_deadline.with_timeout(" in body
-    assert 'context["request_deadline_s"] = float(timeout_val)' in body
+    name, asked = "a-model-timed-here", "Where is Dunbar, and what do the boats do there?"
+    seen: list[float] = []
+
+    class _Client:
+        async def generate_text_async(self, prompt, **kwargs):
+            seen.append(kwargs["deadline"].remaining)
+            return "Dunbar is on the coast east of Edinburgh, and its boats go out for crab and lobster."
+
+    monkeypatch.setattr(InferenceGate, "_model_now_serving", lambda *_a, **_k: name)
+    for _ in range(12):
+        thinking_reserve.record_decode_rate(generated_tokens=1000, elapsed_s=1000.0 / tokens_a_second, model=name)
+    gate = InferenceGate()
+    gate._mlx_client = _Client()
+    turn = open_a_turn_clock(60.0)
+    try:
+        await gate.generate(asked, context={
+            "origin": "desktop_quick_user", "foreground_request": True, "prefer_tier": "primary", "visible_user_message": asked,
+            "messages": [{"role": "user", "content": asked}], "semantic_completion_contract": True,
+            "protected_foreground_lane": True, "allow_mesh_cognition": False, "max_tokens": 1_200})
+    finally:
+        close_the_turn_clock()
+    assert seen and least < seen[0] <= most, "what her model is given is the clock that was set"
+    # The first is long enough as it was. The second was set again, and whoever waits on the turn was told.
+    assert (turn.budget() >= seen[0] - 1.0) is (tokens_a_second == 5.0)
 
 
 def test_resettling_a_deadline_preserves_time_already_spent(monkeypatch) -> None:
