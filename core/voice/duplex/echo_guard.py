@@ -142,5 +142,13 @@ class EchoGuard:
 
         return EchoVerdict(False, overlap, "distinct_from_output")
 
+    def matches_confirmed_overlap(self, transcript: str, played: str) -> bool:
+        """Check a short overlap against the confirmed, recent playback in order."""
+        heard = _tokens(transcript)
+        if len(heard) < max(4, self._min_tokens):
+            return False
+        recent = _tokens(played)[-32:]
+        return any(recent[start:start + len(heard)] == heard for start in range(len(recent) - len(heard) + 1))
+
     def clear(self) -> None:
         self._recent.clear()

@@ -844,6 +844,10 @@ class DuplexVoiceSession:
     ) -> None:
         """Confirm a backchannel verdict against what was actually said."""
         asked = time.monotonic()
+        played_at_probe = (
+            track.spoken_prefix(self._client_played_s, include_partial_clause=False)
+            if self._client_playback_utterance_id == track.utterance_id else ""
+        )
         try:
             text = await asyncio.wait_for(
                 self._asr.probe(audio),
@@ -868,6 +872,10 @@ class DuplexVoiceSession:
 
         from core.voice.duplex.overlap import looks_like_backchannel
 
+        if text and self._echo.matches_confirmed_overlap(text, played_at_probe):
+            self._unheard_burst = None
+            await self._resume_after_overlap(track, "", overlap_epoch, playback_match=True)
+            return
         if text:  # heard: an acknowledgment, or words that cut her off
             self._unheard_burst = None
         if not text or looks_like_backchannel(text):
@@ -888,6 +896,8 @@ class DuplexVoiceSession:
         track: _SpeakingTrack,
         transcript: str,
         overlap_epoch: int,
+        *,
+        playback_match: bool = False,
     ) -> None:
         if (
             self._speaking is not track
@@ -900,7 +910,8 @@ class DuplexVoiceSession:
         if self._speaking is not track or self._closed or overlap_epoch != self._overlap_epoch:
             return
         if not transcript:
-            await self._mind.publish("speech_overlap_unresolved", {"utterance_id": track.utterance_id})
+            kind = "speech_overlap_matched_playback" if playback_match else "speech_overlap_unresolved"
+            await self._mind.publish(kind, {"utterance_id": track.utterance_id})
             return
         await self._mind.publish(
             "user_backchannel",

@@ -80,6 +80,12 @@ These are functional claims. Use the evidence stages in
   surface and its local address reader. The shared event carries only the gate
   outcome. Ambient speech that was not admitted does not update the delivery
   baseline. Explicit address keeps working.
+  A short overlap matching an ordered passage of confirmed playback lets
+  that utterance continue without recording a user acknowledgement. The
+  check uses the current utterance's playback position from before the
+  transcription probe. A reordered phrase or a report from another
+  utterance cannot establish the match.
+  [Overlap checks](../tests/test_voice_duplex.py)
 - [Voice ingress](../interface/routes/voice_duplex.py) submits admitted speech
   to the same governed conversation handler as typed requests. Its address
   context reads the permitted conversation under the authenticated scope.

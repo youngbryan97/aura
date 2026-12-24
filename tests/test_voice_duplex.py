@@ -2043,6 +2043,46 @@ async def test_overlap_resumption_only_counts_confirmed_acknowledgements(reading
     await session.close()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("received", "played", "playback_id", "same_playback"),
+    [
+        ("that makes the third step easier", 2.0, 1, True),
+        ("the third step makes that easier", 2.0, 1, False),
+        ("that makes the third step easier", 1.0, 1, False),
+        ("that makes the third step easier", 2.0, 2, False),
+    ],
+)
+async def test_overlap_matches_only_the_ordered_words_already_played(received, played, playback_id, same_playback):
+    from unittest.mock import AsyncMock
+
+    send = AsyncMock()
+    mind = SimpleNamespace(publish=AsyncMock(), stop_activity_watch=AsyncMock())
+    session = DuplexVoiceSession(
+        session_id="overlap-playback", send_json=send, send_binary=send, mind=mind,
+    )
+    session._asr.probe = AsyncMock(return_value=received)
+    session._begin_user_turn = AsyncMock()
+    session._end_user_turn = AsyncMock()
+    track = _SpeakingTrack(utterance_id=1)
+    track.sent_piece("That makes the third step easier.", 2.0, continues_clause=False)
+    session._speaking = track
+    session._client_playback_utterance_id = playback_id
+    session._client_played_s = played
+    audio = np.ones(1024, dtype=np.float32)
+    session._unheard_burst = (0.0, audio)
+    await session._verify_backchannel(audio, track, session._overlap_epoch)
+    assert session._unheard_burst is None
+    if same_playback:
+        session._begin_user_turn.assert_not_called()
+        mind.publish.assert_awaited_once_with("speech_overlap_matched_playback", {"utterance_id": 1})
+        assert send.await_args.args[0]["gain"] == 1.0
+    else:
+        assert session._begin_user_turn.await_args.kwargs["captured_audio"] is audio
+        session._end_user_turn.assert_awaited_once_with("verified_barge_in")
+    await session.close()
+
+
 def test_playback_receipts_are_monotonic_and_bound_to_the_utterance():
     async def exercise() -> None:
         events: list[dict[str, object]] = []
