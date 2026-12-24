@@ -420,6 +420,8 @@ def _enforce_final_requested_output_contract(
             "final_requested_output_contract_reasons": ["evaluation_not_completed"],
         }
     )
+    from .chat_turn_recall import _keeps_to_what_was_asked
+
     try:
         from core.conversation.response_reliability import (
             assess_user_facing_reply,
@@ -464,7 +466,7 @@ def _enforce_final_requested_output_contract(
             )
             return str(reply_text or "")
         assessment = assess_user_facing_reply(user_message, reply_text)
-        if assessment.ok:
+        if _keeps_to_what_was_asked(assessment, user_message, reply_text):
             trace.update(
                 {
                     "final_requested_output_contract_evaluated": True,
@@ -520,7 +522,8 @@ def _enforce_final_requested_output_contract(
         deterministic=True,
         authorship_effect="preserved",
     )
-    if not final_assessment.ok:
+    kept = _keeps_to_what_was_asked(final_assessment, user_message, repaired)
+    if not kept:
         logger.error(
             "Final requested-output contract remains unsatisfied after repair (%s).",
             ",".join(final_assessment.reasons) or "unknown",
@@ -530,7 +533,7 @@ def _enforce_final_requested_output_contract(
             "final_requested_output_contract_evaluated": True,
             "final_requested_output_contract_required": True,
             "final_requested_output_contract_kind": str(contract.kind or ""),
-            "final_requested_output_contract_satisfied": bool(final_assessment.ok),
+            "final_requested_output_contract_satisfied": kept,
             "final_requested_output_contract_reasons": list(final_assessment.reasons or ()),
         }
     )

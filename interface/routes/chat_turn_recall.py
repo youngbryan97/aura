@@ -218,6 +218,15 @@ def _only_lacks_cue_words(user_message: str, reply_text: str) -> bool:
     return bool(found["requested"]) and not found["said_too_little_for"] and not found["prompt_echo_detected"]
 
 
+def _keeps_to_what_was_asked(assessment: Any, user_message: str, reply_text: str) -> bool:
+    """Whether a reply passes the last check of its form: nothing stands against it, or only its want of cue words.
+
+    LIVE 23 December 2026 a corrected answer was called clean by the check above, refused by the last one for those words alone,
+    and nothing was sent. One question has one answer in both places.
+    """
+    return bool(assessment.ok) or set(assessment.reasons or ()) == {"missing_requested_objective_facets"} and _only_lacks_cue_words(user_message, reply_text)
+
+
 def _reply_assessment_requires_repair_with_memory_evidence(
     assessment: Any,
     user_message: str,
