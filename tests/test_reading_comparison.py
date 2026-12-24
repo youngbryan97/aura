@@ -94,6 +94,12 @@ def test_a_drive_cannot_fill_in_for_missing_comparison_evidence(observation, mon
 
 @pytest.mark.parametrize(("message", "fields"), [
     ("Is your engagement above its usual mean?", ("engagement",)),
+    ("Your measured curiosty vs its historical average?", ("curiosity",)),
+    ("Your curiosity vs its earlier mean?", ("curiosity",)),
+    ("Your curiosity vs its earlier mean.", ()),
+    ("Your curiosty vs its historical average?", ()),
+    ("Their measured curiosty vs its usual mean?", ()),
+    ("Your measured curiosty vs its usual mean? Change it.", ()),
     ("Which reading is lower? Please compare your latest valence with your earlier average.", ("valence",)),
     ("Could you compare your arousal and curiosity to their previous means?", ("arousal", "curiosity")),
     ("Ok, how does your measured curiosity compare with its historical average? Give me both numbers.", ("curiosity",)),
@@ -140,3 +146,13 @@ def test_the_exposed_difference_uses_the_displayed_operands(observation, monkeyp
     assert "curiosity +0.332, earlier mean +0.350 over 3,412 samples, difference -0.018" in (
         lifetime.affect_history_grounding()
     )
+
+
+
+def test_an_instrument_cannot_resolve_two_equally_close_spellings():
+    from core.language.baseline_request import requested_baselines
+
+    message = "Your measured mater vs its earlier mean?"
+    assert requested_baselines(message, ("meter", "water")) == ()
+    assert requested_baselines(message, ("meter",)) == ("meter",)
+    assert requested_baselines(message, ("mater", "meter")) == ("mater",)
