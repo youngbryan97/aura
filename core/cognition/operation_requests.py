@@ -692,8 +692,11 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
     from core.runtime.structured_input import extract_supplied_material
     from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
 
-    if (len(said) > 1200 or not any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said))
-            or markdown_fences(said) or extract_supplied_material(said).has_material):
+    if len(said) > 1200:
+        return []
+    if not ("[" in said and "]" in said) and not any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said)):
+        return []
+    if markdown_fences(said) or extract_supplied_material(said).has_material:
         return []
     candidates: list[OperationReading] = []
     for name, registration in catalog.items():

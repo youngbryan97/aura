@@ -279,8 +279,11 @@ builds above predate the changes.
   The initial reader got two complete and one incomplete request right.
   Subsequent development on those cases gives a regression test, with
   additional numeric, ambiguous scope and retained question checks.
-  Explicitly addressed strings and numbers are supported. Arbitrary
-  descriptions, unaddressed values, and new action types remain open.
+  Explicitly addressed strings, numbers, and typed integer arrays are
+  supported. Tests check complete list binding, a list supplied after a
+  clarification, and rejection of a changed or out-of-range value.
+  [List binding checks](../tests/test_described_integer_lists.py).
+  Arbitrary descriptions, unaddressed values, and new action types remain open.
   [Reader](../core/cognition/described_operation.py) ·
   [Tests](../tests/test_described_operation.py).
 

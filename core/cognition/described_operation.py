@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Annotated, Any, get_args, get_origin
 
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
-from core.cognition.what_each_input_is import _could_be, _role_words, _semantic_type, held_in, Held
 from core.cognition.values_in_words import exact_in
+from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
 from core.language.action_authority import action_source
 from core.runtime.pending_arguments import PendingArguments
 
@@ -60,6 +60,52 @@ def _intent(phrase: str) -> tuple[str, str] | None:
     return root.lemma_.casefold(), role
 
 
+def _integer_list(annotation: Any) -> bool:
+    if get_origin(annotation) is not list:
+        return False
+    arguments = get_args(annotation)
+    if len(arguments) != 1:
+        return False
+    item, = arguments
+    if get_origin(item) is Annotated:
+        item = get_args(item)[0]
+    return item is int
+
+
+def _addressed_literals(said: str) -> tuple[Held, ...]:
+    """Keep an addressed integer array and its optional inline code delimiters whole."""
+    exact = exact_in(said, held_in(said))
+    quoted = action_source(said).quoted
+    literals: list[Held] = []
+    for one in exact:
+        if one.at is None or one.sort not in {"quoted words", "number", "data"}:
+            return ()
+        if one.sort == "data":
+            if type(one.value) is not list or any(type(item) is not int for item in one.value):
+                return ()
+            start, end = one.at
+            overlap = [(left, right) for left, right in quoted if left < end and start < right]
+            if overlap:
+                if len(overlap) != 1:
+                    return ()
+                (left, right), = overlap
+                if said[left:start] != "`" or said[end:right] != "`":
+                    return ()
+                one = replace(one, at=(left, right))
+        literals.append(one)
+    return tuple(literals)
+
+
+def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
+    list_field = _integer_list(info.annotation)
+    if list_field != (one.sort == "data"):
+        return False, None
+    fits, value = _could_be(one, info)
+    if list_field and (type(value) is not list or any(type(item) is not int for item in value) or value != one.value):
+        return False, None
+    return fits, value
+
+
 def _input_roles(form: type) -> dict[str, str] | None:
     """The whole field description must denote one distinct nominal role."""
     fields = getattr(form, "model_fields", {})
@@ -67,9 +113,9 @@ def _input_roles(form: type) -> dict[str, str] | None:
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
-        # Literal scalars can be checked against the original field type
-        # and bounds. An object or action selector needs a different reader.
-        if info.annotation not in (str, int, float) or _semantic_type(info) is not None or info.default_factory is not None:
+        if (info.annotation not in (str, int, float) and not _integer_list(info.annotation)):
+            return None
+        if _semantic_type(info) is not None or info.default_factory is not None:
             return None
         if info.alias not in (None, name) or info.validation_alias not in (None, name):
             return None
@@ -109,8 +155,8 @@ def read_described_arguments(form: type, description: str, said: str, operation:
     if len(said) > 1200 or len(description) > 180 or not action_source(said).allows(0, len(said)):
         return None
     # Read only literals in the current utterance. A quote supplies data.
-    exact = exact_in(said, held_in(said))
-    if not exact or any(one.sort not in {"quoted words", "number"} or one.at is None for one in exact):
+    exact = _addressed_literals(said)
+    if not exact:
         return None
     roles = _input_roles(form)
     if roles is None:
@@ -153,7 +199,7 @@ def _read_operands(
             cursor = end + stop
         if role not in roles or (name := roles[role]) in given:
             return None
-        fits, value = _could_be(one, form.model_fields[name])
+        fits, value = _addressed_value(one, form.model_fields[name])
         if not fits:
             return None
         given[name] = value
@@ -198,15 +244,15 @@ def read_described_reply(
     """Read a reply to a retained question using the same nominal roles."""
     if not said.strip() or len(said) > 1200 or said.rstrip().endswith("?"):
         return {}
-    exact = exact_in(said, held_in(said))
-    if not exact or any(one.sort not in {"quoted words", "number"} or one.at is None for one in exact):
+    exact = _addressed_literals(said)
+    if not exact:
         return {}
     first, *rest = exact
     if not rest and len(pending.missing) == 1 and (
         not said[:first.at[0]].strip() and not said[first.at[1]:].strip(" .!\t\n")
     ):
         name, = pending.missing
-        fits, value = _could_be(first, form.model_fields[name])
+        fits, value = _addressed_value(first, form.model_fields[name])
         return {name: value} if fits else {}
     if not action_source(said).allows(0, len(said)):
         return {}
