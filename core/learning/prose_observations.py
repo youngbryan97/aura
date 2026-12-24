@@ -114,14 +114,16 @@ def _read_observation(sentence: str, *, exact_rational: bool = False) -> tuple[N
     return values, label, value
 
 
-def read_observations(text: str, *, max_inputs: int, max_rows: int, exact_rational: bool = False) -> tuple[
+def read_observations(
+    text: str, *, max_inputs: int, max_rows: int, exact_rational: bool = False, min_rows: int = 4,
+) -> tuple[
     tuple[str, ...], str, list[dict[str, list[Scalar] | Scalar]],
 ]:
     """Align every observation by field name, or decline the whole source."""
     body = text.strip().removesuffix(".")
     sentences = _SENTENCE_PERIOD.split(body) if exact_rational else body.split(".")
-    if not 4 <= len(sentences) <= max_rows:
-        raise ValueError(f"Supply 4 to {max_rows} observations in separate sentences.")
+    if not min_rows <= len(sentences) <= max_rows:
+        raise ValueError(f"Supply {min_rows} to {max_rows} observations in separate sentences.")
     examples = [_read_observation(sentence.strip(), exact_rational=exact_rational) for sentence in sentences]
     first, outcome, _ = examples[0]
     fields = tuple(sorted(first))

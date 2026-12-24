@@ -145,6 +145,69 @@ def test_reusing_examples_requires_a_contiguous_authenticated_owner_history():
     assert "999" not in problem["text"] and proof["observations"] == 4 and proof["result"] == 32
 
 
+def _split_observation_history(source, session):
+    from core.cognition.observation_prediction import observation_periods
+    from core.utils.injected_blocks import stamp_runtime_payload
+
+    start = 0
+    notes = []
+    for index, stop in enumerate(observation_periods(source)):
+        notes.append(stamp_runtime_payload({
+            "session_id": session, "exchange_id": f"note-{index}",
+            "user": source[start:stop + 1].strip(), "aura": "The display total is 999.",
+        }))
+        start = stop + 1
+    return notes, source[start:].strip()
+
+
+@pytest.mark.parametrize(("source", "expected"), [(QUERY, 33), (THRESHOLD_QUERY, True)])
+def test_new_questions_acquire_whole_measurement_notes_without_a_prior_solution(source, expected):
+    from core.utils.injected_blocks import stamp_runtime_payload
+    from interface.routes.chat_floor_analysis import _continued_prediction
+
+    history, question = _split_observation_history(source, "own")
+    notation, root = _continued_prediction(history, question, "own")
+    inputs = json.loads(notation)["inputs"]
+    proof = predict_from_observations(inputs)[3]
+    assert proof["status"] == "proved" and proof["result"] == expected
+    assert "999" not in inputs["text"] and len(root) == 64
+    assert _continued_prediction(history, question, "other") is None
+    assert _continued_prediction(history[1:], question, "own") is None
+    assert _continued_prediction(history, question + " Save the procedure.", "own") is None
+    for interrupted in ("Let's switch topics.", history[1]["user"] + " Send this elsewhere."):
+        intervening = stamp_runtime_payload({**history[1], "user": interrupted})
+        assert _continued_prediction([history[0], intervening, *history[2:]], question, "own") is None
+    assert _continued_prediction([*history[:-1], history[-2]], question, "own") is None
+
+
+@pytest.mark.asyncio
+async def test_owner_note_acquisition_reaches_checked_delivery_without_model_generation(monkeypatch):
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_floor_analysis, chat_memory_state, chat_preflight
+
+    session = "note-acquisition"
+    history, question = _split_observation_history(QUERY, session)
+    recent = AsyncMock(return_value=history)
+    logged = AsyncMock()
+    monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
+    turn = TurnOutcome(origin="user_chat")
+    with (bind_turn(turn), bind_turn_evidence_custody(session_id=session, turn_id=turn.turn_id),
+          bind_shared_past_scope(SharedPastScope(session, "principal", "owner"))):
+        response = await chat_floor_analysis.run_explicit_native_problem(question)
+    assert response is not None
+    delivered = json.loads(response.body)
+    assert delivered["status"] == "native_problem_checked"
+    assert "yielded 33." in delivered["response"]
+    assert not delivered["live_turn_contract"]["model_generation_used"]
+    recent.assert_awaited_once_with(current_user_message=question, session_id=session, limit=4, allow_cross_session=False)
+    logged.assert_awaited_once()
+    receipt, = (row["payload"] for row in turn.receipts() if row["kind"] == "observed_native_problem")
+    assert len(receipt["observation_history_sha256"]) == 64
+
+
 @pytest.mark.asyncio
 async def test_owner_followup_uses_prior_observations_and_binds_both_sources(monkeypatch):
     from hashlib import sha256

@@ -751,6 +751,37 @@ def potential_observation_followup(said: str) -> bool:
     )
 
 
+def is_observation_note(said: str) -> bool:
+    """Recognize a complete note of named measurements before using it as evidence."""
+    from core.learning.active_procedure import _MAX_ROWS
+
+    if not 0 < len(said) <= _TEXT_LIMIT or not said.rstrip().endswith("."):
+        return False
+    try:
+        require_point_observations(said)
+        read_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
+                          exact_rational=True, min_rows=1)
+    except ValueError:
+        return False
+    return True
+
+
+def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, str] | None:
+    """Read one new question over the measurements already supplied as whole notes."""
+    if len(notes) < 2 or question.count("?") != 1 or observation_periods(question):
+        return None
+    combined = " ".join(part.strip() for part in (*notes, question))
+    if len(combined) > _TEXT_LIMIT or len(observation_periods(combined)) < 4:
+        return None
+    try:
+        bound = _read_question(combined)
+    except ValueError:
+        return None
+    # A new cross-domain frame needs its own observations. Here every note
+    # and the question have to name the same inputs and outcome.
+    return {"text": combined} if bound.passage is None else None
+
+
 def _same_source_rows(before: _Question, examples: str) -> bool:
     """Read the old samples without their question and require the same role assignments."""
     from core.learning.observed_procedure import _partitions

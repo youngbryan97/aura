@@ -202,6 +202,13 @@ builds above predate the changes.
   the comparison incomplete and preserves the two completed reads.
   [Task recovery checks](../tests/test_autonomous_task_engine_runtime.py)
 
+- A question can now draw on complete measurement notes given in separate
+  turns of the same conversation. The owner route checked integer and
+  Boolean predictions and kept an evidence root for the source exchanges.
+  An intervening remark, mismatched conversation, or incomplete set of
+  cases withheld the new computation.
+  [Observation note checks](../tests/test_observation_prediction.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

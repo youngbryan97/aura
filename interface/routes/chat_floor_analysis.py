@@ -259,6 +259,8 @@ def _continued_prediction(
     from core.cognition.native_problem import read_native_request
     from core.cognition.observation_prediction import (
         continue_observations,
+        is_observation_note,
+        prediction_from_notes,
         read_observation_prediction,
     )
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -267,6 +269,7 @@ def _continued_prediction(
     # The nearest complete source anchors a contiguous series of questions.
     # An intervening turn cannot be skipped to find a more convenient answer.
     latest: list[dict[str, Any]] = []
+    notes: list[tuple[str, str]] = []
     seen = set()
     for item in reversed(exchanges):
         if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
@@ -275,6 +278,8 @@ def _continued_prediction(
             return None
         seen.add(exchange_id)
         text = item["user"]
+        if len(notes) == len(latest) and is_observation_note(text):
+            notes.append((exchange_id, text))
         latest.append(item)
         if read_observation_prediction(text) is None:
             continue
@@ -298,6 +303,11 @@ def _continued_prediction(
         if notation is None or json.loads(notation)["backend"] != "prediction from observations":
             return None
         sources = [(entry["exchange_id"], entry["user"]) for entry in reversed(latest)]
+        return notation, canonical_request_hash({"session": session, "sources": sources})
+    sources = tuple(reversed(notes))
+    if inputs := prediction_from_notes(tuple(text for _, text in sources), said):
+        notation = json.dumps({"schema": "aura.native_problem.v1", "backend": "prediction from observations",
+                               "inputs": inputs})
         return notation, canonical_request_hash({"session": session, "sources": sources})
     return None
 
