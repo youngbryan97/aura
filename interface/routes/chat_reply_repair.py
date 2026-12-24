@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from core.conversation.how_a_reply_ended import only_closes_it
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_inference_gate
 from interface.routes import chat_conversation_repair as _chat_conversation_repair  # noqa: E402
@@ -918,9 +919,14 @@ def _says_only_what_she_said(before: str, after: str) -> bool:
 
     The marks and numbers a list puts before its items are layout. On 23 December 2026 her answer to "exactly 3 bullet
     points" was laid out again with not a word added, recorded as the runtime's own text, and withheld for it.
+
+    So is the mark that closes a reply. The same day she ended an answer without its full stop. One was added for her,
+    and the whole answer was withheld as the runtime's.
     """
     hers = iter(_LIST_MARK_RE.sub("", before).split())
-    return bool(after.strip()) and all(word in hers for word in _LIST_MARK_RE.sub("", after).split())
+    *words, last = _LIST_MARK_RE.sub("", after).split() or [""]
+    return bool(last) and all(word in hers for word in words) and any(
+        last == word or (last.startswith(word) and only_closes_it(last[len(word):])) for word in hers)
 
 
 async def _repair_final_degraded_reply_with_provenance(

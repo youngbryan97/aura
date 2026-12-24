@@ -84,6 +84,28 @@ def test_words_only_laid_out_again_are_still_hers():
     assert not same("Sit.", "")
 
 
+def test_the_mark_that_closes_a_reply_is_layout():
+    same = chat_reply_repair._says_only_what_she_said
+    assert same("Sit. Stay\n- Fetch", "Sit. Stay\n- Fetch.")
+    assert same('He said "stay', 'He said "stay."')
+    assert not same("Sit. Stay", "Sit. Stayed.")
+    assert not same("Sit. Stay", "Sit. Stay. Good.")
+    assert not same("Sit", ".")
+
+
+def test_an_answer_she_ended_without_its_full_stop_is_still_hers():
+    """Through the whole gate. LIVE 23 December 2026: an answer her model had ended was withheld for the full stop the
+    gate itself had added."""
+    said = ("The canal was dug in two stages. The first ran from the harbor to the old mill, and boats were using it by "
+            "the second summer. The second stage took much longer, since the ground beyond the mill was rock")
+    trace: dict = {}
+    text, *_rest, repaired = asyncio.run(chat_reply_repair._repair_final_degraded_reply_with_provenance(
+        trace, stage="final", user_message="How was the canal dug?", reply_text=said, stale=False, same_diff=False,
+        off_topic=False, off_topic_reason="", desktop_cognitive_engine_required=True, protected_foreground_lane=True))
+    assert repaired and text == said + "."
+    assert trace["live_mind_surface_control_receipt"]["authorship_replacement_applied"] is False
+
+
 @pytest.mark.parametrize(("after", "effect"), [("* Sit.\n* Stay.", "preserved"), ("I cannot say.", "replaced_by_runtime")])
 def test_the_record_says_whose_words_the_repaired_reply_has(monkeypatch, after, effect):
     async def repaired(*_args, **_kwargs):
