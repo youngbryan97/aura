@@ -218,6 +218,12 @@ def _in_marks(request: str) -> ReadThrough | None:
     return asked_of_truth_values(request) or asked_of_brackets(request)
 
 
+def _of_words(request: str) -> ReadThrough | None:
+    from core.cognition.what_is_asked_of_words import asked_of_words
+
+    return asked_of_words(request)
+
+
 def _told_in_a_table(request: str) -> ReadThrough | None:
     from core.cognition.what_a_table_says import asked_of_a_table
 
@@ -542,3 +548,4 @@ WALKED = _Whole("following the way somebody goes", _the_way_gone)
 DESCRIBED = _Whole("picking out what is described", _what_is_there)
 TABLED = _Whole("reading a table", _told_in_a_table)
 MARKED = _Whole("working out what is written in marks", _in_marks)
+SPELLED = _Whole("taking words as they are written", _of_words)
