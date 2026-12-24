@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
-from core.learning.prose_observations import _INTEGER, valid_label
+from core.language.quantity_relations import require_point_observations
+from core.learning.prose_observations import _INTEGER, named_question, read_named_values, valid_label
 
 _DECLARATION = re.compile(r"(?:outcome|result)\s*:", re.IGNORECASE)
 _WHOLE_NUMBER = re.compile(_INTEGER)
@@ -47,14 +49,17 @@ def _parse_rows(lines: list[str]) -> tuple[list[list[str]], str]:
 
 
 def read_measurement_table(
-    text: str, *, max_inputs: int, max_rows: int,
+    text: str, *, max_inputs: int, max_rows: int, requested_outcome: str | None = None,
 ) -> tuple[tuple[str, ...], str, list[dict[str, Any]], dict[str, Any]]:
     """Account for every header, row and exact integer cell in the table."""
     declaration, *lines = text.lstrip("\ufeff \t\r\n").rstrip().splitlines()
-    marker = _DECLARATION.match(declaration)
-    if marker is None:
-        raise ValueError("Name the measured outcome before listing the table.")
-    outcome = " ".join(declaration[marker.end():].casefold().split())
+    if marker := _DECLARATION.match(declaration):
+        outcome = " ".join(declaration[marker.end():].casefold().split())
+        if requested_outcome is not None and outcome != requested_outcome:
+            raise ValueError("The question and the table name different results.")
+    else:
+        outcome = requested_outcome
+        lines.insert(0, declaration)
     if not valid_label(outcome):
         raise ValueError("The table needs a single named outcome.")
     lines = "\n".join(lines).strip("\r\n").splitlines()
@@ -79,3 +84,55 @@ def read_measurement_table(
         rows.append({"inputs": [numbers[column] for column in input_columns], "output": numbers[result_column]})
     evidence = {"table_layout": layout, "column_order": list(labels), "outcome_column": result_column}
     return fields, outcome, rows, evidence
+
+
+@dataclass(frozen=True, slots=True)
+class TableQuestionSource:
+    question_start: int
+    layout: str
+    columns: tuple[str, ...]
+
+    def append_measurement(self, previous: str, values: dict[str, int]) -> str:
+        """Add one separately measured row without changing any earlier cell."""
+        cells = [str(values[column]) for column in self.columns]
+        if self.layout == "markdown":
+            row = "| " + " | ".join(cells) + " |"
+        else:
+            row = ("\t" if self.layout == "tsv" else ",").join(cells)
+        return previous[:self.question_start] + row + "\n" + previous[self.question_start:]
+
+
+def _table_header(text: str) -> bool:
+    if declared_measurement_table(text):
+        return True
+    header, separator, data = text.lstrip("\ufeff \t\r\n").partition("\n")
+    if not separator:
+        return False
+    if header.strip().startswith("|"):
+        return True
+    if re.match(r'\s*"?[+-]?[0-9]', data) is None:
+        return False
+    try:
+        rows, _ = _parse_rows([header])
+    except ValueError:
+        return False
+    return len(rows[0]) >= 2 and all(valid_label(" ".join(cell.casefold().split())) for cell in rows[0])
+
+
+def read_table_question(
+    text: str, *, max_inputs: int, max_rows: int,
+) -> tuple[TableQuestionSource, str, tuple[str, ...], list[dict[str, Any]], tuple[int, ...]] | None:
+    """A question can establish the role of a column in a plain copied table."""
+    table, boundary, question = text.rstrip().rpartition("\n")
+    if not boundary or not _table_header(table) or not question.endswith("?"):
+        return None
+    require_point_observations(question)
+    condition, outcome = named_question(question, forecast=True)
+    fields, _, rows, evidence = read_measurement_table(
+        table, max_inputs=max_inputs, max_rows=max_rows, requested_outcome=outcome,
+    )
+    inputs = read_named_values(condition)
+    if inputs.keys() != set(fields) or any(type(value) is not int for value in inputs.values()):
+        raise ValueError("The question must name each input column with a whole number.")
+    origin = TableQuestionSource(len(table) + 1, evidence["table_layout"], tuple(evidence["column_order"]))
+    return origin, outcome, fields, rows, tuple(inputs[field] for field in fields)

@@ -41,6 +41,7 @@ from core.learning.semantic_program_ir import (
     SemanticValue,
     semantic_value_to_json,
 )
+from core.learning.tabular_observations import TableQuestionSource, read_table_question
 
 if TYPE_CHECKING:
     from core.language.measured_speech import AccountedSpeech
@@ -66,6 +67,7 @@ class _Question:
     reference: str = ""
     speech: AccountedSpeech | None = None
     pairs: PairReading | None = None
+    table: TableQuestionSource | None = None
 
 
 def _destination(text: str, start: int, arity: int, limit: int) -> PassageReading:
@@ -200,6 +202,12 @@ def _question_with_sequences(
 def _read_question(text: str) -> _Question:
     from core.learning.active_procedure import _MAX_ROWS
 
+    if table := read_table_question(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1):
+        source, label, fields, rows, inputs = table
+        cases = tuple(TaskInstance(tuple(row["inputs"]), row["output"]) for row in rows)
+        if len({row.inputs for row in cases}) != len(cases):
+            raise ValueError("Supply distinct observed cases so each observation is counted once.")
+        return _Question(label, fields, cases, inputs, table=source)
     try:
         return _structured_question(text)
     except ValueError as original:
@@ -661,6 +669,9 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
             evidence["reading"] = question.pairs.evidence()
         if question.passage is not None:
             evidence["reading"] = question.passage.evidence()
+        if question.table is not None:
+            evidence["reading"] = {"table_layout": question.table.layout, "column_order": list(question.table.columns),
+                                   "outcome_column": question.table.columns.index(question.target)}
         if question.speech is not None and (question.speech.opening_end or question.speech.repairs):
             evidence["speech"] = question.speech.evidence()
         if type(question.inputs[0]) is bool:
@@ -722,7 +733,8 @@ def _question_input_span(previous: str, question: _Question, role: str) -> tuple
     reading = question.passage
     if reading is None:
         source = question.speech.text if question.speech is not None else previous
-        end = observation_periods(source, allow_sequences=True)[-1] + 1
+        end = (question.table.question_start if question.table else
+               observation_periods(source, allow_sequences=True)[-1] + 1)
         clause = source[end:].strip().removesuffix("?")
         condition, _ = split_conditional(clause, allow_sequences=True)
         if clause.count(condition) != 1 or role not in question.fields:
@@ -953,6 +965,16 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
         return None
     if before.passage and before.passage.ordered_rows:
         return _continue(previous, before, before.passage.reported_row(proposal["inputs"], value), False, False, proof)
+    if before.table is not None:
+        inputs = tuple(proposal["inputs"])
+        if type(value) is not int or not all(type(item) is int for item in inputs):
+            return None
+        row = dict(zip((*before.fields, before.target), (*inputs, value), strict=True))
+        combined = before.table.append_measurement(previous, row)
+        if read_observation_prediction(combined) is None:
+            return None
+        after = _read_question(combined)
+        return combined if after.observations == (*before.observations, TaskInstance(inputs, value)) else None
     if before.pairs:
         extra = f"{before.fields[0]} {proposal['inputs'][0]} -> {before.target} {semantic_value_to_json(value)}."
         combined = previous.rstrip() + (" " if previous.rstrip().endswith(("?", ".")) else ". ") + extra
@@ -994,6 +1016,12 @@ def _continue(
         return _revise_question(previous, before, revision) if allow_input_revision else None
     if before.pairs:
         return None
+    if before.table is not None:
+        combined = previous[:before.table.question_start] + said.strip()
+        if read_observation_prediction(combined) is None:
+            return None
+        after = _read_question(combined)
+        return combined if after.table == before.table and after.target == before.target and "?" in said else None
     count = before.passage.sentences_per_case if before.passage else 1
     if before.passage and before.passage.question_span:
         start, stop = before.passage.question_span

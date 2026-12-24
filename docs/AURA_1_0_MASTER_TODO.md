@@ -69,6 +69,11 @@ when verifying the receipt. Governed file reads use the same reader.
 An incomplete row or embedded instruction leaves the derivation open.
 [Table acquisition checks](../tests/test_tabular_observations.py)
 
+A pasted table can take its outcome role from the owner's question.
+Aura can revise inputs, retain the measured rows for reuse, and append
+a distinguishing measurement supplied in reply to the checked question.
+The forecast itself never becomes a training row.
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body

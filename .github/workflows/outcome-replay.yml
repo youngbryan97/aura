@@ -52,6 +52,7 @@ on:
       - core/learning/measurement_roles.py
       - tests/test_spoken_measurements.py
       - core/learning/ordered_observations.py
+      - core/learning/tabular_observations.py
       - core/learning/learned_layout.py
       - core/learning/labelled_sequences.py
       - core/learning/object_observations.py
@@ -62,6 +63,7 @@ on:
       - tests/test_procedure_connections.py
       - tests/test_kept_procedure_goal.py
       - tests/test_ordered_observations.py
+      - tests/test_tabular_observations.py
       - tests/test_learned_layout.py
       - tests/test_layout_inquiry.py
       - tests/test_labelled_sequences.py
@@ -110,7 +112,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/measurement-replay-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
             --junitxml=outcome-measurements.xml \
-            tests/test_ordered_observations.py tests/test_measured_predicates.py tests/test_spoken_measurements.py \
+            tests/test_ordered_observations.py tests/test_tabular_observations.py tests/test_measured_predicates.py tests/test_spoken_measurements.py \
             tests/test_learned_layout.py tests/test_layout_inquiry.py tests/test_labelled_sequences.py \
             tests/test_object_observations.py tests/test_object_forecasts.py tests/test_kept_procedure_goal.py \
             tests/test_active_procedure_acquisition.py -k 'not owner_route and not registered_worker and not selected_observations'
