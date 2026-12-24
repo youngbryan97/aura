@@ -1,4 +1,4 @@
-"""Choose additional measurements on unresolved single-input questions."""
+"""Choose additional measurements and bind replies to the delivered questions."""
 
 import json
 
@@ -18,6 +18,11 @@ MAGNITUDE = (
     "When the load is 5, the echo is 5. When the load is 2, the echo is 2. "
     "When the load is 8, the echo is 8. When the load is 11, the echo is 11. "
     "What is the echo when the load is -9?"
+)
+COUPLED = (
+    "size=2, trim=2 -> echo=2. size=5, trim=5 -> echo=5. "
+    "size=9, trim=9 -> echo=9. size=11, trim=11 -> echo=11. "
+    "What is the echo when trim=13 and size=3?"
 )
 
 
@@ -92,6 +97,7 @@ def test_a_mention_or_guess_cannot_supply_the_observation(words):
 @pytest.mark.parametrize(("source", "answer", "expected"), [
     (MAGNITUDE, "I got 10.", "9"), (MAGNITUDE, "-10", "-9"),
     (REORDER, "It was [1, 6].", "[1, 6]"), (REORDER, "[6, 6, 1]", "[6, 1, 6]"),
+    (COUPLED, ("I got 2.", "It was 1."), "2"),
 ])
 async def test_a_fragment_binds_to_the_measurement_requested_in_the_delivered_reply(
     source, answer, expected, monkeypatch, tmp_path,
@@ -121,24 +127,45 @@ async def test_a_fragment_binds_to_the_measurement_requested_in_the_delivered_re
             for key, substitute in (
                 ("aura", "Give me a number."), ("user", source.replace("echo", "payment")),
                 ("said_after", ["What is your age?"]), ("answer_provenance", {}),
+                ("answer_incomplete", True), ("measurement_problem_sha256", "a" * 64),
                 ("dialogue_binding", "0" * 64), ("delivery_turn_id", turn), ("session_id", "other"),
             ):
                 altered = deepcopy(history)
                 altered[-1][key] = substitute
                 assert assess(altered, value, session, turn) is None
+            if len(history) > 1 and source == COUPLED:
+                assert assess(history[-1:], value, session, turn) is None
+                assert assess(history[::-1], value, session, turn) is None
+                for key, substitute in (("work_notices", ["report"]), ("answer_provenance", {}),
+                                        ("dialogue_binding", "0" * 64), ("session_id", "elsewhere")):
+                    altered = deepcopy(history)
+                    altered[-2][key] = substitute
+                    assert assess(altered, value, session, turn) is None
             checked.append(result)
         return result
 
     monkeypatch.setattr(chat_floor_analysis, "_answered_measurement", verify)
-    for words in (source, answer):
+    responses = answer if isinstance(answer, tuple) else (answer,)
+    for index, words in enumerate((source, *responses)):
         request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
                                   client=SimpleNamespace(host="test"))
         response = await chat.api_chat(chat.ChatRequest(message=words, session_id=session), request, None, None)
         reply = json.loads(response.body)
         assert reply["live_turn_contract"]["model_generation_used"] is False
-        if words == source:
+        if index < len(responses):
             assert reply["status"] == "native_problem_unresolved", reply
             assert reply["response"].endswith("observed value of echo?")
+            if source == COUPLED:
+                assert f"size = {(5, 2)[index]}, trim = 13" in reply["response"]
         else:
-            assert checked and reply["status"] == "native_problem_checked", reply
+            assert len(checked) == len(responses) and reply["status"] == "native_problem_checked", reply
             assert f"yielded {expected}." in reply["response"]
+
+    if source == MAGNITUDE and answer == "I got 10.":
+        request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex},
+                                  client=SimpleNamespace(host="test"))
+        follow = chat.ChatRequest(message="What if the load were -12?", session_id=session)
+        response = await chat.api_chat(follow, request, None, None)
+        revised = json.loads(response.body)
+        assert revised["status"] == "native_problem_checked" and "yielded 12." in revised["response"]
+        assert not revised["live_turn_contract"]["model_generation_used"]

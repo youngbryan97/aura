@@ -447,37 +447,22 @@ def _disagreement(
         checked = [_check(program, plan.inputs, source) for _, program in plan.witnesses]
         if checked[0][0] == checked[1][0]:
             raise ValueError("The proposed measurement did not separate the replayed procedures.")
-        value = semantic_value_to_json(plan.inputs[0])
+        values = [semantic_value_to_json(item) for item in plan.inputs]
+        settings = ", ".join(f"{key} = {v}" for key, v in zip(question.fields, values, strict=True))
         evidence["proposed_observation"] = {
-            "fields": list(question.fields), "inputs": [value],
+            "fields": list(question.fields), "inputs": values,
             "predictions": [semantic_value_to_json(result) for result, _ in checked],
             "execution_receipts": [receipt for _, receipt in checked],
             "worst_remaining_predictions": plan.worst_remaining,
             "selected_trial": plan.selected_trial,
         }
-        return detail + (f" If you can measure `{question.fields[0]} = {value}`, "
+        return detail + (f" If you can measure `{settings}`, "
                          f"what is the observed value of {question.target}?")
-    seen = {row.inputs for row in question.observations} | {question.inputs}
-    for row in question.observations:
-        for index, value in enumerate(question.inputs):
-            probe = (*row.inputs[:index], value, *row.inputs[index + 1:])
-            if probe in seen:
-                continue
-            seen.add(probe)
-            values = [program.run(probe) for _, program in (first, second)]
-            if any(type(output) is not type(first[0]) for output in values) or values[0] == values[1]:
-                continue
-            checked = [_check(program, probe, source) for _, program in (first, second)]
-            evidence["proposed_observation"] = {
-                "fields": list(question.fields), "inputs": [semantic_value_to_json(item) for item in probe],
-                "predictions": [semantic_value_to_json(result) for result, _ in checked],
-                "execution_receipts": [receipt for _, receipt in checked],
-            }
-            fields = ", ".join(
-                f"{label} = {semantic_value_to_json(v)}" for label, v in zip(question.fields, probe, strict=True)
-            )
-            return detail + f" A new observation with {fields} would distinguish these two rules."
-    return detail
+    from core.learning.separating_measurement import pairwise_suggestion
+
+    return detail + pairwise_suggestion(
+        question.observations, question.fields, question.inputs, (first, second), source, evidence,
+    )
 
 
 def _candidates(
@@ -933,15 +918,16 @@ def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> st
     if read_observation_prediction(previous) is None:
         return None
     before = _read_question(previous)
-    if len(before.fields) != 1 or before.passage or type(value) is not type(before.observations[0].output):
+    if before.passage or type(value) is not type(before.observations[0].output):
         return None
     _, _, question, proof = predict_from_observations({"text": previous})
     proposal = proof.get("proposed_observation")
     if (not proposal or not proposal.get("selected_trial") or proof["status"] != "unresolved"
             or question != delivered or proposal["fields"] != list(before.fields)):
         return None
-    note = f"{before.fields[0]}={proposal['inputs'][0]} -> {before.target}={semantic_value_to_json(value)}."
-    return continue_observations(previous, note, allow_new_frame=False)
+    settings = ", ".join(f"{key}={v}" for key, v in zip(before.fields, proposal["inputs"], strict=True))
+    note = f"{settings} -> {before.target}={semantic_value_to_json(value)}."
+    return _continue(previous, before, note, False, False, proof)
 
 
 def continue_observations(
@@ -954,7 +940,13 @@ def continue_observations(
     """
     if not potential_observation_followup(said) or read_observation_prediction(previous) is None:
         return None
-    before = _read_question(previous)
+    return _continue(previous, _read_question(previous), said, allow_new_frame, allow_input_revision)
+
+
+def _continue(
+    previous: str, before: _Question, said: str, allow_new_frame: bool, allow_input_revision: bool,
+    verified_question: dict[str, Any] | None = None,
+) -> str | None:
     if revision := read_input_revision(said):
         return _revise_question(previous, before, revision) if allow_input_revision else None
     count = before.passage.sentences_per_case if before.passage else 1
@@ -990,7 +982,7 @@ def continue_observations(
                            or before.passage.sentences_per_case != after.passage.sentences_per_case):
         return None
     if not asking:
-        prior = predict_from_observations({"text": previous})[3]
+        prior = verified_question or predict_from_observations({"text": previous})[3]
         proposal = prior.get("proposed_observation")
         if (len(after.observations) != len(before.observations) + 1 or before.inputs != after.inputs
                 or not proposal or tuple(_proposed_value(value) for value in proposal["inputs"]) != after.observations[-1].inputs):

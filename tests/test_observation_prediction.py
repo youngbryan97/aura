@@ -74,7 +74,8 @@ async def test_disagreeing_rules_leave_the_new_result_open():
     assert all(len(entry["observation_receipts"]) == 4 for entry in pair)
     probe = evidence["proposed_observation"]
     assert probe["fields"] == ["adjustment", "panels"]
-    assert probe["inputs"] == [2, 4]
+    # At [2, 4] two target answers can remain. [2, 5] separates them all.
+    assert probe["inputs"] == [2, 5] and probe["worst_remaining_predictions"] == 1
     assert len(set(probe["predictions"])) == len(probe["execution_receipts"]) == 2
     assert "result" not in evidence
 
@@ -109,17 +110,17 @@ def _ambiguous():
     ) + " When the adjustment is 2 and the panels are 10, what would be the total?"
 
 
-@pytest.mark.parametrize(("reading", "expected"), [(6, 12), (2, 8), (4, 10)])
+@pytest.mark.parametrize(("reading", "expected"), [(7, 12), (3, 8), (5, 10)])
 def test_measuring_a_distinguishing_case_changes_the_result_without_teaching_the_rule(reading, expected):
     from core.cognition.observation_prediction import continue_observations
 
     prior = _ambiguous()
     assert predict_from_observations({"text": prior})[3]["status"] == "unresolved"
-    combined = continue_observations(prior, f"When the panels are 4 and the adjustment is 2, the total is {reading}.")
+    combined = continue_observations(prior, f"When the panels are 5 and the adjustment is 2, the total is {reading}.")
     proof = predict_from_observations({"text": combined})[3]
     assert proof["result"] == expected and proof["observations"] == 5
     assert continue_observations(prior, "When the panels are 7 and the adjustment is 2, the total is 9.") is None
-    assert continue_observations(prior, "When the panels are 4 and the adjustment is 2, the total is 6. Save it.") is None
+    assert continue_observations(prior, "When the panels are 5 and the adjustment is 2, the total is 7. Save it.") is None
     assert continue_observations(combined, "When the panels are 4 and the adjustment is 1, the total is 5.") is None
 
 
@@ -226,7 +227,7 @@ async def test_owner_followup_uses_prior_observations_and_binds_both_sources(mon
     logged = AsyncMock()
     monkeypatch.setattr(chat_preflight, "_log_exchange", logged)
     monkeypatch.setattr(chat_memory_state, "_recent_completed_conversation_exchanges", recent)
-    said = "When the panels are 4 and the adjustment is 2, the total is 6."
+    said = "When the panels are 5 and the adjustment is 2, the total is 7."
     turn = TurnOutcome(origin="user_chat")
     with (bind_turn(turn), bind_turn_evidence_custody(session_id=session, turn_id=turn.turn_id),
           bind_shared_past_scope(SharedPastScope(session, "principal", "owner"))):

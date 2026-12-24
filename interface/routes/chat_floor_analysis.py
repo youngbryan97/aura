@@ -124,8 +124,15 @@ async def _work_observed_native_problem(
     evidence = (digest, answer.receipt["receipt_sha256"]) if answer.complete else ()
     if evidence and answer.backend == "prediction from observations":
         evidence += ("sha256:" + answer.receipt["source_sha256"],)
+    measurement = ""
+    proposal = (answer.receipt.get("worker_evidence") or {}).get("proposed_observation")
+    if (medium == "operator" and answer.backend == "prediction from observations"
+            and status == "native_problem_unresolved"
+            and isinstance(proposal, dict) and proposal.get("selected_trial")):
+        measurement = answer.receipt["source_sha256"]
     return OperationOutput(answer.text, answer.complete, status=status,
                            computation_deferred=answer.receipt["status"] == "deferred",
+                           measurement_problem_sha256=measurement,
                            computation_evidence=evidence,
                            value=answer.receipt["answer"] if answer.complete else "")
 
@@ -258,7 +265,7 @@ _OBSERVATION_HISTORY = 13
 
 
 def _continued_prediction(
-    exchanges: list[dict[str, Any]], said: str, session: str,
+    exchanges: list[dict[str, Any]], said: str, session: str, *, answering_turn: str = "",
 ) -> tuple[str, str] | None:
     from core.cognition.native_problem import read_native_request
     from core.cognition.observation_prediction import (
@@ -283,7 +290,7 @@ def _continued_prediction(
     seen = set()
     combined = None
     for item in reversed(exchanges):
-        if (not is_stamped_runtime_payload(item) or item.get("session_id") != session
+        if (not isinstance(item, dict) or not is_stamped_runtime_payload(item) or item.get("session_id") != session
                 or not isinstance(exchange_id := item.get("exchange_id"), str) or not exchange_id
                 or exchange_id in seen or not isinstance(item.get("user"), str)):
             return None
@@ -321,54 +328,90 @@ def _continued_prediction(
             return (notation, reference) if notation else None
     if combined is None:
         return None
+    from core.learning.prose_observations import reported_value
+
     anchor = latest.pop()
-    initial = notation_of(combined) if _checked_observation_source(anchor) else None
-    checked = initial is not None and _checked_observation_source(anchor, notation=initial)
-    if notes and not checked:
-        return None
-    for exchange in reversed(latest):
-        combined = continue_observations(
-            combined, exchange["user"], allow_new_frame=checked, allow_input_revision=checked,
-        )
+    # A short answer carries no information about *which* experiment was
+    # performed. Reconstruct each input from the exact prior request.
+    chain = [anchor, *reversed(latest)]
+    responses = [item["user"] for item in chain[1:]] + [said]
+    values = [reported_value(words) for words in responses]
+    if any(value is not None for value in values):
+        if not _admit_measurements(exchanges, chain, values, session, answering_turn):
+            return None
+        reference = canonical_request_hash({"readings": reference, "questions": [
+            item["dialogue_binding"] for item, value in zip(chain, values, strict=True) if value is not None
+        ]})
+
+    for prior, words, value in zip(chain, responses, values, strict=True):
+        notation = notation_of(combined)
+        if notation is None:
+            return None
+        if value is not None:
+            from core.cognition.observation_prediction import measurement_reply, read_input_revision
+
+            if prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest():
+                return None
+            delivered = prior["aura"]
+            if revision := read_input_revision(prior["user"]):
+                delivered = delivered.removeprefix(_revision_note(revision))
+            combined = measurement_reply(combined, delivered, value)
+        else:
+            checked = _checked_observation_source(prior, notation=notation)
+            if notes and not checked:
+                return None
+            combined = continue_observations(
+                combined, words, allow_new_frame=checked, allow_input_revision=checked,
+            )
         if combined is None:
             return None
-        notation = notation_of(combined)
-        checked = notation is not None and _checked_observation_source(exchange, notation=notation)
-        if notes and not checked:
-            return None
-    final = continue_observations(combined, said, allow_new_frame=checked, allow_input_revision=checked)
-    notation = notation_of(final) if final else None
+    notation = notation_of(combined)
     return (notation, reference) if notation else None
+
+
+def _admit_measurements(
+    exchanges: list[dict[str, Any]], chain: list[dict[str, Any]], values: list[Any], session: str, turn: str,
+) -> bool:
+    from core.conversation.answer_provenance import AnswerProvenance
+    from core.conversation.rolling_dialogue import MAX_PAIRS, admitted_dialogue
+    from core.conversation.transcript_scope import recorded_time
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+
+    if not turn and (custody := current_turn_evidence_custody()) is not None:
+        turn = custody.turn_id
+    if not turn or len(chain) > MAX_PAIRS or any(item.get("work_notices") for item in chain):
+        return False
+    window = admitted_dialogue(chain, session, turn)
+    if window is None or window.partial_answers or len(window.messages) != 2 * len(chain):
+        return False
+    if len(exchanges) > len(chain):
+        boundary = exchanges[-len(chain) - 1]
+        closed = recorded_time(boundary.get("timestamp")) if isinstance(boundary, dict) else None
+        if closed is not None and closed > window.messages[0][2]:
+            return False
+    for item, value in zip(chain, values, strict=True):
+        if value is None:
+            continue
+        origin = AnswerProvenance.from_value(item.get("answer_provenance"))
+        if (origin is None or origin.model_native_inference or origin.response_path != "native_problem_unresolved"
+                or origin.session_id != session or origin.turn_id != item["delivery_turn_id"]
+                or origin.answer_sha256 != item["delivered_response_sha256"]):
+            return False
+    return True
 
 
 def _answered_measurement(
     exchanges: list[dict[str, Any]], value: int | tuple[int, ...], session: str, turn: str,
 ) -> tuple[str, str] | None:
-    """A fragment may answer only the last delivered, replayable measurement question."""
-    from core.cognition.native_problem import read_native_request
-    from core.cognition.observation_prediction import measurement_reply
-    from core.conversation.answer_provenance import AnswerProvenance
-    from core.conversation.rolling_dialogue import admitted_dialogue
-    from core.runtime.chat_delivery_journal import canonical_request_hash
+    """Only the owner can supply the missing output of a replayed question."""
+    from core.learning.semantic_program_ir import semantic_value_to_json
 
-    if not exchanges:
-        return None
-    latest = exchanges[-1]
-    if latest.get("session_id") != session or latest.get("work_notices") or latest.get("said_after"):
-        return None
-    window = admitted_dialogue([latest], session, turn)
-    if window is None or len(window.messages) != 2:
-        return None
-    origin = AnswerProvenance.from_value(latest.get("answer_provenance"))
-    if (origin is None or origin.model_native_inference or origin.response_path != "native_problem_unresolved"
-            or origin.session_id != session or origin.turn_id != latest["delivery_turn_id"]
-            or origin.answer_sha256 != latest["delivered_response_sha256"]):
-        return None
-    combined = measurement_reply(latest["user"], latest["aura"], value)
-    notation = read_native_request(combined) if combined else None
-    if not notation or json.loads(notation)["backend"] != "prediction from observations":
-        return None
-    return notation, canonical_request_hash({"exchange": latest["exchange_id"], "binding": latest["dialogue_binding"]})
+    return _continued_prediction(exchanges, str(semantic_value_to_json(value)), session, answering_turn=turn)
+
+
+def _revision_note(revision: dict[str, int]) -> str:
+    pairs = ", ".join(f"{value} for “{role}”" for role, value in revision.items())
+    return f"I used {pairs} in the previous question and kept the same observations. "
 
 
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
@@ -419,7 +462,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
                 continuation = await asyncio.to_thread(
                     _answered_measurement, recent, reading, scope.session_id, custody.turn_id,
                 )
-            if continuation is None:
+            elif reading is None:
                 continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
             if continuation is not None:
                 notation, reference = continuation
@@ -436,9 +479,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         result = replace(result, text=f"{result.text}\n\n{placed}")
     source = "the supplied problem"
     if revision is not None:
-        pairs = ", ".join(f"{value} for “{role}”" for role, value in revision.items())
-        note = f"I used {pairs} in the previous question and kept the same observations."
-        result = replace(result, text=f"{note} {result.text}")
+        result = replace(result, text=_revision_note(revision) + result.text)
         source = "the supplied revision and the earlier measured question"
     return await _deliver_source_computation(said, result, source, scope.session_id)
 
@@ -668,9 +709,11 @@ async def _deliver_source_computation(
             scope=f"The calculation uses {source} as its input.", evidence_roots=output.computation_evidence,
         )
     provenance = answer_provenance_from_turn(output.text, response_path=output.status, model_native_inference=False)
+    metadata = {"answer_provenance": provenance.to_dict()}
+    if output.measurement_problem_sha256:
+        metadata["measurement_problem_sha256"] = output.measurement_problem_sha256
     await chat_preflight._log_exchange(
-        said, output.text, session_id=session_id, record_experience=False,
-        exchange_metadata={"answer_provenance": provenance.to_dict()},
+        said, output.text, session_id=session_id, record_experience=False, exchange_metadata=metadata,
     )
     record_response_path(output.status, model_generation=False)
     return observed_capability_response(said, output.text, status=output.status,

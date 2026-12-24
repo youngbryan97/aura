@@ -258,15 +258,20 @@ builds above predate the changes.
   application identifies the missing named inputs and their types.
   [List prediction checks](../tests/test_sequence_prediction.py)
 
-- A question with one input can now elicit a distinguishing measurement.
-  The reader tries up to twelve nearby integers or list variations. For
+- A question with named integer or list inputs can elicit a distinguishing
+  measurement. The reader tries up to twelve settings, combining known
+  values across fields and varying individual integers and lists. For
   each it counts the largest number of original answers that could remain
   under one measured output. It checks two competing programs on the Floor
   before asking. A short reply such as “I got 10” or a list can fill the
-  single outcome only after the earlier question is reproduced in its
-  original conversation. The reader never counts the suggested value as
-  an observed result. These checks cover chat API calls in isolated tests.
-  [Measurement follow-up tests](../tests/test_separating_measurement.py)
+  single outcome only after the earlier question and its exact input
+  digest are reproduced in the same conversation. Only supplied readings
+  enter the observations. The reader can replay up to four exchanges.
+  In an isolated chat test the possible predictions fell from 16 to two
+  after one reading and to one after a second. A separate test checks
+  a fragment following a question assembled from earlier notes.
+  [Chat tests](../tests/test_separating_measurement.py) ·
+  [Measurement checks](../tests/test_measurement_dialogue.py)
 
   In a separate local replay, an SQLite inventory query and the system
   sort utility supplied four fit cases and four separate check cases.

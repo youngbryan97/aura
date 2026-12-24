@@ -49,6 +49,9 @@ def delivered_history_metadata(
     digest = metadata.get("delivered_response_sha256")
     if original_answer and isinstance(turn, str) and turn and isinstance(digest, str) and len(digest) == 64:
         result.update(delivery_turn_id=turn, delivered_response_sha256=digest)
+        problem = metadata.get("measurement_problem_sha256")
+        if isinstance(problem, str) and len(problem) == 64:
+            result["measurement_problem_sha256"] = problem
         incomplete = metadata.get("answer_incomplete") is True
         if incomplete:
             result["answer_incomplete"] = True

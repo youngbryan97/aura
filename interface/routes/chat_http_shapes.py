@@ -47,6 +47,7 @@ class OperationOutput:
     calculation_outputs: dict[str, Any] | None = None
     #: What a solver came to, by itself: "17" where the text says "f(7) yielded 17."
     value: str = ""
+    measurement_problem_sha256: str = ""
 
     @property
     def prerequisite_complete(self) -> bool:
