@@ -513,6 +513,12 @@ builds above predate the changes.
   and duplicates. The binder rejects mixed element types and enforces
   the registered length limit. The approval test confirms that the
   tool receives exactly the list and count the owner authorized.
+  A registered finite choice can be supplied in ordinary words or in
+  a quote. The reader checks the choice against the addressed field
+  and keeps alternatives open when the request names more than one.
+  A request with only a spoken number or a declared choice can reach
+  the same reader without a written numeral.
+  [Declared choice checks](../tests/test_documented_operation_options.py)
   A second sentence can map unfamiliar identifiers to roles in either
   order. A conflict with the registered form stops binding. In an
   [isolated capability engine test](../tests/test_documented_input_definitions.py)

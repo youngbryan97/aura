@@ -686,20 +686,43 @@ def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationRead
 
 def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[OperationReading]:
     """Offer one newly read computation through the ordinary operation checks."""
-    from core.cognition.described_operation import read_described_arguments, registered_description_contract
-    from core.cognition.invoking_herself import _validated_skill_arguments
+    from core.cognition.described_operation import (
+        read_described_arguments,
+        registered_description_contract,
+    )
+    from core.cognition.documented_options import with_documented_options
+    from core.cognition.invoking_herself import _validated_skill_arguments, form_of, registered_argument_schema
     from core.conversation.request_coverage import markdown_fences
+    from core.language.action_authority import action_source
     from core.runtime.structured_input import extract_supplied_material
-    from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
+    from core.skills.action_scope import (
+        action_effect_scope,
+        declared_action_name,
+        resolve_skill_target,
+    )
+    from core.utils.english_cardinals import spoken_integer_spans
 
-    if len(said) > 1200:
-        return []
-    if not ("[" in said and "]" in said) and not any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said)):
+    if len(said) > 1200 or not action_source(said).allows(0, len(said)):
         return []
     if markdown_fences(said) or extract_supplied_material(said).has_material:
         return []
+    present = ("[" in said and "]" in said
+               or any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said))
+               or bool(spoken_integer_spans(said)))
     candidates: list[OperationReading] = []
     for name, registration in catalog.items():
+        if not present:
+            form = form_of(registration, load_class=False)
+            if form is not None and not with_documented_options(form, said, (), bounds=(0, len(said))):
+                continue
+            if form is None:
+                schema = registered_argument_schema(registration)
+                properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
+                if not isinstance(properties, Mapping) or not any(
+                    isinstance(field, Mapping) and ("enum" in field or "const" in field)
+                    for field in properties.values()
+                ):
+                    continue
         contract = registered_description_contract(registration, name)
         if contract is None:
             continue

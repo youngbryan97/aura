@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Annotated, Any, get_args, get_origin
 
+from core.cognition.documented_options import CHOICE, text_options, with_documented_options
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
 from core.cognition.values_in_words import apart, exact_in
 from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
@@ -70,7 +71,7 @@ def _list_item_type(annotation: Any) -> type | None:
     item, = arguments
     if get_origin(item) is Annotated:
         item = get_args(item)[0]
-    return item if item in (int, str) else None
+    return str if text_options(item) else item if item in (int, str) else None
 
 
 def _addressed_literals(said: str) -> tuple[Held, ...]:
@@ -106,6 +107,8 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
 def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
     item_type = _list_item_type(info.annotation)
     if (item_type is not None) != (one.sort == "data"):
+        return False, None
+    if one.sort == CHOICE and one.value not in text_options(info.annotation):
         return False, None
     fits, value = _could_be(one, info)
     if item_type is not None and (
@@ -176,7 +179,8 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
-        if info.annotation not in (str, int, float) and _list_item_type(info.annotation) is None:
+        if (info.annotation not in (str, int, float) and _list_item_type(info.annotation) is None
+                and not text_options(info.annotation)):
             return None
         if _semantic_type(info) is not None or info.default_factory is not None:
             return None
@@ -219,14 +223,15 @@ def read_described_arguments(form: type, description: str, said: str, operation:
     # Read only literals in the current utterance. A quote supplies data.
     written = _addressed_literals(said)
     literals = written or _with_spoken_numbers(said, written)
-    if not literals:
-        return None
     contract = _documented_contract(form, description)
     if contract is None:
         return None
     target, roles = contract
-    def bind(values: tuple[Held, ...]) -> dict[str, Any] | None:
-        bounds = _intent_boundary(said, target, values[0].at[0], values[-1].at[1])
+    def bind(values: tuple[Held, ...], bounds: tuple[int, int] | None = None) -> dict[str, Any] | None:
+        if not values:
+            return None
+        if bounds is None:
+            bounds = _intent_boundary(said, target, values[0].at[0], values[-1].at[1])
         return _read_operands(form, said, values, roles, bounds) if bounds is not None else None
 
     given = bind(literals)
@@ -234,6 +239,14 @@ def read_described_arguments(form: type, description: str, said: str, operation:
         expanded = _with_spoken_numbers(said, written)
         if expanded != written:
             given = bind(expanded)
+    if given is None and any(text_options(info.annotation) for info in form.model_fields.values()):
+        # First locate the directive so an option name in the name of
+        # the operation does not also become an argument.
+        bounds = _intent_boundary(said, target, len(said), 0)
+        if bounds is not None:
+            choices = with_documented_options(form, said, written, bounds=bounds)
+            if choices != written:
+                given = bind(_with_spoken_numbers(said, choices), bounds)
     if given is None:
         return None
     missing = frozenset(name for name, info in form.model_fields.items() if info.is_required() and name not in given)
@@ -336,4 +349,10 @@ def read_described_reply(
     if written:
         return written
     expanded = _with_spoken_numbers(said, exact)
-    return _read_reply(form, roles, pending, said, expanded) if expanded != exact else {}
+    spoken = _read_reply(form, roles, pending, said, expanded) if expanded != exact else {}
+    if spoken:
+        return spoken
+    choices = with_documented_options(form, said, exact, bounds=(0, len(said)))
+    if choices == exact:
+        return {}
+    return _read_reply(form, roles, pending, said, _with_spoken_numbers(said, choices))
