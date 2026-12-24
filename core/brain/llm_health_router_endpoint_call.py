@@ -13,6 +13,8 @@ import os
 import time
 from typing import TYPE_CHECKING, Any
 
+from core.conversation.how_a_reply_ended import only_closes_it
+
 if TYPE_CHECKING:
     from .llm_health_router import (
         EndpointHealth,
@@ -1531,9 +1533,8 @@ class _CallsTheEndpoint:
                                     severity="warning",
                                 )
                         
-                        is_valid, reason = validate_response(
-                            raw_text, ep.min_tokens_for_success
-                        )
+                        closes = bool(kwargs.get("user_surface_continuation_contract")) and only_closes_it(raw_text)
+                        is_valid, reason = (True, "") if closes else validate_response(raw_text, ep.min_tokens_for_success)
                         if not is_valid:
                             payload = {
                                 "ok": True,

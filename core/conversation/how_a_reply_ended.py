@@ -10,6 +10,7 @@ and cut short to another (tests/test_one_place_says_how_a_reply_ended.py).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 #: The worker's three names for her model ending its turn, and the two other servers use for the same event.
@@ -33,4 +34,17 @@ def it_was_finished(stop_reason: Any) -> bool:
     return _name(stop_reason) in FINISHED
 
 
-__all__ = ["ENDED_BY_HER_MODEL", "FINISHED", "her_model_ended_it", "it_was_finished"]
+_ONLY_CLOSES_IT = re.compile(r"""(?=\S)[*_`]{0,3}[.!?]?["'”’)\]}*_`]{0,4}""")
+
+
+def only_closes_it(more: Any) -> bool:
+    """Whether what she added, asked to go on with a reply, is only the mark that closes it.
+
+    By itself a full stop is no reply. As the rest of one it says the reply was whole. LIVE 23 December 2026: a sentence
+    she had ended herself was read as cut, for the word it ended on. Asked to go on she wrote the full stop, that was
+    thrown away as punctuation only, and the turn ended with nothing sent.
+    """
+    return bool(_ONLY_CLOSES_IT.fullmatch(str(more or "").strip()))
+
+
+__all__ = ["ENDED_BY_HER_MODEL", "FINISHED", "her_model_ended_it", "it_was_finished", "only_closes_it"]
