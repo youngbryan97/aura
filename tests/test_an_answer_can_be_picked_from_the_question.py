@@ -68,6 +68,32 @@ def test_the_question_handed_back_is_still_no_answer(request_, reply):
     assert REFUSED in assess_user_facing_reply(request_, reply).reasons
 
 
+@pytest.mark.parametrize("request_, reply", [
+    ("Change every \"cat\" to \"dog\" in this sentence and give only the new sentence: The cat sat by the cat flap.", "The dog sat by the dog flap."),
+    ("Swap the two names: Anna phoned Ben.", "Ben phoned Anna."),
+    ("Put these words in the order of the alphabet: pear, apple, fig", "apple, fig, pear"),
+    ("Make one sentence of these: The boat leaked. The boat was old.", "The old boat leaked."),
+    ("The boat leaked. The boat was old. Join the sentences.", "The boat leaked and was old."),
+    ("Rearrange the words \"home going am I\" so that they make sense.", "I am going home."),
+    ("Exchange the two animals: The hare chased the snail. Give only the new sentence.", "The snail chased the hare."),
+])
+def test_a_text_made_over_is_an_answer_to_the_order_that_changes_it(request_, reply):
+    """LIVE 24 December 2026: her right answer was refused twice, for a sentence with its words changed round has no new word in it."""
+    assert REFUSED not in assess_user_facing_reply(request_, reply).reasons
+
+
+@pytest.mark.parametrize("request_, reply", [
+    ("Suggest a fix for this: My build is failing after the update.", "Fix the build."),
+    ("My build is failing after the update. Tell me what to check first.", "Check the build."),
+    ("Swap the two names: Anna phoned Ben.", "Anna phoned Ben."),
+    ("Swap the two names: Anna phoned Ben.", "Swap the names."),
+    ("Explain why the old boat in the harbour leaks.", "The boat leaks."),
+    ("How would the words \"home going am I\" come to make sense?", "The words make sense."),
+])
+def test_a_few_words_of_it_are_not_the_text_made_over(request_, reply):
+    assert REFUSED in assess_user_facing_reply(request_, reply).reasons
+
+
 LISTED = "Copper, wood, glass: which one conducts electricity?"
 
 

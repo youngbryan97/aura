@@ -2,7 +2,8 @@
 
 The words of such an answer are all in the request, so counting new ones cannot tell it from a question handed back. How they stand there
 can. An answer is one of several things the request sets beside each other, something it tells of outside its question, or a piece of a
-text it gave her to change or to look through: "The dog barked" to "The dog barked at the cat. Shorten the sentence."
+text it gave her to change or to look through: "The dog barked" to "The dog barked at the cat. Shorten the sentence." Or it is that text made
+over, its words in another order or one put for another: "Ben phoned Anna" to "Swap the names: Anna phoned Ben."
 """
 from __future__ import annotations
 
@@ -80,6 +81,38 @@ def _is_out_of(text: list[Any], reply: list[Any]) -> bool:
     return len(reply) < len(text) and all(any(one.lower_ == other for other in rest) for one in reply)
 
 
+def _is_made_over(text: list[Any], reply: list[Any], order: set[str]) -> bool:
+    """Whether ``reply`` is ``text`` with its words moved, or with words of the order put for some of them. It keeps most of the words of the
+    text, and what is not from there is from the order. A text given back as it was, or only cut, is not made over."""
+    was, now = [one.lower_ for one in text], [one.lower_ for one in reply]
+    own = set(was)
+    return (now != was and not _is_out_of(text, reply) and 2 * len(own.intersection(now)) > len(own)
+            and all(one.lower_ in own or one.lower_ in order or one.is_stop for one in reply))
+
+
+def _is_the_text_made_over(document: Any, reply: list[Any], orders: frozenset[int], asking: list[Any]) -> bool:
+    """Whether ``reply`` is a text the request gives as words, in quotation marks, after a colon or pointed at, made over as an order there says.
+
+    LIVE 24 December 2026, 10:39: "Change every 'cat' to 'dog' in this sentence" was answered rightly twice, and refused twice, for every
+    word of the new sentence was in the request."""
+    from core.language.english_grammar import parse
+    from core.language.told_and_asked import quotations
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    told = [one for one in document.sents if one not in asking and not any(one.start <= at < one.end for at in orders)]
+    order = {word.lower_ for at in orders for word in document[at].sent}
+    given = [_said(document.char_span(*ends, alignment_mode="contract") or ()) for ends in quotations(document.text)] if orders else []
+    if any(_is_given_to_her(word) for at in orders for word in document[at].subtree):
+        given.append([word for one in told for word in _said(one)])
+    for mark in (word for word in document if word.text == ":" and word.i + 1 < len(document)):
+        before = parse(document[mark.sent.start:mark.i].text)
+        if before is not None and requested_predicates(before):
+            order |= {word.lower_ for word in before}
+            rest = _said(document[mark.i + 1:mark.sent.end])
+            given.append(rest + [word for one in told if one.start >= mark.sent.end for word in _said(one)])
+    return any(_is_made_over(text, reply, order) for text in given if text)
+
+
 def _is_out_of_the_text(document: Any, reply: list[Any], orders: frozenset[int], asking: list[Any]) -> bool:
     """Whether ``reply`` is a piece, and not the whole, of a text the request gives and has an order for."""
     from core.language.english_grammar import parse
@@ -144,4 +177,4 @@ def picks_an_answer(request: str, reply: str) -> bool:
         thing = next((one for one in span.root.children if one.dep_ == "pobj"), span.root)
         if openly and thing.pos_ in ("NOUN", "PROPN", "NUM") and thing.lemma_.lower() not in in_question:
             return True
-    return _is_out_of_the_text(document, named, orders, asking)
+    return _is_out_of_the_text(document, named, orders, asking) or _is_the_text_made_over(document, named, orders, asking)
