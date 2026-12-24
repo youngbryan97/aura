@@ -69,6 +69,9 @@ def _render(digest: str, status: str, detail: str, proof: dict[str, Any]) -> Ope
     if proof["unresolved"]:
         missing = ", ".join(f"**{name}**" for name in proof["unresolved"])
         text += f"\n\nThe supplied inputs and kept rules leave {missing} unresolved."
+    if proof["ambiguous"]:
+        disputed = ", ".join(f"**{name}**" for name in proof["ambiguous"])
+        text += f"\n\nSeveral combinations of kept rules could supply {disputed}."
     if proof["unused_inputs"]:
         unused = ", ".join(f"**{name}**" for name in proof["unused_inputs"])
         text += f" The checked results did not use {unused}."

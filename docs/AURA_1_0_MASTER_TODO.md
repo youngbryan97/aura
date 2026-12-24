@@ -44,8 +44,9 @@ A question can request two to four named results from the same inputs.
 Aura plans their checked procedures together and runs shared prerequisites
 once. It can deliver a verified subset when a requested result has no
 typed path from the supplied inputs. The reply names both the unresolved
-result and any inputs unused in the checked calculation. Competing plans
-leave the answer unresolved.
+result and any inputs unused in the checked calculation. When plans
+disagree on one result, other results remain available if every plan
+uses the same rules for them and all of their prerequisites.
 [Joint planning checks](../tests/test_kept_procedure_goal.py)
 
 ### December 24 signed object learning checks

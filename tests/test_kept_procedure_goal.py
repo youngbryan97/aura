@@ -79,6 +79,24 @@ def test_joint_goal_can_check_a_partial_result_when_a_prerequisite_is_unavailabl
     assert compute_kept_goals(CONDITION, ("count", "count"), pool, "request")[2] == {}
 
 
+def test_joint_goal_keeps_the_unambiguous_result_when_another_rule_is_disputed():
+    pool = tuple(map(keep, (LENGTH, CHARGE, DUE, RIVAL)))
+    status, detail, proof = compute_kept_goals(CONDITION, ("count", "balance"), pool, "request")
+    assert status == "partial", detail
+    assert proof["results"] == {"count": 4}
+    assert proof["ambiguous"] == ["balance"] and not proof["unresolved"]
+    assert [step["outcome"] for step in proof["steps"]] == ["count"]
+    assert compute_kept_goals(CONDITION, ("count", "balance"), pool[::-1], "request")[2] == proof
+
+    # A stable final rule cannot establish a value if its own
+    # prerequisite varies between the competing plans.
+    rival_count = keep("items=[3, 2] -> count=4. items=[7] -> count=2. items=[3, 2, 1] -> count=6. items=[] -> count=0.")
+    status, _, proof = compute_kept_goals(
+        "items=[12, 3, 3, 2], rate=6", ("count", "subtotal"), (*pool, rival_count), "request",
+    )
+    assert status == "open" and not proof
+
+
 def test_renaming_preserves_objects_between_steps_and_excludes_numeric_sorting():
     reversal, sorting, lookup = tuple(map(keep, (REVERSE, SORT, LOOKUP)))
     condition = "items=[oak, sage, oak, larch], slot=2"
@@ -136,6 +154,7 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
     unresolved = await ask(joint)
     assert unresolved["status"] == "native_problem_unresolved", unresolved
     assert "Several combinations" in unresolved["response"] and "**balance** =" not in unresolved["response"]
+    assert "**count** = 4" in unresolved["response"]
     for observation in (REVERSE, LOOKUP):
         stored = await ask("Learn and keep a procedure from these observations:\n" + observation)
         assert stored["status"] == "native_problem_checked", stored

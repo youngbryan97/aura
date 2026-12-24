@@ -21,6 +21,7 @@ from core.cognition.procedure_execution import BackendResult
 from core.cognition.procedure_planning import (
     ProcedurePlan,
     execute_procedure_plan,
+    plan_procedure,
     plan_procedure_candidates,
 )
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
@@ -178,6 +179,22 @@ def _reachable(initial: Mapping[str, str], procedures: tuple[Procedure, ...]) ->
             return tuple(sorted(reachable))
 
 
+def _result_dependencies(plan: ProcedurePlan, registry: ProcedureRegistry, result: str) -> frozenset[str]:
+    """Trace one result to the exact set of rules that can change its value."""
+    needed = {result}
+    dependencies = set()
+    for identity in reversed(plan.procedure_ids):
+        procedure = registry.get(identity)
+        if procedure is None:
+            raise ValueError("A planned rule is no longer available.")
+        effect, = procedure.signature.effects
+        if effect.key in needed:
+            needed.remove(effect.key)
+            needed.update(item.key for item in procedure.signature.preconditions)
+            dependencies.add(identity)
+    return frozenset(dependencies)
+
+
 def compute_kept_goal(
     condition: str, target: str, artifacts: tuple[dict[str, Any], ...], source: str,
 ) -> tuple[str, str, dict[str, Any]]:
@@ -246,12 +263,34 @@ def compute_kept_goals(
                 unused = _unused_inputs(plan, registry, set(initial))
                 if unused is not None and (not unused or unresolved):
                     paths.setdefault(frozenset(plan.procedure_ids), (plan, unused))
-                    if len(paths) > 1:
+                    if single and len(paths) > 1:
                         return "open", "Several combinations of kept rules can reach the requested results.", {}
         if not paths:
             return "missing", "", {}
 
-        (plan, unused), = paths.values()
+        plan, unused = next(iter(paths.values()))
+        ambiguous = []
+        if len(paths) > 1:
+            settled = set()
+            for need in plan.requirements:
+                components = {_result_dependencies(candidate, registry, need.key) for candidate, _ in paths.values()}
+                if len(components) == 1:
+                    settled.update(components.pop())
+                else:
+                    ambiguous.append(need.key)
+            if not settled:
+                return "open", "Several combinations of kept rules can reach the requested results.", {}
+            if budget < 1:
+                return "open", "The retained dependencies exceeded the planning budget.", {}
+            plan = plan_procedure(
+                registry, initial, tuple(need for need in plan.requirements if need.key not in ambiguous),
+                backends=backends, eligible=settled, state_sources=roots, require_owned_inputs=True,
+                max_steps=len(settled), max_expansions=budget,
+            )
+            unused = _unused_inputs(plan, registry, set(initial))
+            if not plan.found or unused is None:
+                return "open", "The independent results could not be checked within the planning budget.", {}
+
         outcome = execute_procedure_plan(
             registry, plan, initial, backends=backends, state_sources=roots,
             require_owned_inputs=True, closed_types=True, event_graph=EventGraph(),
@@ -267,10 +306,12 @@ def compute_kept_goals(
         else:
             proof = {
                 "schema": "aura.kept_procedure_goals.v1",
-                "results": {name: by_name[name] for name in targets if name not in unresolved},
-                "unresolved": unresolved, "unused_inputs": sorted(unused),
+                "results": {name: by_name[name] for name in targets if name not in unresolved + ambiguous},
+                "unresolved": unresolved, "ambiguous": ambiguous, "unused_inputs": sorted(unused),
             }
         proof.update(source_sha256=source_sha, steps=steps)
-        return ("partial" if unresolved else "checked"), "", {**proof, "receipt_sha256": canonical_request_hash(proof)}
+        return ("partial" if unresolved or ambiguous else "checked"), "", {
+            **proof, "receipt_sha256": canonical_request_hash(proof),
+        }
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return "open", (str(exc) or type(exc).__name__)[:240], {}
