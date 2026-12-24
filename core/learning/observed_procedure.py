@@ -52,6 +52,7 @@ from core.learning.semantic_program_ir import (
     normalize_semantic_value,
     semantic_value_to_json,
 )
+from core.learning.taken_together import handed_to, shortest_rule, taken_together
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 EXAMPLES_SCHEMA = "aura.procedure_examples.v1"
@@ -218,6 +219,7 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
 
 
 def _check(program: Program, inputs: tuple[SemanticValue, ...], source_sha: str) -> tuple[SemanticValue, str]:
+    inputs = handed_to(program, inputs)
     compiled = compile_source_independent_program_to_floor(
         program, inputs, provenance_receipt_sha256=source_sha,
     )
@@ -255,7 +257,8 @@ def _acquire(
     names = examples.get("object_names")
     prior = _reusable_program(examples, support, prior_artifacts)
     if prior is None:
-        fitted = (inducer or ProcedureInducer(max_depth=MAX_DEPTH)).induce(object_rows(support, names))
+        fitting = object_rows(support, names)
+        fitted = inducer.induce(fitting) if inducer is not None else shortest_rule(fitting, MAX_DEPTH)
         if fitted.program is None:
             raise ValueError(fitted.refusal)
         program = fitted.program
@@ -278,11 +281,13 @@ def _acquire(
     if prior is not None:
         _, kind, relationship = prior
         body[kind] = relationship
+    if program.n_inputs != len(support[0].inputs):
+        body["together"] = True
     return {**body, "receipt_sha256": _digest(body)}
 
 
 def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
-    if not isinstance(artifact, dict) or artifact.keys() - {"transfer", "composition"} != {
+    if not isinstance(artifact, dict) or artifact.keys() - {"transfer", "composition", "together"} != {
         "schema", "source_sha256", "examples", "program", "support_receipts", "check_receipts", "receipt_sha256",
     } or artifact["schema"] != ARTIFACT_SCHEMA:
         raise ValueError("The application needs a checked procedure artifact.")
@@ -310,7 +315,11 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
                 and isinstance(row[1], list)):
             raise ValueError("The procedure has an invalid instruction.")
         instructions.append(Instruction(row[0], tuple(row[1])))
-    program = Program(len(support[0].inputs), tuple(instructions), projection=spec.get("projection"))
+    given = support[0].inputs
+    if "together" in artifact:
+        if artifact["together"] is not True or artifact.keys() & {"transfer", "composition"} or not (given := taken_together(given)):
+            raise ValueError("The procedure takes measurements together that cannot be.")
+    program = Program(len(given), tuple(instructions), projection=spec.get("projection"))
     if semantic_program_structural_key(program) is None or program.to_dict() != spec:
         raise ValueError("The procedure does not match its declared computation.")
     # A digest checks integrity. Evaluation checks the actual computation
@@ -389,7 +398,7 @@ def _transfer_candidate(
     work = 0
     for parent in prior_artifacts:
         old, previous = parent.program, parent.fields
-        if (len(names) != len(previous) or parent.outcome_type is not type(support[0].output)
+        if (len(names) != len(previous) or old.n_inputs != len(previous) or parent.outcome_type is not type(support[0].output)
                 or parent.outcome == outcome):
             continue
         for order in compatible_input_orders(previous, names):
@@ -496,8 +505,10 @@ def compare_checked_procedures(left: Any, right: Any) -> tuple[str, str, dict[st
         input_digests = [canonical_request_hash(artifact) for artifact in (left, right)]
         source = canonical_request_hash({"procedures": input_digests})
         alignment = None
-        right_for_left = tuple(range(second.n_inputs))
+        right_for_left = tuple(range(len(second_signature[0])))
         if renamed:
+            if first.n_inputs != len(left_names) or second.n_inputs != len(right_names):
+                raise ValueError("A rule over measurements taken together is compared only under the same names.")
             alignment = _identify_roles(
                 first, second, left_names, right_names, first_signature[0], second_signature[0], first_signature[1],
             )
@@ -735,7 +746,7 @@ def verifies_observed_procedure_source(
             if "transfer" in receipt or "composition" in receipt:
                 return False
             fitting = object_rows(support, request.get("object_names"))
-            return ProcedureInducer(max_depth=MAX_DEPTH).induce(fitting).program == program
+            return shortest_rule(fitting, MAX_DEPTH).program == program
         verified, kind, relationship = prior
         return program == verified and receipt.get(kind) == relationship
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):

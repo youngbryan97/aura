@@ -244,7 +244,9 @@ def composition_candidate(
                     outcome, type(support[0].output))
     found = None
     found_key = None
-    usable = {i: parent for i, parent in enumerate(prior) if parent.program.instructions}
+    # A rule over measurements taken together needs them as a list, which a chain of instructions cannot make on the way.
+    usable = {i: parent for i, parent in enumerate(prior)
+              if parent.program.instructions and parent.program.n_inputs == len(parent.fields)}
     for path in _connections(usable, target) or ():
         ordered = tuple(usable[i] for i in path)
         if (len({part.receipt for part in ordered}) != len(ordered)
