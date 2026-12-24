@@ -13,7 +13,7 @@ def test_every_kind_of_rule_is_settled_at_the_hidden_value(tmp_path, monkeypatch
     found = measure(0, 16)
     assert found["settled and the judge agrees"] == sum(found[f"{kind}: the hidden rule's value"] for kind in KINDS) == 16
     assert found["called open"] == found["called open and two rules differ there"] > 0
-    assert max(one["most"] for one in found["measurements_she_asked_for"].values()) <= 4
+    assert max(one["most"] for one in found["measurements_she_asked_for"].values()) <= 5
 
 
 @pytest.mark.parametrize(("rows", "asked", "came"), [

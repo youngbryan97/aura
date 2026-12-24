@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import Any
 
 from core.reasoning.artifact_synthesis import _solve_linear_system
-from core.reasoning.observed_affine import _dot
+from core.reasoning.observed_affine import _dot, cases_beside
 
 
 def _perturb(rule: list[Fraction], direction: list[Fraction],
@@ -123,14 +123,12 @@ def predict_observed_affine_quotient(
     if not checked(alternative) or _dot(query_numerator, alternative) == prediction:
         raise ValueError("The alternative quotient rule failed replay.")
 
-    # Along a line from an observed point to the query, disagreement has
-    # a nonzero quadratic cross-product. Each denominator is linear.
-    # At most four interior points are forbidden by these three polynomials.
-    for step in range(1, 6):
-        at = Fraction(step, 6)
-        probe = tuple(left + at * (right - left) for left, right in zip(points[0], query, strict=True))
+    # Along a line through the query, disagreement has a nonzero quadratic
+    # cross-product. Each denominator is linear. At most four cases on it are
+    # forbidden by these three polynomials.
+    for probe in cases_beside(points, query):
         readings = [value(probe, coefficients) for coefficients in (rule, alternative)]
-        if probe in points or None in readings or readings[0] == readings[1]:
+        if None in readings or readings[0] == readings[1]:
             continue
         return {**proof, "reason": "ambiguous", "witnesses": [encoded(rule), encoded(alternative)],
                 "proposed_observation": {"fields": list(fields), "inputs": list(map(str, probe)),

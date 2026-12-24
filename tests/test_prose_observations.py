@@ -555,12 +555,13 @@ def test_an_affine_counterexample_selects_a_new_measurement_and_closes_the_predi
     probe = evidence["proposed_observation"]
     assert probe["fields"] == ["delay", "feed rate"]
     delay, rate = map(Fraction, probe["inputs"])
-    assert (delay, rate) == (2, Fraction(5, 4))
+    # Beside the requested case, with only the delay changed. Halfway back to the first case, a rule that bends nearer goes unseen.
+    assert (delay, rate) == (3, Fraction(5, 2))
     assert len(set(probe["predictions"])) == 2
     # A new measured value from the rule load = 2*feed rate + 3.
     outcome = 2 * rate + 3
     answer = f"When the feed rate is {rate} and the delay is {delay}, the load is {outcome}."
-    assert continue_observations(original, answer.replace("delay is 2", "delay is 1")) is None
+    assert continue_observations(original, answer.replace("delay is 3", "delay is 2")) is None
     combined = continue_observations(original, answer)
     assert combined is not None
     proof = predict_from_observations({"text": combined})[3]

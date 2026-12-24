@@ -597,18 +597,40 @@ def _what_was_read(question: _Question, text: str) -> str:
     return reading
 
 
-def _fits_but_not_settled(question: _Question, asked: str, source: str) -> tuple[str, dict[str, Any]]:
+def _short_rules_beside(question: _Question) -> tuple[str, frozenset[str]] | None:
+    """What every short rule gives, found from the cases that differ from the requested one in a single quantity.
+
+    A rule that fits all the cases fits those as well, so what all the rules that fit them agree on is agreed on by all.
+    There are far fewer short rules to tell apart over them, and the search can finish.
+    """
+    for index, field in enumerate(question.fields):
+        rows = tuple(row for row in question.observations if all(
+            a == b for i, (a, b) in enumerate(zip(row.inputs, question.inputs, strict=True)) if i != index))
+        if len(rows) > 2:
+            pool, viable = _candidates(rows, question.inputs)
+            if pool.complete:
+                return field, frozenset(str(result) for result, _ in viable)
+    return None
+
+
+def _past_the_short_rules(question: _Question, asked: str, source: str) -> tuple[str, str, dict[str, Any]]:
     """What the ordinary rules give where there were more short rules than the search may form.
 
     A short rule can bend, and the search is what rules such a rule out. Of 21 answers that ordinary rules gave to made-up rules
-    of other shapes without it, 8 were wrong. So the value is told, and it is not called settled.
+    of other shapes without it, 8 were wrong. So the value is told, and it is called settled only where the cases beside the
+    requested one rule the others out.
     """
     _asked, result, method, proof = _predict_polynomial(question, asked, source)
     if proof["status"] == "proved":
+        beside = _short_rules_beside(question)
+        if beside is not None and beside[1] <= {result}:
+            return result, (f"No short rule that fits the cases where only “{beside[0]}” differs gives anything else. "
+                            + method), {**proof, "short_rules": "ruled out beside the requested case", "beside": beside[0]}
         proof = {**proof, "status": "unresolved", "reason": "short_rules_untried", "untested_prediction": result}
         del proof["result"]
-    return ("There are more short rules here than I may try, and one that bends could fit as well, so I can't call this settled. "
-            + method), {**proof, "short_rules": "none of those tried reproduced every stated observation"}
+    return "an unresolved result", (
+        "There are more short rules here than I may try, and one that bends could fit as well, so I can't call this settled. "
+        + method), {**proof, "short_rules": "none of those tried reproduced every stated observation"}
 
 
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
@@ -660,8 +682,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
         if not pool.complete:
             if answers:
                 return asked, "an unresolved result", "The bounded search stopped before it established agreement.", evidence
-            method, proof = _fits_but_not_settled(question, asked, source)
-            return asked, "an unresolved result", _what_was_read(question, text) + method, {**evidence, **proof}
+            result, method, proof = _past_the_short_rules(question, asked, source)
+            return asked, result, _what_was_read(question, text) + method, {**evidence, **proof}
         if not answers:
             if any(type(value) is tuple for value in (*question.inputs, question.observations[0].output)):
                 return asked, "an unresolved result", "No checked composition fits these named observations.", evidence

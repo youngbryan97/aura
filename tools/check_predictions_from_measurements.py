@@ -4,7 +4,9 @@ measurement that would help, she is given that one and asked again.
 
 The judge below does its own exact sums and imports nothing of Aura's. Run from a clean checkout with Python 3.12, numpy and pydantic.
 
-    python tools/check_predictions_from_measurements.py [FIRST_SEED] [HOW_MANY]
+    python tools/check_predictions_from_measurements.py [FIRST_SEED] [HOW_MANY] [other]
+
+With "other" the rules are of shapes she has no solver for, such as the larger of two quantities. Those can fool her, and this counts how often.
 """
 from __future__ import annotations
 
@@ -27,6 +29,24 @@ ROOT = Path(__file__).resolve().parents[1]
 NAMES = ("miles", "wait", "bags")
 KINDS = ("weighted sum", "squares", "cubes", "ratio")
 MOST_ASKED = 24
+OTHER = {
+    "the larger": lambda a, b, c, k, r: max(a, b) + c,
+    "the smallest": lambda a, b, c, k, r: min(k * a, b) + c,
+    "free up to a point": lambda a, b, c, k, r: k * a + max(0, b - r) + c,
+    "steps of three": lambda a, b, c, k, r: k * (a // 3) + b + c,
+    "how far apart": lambda a, b, c, k, r: abs(a - b) + k * c,
+    "larger less smaller": lambda a, b, c, k, r: k * max(a, c) - min(b, c),
+}
+
+
+class OfAnotherShape:
+    """A rule that bends or jumps, over whole numbers from 1 to 12."""
+
+    def __init__(self, rng: random.Random, kind: str, width: int) -> None:
+        self.kind, self.width, self.k, self.r = kind, width, rng.randint(2, 6), rng.randint(2, 9)
+
+    def at(self, point: tuple[Fraction, ...]) -> Fraction:
+        return Fraction(OTHER[self.kind](*point, *(Fraction(0) for _ in range(3 - self.width)), self.k, self.r))
 
 
 def terms(width: int, degree: int) -> list[tuple[int, ...]]:
@@ -103,6 +123,38 @@ def in_words(rows: list[tuple[tuple[Fraction, ...], Fraction]], asked: tuple[Fra
     return " ".join(f"When {case(point)}, fare is {value}." for point, value in rows) + f" What is fare when {case(asked)}?"
 
 
+def other_shapes(first: int, how_many: int) -> dict:
+    """How often she calls a wrong value settled when the rule is of a shape she cannot try."""
+    sys.path.insert(0, str(ROOT))
+    from core.cognition.observation_prediction import predict_from_observations
+
+    count: Counter[str] = Counter()
+    for seed in range(first, first + how_many):
+        rng = random.Random(seed)
+        kind, width = list(OTHER)[seed % len(OTHER)], 2 + seed // len(OTHER) % 2
+        rule, points = OfAnotherShape(rng, kind, width), []
+        while len(points) < 4 + width:
+            here = tuple(Fraction(rng.randint(1, 12)) for _ in range(width))
+            if here not in points:
+                points.append(here)
+        asked = points.pop()
+        rows, more = [(point, rule.at(point)) for point in points], 0
+        while True:
+            _asked, result, _why, proof = predict_from_observations({"text": in_words(rows, asked)})
+            probe = proof.get("proposed_observation")
+            if proof.get("status") == "proved" or not probe or more == MOST_ASKED or len(rows) >= 24:
+                break
+            named = dict(zip(probe["fields"], map(Fraction, probe["inputs"]), strict=True))
+            here = tuple(named[name] for name in NAMES[:width])
+            rows.append((here, rule.at(here)))
+            more += 1
+        came = "left open" if proof.get("status") != "proved" else "right" if Fraction(result) == rule.at(asked) else "wrong"
+        count[came] += 1
+        count[f"{kind}: {came}"] += 1
+        count[f"{came}, {'at once' if not more else 'after asking'}"] += 1
+    return {"laws": how_many, **dict(sorted(count.items()))}
+
+
 def measure(first: int, how_many: int) -> dict:
     sys.path.insert(0, str(ROOT))
     from core.cognition.observation_prediction import predict_from_observations
@@ -171,7 +223,7 @@ def main() -> None:
             del os.environ[name]
         os.environ.update(AURA_STATE_ROOT=directory, AURA_PATHS__HOME_DIR=directory, AURA_LOG_DIR=directory, AURA_TEST_MODE="1",
                           OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-        result = measure(first, how_many)
+        result = (other_shapes if sys.argv[3:] == ["other"] else measure)(first, how_many)
     print(json.dumps({"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                       "python": platform.python_version(), "seeds": [first, first + how_many - 1], **result}, indent=2))
 

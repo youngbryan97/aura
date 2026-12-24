@@ -76,3 +76,31 @@ def test_an_untested_rule_is_told_as_one():
     asked, answer, words, evidence = predict_from_observations({"text": text})
     assert answer == "an unresolved result" and evidence["reason"] == "untested"
     assert "I can't call it settled" in words and evidence["untested_prediction"] in words
+
+
+def test_the_next_case_lies_beside_the_requested_one_and_on_both_sides():
+    """Cases that all fall short of the question say nothing of a rule that bends in what is left."""
+    from fractions import Fraction
+
+    from core.reasoning.observed_affine import cases_beside
+
+    def beside(points, query, many=4):
+        points = [tuple(map(Fraction, point)) for point in points]
+        return [tuple(map(str, case)) for case, _ in zip(cases_beside(points, tuple(map(Fraction, query))), range(many), strict=False)]
+
+    assert beside([(1, 2), (9, 4), (3, 9)], (5, 6)) == [("4", "6"), ("6", "6"), ("3", "6"), ("7", "6")]
+    # The quantity that already has cases on the line goes on, and one seen above nothing stays above it.
+    assert beside([(1, 2), (9, 4), (5, 9)], (5, 1)) == [("5", "2"), ("5", "3"), ("5", "4"), ("5", "5")]
+    assert beside([("1/2",), ("5/2",)], ("3/2",)) == [("5/4",), ("7/4",), ("1",), ("2",)]
+
+
+def test_a_rule_that_bends_beside_the_question_is_seen():
+    """The larger of two numbers, with every case she asks for given. She was once told four that all lay before the bend.
+
+    Of 1,200 such rules, 30 were called settled at a wrong value and 773 at the right one. Since 05d392406 her search finishes more
+    often, and it is 47 and 980.
+    """
+    from tools.check_predictions_from_measurements import other_shapes
+
+    found = other_shapes(0, 48)
+    assert found.get("wrong", 0) <= 2 and found["right"] > 30
