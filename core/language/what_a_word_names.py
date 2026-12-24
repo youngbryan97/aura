@@ -560,10 +560,10 @@ def happens_when_done_to(verb: str) -> bool | None:
 
 
 @functools.lru_cache(maxsize=4096)
-def an_act_of(verb: str, *, most: int = 1, **meant: int) -> bool | None:
-    """Whether a sense of ``verb`` is one of those ``meant``, or at most ``most`` steps below one. Each is given as the
-    verb it is met in and which of that verb's senses it is, the most often met first: ``write=0``. None where WordNet
-    does not have the verb."""
+def an_act_of(verb: str, *, most: int = 1, usually: bool = False, **meant: int) -> bool | None:
+    """Whether a sense of ``verb``, or where ``usually`` the one it is most often met in, is one of those ``meant``, or at
+    most ``most`` steps below one. Each is given as the verb it is met in and which of that verb's senses it is, the most
+    often met first: ``write=0``. None where WordNet does not have the verb."""
     verbs = _verbs()
     words = verb.lower().split()
     if verbs is None or not words:
@@ -572,7 +572,7 @@ def an_act_of(verb: str, *, most: int = 1, **meant: int) -> bool | None:
     if not senses:
         return None
     roots = {held[at] for name, at in meant.items() if len(held := verbs.senses(name)) > at}
-    reached = set(senses)
+    reached = set(senses[:1] if usually else senses)
     for _ in range(most):
         reached |= {above for sense in reached for above in verbs.kinds_above(sense)}
     return bool(reached & roots)

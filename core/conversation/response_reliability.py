@@ -50,13 +50,14 @@ from core.brain.llm.latent_cortex.output_quality import (
     evaluate_facet_coverage,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.conversation.a_piece_asked_for import said_beside_the_piece
+from core.conversation.adds_no_answer import gives_no_answer_of_its_own
 from core.conversation.arithmetic_check import (
     ARITHMETIC_NUMBER_RE,
     arithmetic_answer_matches,
     requested_arithmetic_result,
 )
 from core.conversation.asked_scale import answers_the_scale_it_was_asked_for
-from core.conversation.closed_answer import adds_nothing_to_the_question, hands_the_question_back
+from core.conversation.closed_answer import hands_the_question_back
 from core.conversation.escaped_controls import has_escaped_whitespace_artifact
 from core.conversation.local_calendar import conflicts_with_local_calendar
 from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
@@ -7572,7 +7573,7 @@ def _assess_user_facing_reply(
         and not pinned_to_a_fragment
         and (_requires_substantive_reply(user_message) or is_confusion_repair_turn(user_message)
              or hands_the_question_back(user_message, raw))
-        and adds_nothing_to_the_question(user_message, raw)
+        and gives_no_answer_of_its_own(user_message, raw)
     ):
         reasons.append("adds_nothing_beyond_the_question")
 

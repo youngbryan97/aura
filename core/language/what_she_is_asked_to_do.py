@@ -856,7 +856,7 @@ def _turned_round_for_a_yes_or_no(sentence: Any) -> Any | None:
     return None
 
 
-def _asks_openly(word: Any) -> bool:
+def asks_openly(word: Any) -> bool:
     """Whether a question word asks for something itself: "why did it", "tell me what it is", "right, and why?". In "the
     man who left" and "when the bell rang" it only joins a clause on."""
     if word.tag_ not in _QUESTION_WORD_TAGS:
@@ -898,7 +898,7 @@ def a_yes_or_no_answers(text: str) -> bool:
         answered = answered or named
         if named or not spoken(sentence.root):
             continue
-        if any(spoken(token) and _asks_openly(token) for token in sentence):
+        if any(spoken(token) and asks_openly(token) for token in sentence):
             return False
         asked = [verb for at, verb in acts.items() if sentence.start <= at < sentence.end and spoken(verb)]
         if any(not any(c.dep_ == "ccomp" and any(m.dep_ == "mark" and m.lower_ == "whether" for m in c.children)

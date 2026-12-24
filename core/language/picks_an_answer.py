@@ -1,0 +1,83 @@
+"""Whether a reply made of the request's own words names an answer to it: "Vienna" to "Was it signed in Paris or Vienna?".
+
+The words of such an answer are all in the request, so counting new ones cannot tell it from a question handed back. How they stand there
+can. An answer is one of several things the request sets beside each other, or something it tells of outside its question.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+from core.language import what_a_word_names as wordnet
+
+__all__ = ["picks_an_answer"]
+
+#: These ask for an account of something, and a name is none.
+_FOR_AN_ACCOUNT = frozenset({"how", "why"})
+#: What joins what is offered to an order to choose or to say: "choose between", "answer with". "Tell me about" and "answer in" offer nothing.
+_OFFERS = frozenset({"between", "from", "of", "with", "as"})
+#: The marks an order may end at before what it offers.
+_LEADS_UP_TO = frozenset({":", ",", ";", "-", "\u2013", "\u2014"})
+
+
+def _said(document: Any) -> list[Any]:
+    """The words, without the article they may open on and the marks around them."""
+    words = [one for one in document if not (one.is_punct or one.is_space)]
+    return words[1:] if len(words) > 1 and words[0].lower_ in ("a", "an", "the") else words
+
+
+def _where_it_stands(request: Any, reply: list[Any]) -> Iterator[Any]:
+    for start in range(len(request) - len(reply) + 1):
+        if all(request[start + at].lower_ == one.lower_ for at, one in enumerate(reply)):
+            yield request[start:start + len(reply)]
+
+
+def _is_to_choose_or_say(verb: Any) -> bool:
+    word = str(verb.lemma_).lower()
+    return wordnet.an_act_of(word, usually=True, choose=0) is True or wordnet.an_act_of(word, most=0, answer=0, state=0) is True
+
+
+def _is_offered(span: Any, orders: frozenset[int]) -> bool:
+    """Whether ``span`` is there to be chosen or said: an order to do that governs it, or stands before the mark it follows."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    one, sentence = span.root, span.root.sent
+    for verb in (span.doc[at] for at in orders):
+        if verb.is_ancestor(one) and _is_to_choose_or_say(verb):
+            return all(step.lower_ in _OFFERS for step in one.ancestors if step.dep_ in ("prep", "agent") and verb.is_ancestor(step))
+    for mark in (word for word in sentence if word.i < span.start and word.text in _LEADS_UP_TO):
+        # "Answer with one of these: I agree or I do not agree." The parser hangs the order on the clause that follows it, so it is read alone.
+        before = parse(span.doc[sentence.start:mark.i].text)
+        if before is not None and any(_is_to_choose_or_say(before[at]) for at in requested_predicates(before)):
+            return True
+    return False
+
+
+def picks_an_answer(request: str, reply: str) -> bool:
+    """Whether ``reply`` names one of the things ``request`` offers or tells of, in answer to it. False while the grammar is loading."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import asks_openly, requested_predicates
+
+    if not reply.strip() or reply.rstrip().endswith("?"):
+        return False
+    document, answer = parse(request), parse(reply)
+    if document is None or answer is None or not (named := _said(answer)):
+        return False
+    asking = [sentence for sentence in document.sents
+              if sentence.text.rstrip().endswith("?") or any(asks_openly(word) for word in sentence)]
+    openly = any(asks_openly(word) and word.lower_ not in _FOR_AN_ACCOUNT for sentence in asking for word in sentence)
+    in_question = {word.lemma_.lower() for sentence in asking for word in sentence}
+    orders = requested_predicates(document)
+    for span in _where_it_stands(document, named):
+        beside = span.root.conjuncts
+        joins = [mark for one in (span.root, *beside) for mark in one.children if mark.dep_ == "cc"]
+        if not any(span.start <= one.i < span.end for one in (*beside, *joins)):
+            either = any(mark.lower_ == "or" for mark in joins)
+            if (beside and openly) or (either and (asking or _is_offered(span, orders))):
+                return True
+        # "At noon" is told of by its noon.
+        thing = next((one for one in span.root.children if one.dep_ == "pobj"), span.root)
+        if openly and thing.pos_ in ("NOUN", "PROPN", "NUM") and thing.lemma_.lower() not in in_question:
+            return True
+    return False
