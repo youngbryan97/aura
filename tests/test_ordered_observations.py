@@ -21,12 +21,26 @@ LOCAL = (
     "My chart in rim/oak order reads (2, 4) gave 8, (5, -1) gave -5, (-3, -3) gave 9 and (6, 7) gave 42. "
     "Now the travel lever is on 8 and the rim's at -3, what should I get?"
 )
+DESCRIBED = (
+    "Each triple in the tote log lists filled, used and spilled in that order. "
+    "The remaining amount for (9, 3, 1) was 5. The remaining amount is 4 for (5, 0, 1), "
+    "for (8, 2, 3) it was 3 and for (6, -1, 2), 5. "
+    "What remaining amount should I get with 2 spilled, 12 filled and 7 used?"
+)
+ORDINAL = (
+    "Every pair lists outflow second and inflow first. "
+    "The balance was 4 for (7, 3), for (5, 7) it was -2. "
+    "The balance for (-3, 9) was -12 and for (1, -5), 6. "
+    "What is the balance with 6 outflow and -4 inflow?"
+)
 
 
 @pytest.mark.parametrize("text, expected, values", [
     (LOG + QUERY, -10, [-4, 6]),
     (LOCAL, -24, [-3, 8]),
     (LOCAL.replace("travel lever is on 8", "oak is on 6, sorry, I meant 8"), -24, [-3, 8]),
+    (DESCRIBED, 3, [12, 7, 2]),
+    (ORDINAL, -10, [-4, 6]),
     ("(j/z/v) -> weight: (3, 4, 6) -> 13. (6, 9, 2) -> 17. (-9, 11, 3) -> 5. "
      "(5, 2, -6) -> 1. What is the weight for v=-1, j=3, z=8?", 10, [3, 8, -1]),
 ])
@@ -88,6 +102,12 @@ def test_revision_updates_one_query_slot_and_no_example():
     "Skip the third row. " + LOG + QUERY, LOCAL.replace("an oak", "a rim"),
     LOCAL.replace("rim/oak", "oak/new"), LOCAL.replace("travel lever is", "hidden lever is"),
     LOCAL.replace("rim's at", "oak's at"), LOCAL.replace("what should I get", "what time is it"),
+    DESCRIBED.replace(" in that order", ""), DESCRIBED.replace("The remaining amount is", "The expected amount is"),
+    DESCRIBED.replace("The remaining amount for (9, 3, 1) was 5", "For (9, 3, 1), it was 5"),
+    DESCRIBED.replace("12 filled and 7 used", "12 filled and 7 filled"),
+    DESCRIBED.replace("tote log lists", "tote log and email Bryan lists"),
+    ORDINAL.replace("outflow second", "outflow first"),
+    ORDINAL.replace("Every pair lists", "Every pair lost"),
 ])
 def test_missing_changed_contradictory_and_extra_roles_stay_open(text):
     with pytest.raises(ValueError):
@@ -119,7 +139,7 @@ async def test_the_same_record_works_in_the_owner_route(tmp_path, monkeypatch):
 
     monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
     monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
-    for index, words in enumerate((LOCAL, "Learn and keep a procedure from these observations:\n" + LOG,
+    for index, words in enumerate((LOCAL, DESCRIBED, "Learn and keep a procedure from these observations:\n" + LOG,
                                    'Apply procedure for "balance" to loss=12 and supply=5.')):
         with scoped_turn("local-schema", f"trial-{index}"):
             response = await chat_floor_analysis.run_explicit_native_problem(words)

@@ -276,6 +276,16 @@ builds above predate the changes.
   [Retention checks](../tests/test_chat_observed_procedure.py) ·
   [Measurement continuation](../tests/test_separating_measurement.py)
 
+- Ordered records can also name the positions in a sentence or state the
+  sequence with “followed by.” The owner can put the quantities before
+  their names in the question. The first report names the outcome, and
+  later abbreviations preserve it. Duplicate positions, a changed
+  outcome label, and a missing input withheld the calculation. On the
+  same exposed synthetic cases, five of twelve results matched
+  numerically and replayed. Seven requests went unread, and all six
+  controls remained open.
+  [Ordered report checks](../tests/test_ordered_observations.py)
+
 - Two checked procedures from the same owner can supply a new procedure
   when one produces the named input the other needs. The types must
   agree, all other inputs stay explicit, and separate observations can
