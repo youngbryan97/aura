@@ -121,9 +121,12 @@ async def _work_observed_native_problem(
         record_degradation("chat.observed_native_problem", exc, enforce_failure_policy=False,
                            action="kept the checked result after its activity record failed")
     status = f"native_problem_{answer.receipt['status']}"
+    evidence = (digest, answer.receipt["receipt_sha256"]) if answer.complete else ()
+    if evidence and answer.backend == "prediction from observations":
+        evidence += ("sha256:" + answer.receipt["source_sha256"],)
     return OperationOutput(answer.text, answer.complete, status=status,
                            computation_deferred=answer.receipt["status"] == "deferred",
-                           computation_evidence=(digest, answer.receipt["receipt_sha256"]) if answer.complete else (),
+                           computation_evidence=evidence,
                            value=answer.receipt["answer"] if answer.complete else "")
 
 
@@ -216,13 +219,16 @@ async def run_scale_diagram(said: str) -> JSONResponse | None:
     return await _deliver_source_computation(said, output, "the NASA reference dimensions", scope.session_id)
 
 
-def _checked_observation_source(item: dict[str, Any]) -> bool:
+def _checked_observation_source(item: dict[str, Any], *, notation: str | None = None) -> bool:
     """Tie admission of a new measurement frame to an earlier delivered native proof."""
     from core.conversation.answer_provenance import AnswerProvenance
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     user, answer = item.get("user"), item.get("aura")
     if not isinstance(user, str) or not isinstance(answer, str):
+        return False
+    if notation is not None and (item.get("said_after") or item.get("identified_dialogue")
+                                 or item.get("answer_incomplete")):
         return False
     request_digest = sha256(user.encode()).hexdigest()
     reply_digest = sha256(answer.encode()).hexdigest()
@@ -235,6 +241,8 @@ def _checked_observation_source(item: dict[str, Any]) -> bool:
         roots = row.get("evidence_roots", ())
         if (row["producer"] != "native computation" or row["source_sha256"] != request_digest
                 or row.get("request_sha256") != request_digest or request_digest not in roots or len(roots) < 2):
+            continue
+        if notation is not None and "sha256:" + sha256(notation.encode()).hexdigest() not in roots:
             continue
         payload = {
             "request_sha256": request_digest, "source_sha256": request_digest, "producer": row["producer"],
@@ -272,16 +280,21 @@ def _continued_prediction(
             continue
         combined = text
         checked = _checked_observation_source(item)
-        prior_checked = checked
+        initial_notation = read_native_request(combined) if checked else None
+        prior_checked = initial_notation is not None and _checked_observation_source(item, notation=initial_notation)
         prior_exchanges = list(reversed(latest[:-1]))
-        for exchange in [*prior_exchanges, {"user": said}]:
+        for exchange in prior_exchanges:
             combined = continue_observations(
                 combined, exchange["user"], allow_new_frame=checked, allow_input_revision=prior_checked,
             )
             if combined is None:
                 return None
-            prior_checked = checked and _checked_observation_source(exchange)
-        notation = read_native_request(combined)
+            prior_notation = read_native_request(combined) if checked else None
+            prior_checked = prior_notation is not None and _checked_observation_source(exchange, notation=prior_notation)
+        final = continue_observations(combined, said, allow_new_frame=checked, allow_input_revision=prior_checked)
+        if final is None:
+            return None
+        notation = read_native_request(final)
         if notation is None or json.loads(notation)["backend"] != "prediction from observations":
             return None
         sources = [(entry["exchange_id"], entry["user"]) for entry in reversed(latest)]

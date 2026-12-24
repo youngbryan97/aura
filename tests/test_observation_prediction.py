@@ -261,6 +261,23 @@ async def test_owner_chat_reuses_a_checked_measurement_family_from_its_normal_tr
     source, = histories[0]
     revision_history = histories[-1]
     assert original(revision_history, "What if 12 gains instead?", session_id)
+    assert original([*revision_history[:-1], {**revision_history[-1], "said_after": ["What about 100 gains?"]}],
+                    "What if 12 gains instead?", session_id) is None
+    assert original([*revision_history[:-1], {**revision_history[-1], "answer_incomplete": True}],
+                    "What if 12 gains instead?", session_id) is None
+    wrong_problem = deepcopy(revision_history)
+    row, = wrong_problem[-1]["answer_provenance"]["specialist_findings"]
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    roots = tuple(root for root in row["evidence_roots"] if not root.startswith("sha256:"))
+    assert len(roots) == 2
+    row["evidence_roots"] = (*roots, "sha256:" + "0" * 64)
+    row["observation_sha256"] = canonical_request_hash({
+        **{key: row[key] for key in ("request_sha256", "source_sha256", "producer", "scope", "evidence_roots")},
+        "observation": wrong_problem[-1]["aura"],
+    })
+    assert chat_floor_analysis._checked_observation_source(wrong_problem[-1])
+    assert original(wrong_problem, "What if 12 gains instead?", session_id) is None
     unproved = deepcopy(revision_history)
     unproved[-1].pop("answer_provenance")
     assert original(unproved, "What if 12 gains instead?", session_id) is None
