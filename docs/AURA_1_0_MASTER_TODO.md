@@ -256,6 +256,16 @@ builds above predate the changes.
   new inputs. The test driver supplied the instrument readings.
   [Composition tests](../tests/test_composed_observed_procedure.py)
 
+- [Owner chat](../tests/test_chat_observed_procedure.py) can select
+  between procedures with the same result name when the supplied input
+  names and types identify exactly one. For a new procedure it checks
+  the owner’s retained roles for whole connections before replaying up
+  to four parents. If more than four records could participate in a
+  connection, that search declines to pick a subset. Each verification
+  pass replays each parent once. To verify a fresh fit, the checker
+  repeats the choice on the training rows alone. Removing a composition’s
+  parent references and rebuilding its digest failed this check.
+
 - A complete question can also derive a prediction from the list
   observations directly. It checks agreement across the supported
   compositions and replays competing results when they disagree. A

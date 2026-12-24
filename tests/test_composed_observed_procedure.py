@@ -86,6 +86,15 @@ def test_replaying_a_result_requires_the_declared_parent_records():
     assert status == "open" and "refutes" in why
 
 
+def test_stripping_parentage_cannot_turn_a_checked_chain_into_an_independent_fit():
+    chain = learn(PIPELINE, learn(STAGING), learn(SPLIT))
+    del chain["composition"]
+    chain["receipt_sha256"] = _digest({k: v for k, v in chain.items() if k != "receipt_sha256"})
+    assert not verifies_observed_procedure_source(
+        PIPELINE, "workbench", chain, apply=False, retained_artifact=None,
+    )
+
+
 def test_competing_compositions_cannot_use_check_rows_to_choose_a_winner():
     sorting = (
         "crate labels=[3, 9, 2] -> staged labels=[2, 3, 9]. "
@@ -103,6 +112,36 @@ def test_competing_compositions_cannot_use_check_rows_to_choose_a_winner():
             support + check, "workbench", apply=False, prior_artifacts=priors,
         )
         assert status == "open" and "refutes" in why and "composition" not in artifact
+
+
+def test_parent_shortlist_uses_only_roles_and_types_and_never_truncates_rivals():
+    from core.learning.composed_procedure import candidate_records
+
+    start, end = learn(STAGING), learn(SPLIT)
+    others = tuple(learn(STAGING.replace("staged labels", name)) for name in ("raw", "scan", "batch", "frame"))
+    records = (*others, end, start)
+    shortlist = candidate_records(PIPELINE, records)
+    assert shortlist == (end, start)
+    assert candidate_records(PIPELINE.replace("[9, 5, 4]", "[0]"), records) == shortlist
+    competing = tuple(learn(STAGING.replace("3, 6", f"3, {k}").replace("6, 3", f"{k}, 3"))
+                      for k in (10, 11, 12, 13))
+    assert candidate_records(PIPELINE, (*competing, end)) == ()
+
+
+def test_a_failed_connection_does_not_replay_the_parents_again_for_transfer(monkeypatch):
+    from core.learning import observed_procedure
+
+    first, second = learn(STAGING), learn(SPLIT)
+    restored = []
+    original = observed_procedure._restore
+
+    def counted(record):
+        restored.append(record["receipt_sha256"])
+        return original(record)
+
+    monkeypatch.setattr(observed_procedure, "_restore", counted)
+    status, _, _ = work_observed_procedure(COUNT, "other", apply=False, prior_artifacts=(first, second))
+    assert status == "checked" and restored == [first["receipt_sha256"], second["receipt_sha256"]]
 
 
 def test_the_outer_procedure_can_also_take_an_independent_input():
@@ -144,6 +183,9 @@ async def test_ordinary_owner_chat_reuses_the_chain_and_cannot_borrow_foreign_pa
 
     assert (await ask("north", "trial-one", prefix + STAGING))["status"] == "native_problem_checked"
     assert (await ask("north", "trial-two", prefix + SPLIT))["status"] == "native_problem_checked"
+    for name in ("bend", "pitch", "gain"):
+        other = f"load=3 -> {name}=6. load=5 -> {name}=10. load=9 -> {name}=18. load=7 -> {name}=14."
+        assert (await ask("north", name, prefix + other))["status"] == "native_problem_checked"
     foreign = await ask("south", "separate", prefix + PIPELINE)
     assert foreign["status"] == "native_problem_unresolved"
     kept = await ask("north", "trial-combined", prefix + PIPELINE)

@@ -68,8 +68,11 @@ def _belongs_to(owner: str, family: str, recipe: dict[str, Any]) -> bool:
     return isinstance(reference, str) and family == _key(owner, reference)
 
 
-def _recent_procedures(owner: str) -> tuple[dict[str, Any], ...]:
-    return _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe))
+def _candidate_procedures(owner: str, source: str) -> tuple[dict[str, Any], ...]:
+    from core.learning.composed_procedure import candidate_records
+
+    records = _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe), limit=128)
+    return candidate_records(source, records)
 
 
 def _named_procedures(owner: str, result: str, source: str) -> tuple[dict[str, Any], ...]:
@@ -139,7 +142,7 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
             if exact != retained or not isinstance(examples, dict) or examples.get("outcome") != asked.result_name:
                 return _open("The result name did not lead to a checked reference.")
         else:
-            prior = await run_blocking_io(_recent_procedures, owner, timeout_s=0.75)
+            prior = await run_blocking_io(_candidate_procedures, owner, asked.source, timeout_s=0.75)
     except (OSError, SqliteError, TimeoutError):
         return _open("The kept procedures are temporarily unavailable.", deferred=True)
 

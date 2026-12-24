@@ -14,6 +14,7 @@ from itertools import permutations
 from typing import Any, NamedTuple
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
+from core.learning.composed_procedure import CheckedParent, composition_candidate, replay_parents
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.prose_observations import (
     NamedValues,
@@ -326,7 +327,7 @@ def _validate_transfer(transfer: Any, examples: dict[str, Any]) -> None:
 
 def _transfer_candidate(
     names: tuple[str, ...], outcome: str | None, support: tuple[TaskInstance, ...],
-    prior_artifacts: tuple[dict[str, Any], ...],
+    prior_artifacts: tuple[CheckedParent, ...],
 ) -> tuple[Program, dict[str, Any]] | None:
     """Propose one computation from replayed parents. No check outcomes enter the search."""
     if not prior_artifacts or not names or not outcome:
@@ -334,20 +335,16 @@ def _transfer_candidate(
     signature = tuple(map(type, support[0].inputs))
     found = None
     work = 0
-    for parent in prior_artifacts[:4]:
-        try:
-            old, rows = _restore(parent)
-        except (ValueError, TypeError, KeyError, IndexError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
-            continue
-        previous = tuple(parent["examples"].get("fields", ()))
-        if (len(names) != len(previous) or type(rows[0].output) is not type(support[0].output)
-                or parent["examples"]["outcome"] == outcome):
+    for parent in prior_artifacts:
+        old, previous = parent.program, parent.fields
+        if (len(names) != len(previous) or parent.outcome_type is not type(support[0].output)
+                or parent.outcome == outcome):
             continue
         for order in compatible_input_orders(previous, names):
             work += len(names) + (1 + old.depth) * len(support)
             if work > _MAX_ALIGNMENT_WORK:
                 return None
-            if any(type(value) is not signature[i] for value, i in zip(rows[0].inputs, order, strict=True)):
+            if any(parent.types[name] is not signature[i] for name, i in zip(previous, order, strict=True)):
                 continue
             program = reindex_inputs(old, order)
             if any(program.run(row.inputs) != row.output for row in support):
@@ -357,11 +354,11 @@ def _transfer_candidate(
                 continue
             if found is None:
                 mapping = {name: names[i] for name, i in zip(previous, order, strict=True)}
-                found = program, {"parent": parent["receipt_sha256"], "mapping": mapping}
+                found = program, {"parent": parent.receipt, "mapping": mapping}
             elif semantic_program_structural_key(found[0]) != key:
                 # Competing computations have no priority over a fresh induction.
                 return None
-            elif parent["receipt_sha256"] == found[1]["parent"]:
+            elif parent.receipt == found[1]["parent"]:
                 # A symmetric computation need not identify a unique naming.
                 found[1]["mapping"] = None
     return found
@@ -370,15 +367,14 @@ def _transfer_candidate(
 def _reusable_program(
     examples: dict[str, Any], support: tuple[TaskInstance, ...], priors: tuple[dict[str, Any], ...],
 ) -> tuple[Program, str, dict[str, Any]] | None:
-    from core.learning.composed_procedure import composition_candidate
-
     fields = tuple(examples.get("fields", ()))
     outcome = examples.get("outcome")
+    parents = replay_parents(priors)
     # Prefer a connection whose roles are explicitly shared across the
     # observations. Transfer through renamed roles remains a separate search.
-    if composed := composition_candidate(fields, outcome, support, priors):
+    if composed := composition_candidate(fields, outcome, support, parents):
         return composed[0], "composition", composed[1]
-    if transferred := _transfer_candidate(fields, outcome, support, priors):
+    if transferred := _transfer_candidate(fields, outcome, support, parents):
         return transferred[0], "transfer", transferred[1]
     return None
 
@@ -599,9 +595,14 @@ def verifies_observed_procedure_source(
         if _digest(receipt.get("examples")) != _digest(request):
             return False
         program, _ = _restore(receipt)
-        prior = _reusable_program(request, _partitions(request)[0], prior_artifacts)
+        support, _ = _partitions(request)
+        prior = _reusable_program(request, support, prior_artifacts)
         if prior is None:
-            return "transfer" not in receipt and "composition" not in receipt
+            # Matching every row does not establish how the candidate was
+            # selected. Reproduce the fitting choice without the checks.
+            if "transfer" in receipt or "composition" in receipt:
+                return False
+            return ProcedureInducer(max_depth=MAX_DEPTH).induce(support).program == program
         verified, kind, relationship = prior
         return program == verified and receipt.get(kind) == relationship
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):

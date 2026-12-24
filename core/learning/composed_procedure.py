@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,14 +11,100 @@ from core.learning.semantic_program_floor import semantic_program_structural_key
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_STEPS
 
 
+MAX_PARENTS = 4
+
+
 @dataclass(frozen=True, slots=True)
-class _CheckedProcedure:
+class _Roles:
     fields: tuple[str, ...]
     types: dict[str, type]
     outcome: str
     outcome_type: type
+
+    def connects(self, later: _Roles, target: _Roles) -> bool:
+        link = self.outcome
+        return (
+            link not in target.fields and link != target.outcome
+            and later.outcome == target.outcome and later.outcome_type is target.outcome_type
+            and later.types.get(link) is self.outcome_type
+            and set(target.fields) == set(self.fields).union(set(later.fields) - {link})
+            and all(target.types.get(k) is v for k, v in self.types.items())
+            and all(target.types.get(k) is v for k, v in later.types.items() if k != link)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedParent(_Roles):
     receipt: str
     program: Program
+
+
+def _roles(examples: dict[str, Any], row: TaskInstance) -> _Roles:
+    fields = tuple(examples["fields"])
+    return _Roles(fields, dict(zip(fields, map(type, row.inputs), strict=True)),
+                  examples["outcome"], type(row.output))
+
+
+def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+    """Find whole connections before spending the bounded parent replay budget."""
+    from core.learning.observed_procedure import MAX_EXAMPLES_BYTES, _partitions, _read_source
+
+    if len(records) <= MAX_PARENTS:
+        return records
+    if len(source.encode()) > MAX_EXAMPLES_BYTES:
+        return ()
+    try:
+        query = _read_source(source, apply=False, retained_artifact=None)
+        target = _roles(query, _partitions(query)[0][0])
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return ()
+    available = {}
+    for index, record in enumerate(records):
+        try:
+            examples = record["examples"]
+            available[index] = _roles(examples, _partitions(examples)[0][0])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            continue
+    needed = set()
+    for j, late in available.items():
+        if late.outcome != target.outcome:
+            continue
+        for i, early in available.items():
+            if i != j and early.connects(late, target):
+                needed.update((i, j))
+                if len(needed) > MAX_PARENTS:
+                    # Truncating a competing pair could create false uniqueness.
+                    return ()
+    pool = [records[i] for i in sorted(needed)]
+    related = []
+    for i, record in available.items():
+        if (i not in needed and record.outcome != target.outcome
+                and record.outcome_type is target.outcome_type
+                and len(record.fields) == len(target.fields)
+                and Counter(record.types.values()) == Counter(target.types.values())
+                and all(record.types[k] is target.types[k] for k in record.types.keys() & target.types.keys())):
+            related.append(records[i])
+    # Do not hide a rival calculation merely because it was learned earlier.
+    return tuple(pool if len(pool) + len(related) > MAX_PARENTS else pool + related)
+
+
+def replay_parents(prior: tuple[dict[str, Any], ...]) -> tuple[CheckedParent, ...]:
+    """Both searches share one replay per parent within this verification pass."""
+    from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
+    from core.learning.observed_procedure import _restore
+
+    if len(prior) > MAX_PARENTS:
+        return ()
+    checked = []
+    for artifact in prior:
+        try:
+            program, examples = _restore(artifact)
+            roles = _roles(artifact["examples"], examples[0])
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
+            continue
+        checked.append(CheckedParent(roles.fields, roles.types, roles.outcome, roles.outcome_type,
+                                     artifact["receipt_sha256"], program))
+    return tuple(checked)
 
 
 def _embed(program: Program, registers: list[int], inputs: int, steps: list[Instruction]) -> int:
@@ -42,48 +129,21 @@ def _compose_checked(
 
 def composition_candidate(
     fields: tuple[str, ...], outcome: str | None, support: tuple[TaskInstance, ...],
-    prior: tuple[dict[str, Any], ...],
+    prior: tuple[CheckedParent, ...],
 ) -> tuple[Program, dict[str, Any]] | None:
     """Try exact role connections. Only training outcomes may select a candidate."""
-    from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
-    from core.learning.observed_procedure import _restore
-
     if not fields or not outcome or len(prior) < 2:
         return None
-    target_signature = dict(zip(fields, map(type, support[0].inputs), strict=True))
-    candidates = []
-    for artifact in prior[:4]:
-        try:
-            program, examples = _restore(artifact)
-        except (ValueError, TypeError, KeyError, IndexError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
-            continue
-        specification = artifact["examples"]
-        if not program.instructions or "fields" not in specification:
-            continue
-        names = tuple(specification["fields"])
-        types = dict(zip(names, map(type, examples[0].inputs), strict=True))
-        candidates.append(_CheckedProcedure(
-            names, types, specification["outcome"], type(examples[0].output),
-            artifact["receipt_sha256"], program,
-        ))
-
+    target = _Roles(fields, dict(zip(fields, map(type, support[0].inputs), strict=True)),
+                    outcome, type(support[0].output))
     found = None
     found_key = None
-    for earlier in candidates:
+    for earlier in prior:
         link = earlier.outcome
-        if link in fields or link == outcome or not set(earlier.fields) <= target_signature.keys():
-            continue
-        if any(earlier.types[key] is not target_signature[key] for key in earlier.fields):
-            continue
-        for later in candidates:
-            if (later.outcome != outcome or later.outcome_type is not type(support[0].output)
-                    or earlier.receipt == later.receipt or later.types.get(link) is not earlier.outcome_type
+        for later in prior:
+            if (not earlier.program.instructions or not later.program.instructions
+                    or earlier.receipt == later.receipt or not earlier.connects(later, target)
                     or earlier.program.depth + later.program.depth > MAX_SEMANTIC_PROGRAM_STEPS):
-                continue
-            independent = set(later.fields) - {link}
-            if set(fields) != set(earlier.fields).union(independent):
-                continue
-            if any(later.types[key] is not target_signature[key] for key in independent):
                 continue
             program = _compose_checked(earlier.program, later.program, fields, earlier.fields, later.fields, link)
             key = semantic_program_structural_key(program)
