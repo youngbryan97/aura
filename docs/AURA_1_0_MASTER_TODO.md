@@ -226,6 +226,11 @@ builds above predate the changes.
   second step. The complete inventory stayed open.
   [Route checks](../tests/test_browser_observation_trials.py)
 
+- In [viewport trials](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md#learning-a-route-from-a-rendered-viewport),
+  the registered browser workflow discovered trial targets in raw screenshots
+  and checked the resulting storage record after closing the page. The
+  learner kept the inventory open. Verification in the signed app remains open.
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

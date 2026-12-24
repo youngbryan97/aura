@@ -172,7 +172,7 @@ def acquire_finite_trace(
             reason = "conflicting_or_unreachable_observations"
             break
         if (route_memory is not None and stop_at_success and history_depth is not None
-                and gap["kind"] == "observe" and not spec.unavailable_actions):
+                and gap["kind"] in {"observe", "probe_action"} and not spec.unavailable_actions):
             gap = route_memory.suggest(
                 spec, depth=history_depth, visits=observation_budget - count, transitions=transition_budget - cost,
             ) or gap

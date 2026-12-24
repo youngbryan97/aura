@@ -4,6 +4,7 @@ The host supplies a fresh offline trial context and a loader for one trial
 document. The task is to reach a host-requested observable condition. The
 page supplies no goal, selectors, script, text input or URLs.
 Coverage includes native buttons, checkboxes, radio controls and single-select controls on one surface.
+A separate instrument proposes trial locations from viewport pixels alone.
 """
 from __future__ import annotations
 
@@ -11,7 +12,8 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from core.cognition.finite_trace_acquisition import (
     PublicHistoryInstrument,
@@ -276,6 +278,15 @@ def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, 
     return reading, actions
 
 
+@dataclass(frozen=True, slots=True)
+class _PixelPoint:
+    x: int
+    y: int
+
+
+_Target = int | tuple[int, int] | _PixelPoint
+
+
 class _Episode:
     def __init__(
         self, context_factory: Callable[[], AbstractAsyncContextManager[Any]],
@@ -286,7 +297,7 @@ class _Episode:
         self.key, self.value = key, value
         self.surface_goal = surface_goal
         self.resources = AsyncExitStack()
-        self.actions: dict[str, int | tuple[int, int]] = {}
+        self.actions: dict[str, _Target] = {}
         self.context: Any = None
         self.page: Any = None
         self.changed = False
@@ -330,7 +341,7 @@ class _Episode:
                 or len(self.page.frames) != 1):
             raise TraceReadStopped("trial_surface_changed", {})
 
-    async def read(self) -> tuple[str, dict[str, int | tuple[int, int]], bool]:
+    async def read(self) -> tuple[str, dict[str, _Target], bool]:
         self.check_scope()
         raw = await get_page_gateway().read(self.page, _READ, self.elements, source=_SOURCE)
         self.check_scope()
@@ -359,7 +370,11 @@ class _Episode:
             await get_page_gateway().select_option(self.elements[select], element=self.elements[choice],
                                              source=_SOURCE, timeout=1500)
         else:
-            await get_page_gateway().click(self.elements[target], source=_SOURCE, timeout=1500)
+            if isinstance(target, _PixelPoint):
+                receiver, args, options = self.page.mouse, (target.x, target.y), {}
+            else:
+                receiver, args, options = self.elements[target], (), {"timeout": 1500}
+            await get_page_gateway().click(receiver, *args, source=_SOURCE, **options)
         return True, await self.observe()
 
     async def confirm(self) -> bool:
@@ -371,6 +386,36 @@ class _Episode:
             return reached
         await self.page.close()
         return not self.changed and await self.matches_stored_goal()
+
+
+class _PixelEpisode(_Episode):
+    """A screenshot can suggest experiments, never an exhaustive inventory."""
+
+    async def read(self) -> tuple[str, dict[str, _Target], bool]:
+        from core.perception.visual_probes import visual_probes
+
+        self.check_scope()
+        viewport = self.page.viewport_size
+        if not viewport or viewport["width"] * viewport["height"] > 2_100_000:
+            raise TraceReadStopped("unbounded_viewport", {})
+        image = await self.page.screenshot(type="png", scale="css", timeout=2000)
+        try:
+            frame = await asyncio.to_thread(visual_probes, image, (viewport["width"], viewport["height"]))
+        except (OSError, ValueError) as exc:
+            raise TraceReadStopped("unconfirmed_pixel_frame", {}) from exc
+        # This map never leaves the experiment. No saved coordinates can
+        # be supplied as actions to a fresh page.
+        proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
+        reached = await self.matches_stored_goal()
+        self.check_scope()
+        return frame.fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
+
+    async def observe(self) -> PublicObservation:
+        self.reading, self.actions, self.reached = await self.read()
+        return PublicObservation(
+            StateObservation(observation=self.reading, terminal=1 if self.reached else None),
+            () if self.reached else tuple(sorted(self.actions)),
+        )
 
 
 def _replay_success(
@@ -402,7 +447,12 @@ def _replay_success(
         if length == len(route):
             return finish("goal_confirmed" if reading.terminal == 1 and confirm() else "independent_goal_unconfirmed")
         action = route[length]
-        if reading.terminal is not None or reading.owner != "hers" or action not in (reading.legal_actions or ()):
+        available = reading.legal_actions
+        if available is None:
+            available = sorted(sample.action_hints)
+            if available != trace.action_hints.get(canonical_request_hash(route[:length])):
+                return finish("public_reading_changed")
+        if reading.terminal is not None or reading.owner != "hers" or action not in available:
             return finish("stale_control")
         accepted, sample = port.attempt(action)
         if accepted is not True:
@@ -418,6 +468,7 @@ async def run_browser_observation_trial(
     surface_goal: SurfaceGoal | None = None, observation_budget: int = 24,
     transition_budget: int = 64, history_depth: int = 4, close_inventory: bool = False,
     memory: FiniteOutcomeMemory | None = None,
+    observation: Literal["controls", "pixels"] = "controls",
 ) -> dict[str, Any]:
     """Use trial_context(ExperimentBrowser(...)) and open_trial as host ports.
 
@@ -444,7 +495,12 @@ async def run_browser_observation_trial(
                 or not isinstance(surface_goal, (VisibleTextGoal, ControlStateGoal, AllSurfaceGoals))):
             raise ValueError("expected one admitted surface goal")
         goal_identity = surface_goal.model_dump(mode="json")
-    episode = _Episode(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)
+    if observation not in ("controls", "pixels"):
+        raise ValueError("unknown observation instrument")
+    if observation == "pixels" and (close_inventory or surface_goal is not None):
+        raise ValueError("pixel trials need an independent storage goal and an open inventory")
+    episode_type = _PixelEpisode if observation == "pixels" else _Episode
+    episode = episode_type(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)
     loop = asyncio.get_running_loop()
     gate = checked_async_lock("cognition.browser_observation_trial")
     stopped = False
@@ -465,10 +521,12 @@ async def run_browser_observation_trial(
 
     def learn() -> dict[str, Any]:
         port = PublicHistoryInstrument(lambda: call(episode.reset), lambda action: call(episode.attempt, action))
-        routes = memory.routes(instrument="isolated_browser.v1", goal=canonical_request_hash(goal_identity)) if memory else None
+        instrument = "isolated_browser_pixels.v1" if observation == "pixels" else "isolated_browser.v1"
+        routes = memory.routes(instrument=instrument, goal=canonical_request_hash(goal_identity)) if memory else None
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,
-            transition_budget=transition_budget, history_depth=history_depth, stop_at_success=not close_inventory, route_memory=routes,
+            transition_budget=transition_budget, history_depth=history_depth,
+            stop_at_success=not close_inventory, route_memory=routes,
         )
         if acquisition["status"] != "proved":
             return {"status": "unresolved", "reason": acquisition["termination"], "acquisition": acquisition}
@@ -507,6 +565,8 @@ async def run_browser_observation_trial(
     result["goal_sha256"] = canonical_request_hash(goal_identity)
     if surface_goal is not None:
         result["goal_observation"] = surface_goal.kind
+    if observation == "pixels":
+        result["instrument"] = "viewport_pixels"
     result["require_closed_inventory"] = close_inventory
     return {**result, "receipt_sha256": canonical_request_hash(result)}
 

@@ -6277,3 +6277,58 @@ def test_inquiry_excerpt_is_withheld_without_one_complete_public_delivery(issue)
         text, packet = source_findings_for_delivery(said, "These results are very different.")
         assert not packet and "Source material" not in text
         assert not delivered_inquiry(said, text)
+
+
+@pytest.mark.asyncio
+async def test_chat_acquires_an_unlabelled_pixel_route_with_a_real_offline_browser(monkeypatch, tmp_path):
+    from core.cognition import finite_outcome_memory
+    from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from core.skills.browser_workflow import BrowserWorkflowInput, BrowserWorkflowSkill
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+
+    monkeypatch.setattr(finite_outcome_memory, "state_root", lambda: tmp_path)
+    spec = {
+        "document": """
+            <canvas width=400 height=180></canvas>
+            <script>
+              const sheet = document.querySelector('canvas'), brush = sheet.getContext('2d');
+              brush.fillStyle = '#913cee';
+              brush.beginPath(); brush.arc(284,80,33,0,2*Math.PI); brush.fill();
+              sheet.onclick = e => {
+                if (Math.hypot(e.offsetX-284, e.offsetY-80)<28) localStorage.setItem('swatch','chosen');
+              };
+            </script>""",
+        "storage_key": "swatch", "expected_value": "chosen", "observation": "pixels",
+    }
+    for extra in ({"close_inventory": True}, {"observation": "external"}, {"target": [284, 80]}):
+        with pytest.raises(ValueError):
+            BrowserWorkflowInput(trial=json.dumps({**spec, **extra}))
+    literal = json.dumps(spec)
+    _registry(monkeypatch, _registration(BrowserWorkflowSkill, "sandboxed_compute"))
+    seen = []
+
+    async def dispatch(name, arguments, **context):
+        assert name == "browser_workflow" and arguments == {"trial": literal}
+        assert context["extra_context"]["authorised_effect_scope"] == "sandboxed_compute"
+        result = await BrowserWorkflowSkill().safe_execute(arguments, {})
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    for number in range(2):
+        turn = TurnOutcome()
+        with _owned_turn(turn.turn_id, custody_session=f"trial-{number}"), bind_turn(turn), bind_shared_past_scope(
+            SharedPastScope(f"trial-{number}", "ink-owner", "owner")
+        ):
+            response = await chat_registered_binding.run_registered_binding(f"Learn `{literal}` in the browser.")
+        assert response is not None
+        reply = json.loads(response.body)
+        assert reply["status"] == "bound_operation_observed", reply
+        assert not reply["live_turn_contract"]["model_generation_used"]
+        assert seen[-1]["effect_verified"]
+        trial = seen[-1]["receipt"]["trial"]
+        assert trial["instrument"] == "viewport_pixels"
+        assert trial["route_retained"] and trial["replay"]["reason"] == "goal_confirmed"
+        assert trial["acquisition"]["route_search"]["proposed"] == number

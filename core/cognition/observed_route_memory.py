@@ -53,7 +53,8 @@ class ObservedRouteMemory:
                     return False
                 break
             action = actions[i]
-            if row.terminal is not None or action not in (row.legal_actions or ()):
+            options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
+            if row.terminal is not None or action not in options:
                 return False
             targets = {edge.after for edge in trace.observations if edge.before == cursor and edge.action == action}
             if len(targets) != 1:
@@ -114,7 +115,8 @@ class ObservedRouteMemory:
                     break
                 if index == length or row.terminal is not None:
                     break
-                action = next((name for name in row.legal_actions or ()
+                options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
+                action = next((name for name in options
                                if digest(name) == route["actions"][index]), None)
                 if action is None:
                     break
@@ -126,7 +128,8 @@ class ObservedRouteMemory:
                     if visits >= remaining + 1 and transitions >= cost:
                         self._prediction = route, route["states"][index + 1]
                         self.proposed += 1
-                        return {"kind": "observe", "state": cursor, "path": path, "action": action}
+                        kind = "observe" if row.legal_actions is not None else "probe_action"
+                        return {"kind": kind, "state": cursor, "path": path, "action": action}
                     break
                 path.append(edge.model_dump(mode="json"))
                 cursor = edge.after

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
@@ -36,6 +36,17 @@ class BrowserTrialSpec(_BrowserTrialDocument):
     expected_value: str = Field(max_length=4096)
 
 
+class BrowserPixelTrialSpec(BrowserTrialSpec):
+    observation: Literal["pixels"]
+
+    @field_validator("close_inventory")
+    @classmethod
+    def open_inventory(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("Pixel observations cannot certify a complete control inventory.")
+        return value
+
+
 class BrowserSurfaceTrialSpec(_BrowserTrialDocument):
     surface_goal: SurfaceGoal
 
@@ -45,7 +56,7 @@ class BrowserSurfaceTrialSpec(_BrowserTrialDocument):
         return read_surface_goal(value) if isinstance(value, str) else value
 
 
-_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec)
+_TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec)
 
 
 class BrowserWorkflowInput(BaseModel):
@@ -67,7 +78,8 @@ class BrowserWorkflowSkill(BaseSkill):
     name = "browser_workflow"
     description = ("Learn the controls and state transitions of a supplied offline browser document. "
                    "Explore its native controls, discover a route to an explicitly supplied storage or visible surface goal "
-                   "and verify that route in a fresh isolated context.")
+                   "and verify that route in a fresh isolated context. For a storage goal, observation set to pixels "
+                   "discovers trial locations from the rendered viewport.")
     input_model = BrowserWorkflowInput
     effect_scope = "sandboxed_compute"
     timeout_seconds = 150.0
@@ -96,6 +108,8 @@ class BrowserWorkflowSkill(BaseSkill):
             goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}
             goal_identity = [spec.storage_key, spec.expected_value]
             completion = "the requested stored record"
+            if isinstance(spec, BrowserPixelTrialSpec):
+                goal_args["observation"] = spec.observation
         else:
             goal_args = {"surface_goal": spec.surface_goal}
             goal_identity = spec.surface_goal.model_dump(mode="json")
@@ -122,7 +136,10 @@ class BrowserWorkflowSkill(BaseSkill):
         result["receipt_sha256"] = canonical_request_hash(result)
         if receipt.get("receipt_sha256") != canonical_request_hash(
             {name: value for name, value in receipt.items() if name != "receipt_sha256"}
-        ) or receipt.get("goal_sha256") != canonical_request_hash(goal_identity):
+        ) or receipt.get("goal_sha256") != canonical_request_hash(goal_identity) or (
+            receipt.get("instrument") != ("viewport_pixels" if isinstance(spec, BrowserPixelTrialSpec) else None)
+            or receipt.get("require_closed_inventory") is not spec.close_inventory
+        ):
             return {"ok": False, "effect_verified": False, "error": "The returned trial receipt failed custody checks."}
         verified = receipt.get("status") == "verified" and receipt.get("replay", {}).get("reason") == "goal_confirmed"
         if not verified:
@@ -131,6 +148,8 @@ class BrowserWorkflowSkill(BaseSkill):
         actions = receipt["replay"]["actions"]
         text = (f"Learned a {len(actions)}-action workflow and confirmed {completion} "
                 "after replay in a fresh browser context.")
+        if receipt.get("instrument") == "viewport_pixels":
+            text += " I found the trial locations in screenshots. Other controls may exist."
         probes = receipt["acquisition"].get("route_search", {})
         if probes.get("proposed"):
             text += f" An earlier route guided {probes['proposed']} of the new trials."

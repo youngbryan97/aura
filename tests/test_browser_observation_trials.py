@@ -764,3 +764,119 @@ def test_verified_route_guides_fresh_probes_and_yields_to_changed_readings(tmp_p
         assert later["status"] == "verified" and later["replay"]["actions"] == revised["replay"]["actions"]
 
     asyncio.run(run())
+
+
+def test_pixel_trials_discover_actions_without_dom_controls_and_recheck_saved_path(tmp_path):
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+
+    def label(x, y):
+        return canonical_request_hash(["region", x, y])
+
+    choices = sorted([(60, 66), (203, 85), (332, 61)], key=lambda point: label(*point))
+    commit = (195, 180)
+    # Only the experiment sees the hit regions. Every DOM read of the
+    # canvas would see the same empty control inventory at all three steps.
+    markup = f"""
+        <style>body {{margin:0}}</style>
+        <canvas width=410 height=240></canvas>
+        <script>
+          const panel = document.querySelector('canvas'), ctx = panel.getContext('2d');
+          let stage = 0;
+          function paint(x,y) {{
+            ctx.fillStyle = '#2985b8';
+            ctx.fillRect(x-32, y-21, 64, 42);
+            ctx.fillStyle = 'white';
+            ctx.fillText('go?', x-7, y+5);
+          }}
+          const points = {list(map(list, choices))};
+          points.forEach(p => paint(...p));
+          panel.addEventListener('click', e => {{
+            const hit = (x,y) => Math.abs(e.offsetX-x)<30 && Math.abs(e.offsetY-y)<19;
+            ctx.clearRect(0,0,410,240);
+            if (stage === 0 && hit(...points[2])) {{
+              stage = 1;
+              paint(...{list(commit)});
+            }} else if (stage === 1 && hit(...{list(commit)})) {{
+              localStorage.setItem('progress','settled');
+            }}
+          }});
+        </script>"""
+
+    async def run():
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            async def trial(budget):
+                return await run_browser_observation_trial(
+                    fresh, load, storage_key="progress", expected_value="settled",
+                    observation_budget=budget, history_depth=2, observation="pixels",
+                    memory=FiniteOutcomeMemory(tmp_path / "paths.db", scope="panel-owner"),
+                )
+
+            initial = await trial(10)
+            assert initial["status"] == "verified", initial
+            assert initial["route_retained"]
+            trace = initial["acquisition"]["trace"]
+            assert all(row["legal_actions"] is None for row in trace["states"].values())
+            assert initial["acquisition"]["model"]["status"] == "unresolved"
+            assert initial["acquisition"]["visits"] == 6
+            assert initial["replay"]["actions"] == [label(*choices[-1]), label(*commit)]
+            repeated = await trial(4)
+            assert repeated["status"] == "verified"
+            assert repeated["acquisition"]["visits"] == 4
+            assert repeated["acquisition"]["route_search"] == {"proposed": 2, "refuted": 0}
+            assert repeated["replay"]["actions"] == initial["replay"]["actions"]
+
+    asyncio.run(run())
+
+_SHIFT_INK = page_script("""() => {
+    document.querySelector('canvas').getContext('2d').fillRect(185, 15, 1, 1);
+}""")
+
+
+def test_a_single_changed_pixel_away_from_target_invalidates_the_observation(tmp_path):
+    from core.cognition.browser_observation_trials import _PixelEpisode
+
+    async def run():
+        markup = """
+            <canvas onclick="localStorage.setItem('out','1')"></canvas>
+            <script>document.querySelector('canvas').getContext('2d').fillRect(50,50,80,45)</script>
+        """
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _PixelEpisode(fresh, load, "out", "1")
+            async with episode.resources:
+                sample = await episode.reset()
+                assert sample.reading.legal_actions is None
+                action, = sample.action_hints
+                await get_page_gateway().read(runs[-1], _SHIFT_INK, source="test.browser_trial")
+                with pytest.raises(TraceReadStopped, match="stale_control"):
+                    await episode.attempt(action)
+                assert not await episode.matches_stored_goal()
+
+    asyncio.run(run())
+
+
+def test_pixel_trials_never_certify_absence_or_an_unconfirmed_write(tmp_path):
+    from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
+
+    async def run():
+        db = tmp_path / "rejected.sqlite3"
+        for document, expected in [
+            ("<canvas></canvas>", "control_inventory_needed"),
+            ("""<canvas onclick="localStorage.setItem('out','1')"></canvas>
+                <script>
+                    document.querySelector('canvas').getContext('2d').fillRect(10,10,70,40);
+                    window.onpagehide = () => localStorage.clear();
+                </script>""", "independent_goal_unconfirmed"),
+        ]:
+            async with _host(tmp_path, document) as (fresh, load, _):
+                result = await run_browser_observation_trial(
+                    fresh, load, storage_key="out", expected_value="1", observation="pixels",
+                    memory=FiniteOutcomeMemory(db, scope="unknown-app"),
+                )
+                assert result["status"] == "unresolved" and result["reason"] == expected
+                assert not db.exists()
+        with pytest.raises(ValueError, match="open inventory"):
+            await run_browser_observation_trial(
+                fresh, load, storage_key="out", expected_value="1", observation="pixels", close_inventory=True,
+            )
+
+    asyncio.run(run())

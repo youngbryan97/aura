@@ -1012,3 +1012,34 @@ checks. A rehashed change to the recorded terms is rejected. The
 qualification concerns the declared degree family, observed inputs,
 and independent checks. The same learner still requires a Boolean
 observation representation and an observable output.
+
+### Learning a route from a rendered viewport
+
+The registered browser workflow accepts `"observation": "pixels"` with
+an explicitly supplied offline document and a storage goal. The instrument
+takes a viewport screenshot, finds connected colour boundaries enclosing
+their centres and proposes those centres as trials. It reads no DOM controls.
+It takes another screenshot before dispatch. A difference anywhere in the
+frame cancels the proposed click. Only the trial page receives pointer input.
+
+Each public action history identifies a state. The learner measures
+successors by resetting and trying candidate actions. The choice set
+remains open. An empty list of candidates leaves the task unresolved.
+After reaching the goal, the instrument repeats the route and then
+replays it in a fresh context. The storage record must survive page
+closure. Only then can the learner keep the route for that principal.
+The stored fingerprints guide later probes. They supply no observations
+or authority to act.
+
+In [isolated Chromium](../tests/test_browser_observation_trials.py)
+a canvas with three initial regions required six discovery and repeat
+visits, then four when the worker reopened the route store. Each run also
+required a fresh final replay. A separate [registered chat test](../tests/test_chat_binding_clarification.py)
+reached a round target twice across sessions. The test supplied the
+authorized dispatcher and used the real browser skill. A one-pixel change
+away from the target stopped a stale action. A record erased on page
+closure prevented retention.
+
+These development tasks use a resettable trial page and a specified
+success condition. They leave arbitrary desktop control discovery,
+animated backgrounds and independent evaluation on unfamiliar software open.
