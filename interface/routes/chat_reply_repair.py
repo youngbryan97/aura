@@ -258,7 +258,7 @@ async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -
     if str(reply_text or "").strip():
         try:
             refuted = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""))
-        except _CHAT_RECOVERABLE_ERRORS as exc:
+        except Exception as exc:  # noqa: BLE001 - a reading that failed says nothing of her reply, whatever a library raised
             record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                                action="her reply went out without being held against her record")
     return await _through_the_record(user_message, reply_text, refuted)
@@ -282,7 +282,7 @@ async def _what_her_record_leaves(
         candidates = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""), **options)
         for candidate in candidates:
             (inferred if getattr(candidate, "inference_used", False) else direct).append(candidate)
-    except _CHAT_RECOVERABLE_ERRORS as exc:
+    except Exception as exc:  # noqa: BLE001 - a reading that failed says nothing of her reply, whatever a library raised
         record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                            action="kept the deterministic work-claim check")
     if not direct and not inferred:

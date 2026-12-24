@@ -216,6 +216,37 @@ def _one_pair(tokenizer: Any, device: str, premise: str, hypothesis: str) -> Any
                      **({"padding": True, **padding} if padding else {})).to(device)
 
 
+def _read_whole(tokenizer: Any, hypothesis: str) -> bool:
+    """Whether the reader can take this sentence whole, with room for something to hold it against.
+
+    A premise that is too long loses its beginning (``truncation_side``). A sentence cannot be cut: what is left of it says
+    something else. On 24 December 2026 a list of 1,800 characters with no full stop in it was one, the tokenizer raised, and the
+    finished answer it stood in was lost.
+    """
+    room = tokenizer.model_max_length - tokenizer.num_special_tokens_to_add(pair=True)
+    # A piece of the vocabulary is a character at least, so a short sentence need not be counted.
+    return len(hypothesis) + 1 < room or len(tokenizer(hypothesis, add_special_tokens=False)["input_ids"]) < room
+
+
+#: How sure the reading of a sentence is that it was not read: neither following nor contradicted.
+_NOT_READ = 20.0
+
+
+def _logits(model: Any, tokenizer: Any, device: str, premise: str, hypotheses: list[str], says_nothing: Iterable[int]) -> Any:
+    """A row of the reader's for each hypothesis it can take whole, and for the others one that says nothing either way."""
+    import torch
+
+    whole = [_read_whole(tokenizer, hypothesis) for hypothesis in hypotheses]
+    if all(whole):
+        return _paired_logits(model, tokenizer, device, premise, hypotheses)
+    rows = torch.zeros(len(hypotheses), model.config.num_labels)
+    rows[:, list(says_nothing)] = _NOT_READ
+    if any(whole):
+        rows[torch.tensor(whole)] = _paired_logits(
+            model, tokenizer, device, premise, [one for one, fits in zip(hypotheses, whole, strict=True) if fits])
+    return rows
+
+
 def _paired_logits(model: Any, tokenizer: Any, device: str, premise: str, hypotheses: list[str]) -> Any:
     """Keep a Metal pair's reading independent of other pairs' padding."""
     import torch
@@ -261,22 +292,25 @@ def _reader() -> Callable[[str, str], str] | None:
             if {"entailment", "contradiction"} <= set(labels.values()):
                 @lru_cache(maxsize=PAIRS_KEPT)
                 def read(premise: str, hypothesis: str) -> str:
+                    if not _read_whole(tokenizer, hypothesis):
+                        return "neutral"
                     pair = _one_pair(tokenizer, device, premise, hypothesis)
                     with torch.no_grad():
                         return labels[int(model(**pair).logits[0].argmax())]
 
                 yes, no = (next(at for at, name in labels.items() if name == one) for one in ("entailment", "contradiction"))
+                other = [at for at in labels if at not in (yes, no)]
 
                 def bears(premise: str, hypotheses: list[str]) -> list[float]:
-                    chances = torch.softmax(_paired_logits(model, tokenizer, device, premise, hypotheses), dim=-1)
+                    chances = torch.softmax(_logits(model, tokenizer, device, premise, hypotheses, other), dim=-1)
                     return [float(row[yes] - row[no]) for row in chances]
 
                 def follows(premise: str, hypotheses: list[str]) -> list[float]:
-                    chances = torch.softmax(_paired_logits(model, tokenizer, device, premise, hypotheses), dim=-1)
+                    chances = torch.softmax(_logits(model, tokenizer, device, premise, hypotheses, other), dim=-1)
                     return [float(row[yes]) for row in chances]
 
                 def margins(premise: str, hypotheses: list[str]) -> list[float]:
-                    logits = _paired_logits(model, tokenizer, device, premise, hypotheses)
+                    logits = _logits(model, tokenizer, device, premise, hypotheses, other)
                     competitors = [index for index in labels if index != yes]
                     return (logits[:, yes] - logits[:, competitors].amax(dim=-1)).tolist()
 

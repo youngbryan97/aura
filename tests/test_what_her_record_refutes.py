@@ -110,6 +110,11 @@ def test_raw_entailment_reader_keeps_the_neutral_competitor_and_full_margin(monk
             return self
 
     class Tokenizer:
+        model_max_length = 512
+
+        def num_special_tokens_to_add(self, pair=False):
+            return 3 if pair else 2
+
         def __call__(self, *_args, **_kwargs):
             return Batch()
 
@@ -131,6 +136,74 @@ def test_raw_entailment_reader_keeps_the_neutral_competitor_and_full_margin(monk
     assert raw == pytest.approx([7.5, -1.0])
     legacy = refutes.how_far_each_follows("One request", ["supported", "ambiguous"])
     assert legacy is not None and 0 < legacy[1] < legacy[0] <= 1
+
+
+def test_a_sentence_too_long_for_the_reader_is_read_as_saying_nothing(monkeypatch):
+    """LIVE 24 December 2026: a list of 1,800 characters with no full stop was one sentence, the tokenizer raised
+    "Sequence to truncate too short to respect the provided max_length", and her finished answer was lost with it."""
+    import torch
+
+    class Batch(dict):
+        def to(self, _device):
+            return self
+
+    class Tokenizer:
+        model_max_length = 16
+
+        def num_special_tokens_to_add(self, pair=False):
+            return 3 if pair else 2
+
+        def __call__(self, first, second=None, **_kwargs):
+            if second is None:
+                return {"input_ids": first.split()}
+            pairs = list(zip(first, second, strict=True)) if isinstance(first, list) else [(first, second)]
+            if any(len(hypothesis.split()) >= 13 for _premise, hypothesis in pairs):
+                raise Exception("Truncation error: Sequence to truncate too short")  # noqa: TRY002 - what the library raises
+            return Batch(count=len(pairs))
+
+    class Model:
+        config = SimpleNamespace(id2label={0: "entailment", 1: "neutral", 2: "contradiction"}, num_labels=3)
+
+        def eval(self):
+            return self
+
+        def to(self, _device):
+            return self
+
+        def __call__(self, count):
+            return SimpleNamespace(logits=torch.tensor([[1.0, 0.0, 6.0]] * count))
+
+    monkeypatch.setattr(refutes, "_reader", _LOAD_READER)
+    monkeypatch.setattr(refutes, "_LOADED", {})
+    monkeypatch.setattr(refutes, "_admitted", lambda: True)
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(
+        AutoModelForSequenceClassification=SimpleNamespace(from_pretrained=lambda *_a, **_k: Model()),
+        AutoTokenizer=SimpleNamespace(from_pretrained=lambda *_a, **_k: Tokenizer()),
+    ))
+    a_list = " ".join(f"tile {number}," for number in range(20))
+    for metal in (False, True):
+        refutes._LOADED.clear()
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda metal=metal: metal)
+        assert refutes.reading_of("The record.", "The door is open.") == "contradiction"
+        assert refutes.reading_of("The record.", a_list) == "neutral"
+        near = refutes.how_far_each_follows("The record.", ["The door is open.", a_list])
+        assert near[0] < -0.9 and near[1] == pytest.approx(0.0)
+        assert refutes.how_likely_each_follows("The record.", [a_list]) == pytest.approx([0.0], abs=1e-6)
+        assert refutes.entailment_logit_margins("The record.", [a_list])[0] < -10
+
+
+@pytest.mark.asyncio
+async def test_a_check_that_breaks_in_any_way_leaves_her_reply(monkeypatch):
+    """The library raises a bare Exception, which the guard round this check did not name."""
+    from interface.routes import chat_reply_repair as repair
+
+    def breaks(*_args, **_kwargs):
+        raise Exception("Truncation error")  # noqa: TRY002 - what the library raises
+
+    monkeypatch.setattr(refutes, "sentences_her_record_refutes", breaks)
+    answer = "The red tile ends up beside the window."
+    assert await repair._through_the_record_off_the_loop("Where is the red tile?", answer) == answer
+    assert await repair._what_her_record_leaves("Where is the red tile?", answer) == answer
 
 
 class _Reader:

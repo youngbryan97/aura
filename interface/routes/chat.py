@@ -8688,28 +8688,10 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             if served is not None:
                 return served
 
-            # The other half of the repairable-draft contract. Three gates now
-            # PRESERVE a draft that merely fell short instead of discarding it
-            # (see core/conversation/surface_disposition.py) — on the promise
-            # that repair would finish it. When repair cannot run, that promise
-            # went unkept and the preserved work was dropped here anyway.
-            #
-            # Live 2026-07-26, the whole chain in one turn:
-            #   Cortex produced repairable user-facing draft shape
-            #     (truncated_tail, len=224). Passing it to downstream repair…
-            #   Preserving repairable Cortex draft for downstream repair…
-            #   ResponseGeneration kept repairable foreground draft…
-            #   Skipping CognitiveEngine desktop repair retry; the foreground
-            #     model owner already produced work for this turn.
-            #   → "I couldn't get to an answer I'd stand behind on that one."
-            #
-            # The one-generation bound is deliberate and stays. What changes is
-            # that a draft everything agreed was servable is served, rather
-            # than traded for an apology that says less.
-            # A veto is not a model failure, and reporting it as one is what
-            # kept this entire class invisible: a destroyed answer and a failed
-            # generation produce the same sentence, so every incident tightened
-            # the gates and nothing ever loosened them. Name it in the log.
+            # Three gates keep a draft that merely fell short (core/conversation/surface_disposition.py), on the promise that
+            # repair would finish it. Where repair cannot run, a draft they all found servable is served, and is not traded for
+            # an apology that says less (live 26 July 2026). A destroyed answer and a failed generation read the same to a
+            # person, so the log says which it was.
             try:
                 from core.conversation.surface_disposition import raw_model_draft
 
@@ -8829,6 +8811,19 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 budget_s=_recovery_time_left(),
                 live_turn_contract=_live_turn_contract,
             )
+
+        async def _her_answer_before(error: Exception, finished: str) -> JSONResponse | None:
+            """Her finished answer where the error came after it, judged as a held draft is; None where that fails too.
+
+            On 24 December 2026 one of her last checks met a sentence too long for its reader. The error ended the turn, and
+            the 1,857 characters her model had finished were never sent.
+            """
+            try:
+                return await _fail_closed_degraded_desktop_reply(
+                    finished, response_path="error_after_her_answer", status="error", reason=type(error).__name__)
+            except Exception as again:  # noqa: BLE001 - the notice of the first error still goes out
+                record_degradation("chat.uncaught_turn_error", again)
+                return None
 
         async def _finalize_fastpath(
             reply_text: str,
@@ -11669,6 +11664,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         await _cancel_kernel_task_if_pending("chat_error")
         record_degradation("chat", e)
         logger.error("Chat error: %s", e, exc_info=True)
+        if (finished := str(locals().get("reply_text") or "")) and (answered := await _her_answer_before(e, finished)):
+            return answered
         exchange_id, pending_exchange_id = pending_exchange_id, None
         # [STABILITY v53] In-band for real users; the "status" field carries the error.
         return await _chat_no_reply.no_reply_response(
@@ -11697,6 +11694,8 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             logger.debug("Turn-death floor: kernel-task cleanup failed: %s", cleanup_exc)
         record_degradation("chat.uncaught_turn_error", e)
         logger.error("Chat uncaught error (turn-death floor engaged): %s", e, exc_info=True)
+        if (finished := str(locals().get("reply_text") or "")) and (answered := await _her_answer_before(e, finished)):
+            return answered
         exchange_id, pending_exchange_id = pending_exchange_id, None
         why = _grounded_chat_failure_reply(type(e).__name__)
         try:
