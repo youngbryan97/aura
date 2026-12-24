@@ -209,6 +209,14 @@ builds above predate the changes.
   cases withheld the new computation.
   [Observation note checks](../tests/test_observation_prediction.py)
 
+- The same measured-role reader now feeds prediction across turns and
+  procedure acquisition from an observed file. It read varied sentence
+  order, units, a spoken opening and a corrected query. A task learned
+  from support cases, checked separate cases and saved the program for a
+  fresh task. A contradictory check withheld the save.
+  [Procedure tests](../tests/test_prose_observations.py) ·
+  [Task integration](../tests/test_autonomous_task_engine_runtime.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

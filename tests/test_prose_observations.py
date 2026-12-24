@@ -97,6 +97,26 @@ def test_prose_is_read_fitted_and_checked_in_both_orientations():
     )
 
 
+def test_predicate_measurements_can_become_a_reusable_procedure():
+    notes = (
+        "Okay, so given 4 scans and 7 channels, the queue holds 28 packets.\n"
+        "The queue holds 18 packets given 3 channels and 6 scans.\n\n"
+        "Given 5 channels and 2 scans, the queue holds 10 packets.\n"
+        "The queue holds 21 packets given 7 scans and 3 channels."
+    )
+    status, _, procedure = work_observed_procedure(notes, "observations", apply=False)
+    assert status == "checked"
+    assert procedure["examples"]["fields"] == ["channels", "scans"]
+    assert len(procedure["support_receipts"]) == len(procedure["check_receipts"]) == 2
+    assert verifies_observed_procedure_source(notes, "observations", procedure, apply=False, retained_artifact=None)
+    query = "The scans are 11 and the channels are 9."
+    status, _, application = work_observed_procedure(query, "later", apply=True, retained_artifact=procedure)
+    assert status == "checked" and application["result"] == 99
+    contradiction = notes.replace("21 packets", "20 packets")
+    status, explanation, _ = work_observed_procedure(contradiction, "observations", apply=False)
+    assert status == "open" and "refutes the frozen procedure" in explanation
+
+
 def test_noncommuting_operations_require_the_input_mapping_to_be_discovered():
     left_text = (
         "When the available length is 8 and the trim length is 3, the usable length is 5. "

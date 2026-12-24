@@ -55,7 +55,10 @@ class AsyncCallRecorder:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("check_refutes", [False, True])
-async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(monkeypatch, tmp_path, check_refutes):
+@pytest.mark.parametrize("source_format", ["structured", "measurement_notes"])
+async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(
+    monkeypatch, tmp_path, check_refutes, source_format,
+):
     from core.cognition import a_decision_asked_of_her_mind as decisions
     from core.cognition import invoking_herself
     from core.learning.observed_procedure import (
@@ -100,14 +103,28 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
         result._persist_plan_state = AsyncCallRecorder(return_value=True)
         return result
 
-    examples = tmp_path / "données.json"
-    examples.write_text(json.dumps({
+    document = {
         "schema": EXAMPLES_SCHEMA,
         "support": [{"inputs": [4, 5, 3], "output": 23}, {"inputs": [3, -2, 2], "output": -4},
                     {"inputs": [-2, 11, 6], "output": -16}, {"inputs": [5, 3, -2], "output": 13}],
         "checks": [{"inputs": [2, 17, 4], "output": 39 if check_refutes else 38},
                    {"inputs": [-7, 3, 6], "output": -15}],
-    }), encoding="utf-8")
+    }
+    if source_format == "measurement_notes":
+        examples = tmp_path / "données.txt"
+        paragraphs = []
+        for index, row in enumerate((*document["support"], *document["checks"])):
+            trays, slots, adjustments = row["inputs"]
+            marks = row["output"]
+            if index % 2:
+                note = f"The rack shows {marks} marks with {adjustments} adjustments and {trays} trays and {slots} slots."
+            else:
+                note = f"With {slots} slots and {trays} trays and {adjustments} adjustments, the rack shows {marks} marks."
+            paragraphs.append(note)
+        examples.write_text("Okay, so " + "\n\n".join(paragraphs), encoding="utf-8")
+    else:
+        examples = tmp_path / "données.json"
+        examples.write_text(json.dumps(document), encoding="utf-8")
     acquired = await engine().execute_goal(f"Read `{examples}` and derive it and then save the result to procedure.json.")
     procedure = tmp_path / "procedure.json"
     assert acquired.succeeded is not check_refutes, acquired.summary
@@ -121,7 +138,11 @@ async def test_observed_procedure_can_be_retained_and_checked_in_a_fresh_task(mo
     assert artifact["schema"] == ARTIFACT_SCHEMA
     assert {row[0] for row in artifact["program"]["instructions"]} == {"add", "mul"}
     inputs = tmp_path / "apply.json"
-    application = {"schema": APPLICATION_SCHEMA, "artifact": artifact, "inputs": [73, -11, 8]}
+    inputs_values = [73, -11, 8]
+    if source_format == "measurement_notes":
+        assert artifact["examples"]["fields"] == ["adjustments", "slots", "trays"]
+        inputs_values.reverse()
+    application = {"schema": APPLICATION_SCHEMA, "artifact": artifact, "inputs": inputs_values}
     inputs.write_text(json.dumps(application), encoding="utf-8")
     executed = await engine().execute_goal(f"Read {inputs} and apply it.")
     assert executed.succeeded, executed.summary

@@ -84,11 +84,20 @@ def _rows(payload: Any) -> tuple[TaskInstance, ...]:
     return tuple(rows)
 
 
-def _named_observations(text: str) -> dict[str, Any]:
-    fields, outcome, rows = read_observations(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS)
+def read_procedure_examples(text: str) -> tuple[dict[str, Any], dict]:
+    """Bind a whole prose source to measured roles before proposing a program."""
+    from core.language.quantity_relations import require_point_observations
+    from core.learning.measurement_roles import observed_measurements
+
+    require_point_observations(text)
+    source = {}
+    try:
+        fields, outcome, rows = read_observations(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS)
+    except ValueError:
+        fields, outcome, rows, source = observed_measurements(text, max_inputs=3, max_rows=2 * MAX_ROWS)
     if any(type(row["output"]) is not int or any(type(value) is not int for value in row["inputs"]) for row in rows):
         raise ValueError("The procedure engine takes whole-number prose observations.")
-    return partition_named_rows(fields, outcome, rows)
+    return partition_named_rows(fields, outcome, rows), source
 
 
 def partition_named_rows(fields: tuple[str, ...], outcome: str, rows: list[dict]) -> dict[str, Any]:
@@ -388,7 +397,7 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
         if text.lstrip().startswith(("{", "[")):
             raise
         if not apply:
-            request = _named_observations(text)
+            request, _ = read_procedure_examples(text)
         elif isinstance(retained_artifact, dict):
             examples = retained_artifact.get("examples")
             if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:

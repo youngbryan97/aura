@@ -11,7 +11,12 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from core.language.quantity_relations import require_point_observations
-from core.learning.measurement_roles import align_measurements, has_explicit_measurements, question_names_condition
+from core.learning.measurement_roles import (
+    align_measurements,
+    has_explicit_measurements,
+    observed_measurements,
+    question_names_condition,
+)
 from core.learning.procedure_induction import Program, TaskInstance
 from core.learning.prose_observations import (
     named_value_spans,
@@ -49,18 +54,6 @@ class _Question:
     reference: str = ""
 
 
-def _source_examples(text: str) -> tuple[dict[str, Any], dict]:
-    """Choose the source schema from the source alone, before fitting a rule."""
-    from core.learning.measurement_roles import observed_measurements
-    from core.learning.observed_procedure import MAX_ROWS, _named_observations, partition_named_rows
-
-    try:
-        return _named_observations(text), {}
-    except ValueError:
-        fields, outcome, rows, source = observed_measurements(text, max_inputs=3, max_rows=2 * MAX_ROWS)
-        return partition_named_rows(fields, outcome, rows), source
-
-
 def _destination(text: str, start: int, arity: int, limit: int) -> PassageReading:
     body = text[start:]
     try:
@@ -85,6 +78,8 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
     A source with named roles can teach a second, sparsely observed frame.
     Never search for a split based on which answers agree with the model.
     """
+    from core.learning.observed_procedure import read_procedure_examples
+
     found = []
     for count, stop in enumerate(re.finditer(r"\.", text), 1):
         if count < 4:
@@ -93,7 +88,7 @@ def _paired_passages(text: str, limit: int) -> tuple[str, PassageReading]:
             break
         prefix = text[:stop.end()]
         try:
-            source, _ = _source_examples(prefix)
+            source, _ = read_procedure_examples(prefix)
         except ValueError:
             # Every longer prefix must include this failed sentence.
             break
@@ -444,13 +439,14 @@ def _transfer(
         _check_rows,
         _restore,
         compatible_input_orders,
+        read_procedure_examples,
         reindex_inputs,
     )
     from core.learning.procedure_induction import ProcedureInducer
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     asked = "the prediction assuming a shared rule"
-    examples, source_reading = _source_examples(question.reference)
+    examples, source_reading = read_procedure_examples(question.reference)
     if source_reading:
         evidence["source_reading"] = source_reading
     # A name reused in the question constrains the bijection as strongly
@@ -552,7 +548,9 @@ def _what_was_read(question: _Question, text: str) -> str:
         reading = f"Assuming the same rule carries across your analogy ({pairs}). " + reading
     repairs = question.passage.repairs if question.passage else ()
     if question.reference:
-        _, source = _source_examples(question.reference)
+        from core.learning.observed_procedure import read_procedure_examples
+
+        _, source = read_procedure_examples(question.reference)
         repairs = (*source.get("repairs", ()), *repairs)
     if repairs:
         changes = ", ".join(
@@ -762,7 +760,10 @@ def is_observation_note(said: str) -> bool:
         read_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
                           exact_rational=True, min_rows=1)
     except ValueError:
-        return False
+        try:
+            observed_measurements(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, min_rows=1)
+        except ValueError:
+            return False
     return True
 
 
@@ -779,15 +780,17 @@ def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, st
         return None
     # A new cross-domain frame needs its own observations. Here every note
     # and the question have to name the same inputs and outcome.
-    return {"text": combined} if bound.passage is None else None
+    if bound.reference or (bound.passage is not None and not bound.passage.roles):
+        return None
+    return {"text": combined}
 
 
 def _same_source_rows(before: _Question, examples: str) -> bool:
     """Read the old samples without their question and require the same role assignments."""
-    from core.learning.observed_procedure import _partitions
+    from core.learning.observed_procedure import _partitions, read_procedure_examples
 
     try:
-        source, _ = _source_examples(examples)
+        source, _ = read_procedure_examples(examples)
         support, checks = _partitions(source)
     except ValueError:
         return False

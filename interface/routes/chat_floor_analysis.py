@@ -278,7 +278,7 @@ def _continued_prediction(
             return None
         seen.add(exchange_id)
         text = item["user"]
-        if len(notes) == len(latest) and is_observation_note(text):
+        if "?" in said and len(notes) == len(latest) and is_observation_note(text):
             notes.append((exchange_id, text))
         latest.append(item)
         if read_observation_prediction(text) is None:

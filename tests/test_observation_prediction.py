@@ -160,7 +160,7 @@ def _split_observation_history(source, session):
     return notes, source[start:].strip()
 
 
-@pytest.mark.parametrize(("source", "expected"), [(QUERY, 33), (THRESHOLD_QUERY, True)])
+@pytest.mark.parametrize(("source", "expected"), [(QUERY, 33), (THRESHOLD_QUERY, True), (SPOKEN_MEASUREMENTS, 72)])
 def test_new_questions_acquire_whole_measurement_notes_without_a_prior_solution(source, expected):
     from core.utils.injected_blocks import stamp_runtime_payload
     from interface.routes.chat_floor_analysis import _continued_prediction

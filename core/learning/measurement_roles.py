@@ -362,7 +362,9 @@ def align_measurements(
     )
 
 
-def observed_measurements(text: str, *, max_inputs: int, max_rows: int) -> tuple[tuple[str, ...], str, list[dict], dict]:
+def observed_measurements(
+    text: str, *, max_inputs: int, max_rows: int, min_rows: int = 4,
+) -> tuple[tuple[str, ...], str, list[dict], dict]:
     """Read a source sample without appending an invented question.
 
     An explicit condition determines input direction. Only a unique unit
@@ -373,8 +375,11 @@ def observed_measurements(text: str, *, max_inputs: int, max_rows: int) -> tuple
         raise ValueError("The source must contain only bounded observations.")
     require_point_observations(text)
     speech = measured_speech(text, punctuated_opening=True)
+    opening = measured_speech(text)
+    if opening.opening_end > speech.opening_end and _CONTEXT.match(opening.text, opening.opening_end):
+        speech = opening
     cases = list(_SENTENCE.finditer(speech.text))
-    if not 4 <= len(cases) <= max_rows or "".join(case[0] for case in cases) != speech.text.rstrip():
+    if not min_rows <= len(cases) <= max_rows or "".join(case[0] for case in cases) != speech.text.rstrip():
         raise ValueError("The source must consist of complete measurements.")
     records = [_sentence(speech.text, case) for case in cases]
     roles = tuple(item.role for item in records[0])
