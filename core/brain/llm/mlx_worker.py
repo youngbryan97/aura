@@ -5529,8 +5529,6 @@ def _mlx_worker_loop_part_21(expected_empty_precompile, logger, prompt, stop_seq
             token_count,
             list(stop_sequences)[:4],
         )
-    if len(prompt) > 2000:
-        logger.debug("Prompt snippet: %s...", prompt[:100])
 
 def _mlx_worker_loop_part_22(engine, expected_empty_precompile, logger, response_text):
     try:

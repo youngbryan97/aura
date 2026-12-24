@@ -75,8 +75,10 @@ def test_a_generation_its_caller_stopped_is_not_reported_as_text_lost(caplog):
     from core.brain.llm.mlx_worker import _mlx_worker_loop_part_21
 
     log = logging.getLogger("test.worker")
-    with caplog.at_level(logging.INFO, logger="test.worker"):
-        _mlx_worker_loop_part_21(False, log, "prompt", ["<|im_end|>"], 816, None, [], stopped_by_caller=True)
+    prompt = "Private conversation text" * 100
+    with caplog.at_level(logging.DEBUG, logger="test.worker"):
+        _mlx_worker_loop_part_21(False, log, prompt, ["<|im_end|>"], 816, None, [], stopped_by_caller=True)
+    assert "Private conversation text" not in caplog.text
     assert [record.levelno for record in caplog.records] == [logging.INFO]
     assert "stopped by its caller after 816" in caplog.records[0].getMessage()
 

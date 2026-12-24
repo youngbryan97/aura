@@ -575,7 +575,7 @@ def test_a_confirmed_failure_cannot_settle_a_later_attempt_that_still_needs_reco
 # ── her reply path ──────────────────────────────────────────────────────────
 
 
-def test_a_refuted_sentence_leaves_her_reply_and_the_record_goes_to_her_turn_asked_again(monkeypatch):
+def test_a_refuted_sentence_leaves_her_reply_and_the_record_goes_to_her_turn_asked_again(monkeypatch, caplog):
     from core.brain import her_turn_as_asked
     from interface.routes.chat_turn_evidence import _correct_unevidenced_action_claims
 
@@ -584,8 +584,11 @@ def test_a_refuted_sentence_leaves_her_reply_and_the_record_goes_to_her_turn_ask
     record = (RecordLine("notify_user", "not called"),)
     refuted = [refutes.Refuted(SENT, record), refutes.Refuted("It will pop up shortly.", record)]
     reply = f"Sure thing. {SENT} It will pop up shortly.\n  Want it hourly?"
-    assert _correct_unevidenced_action_claims(reply, NOTIFY, refuted) == "Sure thing.\n  Want it hourly?"
+    with caplog.at_level("INFO", logger="Aura.WhatHerRecordRefutes"):
+        assert _correct_unevidenced_action_claims(reply, NOTIFY, refuted) == "Sure thing.\n  Want it hourly?"
     assert said == ["I did not call notify_user."]
+    assert "Withheld 2 unsupported reply span(s)" in caplog.text
+    assert SENT not in caplog.text and said[0] not in caplog.text
     assert _correct_unevidenced_action_claims(reply, NOTIFY, None) == reply
     # LIVE 19 November 2026, 22:35: a sentence that was a paragraph of its own left a blank gap in her reply.
     assert _correct_unevidenced_action_claims(f"Just say the word.\n\n{SENT}\n\nWant me to?", NOTIFY,

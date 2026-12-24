@@ -768,12 +768,13 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
             continue
         removed.extend(matches)
         record = claim.said() if callable(getattr(claim, "said", None)) else ""
-        logging.getLogger("Aura.WhatHerRecordRefutes").info(
-            "took out of her reply: %r, which her record refutes: %s", sentence[:200], record[:300])
         if record and record not in said:
             said.append(record)
     if not removed:
         return reply_text
+    logging.getLogger("Aura.WhatHerRecordRefutes").info(
+        "Withheld %d unsupported reply span(s) after checking the turn record.", len(set(removed)),
+    )
     for record in said:
         the_record_says(record)
     return without_spans(text, removed)
