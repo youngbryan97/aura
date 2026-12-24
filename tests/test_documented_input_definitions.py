@@ -1,0 +1,145 @@
+"""Opaque names can acquire roles from an executable tool's complete documentation."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from pydantic import BaseModel, Field
+
+from core.cognition.described_operation import registered_description_contract
+from core.cognition.operation_requests import read_operations
+from core.skills.base_skill import BaseSkill
+
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
+
+class Inputs(BaseModel):
+    z1: int = Field(ge=0, le=200)
+    y0: list[int] = Field(min_length=1, max_length=6)
+
+
+class Measure(BaseSkill):
+    name = "unfamiliar_index"
+    description = "Compute a load index. The scale offset is `z1` and the crate readings are `y0`."
+    effect_scope = "pure_compute"
+    input_model = Inputs
+
+    async def execute(self, params, context):
+        data = self.given(params)
+        value = max(data.y0) - data.z1
+        upper = value + data.z1
+        attained = upper in data.y0 and all(reading <= upper for reading in data.y0)
+        return {"ok": True, "message": f"{value}", "value": value, "effect_verified": attained}
+
+
+STATEMENT = Measure.description
+REQUEST = "Compute a load index using crate readings [29, 8, 5] and a scale offset of 7."
+
+
+def registration(description=STATEMENT, form=Inputs):
+    cls = type("NewMeasure", (Measure,), {"description": description, "input_model": form})
+    return SimpleNamespace(name=cls.name, enabled=True, skill_class=cls, description=description,
+                           effect_scope=cls.effect_scope, input_model=form, schema_def=form.model_json_schema())
+
+
+@pytest.mark.parametrize("description", [
+    STATEMENT,
+    "Compute a load index. z1 is the scale offset, and y0 are the crate readings.",
+    "Compute a load index. y0: crate readings; z1: scale offset.",
+    "Compute a load index. The crate readings are y0 and the scale offset is z1.",
+])
+def test_role_mapping_is_independent_of_identifier_order_and_statement_direction(description):
+    offered = registration(description)
+    reading, = read_operations(REQUEST, {offered.name: offered})
+    assert reading.arguments == {"z1": 7, "y0": [29, 8, 5]}
+    assert not reading.pending and reading.effect_scope == "pure_compute"
+
+
+@pytest.mark.parametrize("definitions", [
+    "z1 is the scale offset.",
+    "z1 is a scale offset and q is the crate readings.",
+    "z1 is a scale offset and y0 is the scale offset.",
+    "z1 is the scale offset, z1 is the crate readings, y0 is the crate readings.",
+    "z1 is y0 and y0 is the crate readings.",
+    "z1 is a scale offset and y0 are the crate readings. Also send them.",
+    "z1 is a scale offset and y0 are the crate readings if enabled.",
+    "z1 is a scale offset and y0 are the crate readings [19, 8].",
+    "z1 is a scale offset or y0 are the crate readings.",
+    "z1 is a scale offset and `y0 are the crate readings.",
+])
+def test_a_partial_or_ambiguous_description_is_insufficient(definitions):
+    offered = registration("Compute a load index. " + definitions)
+    assert registered_description_contract(offered, offered.name) is None
+    assert not read_operations(REQUEST, {offered.name: offered})
+
+
+def test_a_definition_cannot_replace_a_declaration_or_supply_a_user_value():
+    class Disagrees(Inputs):
+        z1: int = Field(description="The crate width.")
+
+    conflict = registration(form=Disagrees)
+    assert not registered_description_contract(conflict, conflict.name)
+    offered = registration()
+    catalog = {offered.name: offered}
+    for bad in (f"She said, “{REQUEST}”", REQUEST.replace("7.", "250."), "Suppose you " + REQUEST,
+                REQUEST.replace("crate readings", "crate numbers")):
+        assert not read_operations(bad, catalog)
+    item, = read_operations("Compute a load index with crate readings [29, 8, 5].", catalog)
+    assert item.pending and item.pending.missing == {"z1"} and item.arguments is None
+    from interface.routes.chat_operation_continuation import _advance_operation, continuation_receipt
+
+    old = continuation_receipt(offered, item.pending, "owner")
+    other = registration(STATEMENT.replace("scale offset", "machine offset"))
+    assert old and old != continuation_receipt(other, item.pending, "owner")
+    resumed, _, gap = _advance_operation(item, "7")
+    assert not gap and resumed.arguments == {"z1": 7, "y0": [29, 8, 5]}
+
+
+@pytest.mark.asyncio
+async def test_installed_runtime_implementation_runs_through_the_capability_engine(tmp_path, monkeypatch):
+    import json
+
+    from core.capability_engine import CapabilityEngine
+    from core.container import ServiceContainer
+    from core.executive import action_confirmation
+    from core.runtime import runtime_settings
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_preflight, chat_registered_binding
+    from tests.test_chat_binding_clarification import _owned_turn
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    registry = action_confirmation.ActionConfirmationRegistry()
+    monkeypatch.setattr(action_confirmation, "_REGISTRY", registry)
+    monkeypatch.setattr(runtime_settings, "runtime_approval_mode", lambda: "all")
+    calls = []
+
+    class Installed(Measure):
+        async def execute(self, params, context):
+            calls.append(self.given(params))
+            return await super().execute(params, context)
+
+    engine = CapabilityEngine()
+    assert engine.register_skill(Installed)
+    get = ServiceContainer.get
+    monkeypatch.setattr(ServiceContainer, "get", lambda name, *args, **kwargs:
+                        engine if name == "capability_engine" else get(name, *args, **kwargs))
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+
+    async def request(said):
+        turn = TurnOutcome()
+        with _owned_turn(turn.turn_id), bind_turn(turn):
+            response = await chat_registered_binding.run_registered_binding(said)
+        assert response is not None
+        return json.loads(response.body)
+
+    challenge = await request(REQUEST)
+    assert challenge["status"] == "approval_required" and not challenge["response"]
+    registry.authorize(challenge["approval"]["challenge_id"])
+    assert (await request(REQUEST.replace("7.", "8.")))["status"] == "approval_required"
+    assert not calls
+    content = await request(REQUEST)
+    assert content["status"] == "bound_operation_observed", content
+    assert content["response"] == "22", content["response"]
+    assert content["live_turn_contract"]["model_generation_used"] is False
+    assert (await request(REQUEST))["status"] == "approval_required"
+    assert calls == [Inputs(z1=7, y0=[29, 8, 5])]

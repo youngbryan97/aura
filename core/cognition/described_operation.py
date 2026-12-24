@@ -106,10 +106,45 @@ def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
     return fits, value
 
 
-def _input_roles(form: type) -> dict[str, str] | None:
+_DEFINITIONS = re.compile(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+", re.I)
+_EQUATES = re.compile(r"\s+(?:is|are)\s+|\s*[:=]\s*", re.I)
+_FIELD = re.compile(r"(?P<quote>`?)(?P<field>[A-Za-z_][A-Za-z_0-9]*)(?P=quote)")
+
+
+def _defined_roles(sentence: str, fields: dict) -> dict[str, str] | None:
+    """Match whole definitions to actual field identifiers in either order."""
+    definitions = {}
+    for clause in _DEFINITIONS.split(sentence):
+        terms = _EQUATES.split(clause)
+        if len(terms) != 2 or not all(terms):
+            return None
+        slots = [(i, parsed["field"]) for i, term in enumerate(terms)
+                 if (parsed := _FIELD.fullmatch(term)) and parsed["field"] in fields]
+        if len(slots) != 1:
+            return None
+        (i, name), = slots
+        phrase = terms[1 - i]
+        if name in definitions or not all(_WORD.fullmatch(word) for word in phrase.split()):
+            return None
+        definitions[name] = phrase
+    return definitions
+
+
+def _field_role(description: str, info: Any) -> str:
+    counted = _COUNT.fullmatch(description.strip().rstrip("."))
+    if counted and info.annotation is int:
+        description = counted[1]
+    return noun_phrase_role(description)
+
+
+def _documented_contract(form: type, description: str) -> tuple[tuple[str, str], dict[str, str]] | None:
     """The whole field description must denote one distinct nominal role."""
     fields = getattr(form, "model_fields", {})
     if not fields or len(fields) > 12 or getattr(form, "wanted", {}) or getattr(form, "one_of", {}):
+        return None
+    directive, boundary, sentence = description.strip().removesuffix(".").partition(".")
+    definitions = _defined_roles(sentence.strip(), fields) if boundary else {}
+    if definitions is None:
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
@@ -119,22 +154,21 @@ def _input_roles(form: type) -> dict[str, str] | None:
             return None
         if info.alias not in (None, name) or info.validation_alias not in (None, name):
             return None
-        description = info.description or ""
-        counted = _COUNT.fullmatch(description.strip().rstrip("."))
-        if counted and info.annotation is int:
-            description = counted[1]
-        role = noun_phrase_role(description)
+        role = _field_role(info.description or "", info) if info.description else ""
+        if name in definitions:
+            declared = _field_role(definitions[name], info)
+            if not declared or (info.description and declared != role):
+                return None
+            role = declared
         if not role or role in roles:
             return None
         roles[role] = name
-    return roles
+    target = _intent(directive)
+    return (target, roles) if target else None
 
 
-def _intent_boundary(said: str, description: str, first_literal: int, last_literal: int) -> tuple[int, int] | None:
+def _intent_boundary(said: str, target: tuple[str, str], first_literal: int, last_literal: int) -> tuple[int, int] | None:
     """Find the entire leading act before any named operand."""
-    target = _intent(description.strip())
-    if target is None:
-        return None
     # Probe only word boundaries in the leading clause. Exactly one prefix
     # must express the registered imperative, including its nominal object.
     endings = [word.end() for word in _WORD.finditer(said[:first_literal])][:16]
@@ -158,10 +192,11 @@ def read_described_arguments(form: type, description: str, said: str, operation:
     exact = _addressed_literals(said)
     if not exact:
         return None
-    roles = _input_roles(form)
-    if roles is None:
+    contract = _documented_contract(form, description)
+    if contract is None:
         return None
-    bounds = _intent_boundary(said, description, exact[0].at[0], exact[-1].at[1])
+    target, roles = contract
+    bounds = _intent_boundary(said, target, exact[0].at[0], exact[-1].at[1])
     if bounds is None:
         return None
     given = _read_operands(form, said, exact, roles, bounds)
@@ -233,9 +268,9 @@ def registered_description_contract(registration: Any, operation: str) -> tuple[
     description = getattr(declaration, "description", "")
     advertised = getattr(registration, "description", "")
     if (not isinstance(description, str) or (advertised and advertised != description) or len(description) > 180
-            or (roles := _input_roles(form)) is None or _intent(description) is None):
+            or (contract := _documented_contract(form, description)) is None):
         return None
-    return form, description, roles
+    return form, description, contract[1]
 
 
 def read_described_reply(

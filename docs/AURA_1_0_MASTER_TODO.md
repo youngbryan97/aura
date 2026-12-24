@@ -314,6 +314,13 @@ builds above predate the changes.
   supported. Tests check complete list binding, a list supplied after a
   clarification, and rejection of a changed or out-of-range value.
   [List binding checks](../tests/test_described_integer_lists.py).
+  A second sentence can map unfamiliar identifiers to roles in either
+  order. A conflict with the registered form stops binding. In an
+  [isolated capability engine test](../tests/test_documented_input_definitions.py)
+  the owner confirms one argument set. A changed number needs its own
+  confirmation, and repeating the original call needs another one.
+  Only the confirmed call runs. The test tool checks that its reported
+  value plus the offset bounds the readings and occurs among them.
   Arbitrary descriptions, unaddressed values, and new action types remain open.
   [Reader](../core/cognition/described_operation.py) ·
   [Tests](../tests/test_described_operation.py).
