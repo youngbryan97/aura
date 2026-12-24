@@ -5958,7 +5958,7 @@ async def test_sandbox_and_its_output_are_one_governed_chat_operation(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("goal_kind", ["storage", "visible_text", "all", "worded"])
+@pytest.mark.parametrize("goal_kind", ["storage", "visible_text", "all", "worded", "table"])
 async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_generation(monkeypatch, goal_kind):
     from hashlib import sha256
 
@@ -5973,7 +5973,12 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
         "<button onclick=\"localStorage.setItem('receipt',f.value);document.body.textContent='Saved'\">Commit</button>"
     )
     # Use a compact literal JSON envelope as the direct request operand.
-    if goal_kind != "storage":
+    if goal_kind == "table":
+        from tests.test_browser_measurements import CAPTION, DOCUMENT
+
+        document = DOCUMENT
+        trial = json.dumps({"document": document, "observation": "table", "caption": CAPTION, "outcome": "remainder"})
+    elif goal_kind != "storage":
         document = (
             "<label>Format<select id='f'><option value='a'>Standard</option>"
             "<option value='b'>Accessible</option></select></label>"
@@ -6017,6 +6022,12 @@ async def test_owner_chat_learns_a_supplied_browser_workflow_without_model_gener
     assert not body["live_turn_contract"]["model_generation_used"]
     result, = seen
     receipt = result["receipt"]
+    if goal_kind == "table":
+        assert result["effect_verified"] and receipt["schema"] == "aura.browser_table_procedure.v1"
+        assert receipt["observation"]["document_sha256"] == sha256(document.encode()).hexdigest()
+        assert receipt["procedure"]["examples"]["outcome"] == "remainder"
+        assert "2 distinct checks" in body["response"] and receipt["receipt_sha256"] in body["response"]
+        return
     assert result["effect_verified"] and receipt["trial_sha256"] == canonical_request_hash(
         spec.model_validate_json(trial).model_dump(mode="json")
     )

@@ -74,6 +74,13 @@ Aura can revise inputs, retain the measured rows for reuse, and append
 a distinguishing measurement supplied in reply to the checked question.
 The forecast itself never becomes a training row.
 
+A named native table in an offline browser document can supply those
+same measurements. Two isolated Chromium contexts must agree on the
+complete visible table. The procedure learner then checks separate
+rows and returns a source-bound receipt. Ambiguous captions, hidden
+rows and merged cells leave the task open.
+[Browser measurement checks](../tests/test_browser_measurements.py)
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body

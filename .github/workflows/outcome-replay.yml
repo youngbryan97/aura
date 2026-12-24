@@ -53,6 +53,8 @@ on:
       - tests/test_spoken_measurements.py
       - core/learning/ordered_observations.py
       - core/learning/tabular_observations.py
+      - core/cognition/browser_table_observation.py
+      - core/skills/browser_measurements.py
       - core/learning/learned_layout.py
       - core/learning/labelled_sequences.py
       - core/learning/object_observations.py
@@ -64,6 +66,7 @@ on:
       - tests/test_kept_procedure_goal.py
       - tests/test_ordered_observations.py
       - tests/test_tabular_observations.py
+      - tests/test_browser_measurements.py
       - tests/test_learned_layout.py
       - tests/test_layout_inquiry.py
       - tests/test_labelled_sequences.py
@@ -124,7 +127,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/browser-trial-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-browser.xml \
             tests/test_browser_observation_trials.py tests/test_scaled_pixel_trials.py tests/test_palette_pixel_trials.py \
-            tests/test_route_fragments.py tests/test_extra_controls.py
+            tests/test_route_fragments.py tests/test_extra_controls.py tests/test_browser_measurements.py
       - uses: actions/upload-artifact@v4
         with:
           name: outcome-replay

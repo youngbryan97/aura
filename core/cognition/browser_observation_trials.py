@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from core.cognition.browser_surface_observation import READ_SURFACE
+from core.cognition.browser_table_observation import ObservedBrowserTable, READ_TABLE, observed_browser_table
 from core.cognition.finite_trace_acquisition import (
     PublicHistoryInstrument,
     PublicObservation,
@@ -37,7 +38,7 @@ from core.cognition.observed_task_learning import (
 )
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.lockdep import checked_async_lock
-from core.runtime.page_gateway import await_browser_call, get_page_gateway
+from core.runtime.page_gateway import PageScript, await_browser_call, get_page_gateway
 
 _SOURCE = "cognition.browser_observation_trials"
 _ORIGIN = "https://work-experiment.invalid"
@@ -142,7 +143,7 @@ class _Episode:
     def _changed(self, *_: Any) -> None:
         self.changed = True
 
-    async def reset(self) -> PublicObservation:
+    async def open(self) -> None:
         await self.resources.aclose()
         self.context = await self.resources.enter_async_context(self.factory())
         if self.context.pages:
@@ -157,6 +158,9 @@ class _Episode:
             raise TraceReadStopped("outside_trial_document", {})
         self.address = response.url
         self.page.on("framenavigated", self._changed)
+
+    async def reset(self) -> PublicObservation:
+        await self.open()
         sample = await self.observe()
         if sample.reading.terminal == 1:
             raise TraceReadStopped("goal_already_present", {})
@@ -174,12 +178,14 @@ class _Episode:
         if len(self.elements) > 32:
             raise TraceReadStopped("too_many_controls", {})
 
+    async def read_snapshot(self, script: PageScript, arguments: Any) -> Any:
+        self.check_scope()
+        raw = await get_page_gateway().read(self.page, script, arguments, source=_SOURCE)
+        self.check_scope()
+        return raw
+
     async def read(self, *, text_only: bool = False) -> tuple[str, dict[str, _Target], bool]:
-        self.check_scope()
-        raw = await get_page_gateway().read(
-            self.page, READ_SURFACE, None if text_only else self.elements, source=_SOURCE,
-        )
-        self.check_scope()
+        raw = await self.read_snapshot(READ_SURFACE, None if text_only else self.elements)
         if reason := raw.get("reason"):
             raise TraceReadStopped(reason, {})
         if text_only:
@@ -229,6 +235,24 @@ class _Episode:
             return self.reached and await self.read() == (self.reading, self.actions, self.reached)
         await self.page.close()
         return not self.changed and await self.matches_stored_goal()
+
+
+async def observe_trial_table(
+    context_factory: Callable[[], AbstractAsyncContextManager[Any]],
+    load: Callable[[Any], Awaitable[Any]],
+    caption: str, *, max_rows: int, max_columns: int,
+) -> ObservedBrowserTable | None:
+    """Read a table inside the same owned document boundary as workflow trials."""
+    episode = _Episode(context_factory, load, None, None)
+    async with episode.resources:
+        try:
+            await episode.open()
+            raw = await episode.read_snapshot(
+                READ_TABLE, {"caption": caption, "maxRows": max_rows, "maxColumns": max_columns},
+            )
+        except TraceReadStopped:
+            return None
+    return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns)
 
 
 class _PixelEpisode(_Episode):

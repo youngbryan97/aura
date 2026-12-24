@@ -85,8 +85,22 @@ class BrowserPixelSurfaceTrialSpec(_BrowserTrialDocument):
         return read_pixel_goal(value) if isinstance(value, str) else value
 
 
+class BrowserMeasurementSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    observation: Literal["table"]
+    document: str = Field(min_length=1, max_length=30_000)
+    caption: str = Field(min_length=1, max_length=96)
+    outcome: str = Field(min_length=1, max_length=96)
+
+    @field_validator("document")
+    @classmethod
+    def bounded_document(cls, value: str) -> str:
+        return _BrowserTrialDocument.bounded_document(value)
+
+
 _TRIAL = TypeAdapter(BrowserTrialSpec | BrowserSurfaceTrialSpec | BrowserPixelTrialSpec
-                     | BrowserAdaptiveTrialSpec | BrowserPixelSurfaceTrialSpec)
+                     | BrowserAdaptiveTrialSpec | BrowserPixelSurfaceTrialSpec | BrowserMeasurementSpec)
 
 
 def _trial_source(value: str) -> dict[str, Any]:
@@ -110,7 +124,8 @@ class BrowserWorkflowInput(BaseModel):
     trial: Annotated[str, LocatedAction("learn", "in", "browser", "learn", ArgumentType.QUOTED_TEXT)] = Field(
         ..., min_length=1, max_length=60_000,
         description="A visible goal line followed by offline HTML, or JSON containing document and either "
-                    "surface_goal or a storage_key and expected_value, with optional trial bounds.",
+                    "surface_goal or a storage_key and expected_value, with optional trial bounds. "
+                    "For observation=table, name the caption and outcome column.",
     )
 
     @field_validator("trial")
@@ -124,7 +139,8 @@ class BrowserWorkflowSkill(BaseSkill):
     name = "browser_workflow"
     description = ("Learn the controls and state transitions of a supplied offline browser document. "
                    "Discover a route to an explicitly supplied stored record, visible surface state or measured "
-                   "pixel region and verify it in a fresh isolated context. Pixel trials discover locations in screenshots.")
+                   "pixel region and verify it in a fresh isolated context. "
+                   "A named measurement table can supply examples for a checked numerical procedure.")
     input_model = BrowserWorkflowInput
     effect_scope = "sandboxed_compute"
     timeout_seconds = 150.0
@@ -149,6 +165,10 @@ class BrowserWorkflowSkill(BaseSkill):
         params = BrowserWorkflowInput.model_validate(params)
         supplied = _trial_source(params.trial)
         spec = _TRIAL.validate_python(supplied)
+        if isinstance(spec, BrowserMeasurementSpec):
+            from core.skills.browser_measurements import learn_browser_measurements
+
+            return await learn_browser_measurements(spec.document, spec.caption, spec.outcome)
         instrument = None
         if isinstance(spec, BrowserTrialSpec):
             goal_args = {"storage_key": spec.storage_key, "expected_value": spec.expected_value}

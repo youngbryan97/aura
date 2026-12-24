@@ -8201,20 +8201,20 @@
       "scope": "<module>._Episode.attempt"
     },
     {
-      "callee": "core.runtime.page_gateway.get_page_gateway().read",
-      "canonical_owner": false,
-      "category": "page_gateway",
-      "count": 1,
-      "path": "core/cognition/browser_observation_trials.py",
-      "scope": "<module>._Episode.read"
-    },
-    {
       "callee": "core.runtime.page_gateway.get_page_gateway().new_page",
       "canonical_owner": false,
       "category": "page_gateway",
       "count": 1,
       "path": "core/cognition/browser_observation_trials.py",
-      "scope": "<module>._Episode.reset"
+      "scope": "<module>._Episode.open"
+    },
+    {
+      "callee": "core.runtime.page_gateway.get_page_gateway().read",
+      "canonical_owner": false,
+      "category": "page_gateway",
+      "count": 1,
+      "path": "core/cognition/browser_observation_trials.py",
+      "scope": "<module>._Episode.read_snapshot"
     },
     {
       "callee": "<page_gateway>.go_to",
@@ -17594,6 +17594,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "2053149bd1373029fb858947b313390609087c2b879b940a32e94d7b6fbe4ee2",
+  "inventory_sha256": "06548c59ad9039b14e3d0bcdd8cb7c289960da3b81d2bc3aaa7e8ff3c268c4f4",
   "schema_version": 1
 }
