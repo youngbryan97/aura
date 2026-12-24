@@ -95,8 +95,40 @@ def test_a_definition_cannot_replace_a_declaration_or_supply_a_user_value():
     assert not gap and resumed.arguments == {"z1": 7, "y0": [29, 8, 5]}
 
 
+@pytest.mark.parametrize(("amount", "expected"), [("seven", 7), ("ninety-nine", 99), ("one hundred and seven", 107)])
+def test_documented_roles_bind_full_spoken_cardinals(amount, expected):
+    tool = registration()
+    words = REQUEST.removesuffix("7.") + amount + "."
+    asked, = read_operations(words, {tool.name: tool})
+    assert asked.arguments == {"z1": expected, "y0": [29, 8, 5]}
+    assert asked.pending is None
+
+
+@pytest.mark.parametrize("ambiguous", [
+    "about seven", "seven or eight", "seven point one", "7 point one", "seven to fourteen",
+    "two hundred and one", "negative eight", "seven and a half", "‘seven’",
+])
+def test_a_spoken_quantity_cannot_fill_a_scalar_if_surrounded_by_uncertainty_or_outside_its_type(ambiguous):
+    tool = registration()
+    words = REQUEST.removesuffix("7.") + ambiguous + "."
+    assert not read_operations(words, {tool.name: tool})
+
+
+def test_a_bare_spoken_reply_uses_the_type_of_the_retained_question():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    tool = registration()
+    item, = read_operations("Compute a load index with crate readings [29, 8, 5].", {tool.name: tool})
+    filled, _, gap = _advance_operation(item, "Twenty-seven.")
+    assert not gap and filled.arguments == {"z1": 27, "y0": [29, 8, 5]}
+    for unsafe in ("twenty-seven?", "twenty or seven", "twenty-seven. Send it.", "Two hundred and one"):
+        unresolved, _, _ = _advance_operation(item, unsafe)
+        assert not unresolved or unresolved.arguments is None
+
+
 @pytest.mark.asyncio
-async def test_installed_runtime_implementation_runs_through_the_capability_engine(tmp_path, monkeypatch):
+@pytest.mark.parametrize("wording", [REQUEST, REQUEST.removesuffix("7.") + "seven."])
+async def test_installed_runtime_implementation_runs_through_the_capability_engine(tmp_path, monkeypatch, wording):
     import json
 
     from core.capability_engine import CapabilityEngine
@@ -132,14 +164,14 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
         assert response is not None
         return json.loads(response.body)
 
-    challenge = await request(REQUEST)
+    challenge = await request(wording)
     assert challenge["status"] == "approval_required" and not challenge["response"]
     registry.authorize(challenge["approval"]["challenge_id"])
     assert (await request(REQUEST.replace("7.", "8.")))["status"] == "approval_required"
     assert not calls
-    content = await request(REQUEST)
+    content = await request(wording)
     assert content["status"] == "bound_operation_observed", content
     assert content["response"] == "22", content["response"]
     assert content["live_turn_contract"]["model_generation_used"] is False
-    assert (await request(REQUEST))["status"] == "approval_required"
+    assert (await request(wording))["status"] == "approval_required"
     assert calls == [Inputs(z1=7, y0=[29, 8, 5])]

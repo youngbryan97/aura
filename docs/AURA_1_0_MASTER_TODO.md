@@ -405,6 +405,12 @@ builds above predate the changes.
   supported. Tests check complete list binding, a list supplied after a
   clarification, and rejection of a changed or out-of-range value.
   [List binding checks](../tests/test_described_integer_lists.py).
+  Precise spoken cardinals can fill the same typed roles as digits.
+  Their spans remain in the utterance. A range, approximation, or value
+  outside the declared schema leaves the operand open. The runtime
+  test covers a changed amount after an approval and requires a fresh
+  approval before running it.
+  [Spoken operand checks](../tests/test_documented_input_definitions.py)
   A second sentence can map unfamiliar identifiers to roles in either
   order. A conflict with the registered form stops binding. In an
   [isolated capability engine test](../tests/test_documented_input_definitions.py)

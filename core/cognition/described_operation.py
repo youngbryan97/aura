@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from typing import Annotated, Any, get_args, get_origin
 
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
-from core.cognition.values_in_words import exact_in
+from core.cognition.values_in_words import apart, exact_in
 from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
 from core.language.action_authority import action_source
 from core.runtime.pending_arguments import PendingArguments
@@ -106,6 +106,25 @@ def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
     return fits, value
 
 
+def _with_spoken_numbers(said: str, written: tuple[Held, ...]) -> tuple[Held, ...]:
+    from core.voice.duplex.spoken_form import spoken_integer_spans
+
+    quoted = action_source(said).quoted
+    occupied = (*quoted, *(one.at for one in written))
+    spoken = [Held(str(value), "number", "number", "what was said", (start, end))
+              for start, end, value in spoken_integer_spans(said)
+              if all(apart((start, end), span) for span in occupied)]
+    if not spoken:
+        return written
+    expanded = tuple(sorted((*written, *spoken), key=lambda one: one.at))
+    for left, right in zip(expanded, expanded[1:]):
+        if left.sort == right.sort == "number" and re.fullmatch(
+            r"\s*(?:point|to|or|through|over|[./])\s*", said[left.at[1]:right.at[0]], re.I,
+        ):
+            return written
+    return expanded
+
+
 _DEFINITIONS = re.compile(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+", re.I)
 _EQUATES = re.compile(r"\s+(?:is|are)\s+|\s*[:=]\s*", re.I)
 _FIELD = re.compile(r"(?P<quote>`?)(?P<field>[A-Za-z_][A-Za-z_0-9]*)(?P=quote)")
@@ -189,17 +208,23 @@ def read_described_arguments(form: type, description: str, said: str, operation:
     if len(said) > 1200 or len(description) > 180 or not action_source(said).allows(0, len(said)):
         return None
     # Read only literals in the current utterance. A quote supplies data.
-    exact = _addressed_literals(said)
-    if not exact:
+    written = _addressed_literals(said)
+    literals = written or _with_spoken_numbers(said, written)
+    if not literals:
         return None
     contract = _documented_contract(form, description)
     if contract is None:
         return None
     target, roles = contract
-    bounds = _intent_boundary(said, target, exact[0].at[0], exact[-1].at[1])
-    if bounds is None:
-        return None
-    given = _read_operands(form, said, exact, roles, bounds)
+    def bind(values: tuple[Held, ...]) -> dict[str, Any] | None:
+        bounds = _intent_boundary(said, target, values[0].at[0], values[-1].at[1])
+        return _read_operands(form, said, values, roles, bounds) if bounds is not None else None
+
+    given = bind(literals)
+    if given is None and written:
+        expanded = _with_spoken_numbers(said, written)
+        if expanded != written:
+            given = bind(expanded)
     if given is None:
         return None
     missing = frozenset(name for name, info in form.model_fields.items() if info.is_required() and name not in given)
@@ -273,13 +298,10 @@ def registered_description_contract(registration: Any, operation: str) -> tuple[
     return form, description, contract[1]
 
 
-def read_described_reply(
+def _read_reply(
     form: type, roles: dict[str, str], pending: PendingArguments, said: str,
+    exact: tuple[Held, ...],
 ) -> dict[str, Any]:
-    """Read a reply to a retained question using the same nominal roles."""
-    if not said.strip() or len(said) > 1200 or said.rstrip().endswith("?"):
-        return {}
-    exact = _addressed_literals(said)
     if not exact:
         return {}
     first, *rest = exact
@@ -292,3 +314,17 @@ def read_described_reply(
     if not action_source(said).allows(0, len(said)):
         return {}
     return _read_operands(form, said, exact, roles, (0, len(said))) or {}
+
+
+def read_described_reply(
+    form: type, roles: dict[str, str], pending: PendingArguments, said: str,
+) -> dict[str, Any]:
+    """Read a reply to a retained question using the same nominal roles."""
+    if not said.strip() or len(said) > 1200 or said.rstrip().endswith("?"):
+        return {}
+    exact = _addressed_literals(said)
+    written = _read_reply(form, roles, pending, said, exact)
+    if written:
+        return written
+    expanded = _with_spoken_numbers(said, exact)
+    return _read_reply(form, roles, pending, said, expanded) if expanded != exact else {}
