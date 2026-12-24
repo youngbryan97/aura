@@ -11,9 +11,11 @@ import re
 from fractions import Fraction
 
 from core.language.quantity_relations import require_point_observations
+from core.learning.semantic_program_ir import MAX_SEMANTIC_SEQUENCE_ITEMS
 
 type Scalar = int | bool | Fraction
-type NamedValues = dict[str, Scalar]
+type ObservationValue = Scalar | tuple[int, ...]
+type NamedValues = dict[str, ObservationValue]
 
 _CONDITION = re.compile(r"\b(?:when|if)\s+", re.IGNORECASE)
 _CONJUNCTION = re.compile(r"(?:\s+and\s+|\s*[,;]\s*)", re.IGNORECASE)
@@ -21,9 +23,12 @@ _ARROW = re.compile(r"(?:->|=>|→)")
 _LINE_CONTINUATION = re.compile(r"\s*(?:(?:and|or)\b|[,;])", re.IGNORECASE)
 _WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
 _LABEL = re.compile(rf"{_WORD}(?: {_WORD}){{0,5}}")
+_INTEGER = r"[+-]?[0-9]{1,10}"
+_SEQUENCE = re.compile(rf"\[\s*(?:{_INTEGER}\s*(?:,\s*{_INTEGER}\s*){{0,{MAX_SEMANTIC_SEQUENCE_ITEMS - 1}}})?\]")
 _COPULA = re.compile(
     rf"(?:the\s+)?(?P<label>{_WORD}(?:\s+{_WORD}){{0,5}})"
-    r"(?:\s+(?:is|are|was|were)\s+|\s*[:=]\s*)(?P<value>[+-]?[0-9]{1,10}(?:\.[0-9]{1,10}|/[0-9]{1,10})?|true|false)",
+    r"(?:\s+(?:is|are|was|were)\s+|\s*[:=]\s*)"
+    rf"(?P<value>{_SEQUENCE.pattern}|{_INTEGER}(?:\.[0-9]{{1,10}}|/[0-9]{{1,10}})?|true|false)",
     re.IGNORECASE,
 )
 _SENTENCE_PERIOD = re.compile(r"(?<![0-9])\.|\.(?![0-9])")
@@ -36,15 +41,23 @@ def valid_label(label: object) -> bool:
             and _LOGICAL_WORDS.isdisjoint(label.split()))
 
 
-def _valued_clause(clause: str, *, exact_rational: bool = False) -> tuple[str, Scalar]:
+def _valued_clause(
+    clause: str, *, exact_rational: bool = False, allow_sequences: bool = False,
+) -> tuple[str, ObservationValue]:
     read = _COPULA.fullmatch(clause.strip())
     if read is None:
         number = "an exact number" if exact_rational else "a whole number"
-        raise ValueError(f"Each observation needs a named value stated as {number} or a Boolean.")
+        kinds = f"{number}, a Boolean or a bracketed integer sequence" if allow_sequences else f"{number} or a Boolean"
+        raise ValueError(f"Each observation needs a named value stated as {kinds}.")
     label = " ".join(read["label"].casefold().split())
     if not valid_label(label):
         raise ValueError("Each observed value needs a single unambiguous name.")
     value = read["value"].casefold()
+    if value.startswith("["):
+        if not allow_sequences:
+            raise ValueError("This observation needs a scalar value.")
+        items = value[1:-1].strip()
+        return label, tuple(map(int, items.split(","))) if items else ()
     if value in {"true", "false"}:
         return label, value == "true"
     if "." in value or "/" in value:
@@ -58,7 +71,13 @@ def _valued_clause(clause: str, *, exact_rational: bool = False) -> tuple[str, S
     return label, int(value)
 
 
-def observation_periods(text: str) -> tuple[int, ...]:
+def _hide_sequence_punctuation(text: str, allow_sequences: bool) -> str:
+    if allow_sequences:
+        return _SEQUENCE.sub(lambda match: "0" * len(match[0]), text)
+    return text
+
+
+def observation_periods(text: str, *, allow_sequences: bool = False) -> tuple[int, ...]:
     """Find explicit periods, or line breaks after a complete named observation."""
     periods = tuple(match.start() for match in _SENTENCE_PERIOD.finditer(text))
     boundaries = set(periods)
@@ -74,7 +93,7 @@ def observation_periods(text: str) -> tuple[int, ...]:
                 or not text[last:newline.start()].strip()):
             continue
         try:
-            _read_observation(text[last:newline.start()].strip(), exact_rational=True)
+            _read_observation(text[last:newline.start()].strip(), exact_rational=True, allow_sequences=allow_sequences)
         except ValueError:
             continue
         boundaries.add(newline.end() - 1)
@@ -82,11 +101,17 @@ def observation_periods(text: str) -> tuple[int, ...]:
     return tuple(sorted(boundaries))
 
 
-def read_named_values(text: str, *, exact_rational: bool = False) -> NamedValues:
+def read_named_values(text: str, *, exact_rational: bool = False, allow_sequences: bool = False) -> NamedValues:
     """Read an exact conjunction of named values, allowing a final period."""
     values: NamedValues = {}
-    for clause in _CONJUNCTION.split(text.strip().removesuffix(".")):
-        label, value = _valued_clause(clause, exact_rational=exact_rational)
+    source = text.strip().removesuffix(".")
+    layout = _hide_sequence_punctuation(source, allow_sequences)
+    start = 0
+    for boundary in (*_CONJUNCTION.finditer(layout), None):
+        stop = boundary.start() if boundary else len(source)
+        label, value = _valued_clause(source[start:stop], exact_rational=exact_rational, allow_sequences=allow_sequences)
+        if boundary:
+            start = boundary.end()
         if label in values:
             raise ValueError(f"The value for {label!r} was given twice.")
         values[label] = value
@@ -112,7 +137,7 @@ def named_value_spans(text: str) -> dict[str, tuple[int, int]]:
     return spans
 
 
-def split_conditional(sentence: str) -> tuple[str, str]:
+def split_conditional(sentence: str, *, allow_sequences: bool = False) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
     condition = tuple(_CONDITION.finditer(sentence))
     arrows = tuple(_ARROW.finditer(sentence))
@@ -126,28 +151,26 @@ def split_conditional(sentence: str) -> tuple[str, str]:
     marker, = condition
     if marker.start() == 0:
         trailing = sentence[marker.end():]
-        candidates = []
-        for comma in re.finditer(",", trailing):
-            earlier, later = trailing[:comma.start()], trailing[comma.end():]
-            try:
-                read_named_values(earlier, exact_rational=True)
-            except ValueError:
-                continue
-            if "," not in later:
-                candidates.append((earlier, later))
-        if len(candidates) != 1:
+        boundary = _hide_sequence_punctuation(trailing, allow_sequences).rfind(",")
+        if boundary < 0:
             raise ValueError("A condition before its outcome needs one identifiable comma boundary.")
-        inputs, output = candidates[0]
+        inputs, output = trailing[:boundary], trailing[boundary + 1:]
+        try:
+            read_named_values(inputs, exact_rational=True, allow_sequences=allow_sequences)
+        except ValueError as exc:
+            raise ValueError("A condition before its outcome needs one identifiable comma boundary.") from exc
     else:
         inputs = sentence[marker.end():]
         output = sentence[:marker.start()].strip().removesuffix(",")
     return inputs, output
 
 
-def _read_observation(sentence: str, *, exact_rational: bool = False) -> tuple[NamedValues, str, Scalar]:
-    inputs, output = split_conditional(sentence)
-    values = read_named_values(inputs, exact_rational=exact_rational)
-    label, value = _valued_clause(output, exact_rational=exact_rational)
+def _read_observation(
+    sentence: str, *, exact_rational: bool = False, allow_sequences: bool = False,
+) -> tuple[NamedValues, str, ObservationValue]:
+    inputs, output = split_conditional(sentence, allow_sequences=allow_sequences)
+    values = read_named_values(inputs, exact_rational=exact_rational, allow_sequences=allow_sequences)
+    label, value = _valued_clause(output, exact_rational=exact_rational, allow_sequences=allow_sequences)
     if label in values:
         raise ValueError("The outcome cannot also name one of its own inputs.")
     return values, label, value
@@ -155,19 +178,23 @@ def _read_observation(sentence: str, *, exact_rational: bool = False) -> tuple[N
 
 def read_observations(
     text: str, *, max_inputs: int, max_rows: int, exact_rational: bool = False, min_rows: int = 4,
+    allow_sequences: bool = False,
 ) -> tuple[
-    tuple[str, ...], str, list[dict[str, list[Scalar] | Scalar]],
+    tuple[str, ...], str, list[dict[str, list[ObservationValue] | ObservationValue]],
 ]:
     """Align every observation by field name, or decline the whole source."""
     require_point_observations(text)
     body = text.strip().removesuffix(".")
-    boundaries = observation_periods(body)
+    boundaries = observation_periods(body, allow_sequences=allow_sequences)
     sentences = [body[start:stop] for start, stop in zip(
         (0, *(point + 1 for point in boundaries)), (*boundaries, len(body)), strict=True,
     )]
     if not min_rows <= len(sentences) <= max_rows:
         raise ValueError(f"Supply {min_rows} to {max_rows} observations in separate sentences.")
-    examples = [_read_observation(sentence.strip(), exact_rational=exact_rational) for sentence in sentences]
+    examples = [
+        _read_observation(sentence.strip(), exact_rational=exact_rational, allow_sequences=allow_sequences)
+        for sentence in sentences
+    ]
     first, outcome, _ = examples[0]
     fields = tuple(sorted(first))
     if not 1 <= len(fields) <= max_inputs:

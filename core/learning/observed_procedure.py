@@ -84,7 +84,7 @@ def _rows(payload: Any) -> tuple[TaskInstance, ...]:
     return tuple(rows)
 
 
-def read_procedure_examples(text: str) -> tuple[dict[str, Any], dict]:
+def read_procedure_examples(text: str, *, allow_sequences: bool = False) -> tuple[dict[str, Any], dict]:
     """Bind a whole prose source to measured roles before proposing a program."""
     from core.language.quantity_relations import require_point_observations
     from core.learning.measurement_roles import observed_measurements
@@ -92,12 +92,21 @@ def read_procedure_examples(text: str) -> tuple[dict[str, Any], dict]:
     require_point_observations(text)
     source = {}
     try:
-        fields, outcome, rows = read_observations(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS)
+        fields, outcome, rows = read_observations(
+            text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS, allow_sequences=allow_sequences,
+        )
     except ValueError:
+        if "[" in text or "]" in text:
+            # A broken sequence cannot supply separate observed numbers.
+            raise
         fields, outcome, rows, source = observed_measurements(text, max_inputs=3, max_rows=2 * MAX_ROWS)
-    if any(type(row["output"]) is not int or any(type(value) is not int for value in row["inputs"]) for row in rows):
-        raise ValueError("The procedure engine takes whole-number prose observations.")
-    return partition_named_rows(fields, outcome, rows), source
+    serialized = []
+    for row in rows:
+        serialized.append({
+            "inputs": [semantic_value_to_json(value) for value in row["inputs"]],
+            "output": semantic_value_to_json(row["output"]),
+        })
+    return partition_named_rows(fields, outcome, serialized), source
 
 
 def partition_named_rows(fields: tuple[str, ...], outcome: str, rows: list[dict]) -> dict[str, Any]:
@@ -397,17 +406,17 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
         if text.lstrip().startswith(("{", "[")):
             raise
         if not apply:
-            request, _ = read_procedure_examples(text)
+            request, _ = read_procedure_examples(text, allow_sequences=True)
         elif isinstance(retained_artifact, dict):
             examples = retained_artifact.get("examples")
             if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
                 raise ValueError("A procedure needs retained input names to accept a prose application.") from None
             _partitions(examples)
             fields = examples["fields"]
-            values = read_named_values(text)
+            values = read_named_values(text, allow_sequences=True)
             if values.keys() != set(fields):
                 raise ValueError("The new statement must account for each retained input name.") from None
-            request = {"schema": INPUTS_SCHEMA, "inputs": [values[name] for name in fields]}
+            request = {"schema": INPUTS_SCHEMA, "inputs": [semantic_value_to_json(values[name]) for name in fields]}
         else:
             raise
     if retained_artifact is None:

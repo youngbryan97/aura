@@ -224,7 +224,11 @@ builds above predate the changes.
   the same principal and replays its evidence before using the new inputs.
   Fresh inputs produce a prediction. The result for such inputs still
   needs an observation to confirm it.
-  [Chat procedure checks](../tests/test_chat_observed_procedure.py)
+  Named observations can include bracketed integer lists alongside
+  individual numbers. The same worker checks lookup and reordering on
+  separate measurements, including an empty list and a wrapped list.
+  [Chat procedure checks](../tests/test_chat_observed_procedure.py) ·
+  [Sequence checks](../tests/test_observed_sequence_procedures.py)
 
 - A successful partial exploration can now guide a later browser trial.
   Only fingerprints of observed readings and actions are retained under
