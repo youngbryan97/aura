@@ -69,6 +69,23 @@ def _operation_snapshot(
     """Keep the observed arguments and scope of an admitted continuation."""
     form = form_of(registration, load_class=False) or form_of(registration)
     target = resolve_skill_target(registration)
+    from core.cognition.described_operation import registered_description_contract
+
+    if observation is None and not options and (contract := registered_description_contract(registration, operation)):
+        described_form, description, roles = contract
+        if (described_form is not form or arguments.keys() - form.model_fields.keys()
+                or missing != frozenset(name for name, info in form.model_fields.items()
+                                       if info.is_required() and name not in arguments)):
+            return None
+        return {
+            "session": _continuation_scope(session_id),
+            "schema": canonical_request_hash(form.model_json_schema()),
+            "contract_version": getattr(registration, "contract_version", "1"),
+            "implementation": getattr(registration, "source_sha256", ""),
+            "operation": operation, "scope": "pure_compute",
+            "observed": dict(arguments), "missing": sorted(missing),
+            "description_contract": canonical_request_hash({"description": description, "roles": roles}),
+        }
     registered_file = form is FileOpInput and (target is FileOperationSkill or isinstance(target, FileOperationSkill))
     owned_query = any(isinstance(rule, OwnedCollectionQuery) and rule.operation == operation
                       for info in getattr(form, "model_fields", {}).values() for rule in info.metadata)
@@ -373,7 +390,16 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
         return None, [], "The capability cannot accept the requested inputs."
     target = resolve_skill_target(reading.registration)
     selector, _ = action_field_and_default(target)
-    supplied = _supplied_values(form, pending, said, selector=selector)
+    from core.cognition.described_operation import (
+        question_for_roles,
+        read_described_reply,
+        registered_description_contract,
+    )
+
+    described = (registered_description_contract(reading.registration, pending.operation)
+                 if reading.effect_scope == "pure_compute" and reading.observation is None and not pending.operation_options else None)
+    supplied = (read_described_reply(form, described[2], pending, said) if described
+                else _supplied_values(form, pending, said, selector=selector))
     schedules = [rule for info in form.model_fields.values() for rule in info.metadata
                  if isinstance(rule, ScheduledDelivery) and rule.operation == pending.operation]
     if schedules and pending.missing - supplied.keys():
@@ -404,13 +430,13 @@ def _advance_operation(reading: _OperationReading, said: str) -> tuple[_Operatio
         options = frozenset()
     if missing:
         fields = ", ".join(field.replace("_", " ") for field in sorted(missing))
-        question = f"What should Aura use for {fields}?"
+        question = question_for_roles(described[2], missing) if described else f"What should Aura use for {fields}?"
         if options and selector in missing:
             question += " Choose " + " or ".join(sorted(options)) + "."
         waiting = PendingArguments(operation, given, missing, question, operation_options=options)
         return replace(reading, operation=operation, effect_scope=scope, pending=waiting), sorted(values), ""
     arguments, failure = _validated_skill_arguments(reading.registration, given=given, inquiry="")
-    if (arguments is None or declared_action_name(target, arguments) != operation
+    if (arguments is None or (not described and declared_action_name(target, arguments) != operation)
             or any(not _same_constant(arguments.get(key), value) for key, value in given.items())):
         return None, [], failure or "The answer changed an input the original request had already established."
     return replace(reading, operation=operation, effect_scope=scope, arguments=arguments, pending=None), sorted(values), ""

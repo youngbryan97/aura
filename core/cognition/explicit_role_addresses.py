@@ -7,8 +7,9 @@ from collections.abc import Collection, Sequence
 from typing import Any
 
 from core.cognition.units_asked_about import nominal_role
-from core.cognition.what_each_input_is import _back, _in_plain_words, _read_as_asked, _written_in, Held
+from core.cognition.what_each_input_is import _back, _in_plain_words, _read_as_asked, _written_in, _role_words, Held
 from core.language.action_authority import action_source
+from core.language.english_grammar import parse
 from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates
 
 # These delimit coordinated or prepositional operands. The nouns are supplied
@@ -22,7 +23,21 @@ def noun_phrase_role(phrase: str) -> str:
     phrase = _ARTICLE.sub("", phrase.strip().rstrip(".").strip())
     if not phrase or len(phrase) > 160:
         return ""
-    return nominal_role(f"Which {phrase}?")
+    # A field description can contain a noun that the interrogative
+    # grammar mistags as a verb. Recheck its whole phrase as a subject.
+    if role := nominal_role(f"Which {phrase}?"):
+        return role
+    document = parse(f"The {phrase} is specified.")
+    if not document:
+        return ""
+    subject = [word for word in document if word.dep_ == "nsubjpass" and word.head.lemma_ == "specify"
+               and word.pos_ == "NOUN"]
+    if len(subject) != 1:
+        return ""
+    words = _role_words(subject[0])
+    if (set(words) != set(document[1:-3]) or any(word.dep_ not in {"amod", "compound"} for word in words[:-1])):
+        return ""
+    return " ".join(word.lemma_.casefold() for word in words)
 
 
 def directed_document(said: str) -> tuple[Any, Any, int] | None:

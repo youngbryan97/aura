@@ -239,6 +239,20 @@ builds above predate the changes.
   The reader looks back up to thirteen exchanges and withholds a result
   when a note block could be truncated. Signed verification remains open.
 
+- A registered computation can supply a complete imperative and distinct
+  field descriptions without a taught input reader. The new reader induces
+  a nominal role for each scalar field, checks the exact supplied literals
+  against that contract, and uses the ordinary operation route. The
+  separately authored [development cases](../tests/fixtures/description_binding.json)
+  contain six complete requests, two incomplete ones and five denials.
+  The initial reader got two complete and one incomplete request right.
+  Subsequent development on those cases gives a regression test, with
+  additional numeric, ambiguous scope and retained question checks.
+  Explicitly addressed strings and numbers are supported. Arbitrary
+  descriptions, unaddressed values, and new action types remain open.
+  [Reader](../core/cognition/described_operation.py) ·
+  [Tests](../tests/test_described_operation.py).
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

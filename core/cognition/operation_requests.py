@@ -666,6 +666,10 @@ def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationRead
                 managed_commands.append(prefix)
                 if launcher := field.get("auraModuleLauncher"):
                     managed_commands.append((launcher, "-m", *prefix))
+    if not readings:
+        # A tool with no taught input reader can still have a complete
+        # grammatical contract in its registered documentation.
+        readings = _read_documented_computation(said, catalog)
     if managed_commands:
         # A proved registered operation owns its exact executable form. A
         # generic executor cannot bypass its identity and scope checks.
@@ -678,6 +682,40 @@ def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationRead
             )
         ]
     return readings
+
+
+def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[OperationReading]:
+    """Offer one newly read computation through the ordinary operation checks."""
+    from core.cognition.described_operation import read_described_arguments, registered_description_contract
+    from core.cognition.invoking_herself import _validated_skill_arguments
+    from core.conversation.request_coverage import markdown_fences
+    from core.runtime.structured_input import extract_supplied_material
+    from core.skills.action_scope import action_effect_scope, declared_action_name, resolve_skill_target
+
+    if (len(said) > 1200 or not any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said))
+            or markdown_fences(said) or extract_supplied_material(said).has_material):
+        return []
+    candidates: list[OperationReading] = []
+    for name, registration in catalog.items():
+        contract = registered_description_contract(registration, name)
+        if contract is None:
+            continue
+        form, description, _ = contract
+        target = resolve_skill_target(registration)
+        read = read_described_arguments(form, description, said, name)
+        if read is None:
+            continue
+        if read.pending is not None:
+            candidates.append(OperationReading(name, registration, name, "pure_compute", None,
+                                               read.pending.question, read.pending))
+            continue
+        arguments, _ = _validated_skill_arguments(registration, given=read.arguments, inquiry="")
+        if arguments is None:
+            continue
+        scope = action_effect_scope(target, declared_action_name(target, arguments), "pure_compute", arguments=arguments)
+        if scope == "pure_compute":
+            candidates.append(OperationReading(name, registration, name, scope, arguments, ""))
+    return candidates if len(candidates) == 1 else []
 
 
 _SCOPED_OPERATION_EFFECTS = frozenset({"read_only", "pure_compute", "external_io"})

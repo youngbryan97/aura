@@ -1,0 +1,213 @@
+"""Acquire conservative input contracts from an unfamiliar capability's own documentation."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
+from core.cognition.what_each_input_is import _could_be, _role_words, _semantic_type, held_in, Held
+from core.cognition.values_in_words import exact_in
+from core.language.action_authority import action_source
+from core.runtime.pending_arguments import PendingArguments
+
+# Separators between explicitly named arguments. Schema-specific nouns and
+# values come only from the registration and the current utterance.
+_JOIN = re.compile(r"^\s*(?:(?:,|\band\b|\bwith\b|\busing\b|\bfor\b)\s*)+", re.I)
+_AFTER = re.compile(r"\s+(?:as|for)\s+", re.I)
+_NEXT = re.compile(r"\s*(?:,|\band\b|\bwith\b|\busing\b)\s*", re.I)
+_POLITE = re.compile(r"^(?:(?:please\b|(?:could|can|would|will) you\b)\s+)+", re.I)
+_OF = re.compile(r"\s+of$", re.I)
+_COUNT = re.compile(r"^(?:the )?number of (.+)$", re.I)
+_WORD = re.compile(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*", re.UNICODE)
+
+
+@dataclass(frozen=True, slots=True)
+class DescriptionReading:
+    arguments: dict[str, Any]
+    pending: PendingArguments | None = None
+
+
+def _intent(phrase: str) -> tuple[str, str] | None:
+    """A complete imperative with one nominal object."""
+    phrase = phrase.strip()
+    if not action_source(phrase).allows(0, len(phrase)):
+        return None
+    # Reframe conventional polite direction as the imperative it contains.
+    # The entire remaining phrase still has to pass the grammar.
+    phrase = _POLITE.sub("", phrase)
+    frame = directed_document(phrase.rstrip(".?!") + ".")
+    if frame is None:
+        return None
+    document, root, _ = frame
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"} and word.pos_ == "NOUN"]
+    if len(objects) != 1:
+        return None
+    noun, = objects
+    terms = _role_words(noun)
+    if any(word.dep_ not in {"compound", "amod"} for word in terms[:-1]):
+        return None
+    covered = {root.i, *(word.i for word in terms)}
+    covered.update(word.i for word in noun.children if word.dep_ == "det" and "Art" in word.morph.get("PronType"))
+    # Syntactic subjects and modal auxiliaries of the direct request.
+    covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"} and (
+        word.lower_ == "please" or word.lower_ == "you" or word.tag_ == "MD"
+    ))
+    if any(word.i not in covered and not (word.is_punct or word.is_space) for word in document):
+        return None
+    role = " ".join(word.lemma_.casefold() for word in terms)
+    return root.lemma_.casefold(), role
+
+
+def _input_roles(form: type) -> dict[str, str] | None:
+    """The whole field description must denote one distinct nominal role."""
+    fields = getattr(form, "model_fields", {})
+    if not fields or len(fields) > 12 or getattr(form, "wanted", {}) or getattr(form, "one_of", {}):
+        return None
+    roles: dict[str, str] = {}
+    for name, info in fields.items():
+        # Literal scalars can be checked against the original field type
+        # and bounds. An object or action selector needs a different reader.
+        if info.annotation not in (str, int, float) or _semantic_type(info) is not None or info.default_factory is not None:
+            return None
+        if info.alias not in (None, name) or info.validation_alias not in (None, name):
+            return None
+        description = info.description or ""
+        counted = _COUNT.fullmatch(description.strip().rstrip("."))
+        if counted and info.annotation is int:
+            description = counted[1]
+        role = noun_phrase_role(description)
+        if not role or role in roles:
+            return None
+        roles[role] = name
+    return roles
+
+
+def _intent_boundary(said: str, description: str, first_literal: int, last_literal: int) -> tuple[int, int] | None:
+    """Find the entire leading act before any named operand."""
+    target = _intent(description.strip())
+    if target is None:
+        return None
+    # Probe only word boundaries in the leading clause. Exactly one prefix
+    # must express the registered imperative, including its nominal object.
+    endings = [word.end() for word in _WORD.finditer(said[:first_literal])][:16]
+    matches = [end for end in endings if _intent(said[:end]) == target]
+    if len(matches) == 1:
+        return matches[0], len(said)
+    if matches:
+        return None
+    # A fronted group of operands can precede its complete directive.
+    # Its comma is a boundary, and the full suffix must denote the act.
+    front = [last_literal + mark.start() for mark in re.finditer(",", said[last_literal:])]
+    after = [at for at in front if _intent(said[at+1:]) == target]
+    return (0, after[0]) if len(after) == 1 and _JOIN.match(said) else None
+
+
+def read_described_arguments(form: type, description: str, said: str, operation: str) -> DescriptionReading | None:
+    """Read a single simple documented action and explicitly addressed literals."""
+    if len(said) > 1200 or len(description) > 180 or not action_source(said).allows(0, len(said)):
+        return None
+    # Read only literals in the current utterance. A quote supplies data.
+    exact = exact_in(said, held_in(said))
+    if not exact or any(one.sort not in {"quoted words", "number"} or one.at is None for one in exact):
+        return None
+    roles = _input_roles(form)
+    if roles is None:
+        return None
+    bounds = _intent_boundary(said, description, exact[0].at[0], exact[-1].at[1])
+    if bounds is None:
+        return None
+    given = _read_operands(form, said, exact, roles, bounds)
+    if given is None:
+        return None
+    missing = frozenset(name for name, info in form.model_fields.items() if info.is_required() and name not in given)
+    if missing:
+        questions = question_for_roles(roles, missing)
+        return DescriptionReading(given, PendingArguments(operation, given, missing, questions))
+    return DescriptionReading(given)
+
+
+def _read_operands(
+    form: type, said: str, exact: tuple[Held, ...], roles: dict[str, str], bounds: tuple[int, int],
+) -> dict[str, Any] | None:
+    cursor, terminal = bounds
+    given: dict[str, Any] = {}
+    for index, one in enumerate(exact):
+        start, end = one.at
+        lead = _JOIN.sub("", said[cursor:start], count=1).strip()
+        cursor = end
+        if lead:
+            role = noun_phrase_role(_OF.sub("", lead.rstrip(":=").strip()))
+        else:
+            # With a value before its role, the designation is compulsory.
+            boundary = exact[index + 1].at[0] if index + 1 < len(exact) else terminal
+            tail = said[end:boundary]
+            as_role = _AFTER.match(tail)
+            if as_role is None and one.sort != "number":
+                return None
+            begin = as_role.end() if as_role is not None else 0
+            next_edge = _NEXT.search(tail, begin)
+            stop = next_edge.start() if next_edge else len(tail)
+            role = noun_phrase_role(tail[begin:stop].rstrip(" .?!"))
+            cursor = end + stop
+        if role not in roles or (name := roles[role]) in given:
+            return None
+        fits, value = _could_be(one, form.model_fields[name])
+        if not fits:
+            return None
+        given[name] = value
+    if said[cursor:terminal].strip(" \t\n.!?"):
+        return None
+    return given
+
+
+def question_for_roles(roles: dict[str, str], missing: frozenset[str]) -> str:
+    return " ".join(f"Which {role}?" for role, name in roles.items() if name in missing)
+
+
+def registered_description_contract(registration: Any, operation: str) -> tuple[type, str, dict[str, str]] | None:
+    """Check the current catalog identity and documentation for a simple computation."""
+    from core.cognition.invoking_herself import form_of
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
+
+    name = getattr(registration, "name", "")
+    if (not name or name.casefold() != operation.casefold() or name in NOT_OFFERED_TO_A_TURN
+            or not getattr(registration, "enabled", True) or effect_scope_of(name, registration) != "pure_compute"):
+        return None
+    form = form_of(registration)
+    if form is None or getattr(form, "foreground_operation_binding", False):
+        return None
+    target = resolve_skill_target(registration)
+    declaration = getattr(registration, "skill_class", None) or getattr(registration, "instance", None) or target
+    if (declaration is None or declared_action_scopes(target) or declared_action_scopes(declaration)
+            or getattr(declaration, "input_model", None) is not form):
+        return None
+    description = getattr(declaration, "description", "")
+    advertised = getattr(registration, "description", "")
+    if (not isinstance(description, str) or (advertised and advertised != description) or len(description) > 180
+            or (roles := _input_roles(form)) is None or _intent(description) is None):
+        return None
+    return form, description, roles
+
+
+def read_described_reply(
+    form: type, roles: dict[str, str], pending: PendingArguments, said: str,
+) -> dict[str, Any]:
+    """Read a reply to a retained question using the same nominal roles."""
+    if not said.strip() or len(said) > 1200 or said.rstrip().endswith("?"):
+        return {}
+    exact = exact_in(said, held_in(said))
+    if not exact or any(one.sort not in {"quoted words", "number"} or one.at is None for one in exact):
+        return {}
+    first, *rest = exact
+    if not rest and len(pending.missing) == 1 and (
+        not said[:first.at[0]].strip() and not said[first.at[1]:].strip(" .!\t\n")
+    ):
+        name, = pending.missing
+        fits, value = _could_be(first, form.model_fields[name])
+        return {name: value} if fits else {}
+    if not action_source(said).allows(0, len(said)):
+        return {}
+    return _read_operands(form, said, exact, roles, (0, len(said))) or {}

@@ -1,0 +1,153 @@
+[
+  {
+    "description": "Compose a bookplate.",
+    "fields": {
+      "rjz": "The crest caption.",
+      "pvd": "The owner name.",
+      "xqb": "The border motto."
+    },
+    "request": "Please compose a bookplate with \"Mira Vale\" as the owner name, \"Still waters\" as the border motto and \"Heron\" as the crest caption.",
+    "expected": {
+      "pvd": "Mira Vale",
+      "xqb": "Still waters",
+      "rjz": "Heron"
+    }
+  },
+  {
+    "description": "Format a trail key.",
+    "fields": {
+      "qfw": "The ridge symbol.",
+      "vln": "The spring symbol."
+    },
+    "request": "Format a trail key using the spring symbol \"blue ring\" and the ridge symbol \"double dash\".",
+    "expected": {
+      "vln": "blue ring",
+      "qfw": "double dash"
+    }
+  },
+  {
+    "description": "Calculate a weave index.",
+    "fields": {
+      "xpg": "The warp count.",
+      "nyz": "The weft count.",
+      "djk": "The repeat length."
+    },
+    "request": "Calculate a weave index for a repeat length of \"6\", a warp count of \"34\" and a weft count of \"21\".",
+    "expected": {
+      "djk": "6",
+      "xpg": "34",
+      "nyz": "21"
+    }
+  },
+  {
+    "description": "Render a specimen label.",
+    "fields": {
+      "bkw": "The genus.",
+      "zvh": "The habitat.",
+      "ftx": "The collection code."
+    },
+    "request": "Could you render a specimen label with \"Dunella\" for the genus, \"MH-07\" for the collection code and \"salt marsh\" for the habitat?",
+    "expected": {
+      "bkw": "Dunella",
+      "ftx": "MH-07",
+      "zvh": "salt marsh"
+    }
+  },
+  {
+    "description": "Compute a shadow ratio.",
+    "fields": {
+      "wqn": "The post height.",
+      "fzk": "The shadow length."
+    },
+    "request": "For a shadow length of \"14\" and a post height of \"9\", please compute a shadow ratio.",
+    "expected": {
+      "fzk": "14",
+      "wqn": "9"
+    }
+  },
+  {
+    "description": "Assemble a glossary card.",
+    "fields": {
+      "mvy": "The headword.",
+      "jpx": "The usage note.",
+      "hbr": "The definition."
+    },
+    "request": "Assemble a glossary card with the definition \"a narrow inlet\", the usage note \"coastal dialect\" and the headword \"sorn\".",
+    "expected": {
+      "hbr": "a narrow inlet",
+      "jpx": "coastal dialect",
+      "mvy": "sorn"
+    }
+  },
+  {
+    "description": "Format a constellation legend.",
+    "fields": {
+      "gqw": "The star name.",
+      "nbj": "The chart number.",
+      "pkt": "The sky region."
+    },
+    "request": "Please format a constellation legend with \"Northern Arc\" as the sky region and \"Veyra\" as the star name.",
+    "expected": {
+      "pkt": "Northern Arc",
+      "gqw": "Veyra"
+    }
+  },
+  {
+    "description": "Calculate a kiln gradient.",
+    "fields": {
+      "vxc": "The upper temperature.",
+      "rdq": "The lower temperature.",
+      "zhm": "The shelf spacing."
+    },
+    "request": "Calculate a kiln gradient for a lower temperature of \"740\" and an upper temperature of \"790\".",
+    "expected": {
+      "rdq": "740",
+      "vxc": "790"
+    }
+  },
+  {
+    "description": "Compose a heraldic caption.",
+    "fields": {
+      "xfj": "The shield color.",
+      "cqb": "The emblem."
+    },
+    "request": "Do not compose a heraldic caption with \"oak leaf\" as the emblem and \"silver\" as the shield color.",
+    "expected": null
+  },
+  {
+    "description": "Compute a lens offset.",
+    "fields": {
+      "qyr": "The focal distance.",
+      "kmw": "The rim width."
+    },
+    "request": "Please do not compute a lens offset for a focal distance of \"50\" and a rim width of \"3\".",
+    "expected": null
+  },
+  {
+    "description": "Render a harbor diagram.",
+    "fields": {
+      "jvk": "The pier label.",
+      "wtp": "The channel label."
+    },
+    "request": "Never render a harbor diagram using the channel label \"West Cut\" and the pier label \"Wren Point\".",
+    "expected": null
+  },
+  {
+    "description": "Format a pottery stamp.",
+    "fields": {
+      "zdp": "The studio mark.",
+      "lxk": "The batch code."
+    },
+    "request": "Please don't format a pottery stamp with the studio mark \"Juniper\" and the batch code \"C18\".",
+    "expected": null
+  },
+  {
+    "description": "Calculate a canopy score.",
+    "fields": {
+      "phz": "The crown width.",
+      "bvw": "The trunk diameter."
+    },
+    "request": "Under no circumstances calculate a canopy score with \"8\" for the crown width and \"2\" for the trunk diameter.",
+    "expected": null
+  }
+]
