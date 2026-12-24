@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Annotated, Any, get_args, get_origin
 
-from core.cognition.documented_options import CHOICE, text_options, with_documented_options
+from core.cognition.documented_options import CHOICE, TRUTH_VALUES, text_options, with_documented_options
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
 from core.cognition.values_in_words import apart, exact_in
 from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
@@ -71,7 +71,7 @@ def _list_item_type(annotation: Any) -> type | None:
     item, = arguments
     if get_origin(item) is Annotated:
         item = get_args(item)[0]
-    return str if text_options(item) else item if item in (int, str) else None
+    return str if text_options(item) else item if item in (int, str, bool) else None
 
 
 def _addressed_literals(said: str) -> tuple[Held, ...]:
@@ -86,7 +86,7 @@ def _addressed_literals(said: str) -> tuple[Held, ...]:
             if type(one.value) is not list:
                 return ()
             types = {type(item) for item in one.value}
-            if len(types) > 1 or not types <= {int, str}:
+            if len(types) > 1 or not types <= {int, str, bool}:
                 return ()
             start, end = one.at
             # JSON owns quote spans contained inside the array. A quote
@@ -108,8 +108,11 @@ def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
     item_type = _list_item_type(info.annotation)
     if (item_type is not None) != (one.sort == "data"):
         return False, None
-    if one.sort == CHOICE and one.value not in text_options(info.annotation):
-        return False, None
+    if one.sort == CHOICE:
+        if info.annotation is bool and (word := one.value.casefold()) in TRUTH_VALUES:
+            one = replace(one, value=TRUTH_VALUES[word])
+        elif one.value not in text_options(info.annotation):
+            return False, None
     fits, value = _could_be(one, info)
     if item_type is not None and (
         type(value) is not list or any(type(item) is not item_type for item in (*one.value, *value)) or value != one.value
@@ -179,7 +182,7 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         return None
     roles: dict[str, str] = {}
     for name, info in fields.items():
-        if (info.annotation not in (str, int, float) and _list_item_type(info.annotation) is None
+        if (info.annotation not in (str, int, float, bool) and _list_item_type(info.annotation) is None
                 and not text_options(info.annotation)):
             return None
         if _semantic_type(info) is not None or info.default_factory is not None:
@@ -239,7 +242,7 @@ def read_described_arguments(form: type, description: str, said: str, operation:
         expanded = _with_spoken_numbers(said, written)
         if expanded != written:
             given = bind(expanded)
-    if given is None and any(text_options(info.annotation) for info in form.model_fields.values()):
+    if given is None and any(info.annotation is bool or text_options(info.annotation) for info in form.model_fields.values()):
         # First locate the directive so an option name in the name of
         # the operation does not also become an argument.
         bounds = _intent_boundary(said, target, len(said), 0)

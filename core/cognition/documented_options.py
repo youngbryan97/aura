@@ -10,6 +10,7 @@ from core.cognition.what_each_input_is import Held
 from core.language.action_authority import action_source
 
 CHOICE = "declared option"
+TRUTH_VALUES = {"true": True, "false": False}
 
 
 def text_options(annotation: Any) -> tuple[str, ...]:
@@ -28,10 +29,13 @@ def with_documented_options(
     form: type, said: str, existing: tuple[Held, ...], *, bounds: tuple[int, int],
 ) -> tuple[Held, ...]:
     values = {choice for field in form.model_fields.values() for choice in text_options(field.annotation)}
-    if not values or len(values) > 128:
+    admits_truth_value = any(field.annotation is bool for field in form.model_fields.values())
+    if (not values and not admits_truth_value) or len(values) > 128:
         return existing
-    options = sorted(values, key=lambda value: (-len(value), value))
-    exact = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, options)) + r")(?![\w-])")
+    options = sorted(map(re.escape, values), key=lambda value: (-len(value), value))
+    if admits_truth_value:
+        options.append(r"(?i:true|false)")
+    exact = re.compile(r"(?<![\w-])(?:" + "|".join(options) + r")(?![\w-])")
     source = action_source(said)
     occupied = (*source.quoted, *(one.at for one in existing))
     added = [

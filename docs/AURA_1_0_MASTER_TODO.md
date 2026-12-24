@@ -87,6 +87,14 @@ rows and returns a source-bound receipt. Ambiguous captions, hidden
 rows and merged cells leave the task open.
 [Browser measurement checks](../tests/test_browser_measurements.py)
 
+### December 24 Boolean arguments in unfamiliar tools
+
+An unfamiliar computation's registered schema can supply Boolean
+roles and lists of Boolean readings. The reader checks literals and
+clarification replies against the declared types. It leaves questions,
+ambiguous choices and mixed lists open.
+[Unfamiliar schema checks](../tests/test_documented_input_definitions.py)
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body

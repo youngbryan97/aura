@@ -719,7 +719,7 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
                 schema = registered_argument_schema(registration)
                 properties = schema.get("properties", {}) if isinstance(schema, Mapping) else {}
                 if not isinstance(properties, Mapping) or not any(
-                    isinstance(field, Mapping) and ("enum" in field or "const" in field)
+                    isinstance(field, Mapping) and ("enum" in field or "const" in field or field.get("type") == "boolean")
                     for field in properties.values()
                 ):
                     continue

@@ -171,6 +171,44 @@ def test_reply_to_one_missing_list_uses_the_registered_field_and_keeps_text_lite
     )
 
 
+class SignalReviewInputs(BaseModel):
+    x0: list[bool] = Field(min_length=1, max_length=4)
+    mode: bool
+
+
+@pytest.mark.parametrize(("literal", "expected"), [("true", True), ("False", False)])
+def test_unfamiliar_pure_tool_reads_boolean_slots_and_lists(literal, expected):
+    tool = registration("Review the signal run. The readings are x0 and the settling flag is mode.", SignalReviewInputs)
+    catalog = {tool.name: tool}
+    statement = "Review the signal run with readings [true, false] and settling flag "
+    reading, = read_operations(statement + literal + ".", catalog)
+    assert reading.arguments == {"x0": [True, False], "mode": expected}
+    assert all(type(value) is bool for value in (*reading.arguments["x0"], reading.arguments["mode"]))
+    for unreliable in ("1", "0", "not true", "true or false", '"true"', "probably false"):
+        assert not read_operations(statement + unreliable + ".", catalog)
+    assert not read_operations(statement.replace("true, false", "true, 0") + literal + ".", catalog)
+
+
+def test_a_boolean_choice_can_supply_a_registered_request_or_a_pending_reply():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    class Mode(BaseModel):
+        s8: bool
+
+    single = registration("Compute a timing model. s8 is the warm condition.", Mode)
+    run, = read_operations("Compute a timing model using warm condition false.", {single.name: single})
+    assert run.arguments == {"s8": False}
+
+    tool = registration("Review the signal run. The readings are x0 and the settling flag is mode.", SignalReviewInputs)
+    asked, = read_operations("Review the signal run with readings [true, false].", {tool.name: tool})
+    assert asked.pending and asked.pending.missing == {"mode"}
+    applied, _, gap = _advance_operation(asked, "False.")
+    assert not gap and applied.arguments == {"x0": [True, False], "mode": False}
+    for said in ("False?", "'False'", "False or true", "False. Submit the report."):
+        applied, _, gap = _advance_operation(asked, said)
+        assert not applied or applied.arguments is None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("wording", "revision"), [
     (REQUEST, REQUEST.replace("7.", "8.")),
