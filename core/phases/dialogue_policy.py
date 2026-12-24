@@ -207,7 +207,10 @@ _NON_PROSE_SPAN_RE = re.compile(
 def _prose_only(text: str) -> str:
     """The parts of a reply that are natural language, and nothing else."""
 
-    return _NON_PROSE_SPAN_RE.sub(" ", str(text or ""))
+    from core.conversation.escaped_controls import without_maths
+
+    # "\sqrt", "\cos" and "\cdot" are built like no word. 24 December 2026: 20 of 7,500 published solutions were called corrupted.
+    return _NON_PROSE_SPAN_RE.sub(" ", without_maths(str(text or "")))
 
 
 def contains_corrupted_language(text: str) -> bool:

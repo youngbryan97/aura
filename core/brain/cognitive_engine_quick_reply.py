@@ -18,47 +18,13 @@ if TYPE_CHECKING:
     )
 
 
-def said_once(text: str) -> str:
-    """A reply up to the paragraph where it starts saying itself again: one made mostly of the runs of words of a
-    paragraph before it, measured as an earlier reply said again is (``repeats_an_earlier_reply``).
+def _as_it_is_said(text: str, asked: str) -> str:
+    """The reply without what is not said, and without what it says over again; a text that was ``asked`` for keeps its refrain."""
+    from core.conversation.said_in_a_loop import without_starting_over
+    from core.language.a_text_asked_for import asks_for_a_text
+    from core.skills.watching_along import without_gestures
 
-    LIVE 8 November 2026, dress rehearsal: her answer to "So what did you think of all three?" went through the three
-    and then began again, "**Optimistic Nihilism** was the heavyweight ... I think you felt it land at 2:43", in the
-    words of its own first paragraph.
-    """
-    import re
-
-    from core.brain.llm.mlx_worker_surface_quality import (
-        A_REPEAT_SHARES,
-        A_REPLY_HAS_RUNS,
-        _runs_of_words,
-    )
-
-    paragraphs = re.split(r"(\n\s*\n)", str(text or ""))
-    kept: list[str] = []
-    before: set[tuple[str, ...]] = set()
-    openings: set[tuple[str, ...]] = set()
-    dropped = False
-    for index in range(0, len(paragraphs), 2):
-        part = paragraphs[index]
-        runs = _runs_of_words(part)
-        if before and len(runs) >= A_REPLY_HAS_RUNS and len(runs & before) >= A_REPEAT_SHARES * len(runs):
-            return "".join(kept).rstrip()
-        # A paragraph begun again in other words: the same opening words as one before it, and the rest of the reply
-        # going on after it. LIVE 8 November 2026, rehearsal 11: "**Homemade Hoverbike** was the opposite energy" and,
-        # straight after it, "**Homemade Hoverbike** was the opposite register".
-        opening = tuple(re.findall(r"[a-z0-9']+", part.lower())[:A_PARAGRAPH_BEGUN_AGAIN_IN])
-        if len(opening) == A_PARAGRAPH_BEGUN_AGAIN_IN and opening in openings:
-            dropped = True
-            continue
-        openings.add(opening)
-        kept.append(part + (paragraphs[index + 1] if index + 1 < len(paragraphs) else ""))
-        before |= runs
-    return "".join(kept).rstrip() if dropped else str(text or "")
-
-
-#: How many opening words two paragraphs share where the second is the first begun again.
-A_PARAGRAPH_BEGUN_AGAIN_IN = 5
+    return without_gestures(without_starting_over(text, lambda: asks_for_a_text(asked)))
 
 
 def what_it_is_given(history: Any, blocks: Any) -> str:
@@ -1487,10 +1453,8 @@ class _AnswersTheDesktopDirectly:
             else:
                 return None
         # What a person says, and not what they would do: a gesture is not said, in a reply as in a remark.
-        from core.skills.watching_along import without_gestures
-
         if not notice:
-            text = without_gestures(said_once(_restore_sentence_spacing(text))) or text
+            text = _as_it_is_said(_restore_sentence_spacing(text), user_prompt) or text
         served_kept_result = False
         if kept_planted is not None:
             from core.phases.kept_procedures_in_a_turn import after_the_draft

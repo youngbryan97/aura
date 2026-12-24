@@ -58,7 +58,7 @@ from core.conversation.arithmetic_check import (
 )
 from core.conversation.asked_scale import answers_the_scale_it_was_asked_for
 from core.conversation.closed_answer import hands_the_question_back
-from core.conversation.escaped_controls import has_escaped_whitespace_artifact
+from core.conversation.escaped_controls import has_escaped_whitespace_artifact, maths_blocks
 from core.conversation.local_calendar import conflicts_with_local_calendar
 from core.conversation.names_her_calls_wrote import a_name_her_calls_wrote
 from core.conversation.request_coverage import gives_the_answer_asked_for, unanswered_question_parts
@@ -146,7 +146,7 @@ def shared_history_violations(reply_text: str, user_message: str) -> list[str]:
     request = visible_user_request(user_message)
     return said_beside_the_piece(
         reply_text, request, shared_history.fabricated_shared_history(
-            reply_text, request, recent_user_messages, grounding=grounding))
+            reply_text, request, recent_user_messages, grounding=grounding, formulas=maths_blocks))
 
 
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z']*")
@@ -2362,9 +2362,10 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
     * anything the person themselves wrote passes, so Aura can quote or
       correct a typo of theirs without being refused for it.
     """
+    from core.conversation.escaped_controls import without_maths
     from core.language.words_of_the_language import is_a_word
 
-    raw = str(reply_text or "")
+    raw = without_maths(str(reply_text or ""))
     if "'" not in raw and "’" not in raw:
         return False
     prompt_text = _normalize(prompt)
@@ -7502,7 +7503,7 @@ def _assess_user_facing_reply(
     if has_fabricated_shared_history(
         raw, user_message, recent_messages, grounding=grounding
     ) and (invented := said_beside_the_piece(raw, visible_user_request(user_message), shared_history.fabricated_shared_history(
-        raw, user_message, recent_messages, grounding=grounding,
+        raw, user_message, recent_messages, grounding=grounding, formulas=maths_blocks,
     ))):
         reasons.append("fabricated_shared_history")
         # What was refused, and against how much, so a refusal can be checked: LIVE 7 November 2026 her answer to

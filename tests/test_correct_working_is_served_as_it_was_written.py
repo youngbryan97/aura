@@ -11,14 +11,17 @@ import pytest
 
 pytest.importorskip("spacy")
 
-from core.conversation.escaped_controls import repair_escaped_whitespace_artifacts
+from core.conversation.escaped_controls import maths_blocks, repair_escaped_whitespace_artifacts
+from core.conversation.response_reliability import shared_history_violations
 from core.conversation.response_surface_checks import _has_function_word_starvation
 from core.conversation.the_arithmetic_in_an_answer import (
     a_note_about_the_arithmetic,
     sums_that_do_not_hold,
 )
 from core.conversation.unbacked_work_claims import unbacked_work_claims
+from core.dialogue import shared_history
 from core.language.the_place_for_the_answer import answer_in_its_place
+from core.phases.dialogue_policy import contains_corrupted_language
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -141,3 +144,23 @@ def test_a_reply_she_ended_is_not_trimmed_for_its_last_mark() -> None:
         served = _what_to_serve_of_the_cleaned_reply(CHOICE, reply, valid_cleaned=True, recent_user_messages=None,
                                                      needs_self_expression=False, requires_first_person_anchor=False)
     assert served in ("", reply), "whole or not at all: never without its answer"
+
+
+@pytest.mark.parametrize("said, invented", [
+    (r"We had: the expansion left terms in the kiln's radius, so \(r^2+4r=21\).", False),
+    (r"We were left with $r^2=9$ after the second step gave nothing useful.", False),
+    ("We had that long talk about the kiln and your sister's glaze.", True),
+    ("We had $5 noodles that night, laughing about the glaze and your sister's $3 vase.", True),
+    (r"You told me last week your sister wanted a kiln of radius \(r\).", True),
+])
+def test_the_we_of_a_sum_is_not_a_past_they_shared(monkeypatch, said, invented):
+    monkeypatch.setattr(shared_history, "_surface_says_not_an_attribution", lambda _sentence: False)
+    asked = "A round oven has an area of 21 more than its rim. Find its radius, step by step."
+    assert bool(shared_history.fabricated_shared_history(said, asked, formulas=maths_blocks)) is invented
+    assert bool(shared_history_violations(said, asked)) is invented, "her check of a reply hands the reader of formulas in"
+
+
+def test_the_commands_of_a_formula_are_not_broken_words():
+    working = r"We have \(\sqrt{8}\cdot\sqrt{2}=4\), \(\sqrt{18}\cdot\sqrt{2}=6\) and \(\sqrt{32}\cdot\sqrt{2}=8\)."
+    assert not contains_corrupted_language(working)
+    assert contains_corrupted_language("The answer is bldfgh sktrpl wrzxcv nmkljh and so on qsdfgh")

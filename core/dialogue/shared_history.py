@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from core.language import english_grammar
@@ -452,6 +452,7 @@ def fabricated_shared_history(
     *,
     grounding: Iterable[str] | None = None,
     min_novel_words: int = _MIN_NOVEL_WORDS,
+    formulas: Callable[[str], object] | None = None,
 ) -> list[str]:
     """Sentences asserting a shared past that nothing in context supports.
 
@@ -459,6 +460,10 @@ def fabricated_shared_history(
     memory snippets, retrieved facts. Passing it is what keeps genuine recall
     from being flagged: a claim is fabricated only when its content appears in
     neither the conversation nor the evidence she was given.
+
+    ``formulas`` finds the formulas of a sentence, for a caller that can read them. "We had \\(x^2 = 9\\) from the first line"
+    is of the working, where "we" is whoever follows the sum, and not of an evening they spent together. 24 December 2026:
+    a line of a solution was cut as an invented past.
 
     Returns the offending sentences, longest first. Empty is the clean case.
     """
@@ -517,6 +522,8 @@ def fabricated_shared_history(
         if _CONDITION_BEFORE_YOU_RE.search(sentence[: attribution.start()]):
             continue
         if _WHEN_YOU_IN_THE_PRESENT_RE.search(sentence):
+            continue
+        if "you" not in attribution.group(0).lower() and formulas is not None and formulas(sentence):
             continue
         if _grammar_says_not_told_of_them(sentence, attribution) or _surface_says_not_an_attribution(sentence):
             continue

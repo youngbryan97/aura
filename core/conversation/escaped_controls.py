@@ -93,6 +93,13 @@ def maths_blocks(text: str) -> tuple[tuple[int, int], ...]:
     return tuple(sorted((*drawn, *named)))
 
 
+def without_maths(text: str) -> str:
+    """The text with each formula and each block of mathematics out of it: what is left to be read as words."""
+    for start, end in reversed(maths_blocks(text)):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
 def has_escaped_whitespace_artifact(value: object) -> bool:
     """Return whether prose contains a literal CR/LF/tab escape.
 

@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 
-__all__ = ["asked_for_so_many_times", "goes_round_in_a_loop", "without_the_extra_rounds"]
+__all__ = ["asked_for_so_many_times", "goes_round_in_a_loop", "without_starting_over", "without_the_extra_rounds"]
 
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|\n+")
 #: Said, said again, and said once more: twice can be emphasis.
@@ -85,6 +86,71 @@ def without_the_extra_rounds(text: str) -> str:
         gap = max(body[before:start], body[end:after], key=lambda one: (one.count("\n"), len(one)))
         body = body[:before] + (gap if before and after < len(body) else "") + body[after:]
     return body.strip()
+
+
+_BETWEEN_PARAGRAPHS = re.compile(r"\n\s*\n")
+#: A paragraph headed by a name: "**Homemade Hoverbike** was", "### Homemade Hoverbike".
+_HEADED = re.compile(r"\s*(?:#+\s+\S|(\*\*|__)(?=\S).+?\1)")
+#: How many opening words two paragraphs share where the second is the first begun again.
+_BEGUN_ALIKE = 5
+
+
+def _paragraphs(text: str) -> list[tuple[int, int, str]]:
+    """Where each paragraph starts and ends, and its words, where a formula or a block of code is one word: the same word wherever the
+    same one stands."""
+    from core.conversation.escaped_controls import maths_blocks
+
+    whole = list(maths_blocks(text))
+    whole += [one.span() for one in re.finditer(r"```.*?(?:```|\Z)", text, re.DOTALL)
+              if not any(start < one.end() and one.start() < end for start, end in whole)]
+    breaks = [one.span() for one in _BETWEEN_PARAGRAPHS.finditer(text)
+              if not any(start < one.end() and one.start() < end for start, end in whole)]
+    names: dict[str, str] = {}
+    found = []
+    for at, end in zip([0, *(after for _, after in breaks)], [*(before for before, _ in breaks), len(text)], strict=True):
+        words = text[at:end]
+        for start, stop in sorted((one for one in whole if at <= one[0] and one[1] <= end), reverse=True):
+            inside = "".join(text[start:stop].split()).strip("$\\[]().,")
+            words = f"{words[:start - at]} {names.setdefault(inside, f'formula{len(names)}')} {words[stop - at:]}"
+        found.append((at, end, words))
+    return found
+
+
+def without_starting_over(text: str, is_a_text: Callable[[], bool | None] = lambda: False) -> str:
+    """A reply without what it says over again from its beginning, and without a paragraph it has just begun and begins again.
+
+    LIVE 8 November 2026: her answer to "So what did you think of all three?" went through the three and then began again in the
+    words of its own first paragraph; and "**Homemade Hoverbike** was the opposite energy" stood straight before "**Homemade
+    Hoverbike** was the opposite register".
+
+    LIVE 24 December 2026: a line of working is most of the line above it by its nature, so a finished solution of 986 characters
+    was cut at "Therefore," and sent to be repaired. 419 of 7,500 published solutions lost lines so, and 48 of 541 published
+    replies to instructions lost a verse, a case or an ending. What follows a real restart is nearly all old. A formula is one
+    word, and a text that somebody asked for (``is_a_text``) may come back to its first verse.
+    """
+    from core.brain.llm.mlx_worker_surface_quality import (
+        A_REPEAT_SHARES,
+        A_REPLY_HAS_RUNS,
+        _runs_of_words,
+    )
+
+    def mostly(some: set[tuple[str, ...]], old: set[tuple[str, ...]]) -> bool:
+        return len(some) >= A_REPLY_HAS_RUNS and len(some & old) >= A_REPEAT_SHARES * len(some)
+
+    body = str(text or "")
+    paragraphs = _paragraphs(body)
+    runs = [_runs_of_words(words) for _, _, words in paragraphs]
+    first = next((at for at, one in enumerate(runs) if len(one) >= A_REPLY_HAS_RUNS), len(runs))
+    for at in range(first + 1, len(runs)):
+        if mostly(runs[at], runs[first]) and mostly(set().union(*runs[at:]), set().union(*runs[:at])) and not is_a_text():
+            body, paragraphs = body[:paragraphs[at][0]].rstrip(), paragraphs[:at]
+            break
+    opening = [re.findall(r"[a-z0-9']+", words.lower())[:_BEGUN_ALIKE] for _, _, words in paragraphs]
+    for at in range(len(paragraphs) - 1, 0, -1):
+        if opening[at] == opening[at - 1] and len(opening[at]) == _BEGUN_ALIKE and _HEADED.match(paragraphs[at][2]):
+            after = paragraphs[at + 1][0] if at + 1 < len(paragraphs) else len(body)
+            body = body[:paragraphs[at][0]] + body[after:]
+    return body.rstrip() if body != str(text or "") else body
 
 
 def asked_for_so_many_times(request: str) -> bool:
