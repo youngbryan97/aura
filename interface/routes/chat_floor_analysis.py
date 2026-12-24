@@ -465,7 +465,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         if reading is not None or possible_clarification(said) or potential_observation_followup(said):
             recent = await _recent_completed_conversation_exchanges(
                 current_user_message=said, session_id=scope.session_id,
-                limit=4 if possible_clarification(said) else _OBSERVATION_HISTORY, allow_cross_session=False,
+                limit=4 if reading is None and possible_clarification(said) else _OBSERVATION_HISTORY,
+                allow_cross_session=False,
             )
             carry = clarified_predicate if possible_clarification(said) else _continued_prediction
             continuation = None
@@ -473,7 +474,8 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
                 continuation = await asyncio.to_thread(
                     _answered_measurement, recent, reading, scope.session_id, custody.turn_id,
                 )
-            elif reading is None:
+            if continuation is None and (reading is None or carry is clarified_predicate):
+                # A bare number answers whichever question she asked: a measurement, or what was left out of a count.
                 continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
             if continuation is not None:
                 notation, reference = continuation
