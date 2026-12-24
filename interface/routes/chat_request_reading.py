@@ -55,7 +55,8 @@ def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int,
     from core.cognition.invoking_herself import _validated_skill_arguments
 
     read = _of_what_there_is(read, registration)
-    if _asks_the_world(said, at, read, registration):
+    if (_asks_the_world(said, at, read, registration) or _asks_for_words_instead(said, at, read, form)
+            or _was_given_the_order_itself(said, at, read)):
         return None
     if read.open:
         asked: Mapping[str, str] = getattr(form, "asked_for", {})
@@ -95,6 +96,42 @@ def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: An
     ordered = [grammar[index].idx for index in directed_predicates(grammar)]
     return (bool(about) and all(question_operator(one.text) for one in about) and not any(at[0] <= index < at[1] for index in ordered)
             and not any({"1", "2"} & set(word.morph.get("Person")) for one in about for word in one if word.pos_ in {"PRON", "DET"}))
+
+
+def _asks_for_words_instead(said: str, at: tuple[int, int], read: Read, form: type) -> bool:
+    """Whether a tool that makes one kind of thing was read into a request to make something of words, which her answer gives.
+
+    "Create a table with a seven day itinerary" was taken for a picture, so she stopped to ask whether she might paint it (23 December 2026).
+    What kind of thing a tool makes is in its own declaration. A request that sets the size or style of what is made means the tool's kind."""
+    from core.language.a_text_asked_for import is_words, only_words_are_to_be_made
+    from core.runtime.argument_types import LiteralAction
+
+    declared = {name: [one.object_kind for one in field.metadata if isinstance(one, LiteralAction) and one.object_kind]
+                for name, field in getattr(form, "model_fields", {}).items()}
+    kinds = {kind for of_it in declared.values() for kind in of_it}
+    return (bool(kinds) and not any(map(is_words, kinds)) and not any(name != read.selector and not declared.get(name) for name in read.given)
+            and only_words_are_to_be_made(said, at))
+
+
+def _was_given_the_order_itself(said: str, at: tuple[int, int], read: Read) -> bool:
+    """Whether the words taken for one of a tool's inputs begin with the asking: "Create a tent" as what a picture shows. The reader has then
+    not found what the tool is to work with, so nothing says the request is one for that tool.
+
+    MEASURED 23 December 2026: of 1,376 inputs written out by hand for 1,164 requests, none of more than one word held the request's own order."""
+    from core.language.english_grammar import parse
+    from core.language.typography import quotation_spans
+    from core.language.what_she_is_asked_to_do import directed_predicates
+
+    grammar = parse(said)
+    if grammar is None:
+        return False
+    quoted = quotation_spans(said)
+    order = next((grammar[index] for index in sorted(directed_predicates(grammar)) if at[0] <= grammar[index].idx < at[1]
+                  and not any(start <= grammar[index].idx < end for start, end in quoted)), None)
+    if order is None:
+        return False
+    given = [(said.find(value, *at), len(value)) for name, value in read.given.items() if name != read.selector and isinstance(value, str)]
+    return any(0 <= start <= order.idx and order.idx + len(order) < start + size for start, size in given)
 
 
 def _of_what_there_is(read: Read, registration: Any) -> Read:

@@ -19,6 +19,7 @@ from core.runtime.turn_outcome import TurnOutcome, bind_turn, current_turn
 from core.runtime.what_is_wanted import wants_of
 from core.skills.file_operation import FileOperationSkill
 from core.skills.http_request import HttpRequestSkill
+from core.skills.image_gen import ImageGenSkill
 from core.skills.local_reference import LocalReferenceSearchSkill
 from core.skills.notify_user import NotifyUserSkill
 from interface.routes import chat_readings_compared, chat_registered_binding, chat_request_reading
@@ -109,6 +110,53 @@ def test_part_of_a_question_of_fact_is_no_job_for_a_tool(monkeypatch, said, part
     _points_at(monkeypatch, pointing({next(iter(form[1].values())).sentence: (part, 6.0)}))
     read = chat_request_reading.all_in_any_words(said, _catalog(skill, scope=scope))
     assert read and any(one.readings is not None for one in read) is asked
+
+
+PICTURE = wants_of(ImageGenSkill.input_model)
+
+
+def _pictured(monkeypatch, said, *shown, **more):
+    """What is read of ``said`` where the reader is sure that it asks for a picture of ``shown``."""
+    answers = {PICTURE[1][""].sentence: (said, 18.0), PICTURE[2]["prompt"]: (shown[0], 9.0) if shown else None}
+    answers |= {PICTURE[2][name]: (words, 9.0) for name, words in more.items()}
+    return _read(monkeypatch, said, _catalog(ImageGenSkill), {question: answer for question, answer in answers.items() if answer})
+
+
+@pytest.mark.parametrize("said, shown", [
+    # From IFEval's public prompts, and read as a picture until 23 December 2026.
+    ("Create a table with a 7 day trip itinerary for India", "a table with a 7 day trip itinerary for India"),
+    ("Make a timetable for a week of piano lessons", "a timetable for a week of piano lessons"),
+    ("Generate a riddle about the sea", "a riddle about the sea"),
+    ("Create a brochure for a small zoo", "a brochure for a small zoo"),
+])
+def test_something_to_be_read_is_not_a_picture(monkeypatch, said, shown):
+    assert _pictured(monkeypatch, said, shown) is None
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("Create a castle on a hill at sunset", "a castle on a hill at sunset"),
+    ("Make a poster for the school fair", "a poster for the school fair"),
+    ("Draw a table with four chairs", "a table with four chairs"),
+    ("Create a poem as an oil painting", "a poem"),
+    ("Generate a star over a stable", "a star over a stable"),
+])
+def test_what_is_there_to_be_looked_at_is_still_a_picture(monkeypatch, said, shown):
+    operations, _, _ = _pictured(monkeypatch, said, shown)
+    assert [(one.name, one.arguments["prompt"]) for one in operations] == [("image_gen", shown)]
+
+
+def test_a_text_whose_size_or_style_is_given_is_painted(monkeypatch):
+    operations, _, _ = _pictured(monkeypatch, "Create a poem about frost in watercolor", "a poem about frost", style="watercolor")
+    assert operations[0].arguments["style"] == "watercolor"
+
+
+def test_a_tool_is_not_given_the_order_itself_to_work_with(monkeypatch):
+    """The reader pointed at the asking where it was asked what the picture shows, so it found no picture."""
+    assert _pictured(monkeypatch, "Create a tent for the school fair", "Create a tent") is None
+    # Quoted words are somebody's own, whatever they order.
+    said = 'Draw "Create a tent"'
+    operations, _, _ = _pictured(monkeypatch, said, "Create a tent")
+    assert operations[0].arguments["prompt"] == "Create a tent"
 
 
 @pytest.mark.parametrize(("called", "collection"), [("my kiln notes", "Kiln Notes"), ("the boat papers", None)])

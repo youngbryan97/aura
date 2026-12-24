@@ -44,6 +44,8 @@ def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     {"live_turn_contract": {"foreground_model_generation_consumed": True}},
     # LIVE 23 December 2026: a search of the web was empty. Her library's unsure passage was sent, and her model was never asked.
     {"status": "supporting_evidence_delivered", "response_confidence": "observed"}, {"status": "supporting_computation_unresolved"},
+    # LIVE 23 December 2026: something to be written was taken for a picture, and she asked whether she might paint it.
+    {"status": "bound_operation_group_observed", "response_confidence": "observed", "approval": {"required": True}},
 ])
 def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> None:
     assert arm.what_broke({**ANSWERED, **change})

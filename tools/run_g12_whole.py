@@ -251,6 +251,8 @@ def what_broke(payload: dict[str, Any]) -> str:
         return f"no answer of hers: {payload.get('status') or sure}"
     if payload.get("status") in ENDED_WITH_THE_REQUEST_OPEN:
         return f"her app ended the turn with the request open: {payload['status']}"
+    if isinstance(approval := payload.get("approval"), dict) and approval.get("required"):
+        return "her app ended the turn with the request open: it waits for a yes, and nobody is there to give one"
     stops = _stops(record)
     if stops & STOPPED_FROM_OUTSIDE:
         return f"stopped from outside: {', '.join(sorted(stops & STOPPED_FROM_OUTSIDE))}"

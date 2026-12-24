@@ -12,7 +12,7 @@ from typing import Any
 
 from core.language import what_a_word_names as wordnet
 
-__all__ = ["asks_for_a_text", "speaks_for_another", "told_to_a_worker"]
+__all__ = ["asks_for_a_text", "is_words", "only_words_are_to_be_made", "speaks_for_another", "told_to_a_worker"]
 
 #: What may be told, recited or given as well as written. Whatever a verb of writing makes is a text already.
 _A_TEXT = ("writing", "story", "literary_composition", "song", "monologue")
@@ -28,6 +28,46 @@ def _is_a(noun: Any, kinds: tuple[str, ...]) -> bool:
                for one in (noun, *(one for one in noun.children if one.dep_ in ("compound", "nmod"))))
 
 
+#: What is written or said, and what words are set out in to be read: a table, a plan, a manual.
+_WORDS = ("communication", "array", "plan", "publication", "web_site")
+#: What says its piece by being looked at: a portrait, a logo, a poster.
+_SEEN = ("picture", "image", "art", "symbol", "sign", "visual_communication")
+
+
+def is_words(noun: str) -> bool:
+    """Whether what ``noun`` names is there to be read: a poem, a timetable or a manual is, and a castle, a portrait or a logo is not."""
+    if any(wordnet.names_a_kind_of(noun, kind) for kind in _SEEN[:3]) or wordnet.first_sense_is_a(noun, *_SEEN):
+        return False
+    # A star is also a printed mark. What is met first in the word is what is meant, unless that is nothing anybody could look at.
+    return wordnet.first_sense_is_a(noun, *_WORDS) is True or (
+        wordnet.first_sense_is_a(noun, "physical_entity") is False and any(wordnet.names_a_kind_of(noun, kind) for kind in _WORDS))
+
+
+def only_words_are_to_be_made(request: str, at: tuple[int, int] | None = None) -> bool:
+    """Whether all that the part ``at`` of ``request`` asks to be made is made of words, and nothing to look at is named there.
+
+    "Create a table of the week's meals" is answered in words. "Create a poem as an oil painting" and "draw a table" are not."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    document = parse(request)
+    if document is None:
+        return False
+    begins, ends = at or (0, len(request))
+    here = [one for one in document if begins <= one.idx < ends]
+    if any(one.pos_ in ("NOUN", "PROPN") and any(wordnet.names_a_kind_of(str(one.lemma_).lower(), kind) for kind in _SEEN[:3]) for one in here):
+        return False
+    asked = requested_predicates(document)
+    verbs = [one for one in here if one.i in asked]
+    made = [noun for verb in verbs for one in verb.children if one.dep_ in ("dobj", "obj") and one.pos_ in ("NOUN", "PROPN")
+            for noun in (one, *one.conjuncts)]
+    return bool(made) and all(_brings_about(verb) for verb in verbs) and all(is_words(str(noun.lemma_).lower()) for noun in made)
+
+
+def _brings_about(verb: Any) -> bool:
+    return wordnet.an_act_of(str(verb.lemma_).lower(), most=1, make=2, create=1) is True
+
+
 def _is_writing(verb: Any) -> bool:
     return wordnet.an_act_of(str(verb.lemma_).lower(), most=2, write=0) is True
 
@@ -40,8 +80,7 @@ def _the_texts_asked_for(document: Any, asked: frozenset[int]) -> Iterator[Any]:
         if _is_writing(verb):
             yield from made or [verb]
         else:
-            brought_about = wordnet.an_act_of(str(verb.lemma_).lower(), most=1, make=2, create=1) is True
-            yield from (noun for noun in made if _is_a(noun, ("communication",) if brought_about else _A_TEXT))
+            yield from (noun for noun in made if _is_a(noun, ("communication",) if _brings_about(verb) else _A_TEXT))
     for sentence in document.sents:
         # "Short story about a lighthouse keeper, first person": a request with no verb of its own names what it is for.
         root = sentence.root
