@@ -268,6 +268,40 @@ def _read_operation_group(
     return clauses.denied, tuple(readings)
 
 
+def _plan_text_source_comparison(said: str) -> tuple[bool, tuple[GroupMember, ...]] | str | None:
+    from core.cognition.invoking_herself import discoverable_skills
+    from core.cognition.operation_requests import ResultConsumer, read_text_source_comparison
+
+    if (locators := read_text_source_comparison(said)) is None:
+        return None
+    catalog = dict(discoverable_skills())
+    members: list[GroupMember] = []
+    for medium, value in locators:
+        if medium == "file":
+            registration = catalog.get(FileOperationSkill.name)
+            clause = f"Read `{value}`."
+            read = read_file_operation(clause, registration) if registration is not None else None
+            options = [single_argument_reading(([], read, [], []))] if read is not None else []
+            name, predicate, field = FileOperationSkill.name, "read", "path"
+        else:
+            clause = f"Fetch `{value}`."
+            options = _read_operations(clause, catalog)
+            name, predicate, field = HttpRequestSkill.name, "get", "url"
+        complete = [
+            item for item in options if item is not None and item.arguments is not None and item.pending is None
+            and (item.name, item.operation, item.effect_scope) == (name, predicate, "read_only")
+            and item.observation is None and not item.inquiry_source and item.arguments.get(field) == value
+        ]
+        if len(complete) != 1:
+            return "One source could not be bound to a complete read. Check the file path or web address."
+        members.append((clause, complete[0]))
+    request = ResultConsumer(None, "compare", 1, 2, "text", "text")
+    planned = computation_from_prior_results(request, [0, 1], members, (), max_steps=_MAX_GROUP_MEMBERS - 2)
+    if not planned or isinstance(planned, str):
+        return planned or "I could not plan a checked comparison of these two sources."
+    return False, (*members, *((said, step) for step in planned))
+
+
 async def _gather_contextual_source_computation(said: str) -> JSONResponse | None:
     """Supply checked computations to a trailing question without answering it here."""
     from core.cognition.operation_requests import question_boundary_after_operation
@@ -374,7 +408,7 @@ async def _serve_members(said: str, denied: bool, members: tuple[GroupMember, ..
 
 async def _execute_operation_group(
     said: str, members: tuple[GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
-    question_end: int | None = None,
+    question_end: int | None = None, display_source_text: bool = True,
 ) -> JSONResponse | None:
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.our_shared_past import current_shared_past_scope
@@ -453,6 +487,12 @@ async def _execute_operation_group(
                         output = await _compute_from_results(operation, outputs, requested_ports.get(ordinal, ()))
                     elif "file_text" in requested_ports.get(ordinal, ()):
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_file_text=True)
+                        if not display_source_text and output.status == "bound_file_observed":
+                            if output.file_text is None:
+                                output = OperationOutput("The file read did not return complete text for the comparison.",
+                                                         status="file_procedure_source_open")
+                            else:
+                                output = replace(output, text="The complete file text is available for comparison.", complete=True)
                     elif "http_text" in requested_ports.get(ordinal, ()):
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_http_text=True)
                         if output.http_text is not None:
@@ -696,9 +736,16 @@ async def run_registered_binding(said: str) -> JSONResponse | None:
     began = time.monotonic()
     try:
         with share_registered_argument_schemas(), share_inquiry_sources():
-            operations, file, inquiries, clarifications = await asyncio.to_thread(_read, said)
+            direct = await asyncio.to_thread(_plan_text_source_comparison, said)
+            if direct is None:
+                operations, file, inquiries, clarifications = await asyncio.to_thread(_read, said)
     finally:
         record_latency("binding", time.monotonic() - began)
+    if isinstance(direct, str):
+        return await _open_operation_group(said, direct)
+    if direct is not None:
+        _, members = direct
+        return await _execute_operation_group(said, acts_in_turn(members), display_source_text=False)
     clarified_capabilities = {choice.capability for choice in clarifications}
     # A proved restatement can explain an open reading of the same capability.
     # Keep every complete reading and every other capability's typed gap.

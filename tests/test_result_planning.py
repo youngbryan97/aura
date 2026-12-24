@@ -159,3 +159,22 @@ def test_a_second_way_that_is_too_long_still_leaves_two_ways():
     assert plan(4, short) == ["decode", "estimate", "direct", "short"]
     assert plan(4, long) == [] and plan(5, long) == ["decode", "estimate", "decode", "estimate", "long"]
     assert plan(4, short, long) == plan(5, short, long) == []
+
+
+
+def test_direct_text_comparison_requires_two_typed_sources_and_covers_the_whole_request():
+    from core.cognition.operation_requests import read_text_source_comparison
+
+    pair = ("file", "/tmp/a file.txt"), ("http", "https://example.org/record?filter=1")
+    request = "Please compare the contents of file `/tmp/a file.txt` with the body at https://example.org/record?filter=1."
+    assert read_text_source_comparison(request) == pair
+    for outside in (
+        "Don't " + request,
+        "The user asked “" + request + "”",
+        request + " Then send a copy.",
+        request.replace("contents of file", "contents of URL"),
+        request.replace("body at", "body at file"),
+        request.replace("with the body at", "or the body at"),
+        request.replace("with the body at", "with"),
+    ):
+        assert read_text_source_comparison(outside) is None

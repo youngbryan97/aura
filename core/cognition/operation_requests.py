@@ -375,6 +375,46 @@ class ResultConsumer:
     peer_projection: str = ""
 
 
+_TEXT_AT_SOURCE = r"(?:the )?(?:text|contents?|body) (?:at|in|of|from) (?:(?:the )?(?P<{slot}>file|url) )?"
+_TEXT_COMPARISON = re.compile(
+    rf"(?:(?:please|(?:can|could|would) you(?: please)?) )?compare "
+    rf"{_TEXT_AT_SOURCE.format(slot='left')}\x00 (?:with|to|against) "
+    rf"{_TEXT_AT_SOURCE.format(slot='right')}\x00[?.!]?", re.I,
+)
+
+
+def read_text_source_comparison(said: str) -> tuple[tuple[str, str], tuple[str, str]] | None:
+    """Read two explicitly located text operands without inventing a read request."""
+    if not 0 < len(said) <= 4096 or re.search(r"[\x00-\x1f]", said) or "compare" not in said.lower():
+        return None
+    literals = _written_in(said)
+    if len(literals) != 2:
+        return None
+    shape = said
+    for _, _, start, stop in reversed(literals):
+        shape = shape[:start] + "\x00" + shape[stop:]
+    grammar = _TEXT_COMPARISON.fullmatch(" ".join(shape.split()))
+    if grammar is None:
+        return None
+    sources = []
+    for side, (kind, value, _, _) in zip(("left", "right"), literals, strict=True):
+        hint = (grammar[side] or "").lower()
+        if not value or value != value.strip() or any(char in value for char in "\x60<>"):
+            return None
+        if (kind in {"web address", "quoted words"} and re.fullmatch(r"https?://[^\s\x22']+", value, re.I)):
+            if hint == "file":
+                return None
+            sources.append(("http", value))
+        elif kind in {"file path", "quoted words"} and value.startswith(("/", "~/", "./", "../")):
+            if hint == "url":
+                return None
+            sources.append(("file", value))
+        else:
+            return None
+    left, right = sources
+    return (left, right) if left != right else None
+
+
 # Recognize an explicitly written relative path in a destination slot. The
 # dependency parse below still has to attach the entire literal to that slot.
 _RELATIVE_DESTINATION = re.compile(r"(?:[\w.@%+-]+/)*[\w.@%+-]+\.[\w@%+-]+$")

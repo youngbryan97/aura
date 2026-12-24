@@ -178,7 +178,16 @@ builds above predate the changes.
   spending its candidate budget. Two earlier proofs survived fifteen
   newer unrelated families and supplied two decisions in a new world.
   The composed certificate matched the one computed from scratch.
-  [Proof reuse checks](../tests/test_observed_task_learning.py)
+  The same checks passed on a hosted Linux runner.
+  [Proof reuse checks](../tests/test_observed_task_learning.py) ·
+  [Hosted replay](https://github.com/youngbryan97/aura/actions/runs/51474631355)
+
+- A direct request to compare text at two explicit locations now plans
+  the read steps. Owner-route tests checked both file and HTTP source
+  orders, a file longer than the chat preview limit, and a partial web
+  response. The comparison keeps the texts inside the computation and
+  returns its checked finding.
+  [Direct comparison checks](../tests/test_chat_binding_clarification.py)
 
 ### December 22 continuation evidence
 

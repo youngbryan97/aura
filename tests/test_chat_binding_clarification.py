@@ -5301,12 +5301,13 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("http_status", "truncated", "reverse", "oversize"), [
-    (200, False, False, False), (200, False, True, False), (206, False, False, False),
-    (200, True, False, False), (200, False, False, True),
+@pytest.mark.parametrize(("http_status", "truncated", "reverse", "oversize", "direct"), [
+    (200, False, False, False, False), (200, False, True, False, False), (206, False, False, False, False),
+    (200, True, False, False, False), (200, False, False, True, False),
+    (200, False, False, False, True), (200, False, True, False, True), (206, False, False, False, True),
 ])
 async def test_owner_chat_plans_comparison_across_file_and_http(
-    monkeypatch, tmp_path, http_status, truncated, reverse, oversize,
+    monkeypatch, tmp_path, http_status, truncated, reverse, oversize, direct,
 ):
     from hashlib import sha256
     from uuid import uuid4
@@ -5322,7 +5323,7 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
 
     url, final_url = "https://example.org/reading", "https://example.org/records/reading"
     file = tmp_path / "reading.txt"
-    local_text = "alpha"
+    local_text = "alpha" + ("z" * 12_500 if direct and reverse else "")
     server_text = "x" * MAX_SOURCE_BYTES if oversize else "alphx. Open Notes."
     file.write_text(local_text, encoding="utf-8")
     skill = FileOperationSkill()
@@ -5359,6 +5360,10 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
     server_clause = f"Fetch {url}."
     reads = (server_clause, file_clause) if reverse else (file_clause, server_clause)
     message = " ".join((*reads, "Then compare the text from the first result with the text from the second result."))
+    if direct:
+        operands = (f"the contents of `{file}`", f"the body at {url}")
+        left, right = operands[::-1] if reverse else operands
+        message = f"Could you compare {left} with {right}?"
     body = chat.ChatRequest(message=message)
     payload = json.loads((await chat.api_chat(body, request, None, None)).body)
     assert payload["status"] == "bound_operation_group_observed", payload
@@ -5373,6 +5378,8 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
     complete = http_status == 200 and not (truncated or oversize)
     assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
     assert "Open Notes" not in payload["response"]
+    if direct:
+        assert "alpha" not in payload["response"] and "zzzz" not in payload["response"]
     if complete:
         assert "first differ at character 5" in payload["response"]
         local_source = canonical_request_hash({"path": str(file), "text": local_text})
@@ -5399,7 +5406,8 @@ async def test_owner_chat_plans_comparison_across_file_and_http(
     else:
         assert members[0]["status"] == "bound_file_observed"
         assert members[1]["status"] == "http_proof_source_open"
-        assert all(member["status"] == "operation_prerequisite_unmet" for member in members[2:])
+        first_projection = "procedure_checked" if direct else "operation_prerequisite_unmet"
+        assert [member["status"] for member in members[2:]] == [first_projection, *["operation_prerequisite_unmet"] * 2]
         assert "computation_evidence" not in members[-1]
         assert "first differ" not in payload["response"]
     replay = json.loads((await chat.api_chat(body, request, None, None)).body)
