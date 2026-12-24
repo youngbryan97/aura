@@ -217,6 +217,15 @@ builds above predate the changes.
   [Procedure tests](../tests/test_prose_observations.py) ·
   [Task integration](../tests/test_autonomous_task_engine_runtime.py)
 
+- An owner can ask “Learn and keep a procedure from these observations”
+  with named examples in chat. The worker freezes a candidate using
+  the support cases. Separate cases can refute it before anything is kept.
+  “Apply procedure <reference> to …” reopens the checked procedure under
+  the same principal and replays its evidence before using the new inputs.
+  Fresh inputs produce a prediction. The result for such inputs still
+  needs an observation to confirm it.
+  [Chat procedure checks](../tests/test_chat_observed_procedure.py)
+
 - A successful partial exploration can now guide a later browser trial.
   Only fingerprints of observed readings and actions are retained under
   the principal, instrument, goal and initial reading. A four-visit trial

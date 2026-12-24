@@ -348,6 +348,11 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     from core.conversation.our_shared_past import current_shared_past_scope
     from interface.routes.chat_inquiry_clarification import _active_owner
 
+    if allow_named:
+        from interface.routes.chat_observed_procedure import run_chat_procedure
+
+        if (procedure := await run_chat_procedure(said)) is not None:
+            return procedure
     if said.lstrip().startswith("{"):
         if not _active_owner(said, max_chars=OBSERVED_PROBLEM_CHARS):
             return None
@@ -363,7 +368,10 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
     reference = ""
     revision = None
     if notation is None and allow_named:
-        from core.cognition.observation_prediction import potential_observation_followup, read_input_revision
+        from core.cognition.observation_prediction import (
+            potential_observation_followup,
+            read_input_revision,
+        )
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
