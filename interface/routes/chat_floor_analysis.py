@@ -486,7 +486,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         from interface.routes.chat_rule_recall import recall_measurement_rule
 
         result = await recall_measurement_rule(said, recent)
-        return result if result is not None else await recall_joint_measurements(said)
+        return result if result is not None else await recall_joint_measurements(said, recent)
     if notation is None:
         return None
     result = await _work_observed_native_problem(

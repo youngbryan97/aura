@@ -55,6 +55,12 @@ that correspondence. The reply gives the result in the new vocabulary
 and names the assumed links. The checked calculation leaves the
 correspondence itself as the owner's premise.
 
+A follow-up can revise the inputs to a completed multi-result
+calculation, including under its new vocabulary. It reopens the
+actual rule receipts behind the delivered reply, scoped to the
+same conversation and owner.
+[Revision checks](../tests/test_kept_procedure_revisions.py)
+
 ### December 24 signed object learning checks
 
 The signed desktop runtime at `2c246cf538` matched expectations across
