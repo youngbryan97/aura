@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from core.cognition.what_each_input_is import InquiryScopeGap
@@ -95,15 +96,22 @@ def computation_from_prior_results(
 ) -> tuple[ResultComputation, ...] | str | None:
     """Resolve explicit references through the registered input and output types."""
     from core.agency.result_planning import CalculationContract, plan_result_pair
-    from core.agency.task_procedure_transforms import OBSERVED_PROCEDURE_TRANSFORMS, observed_procedure_result_ports
+    from core.agency.task_procedure_transforms import (
+        OBSERVED_PROCEDURE_TRANSFORMS,
+        OBSERVED_TEXT_TRANSFORMS,
+        observed_procedure_result_ports,
+    )
     from core.agency.task_result_bindings import ObservedFileText, ResultPort, observed_file_text
+    from core.skills.http_request import ObservedHttpText, observed_http_text
 
     if consumer.result_number is None:
         return None
     indices = (consumer.result_number,) if consumer.peer_result_number is None else (
         consumer.result_number, consumer.peer_result_number,
     )
-    transforms = [(transform, adapter, input_types) for transform, adapter, input_types in OBSERVED_PROCEDURE_TRANSFORMS
+    compares_bodies = consumer.predicate == "compare" and consumer.projection == consumer.peer_projection == "text"
+    declarations = OBSERVED_TEXT_TRANSFORMS if compares_bodies else OBSERVED_PROCEDURE_TRANSFORMS
+    transforms = [(transform, adapter, input_types) for transform, adapter, input_types in declarations
                   if transform.predicate == consumer.predicate and len(transform.input_fields) == len(indices)]
     if not transforms:
         return None
@@ -117,17 +125,24 @@ def computation_from_prior_results(
         source = members[index][1]
         if isinstance(source, ResultComputation):
             ports.append(observed_procedure_result_ports(source.adapter))
-        elif (isinstance(source, _OperationReading) and source.pending is None and source.arguments is not None
-              and (source.name, source.operation, source.effect_scope) == (FileOperationSkill.name, "read", "read_only")):
-            ports.append({"file_text": ResultPort(ObservedFileText, observed_file_text)})
         else:
-            return "One of the requested operations supplies no usable observation."
+            if not isinstance(source, _OperationReading) or source.pending is not None or source.arguments is None:
+                return "One of the requested operations supplies no usable observation."
+            identity = (source.name, source.operation, source.effect_scope)
+            if identity == (FileOperationSkill.name, "read", "read_only"):
+                ports.append({"file_text": ResultPort(ObservedFileText, observed_file_text)})
+            elif (compares_bodies and identity == (HttpRequestSkill.name, "get", "read_only")
+                  and source.observation is None and not source.inquiry_source
+                  and isinstance(url := source.arguments.get("url"), str)):
+                ports.append({"http_text": ResultPort(ObservedHttpText, partial(observed_http_text, requested_url=url))})
+            else:
+                return "One of the requested operations supplies no usable observation."
     if len(sources) == 2:
         catalogue = {
             adapter.__name__: CalculationContract(op, types, observed_procedure_result_ports(adapter))
-            for op, adapter, types in OBSERVED_PROCEDURE_TRANSFORMS
+            for op, adapter, types in declarations
         }
-        adapters = {adapter.__name__: adapter for _, adapter, _ in OBSERVED_PROCEDURE_TRANSFORMS}
+        adapters = {adapter.__name__: adapter for _, adapter, _ in declarations}
         route = plan_result_pair(consumer.predicate, consumer.projection, ports[0], ports[1], catalogue, max_steps=max_steps,
                                  peer_projection=consumer.peer_projection)
         if not route:

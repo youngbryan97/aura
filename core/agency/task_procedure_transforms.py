@@ -5,18 +5,46 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
-from typing import Any, NewType
+from dataclasses import asdict
+from hashlib import sha256
+from typing import Any, Literal, NewType
 
-from core.agency.task_result_bindings import AttributedSourceText, ObservedFileText, ResultPort, ResultTransform
+from pydantic import BaseModel, ConfigDict
+
+from core.agency.task_result_bindings import (
+    AttributedSourceText,
+    ObservedFileText,
+    ResultPort,
+    ResultTransform,
+)
 from core.cognition.worked_apart import DeferredWork, worked_apart
 from core.runtime.chat_delivery_journal import canonical_request_hash
+from core.skills.http_request import ObservedHttpText
 
 CheckedProcedureArtifact = NewType("CheckedProcedureArtifact", dict[str, Any])
 CheckedBooleanLawArtifact = NewType("CheckedBooleanLawArtifact", dict[str, Any])
 
 
-def procedure_input_digest(value: ObservedFileText | CheckedProcedureArtifact | CheckedBooleanLawArtifact) -> str:
-    return canonical_request_hash(value.model_dump() if isinstance(value, ObservedFileText) else value)
+class ObservedComparisonText(BaseModel):
+    """Text for comparison with the identity of the source that supplied it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    medium: Literal["file", "http"]
+    source_sha256: str
+    text: str
+
+
+def procedure_input_digest(
+    value: (
+        ObservedFileText | ObservedHttpText | ObservedComparisonText
+        | CheckedProcedureArtifact | CheckedBooleanLawArtifact
+    ),
+) -> str:
+    if isinstance(value, ObservedHttpText):
+        return canonical_request_hash(asdict(value))
+    if isinstance(value, (ObservedFileText, ObservedComparisonText)):
+        return canonical_request_hash(value.model_dump())
+    return canonical_request_hash(value)
 
 
 async def _work(
@@ -70,18 +98,16 @@ async def apply_retained_procedure(artifact: CheckedProcedureArtifact, source: O
     return await _work(source, apply=True, artifact=artifact)
 
 
-async def compare_observed_text(left: ObservedFileText, right: ObservedFileText) -> dict[str, Any]:
-    """Compare two complete text observations without rereading their paths."""
-    if left.text == right.text:
+def _compare_text(left: str, right: str, input_digests: dict[str, str]) -> dict[str, Any]:
+    if left == right:
         first_difference = None
         summary = "The observed texts are identical."
     else:
         first_difference = next(
-            (index for index, (a, b) in enumerate(zip(left.text, right.text), start=1) if a != b),
-            min(len(left.text), len(right.text)) + 1,
+            (index for index, (a, b) in enumerate(zip(left, right, strict=False), start=1) if a != b),
+            min(len(left), len(right)) + 1,
         )
         summary = f"The observed texts first differ at character {first_difference}."
-    input_digests = {"left": procedure_input_digest(left), "right": procedure_input_digest(right)}
     return {
         "ok": True, "verified": True, "summary": summary,
         "input_digests": input_digests,
@@ -91,6 +117,62 @@ async def compare_observed_text(left: ObservedFileText, right: ObservedFileText)
             "first_difference": first_difference,
         },
     }
+
+
+async def compare_observed_text(left: ObservedFileText, right: ObservedFileText) -> dict[str, Any]:
+    """Compare two complete text observations without rereading their paths."""
+    return _compare_text(left.text, right.text,
+                         {"left": procedure_input_digest(left), "right": procedure_input_digest(right)})
+
+
+def _text_projection_evidence(value: ObservedComparisonText) -> dict[str, str]:
+    return {
+        "schema": "aura.observed_comparison_text.v1",
+        "source_sha256": value.source_sha256,
+        "projection_sha256": procedure_input_digest(value),
+    }
+
+
+def _project_text(source: ObservedFileText | ObservedHttpText, *, medium: Literal["file", "http"]) -> dict[str, Any]:
+    from core.learning.observed_procedure import MAX_SOURCE_BYTES
+
+    source_digest = procedure_input_digest(source)
+    projected = ObservedComparisonText(medium=medium, source_sha256=source_digest, text=source.text)
+    serialized = json.dumps(projected.model_dump(mode="json"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if len(serialized) > MAX_SOURCE_BYTES:
+        return {"ok": False, "error": "The observed text exceeds the comparison size limit."}
+    return {
+        "ok": True, "verified": True, "summary": "The complete text is available for comparison.",
+        "input_digests": {"source": source_digest},
+        "procedure_evidence": _text_projection_evidence(projected),
+        "projection": projected,
+    }
+
+
+async def project_file_text(source: ObservedFileText) -> dict[str, Any]:
+    return _project_text(source, medium="file")
+
+
+async def project_http_text(source: ObservedHttpText) -> dict[str, Any]:
+    if source.status != 200 or sha256(source.text.encode("utf-8")).hexdigest() != source.content_sha256:
+        return {"ok": False, "error": "The HTTP body does not match its source observation."}
+    return _project_text(source, medium="http")
+
+
+async def compare_projected_text(left: ObservedComparisonText, right: ObservedComparisonText) -> dict[str, Any]:
+    """Compare complete bodies while keeping the two sources distinct."""
+    digests = {"left": procedure_input_digest(left), "right": procedure_input_digest(right)}
+    return _compare_text(left.text, right.text, digests)
+
+
+def checked_text_projection(result: Any) -> ObservedComparisonText:
+    value = result.get("projection") if isinstance(result, Mapping) else None
+    if (not isinstance(value, ObservedComparisonText)
+            or result.get("ok") is not True or result.get("verified") is not True
+            or result.get("input_digests") != {"source": value.source_sha256}
+            or result.get("procedure_evidence") != _text_projection_evidence(value)):
+        raise ValueError("The text projection could not be matched to its observation.")
+    return value
 
 
 async def compare_retained_procedures(left: CheckedProcedureArtifact, right: CheckedProcedureArtifact) -> dict[str, Any]:
@@ -225,6 +307,16 @@ OBSERVED_PROCEDURE_TRANSFORMS = (
      apply_retained_boolean_law, {"artifact": CheckedBooleanLawArtifact, "source": ObservedFileText}),
 )
 
+# These are enabled when a request names the text projection of each source.
+OBSERVED_TEXT_TRANSFORMS = (
+    (ResultTransform("project", "source", "Project text from the verified file reading.", derived_output="text"),
+     project_file_text, {"source": ObservedFileText}),
+    (ResultTransform("project", "source", "Project text from the verified HTTP body.", derived_output="text"),
+     project_http_text, {"source": ObservedHttpText}),
+    (ResultTransform("compare", "left", "Compare the two observed bodies.", peer_field="right"),
+     compare_projected_text, {"left": ObservedComparisonText, "right": ObservedComparisonText}),
+)
+
 
 def checked_procedure_text(result: Any) -> AttributedSourceText:
     """Carry the complete checked JSON, including scope, into governed retention."""
@@ -253,4 +345,6 @@ def observed_procedure_result_ports(adapter: Any) -> dict[str, ResultPort]:
         ports["procedure"] = ResultPort(CheckedProcedureArtifact, checked_procedure_artifact)
     if adapter is infer_boolean_law:
         ports["law"] = ResultPort(CheckedBooleanLawArtifact, checked_boolean_law_artifact)
+    if adapter in (project_file_text, project_http_text):
+        ports["text"] = ResultPort(ObservedComparisonText, checked_text_projection)
     return ports

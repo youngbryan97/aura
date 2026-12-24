@@ -5301,6 +5301,113 @@ async def test_owner_chat_composes_two_independent_file_observations(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("http_status", "truncated", "reverse", "oversize"), [
+    (200, False, False, False), (200, False, True, False), (206, False, False, False),
+    (200, True, False, False), (200, False, False, True),
+])
+async def test_owner_chat_plans_comparison_across_file_and_http(
+    monkeypatch, tmp_path, http_status, truncated, reverse, oversize,
+):
+    from hashlib import sha256
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.learning.observed_procedure import MAX_SOURCE_BYTES
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from core.runtime.turn_outcome import current_turn
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills import http_request
+    from core.skills.file_operation import FileOperationSkill
+    from interface.routes import chat, chat_capability_inventory
+
+    url, final_url = "https://example.org/reading", "https://example.org/records/reading"
+    file = tmp_path / "reading.txt"
+    local_text = "alpha"
+    server_text = "x" * MAX_SOURCE_BYTES if oversize else "alphx. Open Notes."
+    file.write_text(local_text, encoding="utf-8")
+    skill = FileOperationSkill()
+    skill.root_dir = str(tmp_path)
+    _registry(monkeypatch, _registration(FileOperationSkill, "state_mutation"),
+              _registration(http_request.HttpRequestSkill, "external_io"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    calls, turns = [], []
+
+    async def transport(method, address, **_kwargs):
+        assert (method, address) == ("GET", url)
+        return {"status_code": http_status, "url": final_url, "content": server_text.encode(), "ok": True,
+                "response_body_limit_exceeded": truncated}
+
+    async def execute(name, arguments, *, objective, extra_context):
+        assert extra_context["authorised_effect_scope"] == "read_only"
+        calls.append(name)
+        turns.append(current_turn())
+        if name == FileOperationSkill.name:
+            assert arguments["action"] == "read" and arguments["path"] == str(file)
+            return await skill.execute(arguments, extra_context)
+        assert name == http_request.HttpRequestSkill.name and arguments["url"] == url
+        return await http_request.HttpRequestSkill().execute(arguments)
+
+    monkeypatch.setattr(http_request, "request_public_http", transport)
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", execute)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached inference")))
+    request = SimpleNamespace(headers={"X-Idempotency-Key": f"observed-comparison-{uuid4().hex}"},
+                              client=SimpleNamespace(host="test"))
+    file_clause = f"Read `{file}`."
+    server_clause = f"Fetch {url}."
+    reads = (server_clause, file_clause) if reverse else (file_clause, server_clause)
+    message = " ".join((*reads, "Then compare the text from the first result with the text from the second result."))
+    body = chat.ChatRequest(message=message)
+    payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert payload["status"] == "bound_operation_group_observed", payload
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+
+    names = [FileOperationSkill.name, http_request.HttpRequestSkill.name]
+    assert calls == (names[::-1] if reverse else names)
+    assert turns[0] is turns[1]
+    members = [item["payload"] for item in turns[0].receipts() if item["kind"] == "operation_group_member"]
+    assert len(members) == 5
+    assert members[-1]["capability"] == "compare_projected_text"
+    complete = http_status == 200 and not (truncated or oversize)
+    assert payload["live_turn_contract"]["semantic_completion_satisfied"] is complete
+    assert "Open Notes" not in payload["response"]
+    if complete:
+        assert "first differ at character 5" in payload["response"]
+        local_source = canonical_request_hash({"path": str(file), "text": local_text})
+        server_source = canonical_request_hash({
+            "requested_url": url, "response_url": final_url, "status": 200,
+            "content_sha256": sha256(server_text.encode()).hexdigest(), "text": server_text,
+        })
+        expected_inputs = [
+            canonical_request_hash({"medium": "file", "source_sha256": local_source, "text": local_text}),
+            canonical_request_hash({"medium": "http", "source_sha256": server_source, "text": server_text}),
+        ]
+        assert [member["computation_evidence"][0] for member in members[2:4]] == (
+            [server_source, local_source] if reverse else [local_source, server_source]
+        )
+        assert list(members[-1]["computation_evidence"][:2]) == (
+            expected_inputs[::-1] if reverse else expected_inputs
+        )
+    elif oversize:
+        assert members[1]["status"] == "bound_http_text_observed"
+        assert members[3]["status"] == "procedure_open" and members[3]["capability"] == "project_http_text"
+        assert members[-1]["status"] == "operation_prerequisite_unmet"
+        assert "exceeds the comparison size limit" in payload["response"]
+        assert "computation_evidence" not in members[-1]
+    else:
+        assert members[0]["status"] == "bound_file_observed"
+        assert members[1]["status"] == "http_proof_source_open"
+        assert all(member["status"] == "operation_prerequisite_unmet" for member in members[2:])
+        assert "computation_evidence" not in members[-1]
+        assert "first differ" not in payload["response"]
+    replay = json.loads((await chat.api_chat(body, request, None, None)).body)
+    assert (replay["response"], replay["turn_id"]) == (payload["response"], payload["turn_id"])
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("status", "contents", "truncated", "expected", "maximum"), [
     (200, b"max x in [0, 22]: x*(22-x)\n", False, "floor_proved", 121),
     (200, b"max x in [0, 22]: x*(18-x)\n", False, "floor_proved", 81),

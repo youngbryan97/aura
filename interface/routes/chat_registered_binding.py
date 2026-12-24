@@ -453,6 +453,10 @@ async def _execute_operation_group(
                         output = await _compute_from_results(operation, outputs, requested_ports.get(ordinal, ()))
                     elif "file_text" in requested_ports.get(ordinal, ()):
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_file_text=True)
+                    elif "http_text" in requested_ports.get(ordinal, ()):
+                        output = await execute_bound_operation(clause, reading, body_limit=body_limit, observe_http_text=True)
+                        if output.http_text is not None:
+                            output = replace(output, text="The server returned a complete text body.")
                     else:
                         output = await execute_bound_operation(clause, reading, body_limit=body_limit)
             except TimeoutError:
@@ -504,7 +508,10 @@ async def _execute_operation_group(
                 if member.intermediate:
                     # Only the terminal computation answers the owner's clause.
                     continue
-                record_source_computation_for_question(said, consumer, "file", question_at, output, ordinal=index + 1)
+                from core.agency.task_procedure_transforms import compare_projected_text
+
+                medium = "result" if member.adapter is compare_projected_text else "file"
+                record_source_computation_for_question(said, consumer, medium, question_at, output, ordinal=index + 1)
             else:
                 from core.conversation.supporting_evidence import (
                     record_source_reading_for_question,
@@ -523,11 +530,14 @@ async def _execute_operation_group(
                     )
         return None
 
-    labels = (member.computation_name if isinstance(member, SourceComputationRequest) else reading.operation
-              for (_, member), reading in zip(members, readings, strict=True))
+    visible = [
+        (member.computation_name if isinstance(member, SourceComputationRequest) else reading.operation, output)
+        for (_, member), reading, output in zip(members, readings, outputs, strict=False)
+        if not (isinstance(member, ResultComputation) and reading.operation == "project" and output.complete)
+    ]
     lines = [output.text for output in outputs] if len(members) == 1 else [
              f"**{index}. {label.replace('_', ' ').capitalize()}**\n\n{output.text}"
-             for index, (label, output) in enumerate(zip(labels, outputs, strict=False), start=1)]
+             for index, (label, output) in enumerate(visible, start=1)]
     if len(outputs) < len(members):
         lines.append(f"{len(members) - len(outputs)} remaining operations did not run.")
     complete = len(outputs) == len(members) and all(output.complete for output in outputs)
@@ -555,16 +565,25 @@ async def _execute_operation_group(
 async def _compute_from_results(
     operation: ResultComputation, sources: list[OperationOutput], requested_ports: Iterable[str],
 ) -> OperationOutput:
-    from core.agency.task_procedure_transforms import observed_procedure_result_ports, procedure_input_digest
+    from core.agency.task_procedure_transforms import (
+        observed_procedure_result_ports,
+        procedure_input_digest,
+    )
     from core.learning.observed_procedure import MAX_SOURCE_BYTES
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     values = {}
     for field, index, port in operation.inputs:
         source = sources[index]
-        observation = source.file_text if port == "file_text" else (source.calculation_outputs or {}).get(port)
+        if port == "file_text":
+            observation = source.file_text
+        elif port == "http_text":
+            observation = source.http_text
+        else:
+            observation = (source.calculation_outputs or {}).get(port)
         if observation is None:
-            return OperationOutput("A required observation is missing.", status="file_procedure_source_open")
+            return OperationOutput("A required observation is missing.",
+                                   status="http_proof_source_open" if port == "http_text" else "file_procedure_source_open")
         values[field] = observation
     input_digests = {field: procedure_input_digest(value) for field, value in values.items()}
     result = await operation.adapter(**values)
