@@ -297,6 +297,18 @@ builds above predate the changes.
   new inputs. The test driver supplied the instrument readings.
   [Composition tests](../tests/test_composed_observed_procedure.py)
 
+- A new procedure can also connect three or four kept calculations.
+  Separate branches can supply different inputs to a later calculation.
+  Every dependency has to match a named role and type. Cycles, unused
+  inputs, and a search that stops before checking all candidates
+  withhold reuse. The checked program can itself be reused as one
+  component. Owner chat tested two branches feeding a third calculation
+  and reopened the combined procedure for a fresh input. Removing a
+  prior record, changing the relationship, or contradicting a check
+  prevented verification.
+  [Branching proof checks](../tests/test_procedure_connections.py) ·
+  [Owner chat checks](../tests/test_composed_observed_procedure.py)
+
 - [Owner chat](../tests/test_chat_observed_procedure.py) can select
   between procedures with the same result name when the supplied input
   names and types identify exactly one. For a new procedure it checks

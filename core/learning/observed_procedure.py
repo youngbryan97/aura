@@ -243,16 +243,12 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
     if "transfer" in artifact:
         _validate_transfer(artifact["transfer"], artifact["examples"])
     if "composition" in artifact:
-        chain = artifact["composition"]
-        if ("transfer" in artifact or not isinstance(chain, dict)
-                or chain.keys() != {"upstream", "downstream", "intermediate"}
-                or chain["upstream"] == chain["downstream"]
-                or any(not isinstance(chain[name], str) or len(chain[name]) != 64
-                       or any(c not in "0123456789abcdef" for c in chain[name]) for name in ("upstream", "downstream"))
-                or not valid_label(chain["intermediate"])
-                or artifact["examples"]["schema"] != NAMED_EXAMPLES_SCHEMA
-                or chain["intermediate"] in (*artifact["examples"]["fields"], artifact["examples"]["outcome"])):
+        from core.learning.composed_procedure import composition_steps
+
+        examples = artifact["examples"]
+        if "transfer" in artifact or examples["schema"] != NAMED_EXAMPLES_SCHEMA:
             raise ValueError("Invalid composed procedure references.")
+        composition_steps(artifact["composition"], tuple(examples["fields"]), examples["outcome"])
     spec = artifact["program"]
     if not isinstance(spec, dict) or not isinstance(spec.get("instructions"), list):
         raise ValueError("The artifact has no typed procedure instructions.")

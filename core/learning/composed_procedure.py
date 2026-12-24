@@ -1,8 +1,9 @@
-"""Reuse two checked procedures through a shared measured role."""
+"""Connect checked procedures through named and typed measured roles."""
 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,7 @@ from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_STEPS
 
 
 MAX_PARENTS = 4
+_MAX_BINDING_VISITS = 2048
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,17 +22,6 @@ class _Roles:
     types: dict[str, type]
     outcome: str
     outcome_type: type
-
-    def connects(self, later: _Roles, target: _Roles) -> bool:
-        link = self.outcome
-        return (
-            link not in target.fields and link != target.outcome
-            and later.outcome == target.outcome and later.outcome_type is target.outcome_type
-            and later.types.get(link) is self.outcome_type
-            and set(target.fields) == set(self.fields).union(set(later.fields) - {link})
-            and all(target.types.get(k) is v for k, v in self.types.items())
-            and all(target.types.get(k) is v for k, v in later.types.items() if k != link)
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +34,66 @@ def _roles(examples: dict[str, Any], row: TaskInstance) -> _Roles:
     fields = tuple(examples["fields"])
     return _Roles(fields, dict(zip(fields, map(type, row.inputs), strict=True)),
                   examples["outcome"], type(row.output))
+
+
+class _ConnectionLimit(Exception):
+    pass
+
+
+def _topological(available: Mapping[int, _Roles], selected: dict[str, int], target: _Roles) -> tuple[int, ...]:
+    """Confirm that every intermediate has a producer before it is used."""
+    present = set(target.fields)
+    pending = sorted(selected.values(), key=lambda i: (available[i].outcome, i))
+    ordered = []
+    while pending:
+        runnable = next((i for i in pending if present.issuperset(available[i].fields)), None)
+        if runnable is None:
+            return ()
+        pending.remove(runnable)
+        ordered.append(runnable)
+        present.add(available[runnable].outcome)
+    return tuple(ordered)
+
+
+def _connections(available: Mapping[int, _Roles], target: _Roles) -> tuple[tuple[int, ...], ...] | None:
+    """Find acyclic combinations covering the supplied roles, or report an incomplete search."""
+    writers: dict[tuple[str, type], list[int]] = {}
+    for i, provider in available.items():
+        writers.setdefault((provider.outcome, provider.outcome_type), []).append(i)
+    visits = 0
+    found: set[tuple[int, ...]] = set()
+
+    def visit(
+        remaining: tuple[tuple[str, type], ...], selected: dict[str, int], used: frozenset[str],
+    ) -> None:
+        nonlocal visits
+        visits += 1
+        if visits > _MAX_BINDING_VISITS:
+            raise _ConnectionLimit
+        if not remaining:
+            if len(selected) >= 2 and used == set(target.fields):
+                if order := _topological(available, selected, target):
+                    found.add(order)
+            return
+        (role, kind), *rest = remaining
+        if role in target.types:
+            if target.types[role] is kind:
+                visit(tuple(rest), selected, used | {role})
+            return
+        if role in selected:
+            if available[selected[role]].outcome_type is kind:
+                visit(tuple(rest), selected, used)
+            return
+        if len(selected) >= MAX_PARENTS:
+            return
+        for i in writers.get((role, kind), ()):
+            visit((*tuple(available[i].types.items()), *rest), {**selected, role: i}, used)
+
+    try:
+        visit(((target.outcome, target.outcome_type),), {}, frozenset())
+    except _ConnectionLimit:
+        return None
+    return tuple(sorted(found, key=lambda order: (len(order), order)))
 
 
 def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
@@ -65,16 +116,13 @@ def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple
             available[index] = _roles(examples, _partitions(examples)[0][0])
         except (KeyError, TypeError, ValueError, RecursionError):
             continue
-    needed = set()
-    for j, late in available.items():
-        if late.outcome != target.outcome:
-            continue
-        for i, early in available.items():
-            if i != j and early.connects(late, target):
-                needed.update((i, j))
-                if len(needed) > MAX_PARENTS:
-                    # Truncating a competing pair could create false uniqueness.
-                    return ()
+    connections = _connections(available, target)
+    if connections is None:
+        return ()
+    needed = {index for connection in connections for index in connection}
+    if len(needed) > MAX_PARENTS:
+        # Truncating competing connections could create false uniqueness.
+        return ()
     pool = [records[i] for i in sorted(needed)]
     related = []
     for i, record in available.items():
@@ -116,15 +164,34 @@ def _embed(program: Program, registers: list[int], inputs: int, steps: list[Inst
     return registers[program.result_register]
 
 
-def _compose_checked(
-    inner: Program, outer: Program, fields: tuple[str, ...], early: tuple[str, ...],
-    late: tuple[str, ...], link: str,
-) -> Program:
+def _compose_checked(ordered: tuple[CheckedParent, ...], fields: tuple[str, ...]) -> Program:
     steps: list[Instruction] = []
-    intermediate = _embed(inner, [fields.index(key) for key in early], len(fields), steps)
-    registers = [intermediate if key == link else fields.index(key) for key in late]
-    _embed(outer, registers, len(fields), steps)
+    registers = {name: slot for slot, name in enumerate(fields)}
+    for part in ordered:
+        registers[part.outcome] = _embed(
+            part.program, [registers[name] for name in part.fields], len(fields), steps,
+        )
     return Program(len(fields), tuple(steps))
+
+
+def composition_steps(chain: Any, fields: tuple[str, ...], outcome: str) -> tuple[tuple[str, str], ...]:
+    """Read older two-parent receipts and ordered multi-parent receipts."""
+    from core.learning.prose_observations import valid_label
+
+    if isinstance(chain, dict) and chain.keys() == {"upstream", "downstream", "intermediate"}:
+        rows = ((chain["intermediate"], chain["upstream"]), (outcome, chain["downstream"]))
+    elif (isinstance(chain, dict) and chain.keys() == {"steps"} and isinstance(chain["steps"], list)
+          and 3 <= len(chain["steps"]) <= MAX_PARENTS
+          and all(isinstance(step, dict) and step.keys() == {"result", "receipt_sha256"} for step in chain["steps"])):
+        rows = tuple((step["result"], step["receipt_sha256"]) for step in chain["steps"])
+    else:
+        raise ValueError("Invalid composed procedure references.")
+    if (any(not valid_label(role) or role in fields or not isinstance(receipt, str) or len(receipt) != 64
+            or any(ch not in "0123456789abcdef" for ch in receipt) for role, receipt in rows)
+            or len({role for role, _ in rows}) != len(rows)
+            or len({receipt for _, receipt in rows}) != len(rows) or rows[-1][0] != outcome):
+        raise ValueError("Invalid composed procedure references.")
+    return rows
 
 
 def composition_candidate(
@@ -138,23 +205,25 @@ def composition_candidate(
                     outcome, type(support[0].output))
     found = None
     found_key = None
-    for earlier in prior:
-        link = earlier.outcome
-        for later in prior:
-            if (not earlier.program.instructions or not later.program.instructions
-                    or earlier.receipt == later.receipt or not earlier.connects(later, target)
-                    or earlier.program.depth + later.program.depth > MAX_SEMANTIC_PROGRAM_STEPS):
-                continue
-            program = _compose_checked(earlier.program, later.program, fields, earlier.fields, later.fields, link)
-            key = semantic_program_structural_key(program)
-            if key is None or any(program.run(row.inputs) != row.output for row in support):
-                continue
-            if found_key is not None and found_key != key:
-                # Role labels and supplied results underdetermine the connection.
-                return None
-            if found is None:
-                found_key = key
-                found = program, {
-                    "upstream": earlier.receipt, "downstream": later.receipt, "intermediate": link,
-                }
+    usable = {i: parent for i, parent in enumerate(prior) if parent.program.instructions}
+    for path in _connections(usable, target) or ():
+        ordered = tuple(usable[i] for i in path)
+        if (len({part.receipt for part in ordered}) != len(ordered)
+                or sum(part.program.depth for part in ordered) > MAX_SEMANTIC_PROGRAM_STEPS):
+            continue
+        program = _compose_checked(ordered, fields)
+        key = semantic_program_structural_key(program)
+        if key is None or any(program.run(row.inputs) != row.output for row in support):
+            continue
+        if found_key is not None and found_key != key:
+            # Role labels and supplied results underdetermine the connection.
+            return None
+        if found is None:
+            found_key = key
+            if len(ordered) == 2:
+                earlier, later = ordered
+                relation = {"upstream": earlier.receipt, "downstream": later.receipt, "intermediate": earlier.outcome}
+            else:
+                relation = {"steps": [{"result": part.outcome, "receipt_sha256": part.receipt} for part in ordered]}
+            found = program, relation
     return found

@@ -36,6 +36,7 @@ on:
       - core/cognition/prediction_disagreement.py
       - core/cognition/boolean_law.py
       - core/learning/active_procedure.py
+      - core/learning/composed_procedure.py
       - core/learning/semantic_program_ir.py
       - core/learning/observed_procedure.py
       - core/learning/prose_observations.py
@@ -44,6 +45,7 @@ on:
       - core/learning/ordered_observations.py
       - core/learning/separating_measurement.py
       - tests/test_prose_observations.py
+      - tests/test_procedure_connections.py
       - tests/test_ordered_observations.py
       - tests/test_measured_predicates.py
       - tests/test_active_procedure_acquisition.py
@@ -78,7 +80,7 @@ jobs:
         run: |
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
-            tests/test_prose_observations.py tests/test_count_relations.py
+            tests/test_prose_observations.py tests/test_count_relations.py tests/test_procedure_connections.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash
         run: |

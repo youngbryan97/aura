@@ -179,6 +179,7 @@ async def _compute(
         return _open("The procedure did not replay against the supplied observations.")
 
     receipt_id = artifact["receipt_sha256"]
+    parents = ()
     if reference:
         value = dumps(artifact["result"], ensure_ascii=False)
         text = f"The kept procedure computes {value} for these inputs."
@@ -201,7 +202,13 @@ async def _compute(
         fields = ", ".join(names)
         reused = ""
         if chain := artifact.get("composition"):
-            reused = f"I connected two kept procedures through the measured **{chain['intermediate']}**. "
+            from core.learning.composed_procedure import composition_steps
+
+            steps = composition_steps(chain, tuple(names), result_name)
+            parents = tuple(reference for _, reference in steps)
+            intermediate = ", ".join(f"**{role}**" for role, _ in steps[:-1])
+            count = "two" if len(steps) == 2 else str(len(steps))
+            reused = f"I connected {count} kept procedures through the measured {intermediate}. "
         elif transfer := artifact.get("transfer"):
             parent = next(p for p in prior if p["receipt_sha256"] == transfer["parent"])
             reused = f"I reused the computation for **{parent['examples']['outcome']}**. "
@@ -220,8 +227,8 @@ async def _compute(
         evidence += (observation_source,)
     if reference:
         evidence += (reference,)
-    elif chain := artifact.get("composition"):
-        evidence += (chain["upstream"], chain["downstream"])
+    elif parents:
+        evidence += parents
     elif artifact.get("transfer"):
         evidence += (artifact["transfer"]["parent"],)
     return OperationOutput(text, complete=True, status="native_problem_checked",

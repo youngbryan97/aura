@@ -167,6 +167,29 @@ def test_the_outer_procedure_can_also_take_an_independent_input():
 
 
 @pytest.mark.asyncio
+async def test_owner_chat_keeps_two_branches_and_reuses_their_result(tmp_path, monkeypatch):
+    from interface.routes import chat_floor_analysis, chat_preflight
+    from tests.test_procedure_connections import INSTALLATION, LOAD, METER, PAN
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    for number, source in enumerate((PAN, METER, LOAD, INSTALLATION)):
+        with scoped_turn("engineer", f"observation-{number}"):
+            response = await chat_floor_analysis.run_explicit_native_problem(
+                "Learn and keep a procedure from these observations:\n" + source,
+            )
+        kept = json.loads(response.body)
+        assert kept["status"] == "native_problem_checked", kept["response"]
+        assert not kept["live_turn_contract"]["model_generation_used"]
+    assert "3 kept procedures" in kept["response"]
+    with scoped_turn("engineer", "application"):
+        response = await chat_floor_analysis.run_explicit_native_problem(
+            'Apply procedure for "load" to pan=-12 and meter=-5.',
+        )
+    assert "computes -19" in json.loads(response.body)["response"]
+
+
+@pytest.mark.asyncio
 async def test_ordinary_owner_chat_reuses_the_chain_and_cannot_borrow_foreign_parents(tmp_path, monkeypatch):
     from interface.routes import chat_floor_analysis, chat_preflight
 
