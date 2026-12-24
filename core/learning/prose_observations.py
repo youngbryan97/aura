@@ -72,6 +72,20 @@ def _valued_clause(
     return label, int(value)
 
 
+_REPORTED_VALUE = re.compile(
+    rf"(?:(?:I\s+(?:got|measured)|it\s+(?:was|is))\s+)?(?P<reading>{_SEQUENCE.pattern}|{_INTEGER})[.!]?",
+    re.IGNORECASE,
+)
+
+
+def reported_value(text: str) -> int | tuple[int, ...] | None:
+    """A fragment may fill one measured outcome, never choose the question or input."""
+    if len(text) > 1024 or not (match := _REPORTED_VALUE.fullmatch(text.strip())):
+        return None
+    _, value = _valued_clause("reading=" + match["reading"], allow_sequences=True)
+    return value if type(value) in (int, tuple) else None
+
+
 def sequence_speech(text: str) -> AccountedSpeech | None:
     """Account for explicit spoken replacements in a bounded list source."""
     if 0 < len(text) <= 4096 and ("[" in text or "]" in text):

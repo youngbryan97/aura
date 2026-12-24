@@ -420,9 +420,17 @@ def _disagreement(
 ) -> str:
     """Check two incompatible predictions and, if possible, a different case separating them."""
     from core.learning.observed_procedure import _check, _check_rows
+    from core.learning.separating_measurement import separating_measurement
 
-    first = viable[0]
-    second = next(item for item in viable if item[0] != first[0])
+    plan = separating_measurement(
+        question.observations, question.inputs, predictions=frozenset(value for value, _ in viable),
+        depth=_COMPOSITION_ROUNDS,
+    ) if not question.passage else None
+    if plan:
+        first, second = plan.witnesses
+    else:
+        first = viable[0]
+        second = next(item for item in viable if item[0] != first[0])
     witnesses = []
     for expected, program in (first, second):
         checks = _check_rows(program, question.observations, source)
@@ -435,6 +443,20 @@ def _disagreement(
     detail = (f"Two rules agree on all {len(question.observations)} observations but disagree here. "
               f"One gives `{_calculation(first[1], question.inputs)} = {semantic_value_to_json(first[0])}` "
               f"and the other gives `{_calculation(second[1], question.inputs)} = {semantic_value_to_json(second[0])}`.")
+    if plan:
+        checked = [_check(program, plan.inputs, source) for _, program in plan.witnesses]
+        if checked[0][0] == checked[1][0]:
+            raise ValueError("The proposed measurement did not separate the replayed procedures.")
+        value = semantic_value_to_json(plan.inputs[0])
+        evidence["proposed_observation"] = {
+            "fields": list(question.fields), "inputs": [value],
+            "predictions": [semantic_value_to_json(result) for result, _ in checked],
+            "execution_receipts": [receipt for _, receipt in checked],
+            "worst_remaining_predictions": plan.worst_remaining,
+            "selected_trial": plan.selected_trial,
+        }
+        return detail + (f" If you can measure `{question.fields[0]} = {value}`, "
+                         f"what is the observed value of {question.target}?")
     seen = {row.inputs for row in question.observations} | {question.inputs}
     for row in question.observations:
         for index, value in enumerate(question.inputs):
@@ -904,6 +926,22 @@ def _proposed_value(value: Any) -> ObservationValue:
     if isinstance(value, str):
         return Fraction(value)
     return tuple(value) if isinstance(value, list) else value
+
+
+def measurement_reply(previous: str, delivered: str, value: SemanticValue) -> str | None:
+    """Recover the exact question that asked for this one measured output."""
+    if read_observation_prediction(previous) is None:
+        return None
+    before = _read_question(previous)
+    if len(before.fields) != 1 or before.passage or type(value) is not type(before.observations[0].output):
+        return None
+    _, _, question, proof = predict_from_observations({"text": previous})
+    proposal = proof.get("proposed_observation")
+    if (not proposal or not proposal.get("selected_trial") or proof["status"] != "unresolved"
+            or question != delivered or proposal["fields"] != list(before.fields)):
+        return None
+    note = f"{before.fields[0]}={proposal['inputs'][0]} -> {before.target}={semantic_value_to_json(value)}."
+    return continue_observations(previous, note, allow_new_frame=False)
 
 
 def continue_observations(

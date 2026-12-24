@@ -341,6 +341,36 @@ def _continued_prediction(
     return (notation, reference) if notation else None
 
 
+def _answered_measurement(
+    exchanges: list[dict[str, Any]], value: int | tuple[int, ...], session: str, turn: str,
+) -> tuple[str, str] | None:
+    """A fragment may answer only the last delivered, replayable measurement question."""
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.observation_prediction import measurement_reply
+    from core.conversation.answer_provenance import AnswerProvenance
+    from core.conversation.rolling_dialogue import admitted_dialogue
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    if not exchanges:
+        return None
+    latest = exchanges[-1]
+    if latest.get("session_id") != session or latest.get("work_notices") or latest.get("said_after"):
+        return None
+    window = admitted_dialogue([latest], session, turn)
+    if window is None or len(window.messages) != 2:
+        return None
+    origin = AnswerProvenance.from_value(latest.get("answer_provenance"))
+    if (origin is None or origin.model_native_inference or origin.response_path != "native_problem_unresolved"
+            or origin.session_id != session or origin.turn_id != latest["delivery_turn_id"]
+            or origin.answer_sha256 != latest["delivered_response_sha256"]):
+        return None
+    combined = measurement_reply(latest["user"], latest["aura"], value)
+    notation = read_native_request(combined) if combined else None
+    if not notation or json.loads(notation)["backend"] != "prediction from observations":
+        return None
+    return notation, canonical_request_hash({"exchange": latest["exchange_id"], "binding": latest["dialogue_binding"]})
+
+
 async def run_explicit_native_problem(said: str, *, allow_named: bool = True) -> JSONResponse | None:
     """Deliver a whole typed problem through the same checked path as a source read."""
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request
@@ -373,15 +403,24 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
             read_input_revision,
         )
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
+        from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+        from core.learning.prose_observations import reported_value
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
-        if possible_clarification(said) or potential_observation_followup(said):
+        reading = reported_value(said)
+        if reading is not None or possible_clarification(said) or potential_observation_followup(said):
             recent = await _recent_completed_conversation_exchanges(
                 current_user_message=said, session_id=scope.session_id,
                 limit=4 if possible_clarification(said) else _OBSERVATION_HISTORY, allow_cross_session=False,
             )
             carry = clarified_predicate if possible_clarification(said) else _continued_prediction
-            continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
+            continuation = None
+            if reading is not None and (custody := current_turn_evidence_custody()) is not None:
+                continuation = await asyncio.to_thread(
+                    _answered_measurement, recent, reading, scope.session_id, custody.turn_id,
+                )
+            if continuation is None:
+                continuation = await asyncio.to_thread(carry, recent, said, scope.session_id)
             if continuation is not None:
                 notation, reference = continuation
                 if carry is _continued_prediction:

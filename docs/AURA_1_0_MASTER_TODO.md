@@ -258,11 +258,26 @@ builds above predate the changes.
   application identifies the missing named inputs and their types.
   [List prediction checks](../tests/test_sequence_prediction.py)
 
+- A question with one input can now elicit a distinguishing measurement.
+  The reader tries up to twelve nearby integers or list variations. For
+  each it counts the largest number of original answers that could remain
+  under one measured output. It checks two competing programs on the Floor
+  before asking. A short reply such as “I got 10” or a list can fill the
+  single outcome only after the earlier question is reproduced in its
+  original conversation. The reader never counts the suggested value as
+  an observed result. These checks cover chat API calls in isolated tests.
+  [Measurement follow-up tests](../tests/test_separating_measurement.py)
+
   In a separate local replay, an SQLite inventory query and the system
   sort utility supplied four fit cases and four separate check cases.
   Aura acquired the same typed computation under different names.
   The replay matched both instruments on fresh inputs. This checks
   reuse for the shared list operation.
+  A second replay used sorted, distinct inputs for the utility's training
+  examples. Copying them failed a separate check with duplicates. Transfer
+  from SQLite preserved sorting and duplicate removal on both checks and
+  one fresh list. The measurements and instrument calls came from a local
+  test driver.
 
 - A successful partial exploration can now guide a later browser trial.
   Only fingerprints of observed readings and actions are retained under
