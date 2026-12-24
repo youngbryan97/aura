@@ -17,13 +17,16 @@ spent rather than after.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from core.brain.inference_gate import (
     _ANSWER_RESERVE_FALLBACK_S,
     _TOOL_LOOP_FLOOR_S,
     _answer_reserve_seconds,
     _tool_loop_budget,
 )
-from tests.source_contract import family_text_at
 
 
 class _Worker:
@@ -68,18 +71,27 @@ def test_the_loop_always_gets_enough_for_one_call() -> None:
     assert _tool_loop_budget(516.0, -5) < 516.0
 
 
-def test_the_reserve_is_taken_from_the_evidence_the_loop_carries() -> None:
-    from pathlib import Path
+@pytest.mark.asyncio
+async def test_the_reserve_counts_what_the_turn_has_read_already(monkeypatch) -> None:
+    """The request and what was read for it, because the answer is read from both.
 
-    body = family_text_at(Path('core/brain/inference_gate.py'))
-    # Anchored on the call, not on the keyword it is passed under. The
-    # parameter was renamed from `timeout` to `budget_s` and this test broke
-    # while the code it guards was untouched — a check that fails for a reason
-    # it does not name is worse than no check.
-    start = body.index("_tool_loop_budget(\n")
-    window = body[start : start + 620]
-    assert "_answer_reserve_seconds(" in window
-    # The objective AND what the turn already read, because both come back
-    # with the answer.
-    assert "len(str(text or \"\"))" in window
-    assert "evidence" in window
+    This looked for words in the source. From 2 December, when her runtime began to run the tool itself, the reserve was
+    taken from the request alone, and what the test then said was that it could not find the call.
+    """
+    from core.brain.inference_gate import InferenceGate
+    from core.container import ServiceContainer
+    from core.conversation import turn_evidence_custody
+
+    asked, read = "Search the notes for the ferry times.", "The first ferry leaves at six. " * 200
+    lengths: list[int] = []
+
+    class _Counts(_Worker):
+        def _prefill_floor_seconds(self, chars: int) -> float:
+            lengths.append(chars)
+            return super()._prefill_floor_seconds(chars)
+
+    monkeypatch.setattr(ServiceContainer, "get", staticmethod(lambda *_a, **_k: SimpleNamespace(skills={})))
+    for evidence in ((), (read,)):
+        monkeypatch.setattr(turn_evidence_custody, "turn_world_evidence", lambda held=evidence: held)
+        await InferenceGate._tool_grounded_answer_part_1("read_only", _Counts(), "user", ["search"], asked, 516.0, {"search": {}})
+    assert lengths == [len(asked), len(asked) + len(read)]

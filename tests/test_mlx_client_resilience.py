@@ -1256,27 +1256,30 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         client = MLXLocalClient(model_path=QWEN32_MODEL)
         old_owner = mlx_module._FOREGROUND_OWNER_NAME
         old_owned_at = mlx_module._FOREGROUND_OWNER_ACQUIRED_AT
-        mlx_module._FOREGROUND_OWNER_NAME = "warmup:cortex"
-        mlx_module._stamp_foreground_owner(time.time())
-
+        old_facing = mlx_module._FOREGROUND_OWNER_IS_USER_FACING
+        # Behind another person's turn the wait runs out. Work of her own gives the lane up at once, and whoever took it from
+        # that work has it, although the wait is over by then: the lane used to be emptied for them and then refused.
         try:
-            acquire_probe = AsyncCallProbe(return_value=True)
-            inner = AsyncCallProbe()
-            with ReplaceAttr(client, "_acquire_request_lock", acquire_probe):
-                with ReplaceAttr(client, "_generate_inner", inner):
-                    with replace_dotted("core.brain.llm.mlx_client._foreground_owner_wait_budget", lambda *_args, **_kwargs: 0.0):
-                        result = await client.generate(
-                            "hello",
-                            foreground_request=True,
-                            owner_label="test",
-                            deadline=get_deadline(30.0),
-                        )
+            for holder, somebody, answered in (("reply:another person", True, None), ("warmup:cortex", False, "ok")):
+                mlx_module._FOREGROUND_OWNER_NAME = holder
+                mlx_module._FOREGROUND_OWNER_IS_USER_FACING = somebody
+                mlx_module._stamp_foreground_owner(time.time())
+                inner = AsyncCallProbe(return_value="ok")
+                with ReplaceAttr(client, "_acquire_request_lock", AsyncCallProbe(return_value=True)):
+                    with ReplaceAttr(client, "_generate_inner", inner):
+                        with replace_dotted("core.brain.llm.mlx_client._foreground_owner_wait_budget", lambda *_args, **_kwargs: 0.0):
+                            result = await client.generate(
+                                "hello",
+                                foreground_request=True,
+                                owner_label="test",
+                                deadline=get_deadline(30.0),
+                            )
+                self.assertEqual(result, answered)
+                self.assertEqual(len(inner.await_args_list), 0 if answered is None else 1)
         finally:
             mlx_module._FOREGROUND_OWNER_NAME = old_owner
+            mlx_module._FOREGROUND_OWNER_IS_USER_FACING = old_facing
             mlx_module._stamp_foreground_owner(old_owned_at)
-
-        self.assertIsNone(result)
-        inner.assert_not_awaited()
 
     async def test_generate_clears_stale_foreground_owner_and_continues(self):
         import core.brain.llm.mlx_client as mlx_module

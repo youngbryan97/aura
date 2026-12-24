@@ -21,6 +21,8 @@ from core.skills.test_generator import TestGeneratorSkill
 from core.skills.toggle_senses import ToggleSensesSkill
 
 EXPECTED_REGISTERED_SKILLS = {
+    # A page kept to itself, learned by trying it (core/skills/browser_workflow.py, 22 December 2026).
+    "browser_workflow",
     # Her goal tools (core/skills/her_draft.py, 8 November 2026): registered and
     # run, offered only to a pass of hers at a goal she set herself.
     "what_went_wrong",
@@ -179,6 +181,8 @@ def _params_for_skill(skill_name: str, tmp_path: Path) -> dict[str, Any]:
         "ManageAbilities": {"action": "activate", "skill_name": "clock"},
         "add_belief": {"source": "Bryan", "relation": "prefers", "target": "Python"},
         "auto_refactor": {"path": ".", "run_tests": False},
+        # A trial that names no document: refused before a browser is opened.
+        "browser_workflow": {"trial": "a goal with no page under it"},
         "code_repl": {"code": "1 + 1", "timeout": 1, "capture_files": False},
         "coding_skill": {"objective": "", "params": {"task": ""}},
         "cognitive_trainer": {"dataset_name": "unsupported", "limit": 1, "dry_run": True},

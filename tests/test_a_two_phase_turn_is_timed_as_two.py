@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-from tests.source_contract import family_text_at
+
+import pytest
 
 _GATE = Path("core/brain/inference_gate.py")
 
@@ -58,17 +59,38 @@ def test_the_clock_runs_for_either_entitlement() -> None:
     assert "_generations > 1" in said
 
 
-def test_the_phase_count_is_decided_before_the_clock_is_gated() -> None:
-    """It was computed inside the block it now helps open."""
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("asked", "least", "most"), [
+    ("Why do boats float?", 1.0, 160.0),
+    ("What is wrong with the page at https://example.org/ferries?", 200.0, 480.0),   # one to go and look, one to answer
+])
+async def test_a_turn_that_has_to_go_and_look_has_time_for_both(monkeypatch, asked, least, most) -> None:
+    """At a speed where one answer fits the ordinary clock, and two do not."""
+    from core.brain.inference_gate import InferenceGate
+    from core.brain.llm import thinking_reserve
 
-    from source_support import inlined_module_source
+    seen: list[float] = []
 
-    body = inlined_module_source(_GATE)
-    decided = body.index("if points_at_something_real(initial_visible_user_prompt)")
-    gated = _the_clock_gate().lineno
-    assert body[:decided].count("\n") + 1 < gated, (
-        "the phase count must be known before it can open the gate"
-    )
+    class _Client:
+        async def generate_text_async(self, prompt, **kwargs):
+            seen.append(kwargs["deadline"].remaining)
+            return "They push aside more water than they weigh, and the water pushes back."
+
+    name = "a-model-timed-here"
+    monkeypatch.setattr(InferenceGate, "_model_now_serving", lambda *_a, **_k: name)
+    thinking_reserve.forget()
+    try:
+        for _ in range(12):
+            thinking_reserve.record_decode_rate(generated_tokens=1000, elapsed_s=100.0, model=name)
+        gate = InferenceGate()
+        gate._mlx_client = _Client()
+        await gate.generate(asked, context={
+            "origin": "desktop_quick_user", "foreground_request": True, "prefer_tier": "primary", "visible_user_message": asked,
+            "messages": [{"role": "user", "content": asked}], "semantic_completion_contract": True, "allow_tools": False,
+            "protected_foreground_lane": True, "allow_mesh_cognition": False, "max_tokens": 1_000})
+    finally:
+        thinking_reserve.forget()
+    assert seen and least < seen[0] <= most
 
 
 def test_the_extension_is_still_measured_rather_than_invented() -> None:

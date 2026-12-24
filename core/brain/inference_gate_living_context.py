@@ -294,7 +294,10 @@ class _BuildsTheLivingContext:
             bind_skill_arguments,
         )
         from core.container import ServiceContainer
-        from core.conversation.turn_evidence_custody import record_turn_tools_offered
+        from core.conversation.turn_evidence_custody import (
+            record_turn_tools_offered,
+            turn_world_evidence,
+        )
         from core.runtime.named_referents import named_referents
 
         from .inference_gate import (
@@ -308,7 +311,8 @@ class _BuildsTheLivingContext:
         instruction = foreground_instruction(text)
         engine = ServiceContainer.get("capability_engine", default=None)
         previous = capabilities_run_this_turn()
-        budget = min(timeout_s, _tool_loop_budget(timeout_s, _answer_reserve_seconds(client, len(text))))
+        to_read = sum(map(len, (text, *turn_world_evidence())))  # the answer is read from both
+        budget = min(timeout_s, _tool_loop_budget(timeout_s, _answer_reserve_seconds(client, to_read)))
         deadline = time.monotonic() + budget
 
         def bind() -> tuple[str | None, Any, dict[str, Any] | None, str]:
