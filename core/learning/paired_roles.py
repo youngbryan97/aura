@@ -9,6 +9,37 @@ class TiedRolesError(ValueError):
         self.groups = groups
 
 
+def unique_correspondence(
+    roles: set[str], candidates: dict[str, set[str]],
+) -> dict[str, str] | None:
+    """Return the only complete one-to-one reading, without picking among ties.
+
+    A unique perfect matching has a forced slot. Otherwise, starting at
+    any slot and repeatedly taking an alternative and its matched partner
+    eventually makes an alternating cycle. Flipping it gives a second fit.
+    Apply this argument again after each forced pair is removed.
+    """
+    if not roles or len(roles) != len(candidates):
+        return None
+    remaining = roles.copy()
+    result = {}
+    while remaining:
+        for slot, choices in candidates.items():
+            if slot in result:
+                continue
+            available = choices & remaining
+            if not available:
+                return None
+            if len(available) == 1:
+                role = available.pop()
+                result[slot] = role
+                remaining.remove(role)
+                break
+        else:
+            return None
+    return result
+
+
 def match_roles[Value: (int, str)](
     roles: tuple[str, ...], slots: tuple[str, ...], pairs: list[tuple[tuple[Value, ...], tuple[Value, ...]]],
 ) -> tuple[tuple[str, str], ...]:
@@ -33,4 +64,7 @@ def match_roles[Value: (int, str)](
     tied = tuple((tuple(keys), names) for names, keys in groups.items() if len(keys) > 1)
     if tied:
         raise TiedRolesError(tied)
-    return tuple((keys[0], names[0]) for names, keys in groups.items())
+    mapping = unique_correspondence(set(roles), {key: set(names) for names, keys in groups.items() for key in keys})
+    if mapping is None:
+        raise ValueError("The paired observations do not admit a complete correspondence.")
+    return tuple((slot, mapping[slot]) for slot in slots)

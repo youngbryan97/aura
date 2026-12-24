@@ -41,6 +41,9 @@ def catalog(scope="pure_compute"):
     "Compute a card profile with shelf markings `[7, 1, -2]` and the scale offset of 5.",
     "Compute a card profile with [7, 1, -2] as the shelf markings and 5 as the scale offset.",
     "With [7, 1, -2] as the shelf markings and the scale offset of 5, compute a card profile.",
+    "Compute a card profile using shelf markings seven, one and minus two and scale offset of 5.",
+    "Compute a card profile using the scale offset of five and shelf markings 7, 1, and -2.",
+    "With 7, one and -2 as the shelf markings and the scale offset of 5, compute a card profile.",
 ])
 def test_a_new_schema_binds_an_entire_explicit_integer_array(said):
     item, = read_operations(said, catalog())
@@ -61,6 +64,27 @@ def test_a_new_schema_binds_an_entire_explicit_integer_array(said):
 ])
 def test_no_unaddressed_quoted_out_of_range_or_coerced_list_is_bound(said):
     assert not read_operations(said, catalog())
+
+
+@pytest.mark.parametrize("series", [
+    "1,000", "1 through 4", "11 or 12", "seven or eight", "5, 3 or 9", "7, 3 and roughly 5",
+    "one, 1.0 and 9", "seven, three and twenty-one", "one, two, three, four and five",
+    "7, 1 and 2. Send them", "7, 1 and 2 or 5", "7 kg, 3 kg", "3.1, 4", "3, -2x", "7, 2 and 9, jk",
+])
+def test_an_enumeration_must_remain_complete_unambiguous_and_in_bounds(series):
+    request = f"Compute a card profile with shelf markings {series} and the scale offset of 5."
+    assert not read_operations(request, catalog())
+    item, = read_operations("Compute a card profile with the scale offset of 5.", catalog())
+    resumed, _, _ = _advance_operation(item, series)
+    assert resumed is None or resumed.arguments is None
+
+
+@pytest.mark.parametrize("series", ["7, 1 and -2", "seven, one, and minus two", "seven, 1 and minus two"])
+def test_pending_list_preserves_the_order_of_ordinary_spoken_and_written_values(series):
+    item, = read_operations("Compute a card profile with the scale offset of 5.", catalog())
+    resumed, answered, gap = _advance_operation(item, series)
+    assert resumed and not gap and answered == ["nv"]
+    assert resumed.arguments == {"nv": [7, 1, -2], "op": 5}
 
 
 def test_list_clarification_is_bound_to_the_same_registration_and_known_arguments():

@@ -9,6 +9,8 @@ from typing import Annotated, Any, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from core.cognition.coordinated_operands import coordinated_operands
+from core.cognition.described_input_types import typed_input_roles
 from core.cognition.documented_options import CHOICE, TRUTH_VALUES, text_options, with_documented_options
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
 from core.cognition.procedure import _same_constant
@@ -150,13 +152,13 @@ def _addressed_value(one: Held, info: Any) -> tuple[bool, Any]:
     return _could_be(one, info)
 
 
-def _with_spoken_numbers(said: str, written: tuple[Held, ...]) -> tuple[Held, ...]:
+def _with_spoken_numbers(said: str, written: tuple[Held, ...], *, series: bool = False) -> tuple[Held, ...]:
     from core.utils.english_cardinals import spoken_integer_spans
 
     quoted = action_source(said).quoted
     occupied = (*quoted, *(one.at for one in written))
     spoken = [Held(str(value), "number", "number", "what was said", (start, end))
-              for start, end, value in spoken_integer_spans(said)
+              for start, end, value in spoken_integer_spans(said, measurement_separators=series)
               if all(apart((start, end), span) for span in occupied)]
     if not spoken:
         return written
@@ -207,6 +209,8 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         return None
     directive, boundary, sentence = description.strip().removesuffix(".").partition(".")
     definitions = _defined_roles(sentence.strip(), fields) if boundary else {}
+    if definitions is None:
+        definitions = typed_input_roles(sentence.strip(), fields)
     if definitions is None:
         return None
     roles: dict[str, str] = {}
@@ -271,6 +275,11 @@ def read_described_arguments(form: type, description: str, said: str, operation:
         expanded = _with_spoken_numbers(said, written)
         if expanded != written:
             given = bind(expanded)
+    if given is None and any(get_origin(info.annotation) is list for info in form.model_fields.values()):
+        members = _with_spoken_numbers(said, written, series=True)
+        grouped = coordinated_operands(said, members)
+        if grouped != members:
+            given = bind(grouped)
     if given is None and any(info.annotation is bool or text_options(info.annotation) for info in form.model_fields.values()):
         # First locate the directive so an option name in the name of
         # the operation does not also become an argument.
@@ -384,6 +393,11 @@ def read_described_reply(
     spoken = _read_reply(form, roles, pending, said, expanded) if expanded != exact else {}
     if spoken:
         return spoken
+    if any(get_origin(form.model_fields[key].annotation) is list for key in pending.missing):
+        members = _with_spoken_numbers(said, exact, series=True)
+        grouped = coordinated_operands(said, members)
+        if grouped != members and (bound := _read_reply(form, roles, pending, said, grouped)):
+            return bound
     choices = with_documented_options(form, said, exact, bounds=(0, len(said)))
     if choices == exact:
         return {}

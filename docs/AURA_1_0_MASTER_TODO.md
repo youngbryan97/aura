@@ -147,6 +147,21 @@ has no access to a signed-in browser or a remote service.
 
 ### December 24 Boolean arguments in unfamiliar tools
 
+For a registered pure computation, the description can identify each
+input by its role and type without naming the underlying field. Aura
+checks whether just one assignment fits the whole schema before using
+any argument values. The same assignment check serves paired examples
+of unfamiliar wording. Tests compare it with all possible assignments
+for every graph through three slots and three roles.
+[Assignment checks](../tests/test_unique_correspondence.py)
+
+An owner can give a list as a series of whole numbers or quoted names.
+The reader keeps repetitions and order, checks the result against the
+registered type and bounds, and applies the same checks to a reply
+that completes an earlier request. A changed list needs fresh approval
+when approval is enabled.
+[List checks](../tests/test_described_integer_lists.py)
+
 An unfamiliar computation's registered schema can supply Boolean
 roles and lists of Boolean readings. The reader checks literals and
 clarification replies against the declared types. It leaves questions,

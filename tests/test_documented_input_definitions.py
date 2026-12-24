@@ -34,6 +34,7 @@ class Measure(BaseSkill):
 
 STATEMENT = Measure.description
 REQUEST = "Compute a load index using crate readings [29, 8, 5] and a scale offset of 7."
+TYPE_DESCRIPTION = "Compute a load index. It takes a list of integers for the crate readings and an integer for the scale offset."
 
 
 def registration(description=STATEMENT, form=Inputs):
@@ -44,6 +45,9 @@ def registration(description=STATEMENT, form=Inputs):
 
 @pytest.mark.parametrize("description", [
     STATEMENT,
+    TYPE_DESCRIPTION,
+    "Compute a load index. Accepts the scale offset (a whole number) and crate readings (a list of integers).",
+    "Compute a load index. Uses an integer as the scale offset, and an array of numbers as the crate readings.",
     "Compute a load index. z1 is the scale offset, and y0 are the crate readings.",
     "Compute a load index. y0: crate readings; z1: scale offset.",
     "Compute a load index. The crate readings are y0 and the scale offset is z1.",
@@ -53,6 +57,51 @@ def test_role_mapping_is_independent_of_identifier_order_and_statement_direction
     reading, = read_operations(REQUEST, {offered.name: offered})
     assert reading.arguments == {"z1": 7, "y0": [29, 8, 5]}
     assert not reading.pending and reading.effect_scope == "pure_compute"
+
+
+@pytest.mark.parametrize("description", [
+    "It takes an integer for the scale offset and an integer for the crate readings.",
+    "It takes a list of integers for the crate readings and an integer for the crate readings.",
+    "It takes an integer for the scale offset and a list of integers for crate readings if available.",
+    "It takes an integer for the scale offset or a list of integers for the crate readings.",
+    "It takes a list of integers for crate readings and an integer for the scale offset. Also send results.",
+    "It takes a list of integers for crate readings and a default of 7 for the scale offset.",
+])
+def test_unsupported_or_incomplete_type_correspondence_cannot_select_a_tool(description):
+    tool = registration("Compute a load index. " + description)
+    assert registered_description_contract(tool, tool.name) is None
+    assert not read_operations(REQUEST, {tool.name: tool})
+
+
+def test_types_are_matched_jointly_and_no_request_value_fills_a_documentation_gap():
+    from core.cognition.described_input_types import typed_input_roles
+
+    class Opaque(BaseModel):
+        k: int
+        j: float
+
+    # The first role admits either field, but the second admits only k.
+    assert typed_input_roles("Takes a number for the ramp slope and an integer for the section count",
+                             Opaque.model_fields) == {"j": "ramp slope", "k": "section count"}
+    for fields in (Opaque.model_fields, dict(reversed(Opaque.model_fields.items()))):
+        assert typed_input_roles("Takes a number for the ramp slope and a number for the section count", fields) is None
+
+    class Conflict(BaseModel):
+        u: int = Field(description="The crate readings.")
+        v: list[int] = Field(description="The scale offset.")
+
+    tool = registration(TYPE_DESCRIPTION, Conflict)
+    assert registered_description_contract(tool, tool.name) is None
+
+
+def test_new_tool_with_unknown_fields_keeps_bound_arguments_during_clarification():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    tool = registration(TYPE_DESCRIPTION)
+    waiting, = read_operations("Compute a load index with a scale offset of seven.", {tool.name: tool})
+    assert waiting.pending and waiting.pending.missing == {"y0"}
+    result, _, gap = _advance_operation(waiting, "[29,8,5]")
+    assert not gap and result.arguments == {"z1": 7, "y0": [29, 8, 5]}
 
 
 @pytest.mark.parametrize("definitions", [
@@ -137,7 +186,10 @@ class ParcelTallyInputs(BaseModel):
 PARCEL_DESCRIPTION = "Compute a parcel tally. The parcel names are v7 and the group count is h2."
 
 
-@pytest.mark.parametrize("array", ['["dawn", "bracken", "dawn"]', '`["dawn", "bracken", "dawn"]`'])
+@pytest.mark.parametrize("array", [
+    '["dawn", "bracken", "dawn"]', '`["dawn", "bracken", "dawn"]`',
+    '"dawn", "bracken" and "dawn"', '“dawn”, “bracken”, and “dawn”',
+])
 def test_an_unfamiliar_contract_can_bind_a_literal_list_of_names_without_a_lesson(array):
     tool = registration(PARCEL_DESCRIPTION, ParcelTallyInputs)
     request = f"Compute a parcel tally with parcel names {array} and group count of two."
@@ -259,9 +311,14 @@ def test_a_boolean_choice_can_supply_a_registered_request_or_a_pending_reply():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("wording", "revision"), [
     (REQUEST, REQUEST.replace("7.", "8.")),
+    ("Compute a load index with crate readings twenty-nine, eight and five and a scale offset of seven.",
+     "Compute a load index with crate readings twenty-nine, eight and four and a scale offset of seven."),
+    (REQUEST.replace("using", "with"), REQUEST.replace("using", "with").replace("7.", "8.")),
     (REQUEST.removesuffix("7.") + "seven.", REQUEST.replace("7.", "8.")),
     ('Compute a parcel tally with parcel names ["pine", "ash", "pine"] and group count of 2.',
      'Compute a parcel tally with parcel names ["pine", "ash", "pine"] and group count of 3.'),
+    ('Compute a parcel tally with parcel names "pine", "ash" and "pine" and group count of 2.',
+     'Compute a parcel tally with parcel names "pine", "ash" and "maple" and group count of 2.'),
 ])
 async def test_installed_runtime_implementation_runs_through_the_capability_engine(
     tmp_path, monkeypatch, wording, revision,
@@ -283,6 +340,8 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
     calls = []
 
     class Installed(Measure):
+        description = TYPE_DESCRIPTION if wording.startswith("Compute a load index with") else STATEMENT
+
         async def execute(self, params, context):
             calls.append(self.given(params))
             return await super().execute(params, context)
