@@ -59,6 +59,7 @@ def test_the_voice_route_derives_a_stable_key_not_a_per_socket_uuid() -> None:
     match passes on code that has been commented out. Naming the derivation
     made it testable *and* gave the concept somewhere to live.
     """
+    from interface.auth import paired_chat_session_id
     from interface.routes.voice_duplex import conversation_key_for
 
     # A local owner: the key is the caller, which is exactly what the
@@ -72,7 +73,9 @@ def test_the_voice_route_derives_a_stable_key_not_a_per_socket_uuid() -> None:
     )
 
     # A paired device is its own thread, and cannot collide with a host.
-    assert conversation_key_for("phone-42", "127.0.0.1") == "paired:phone-42"
+    # What is typed on it goes to the same thread (interface/auth.py).
+    assert conversation_key_for("phone-42", "127.0.0.1") == paired_chat_session_id("phone-42")
+    assert conversation_key_for("phone-42", "127.0.0.1") != conversation_key_for("phone-43", "127.0.0.1")
     assert conversation_key_for("phone-42", "127.0.0.1") != conversation_key_for(
         None, "127.0.0.1"
     )
