@@ -14,7 +14,7 @@ from core.learning.semantic_program_ir import SemanticValue
 
 
 def read_object_observations(
-    text: str, *, max_inputs: int, max_rows: int,
+    text: str, *, max_inputs: int, max_rows: int, min_rows: int = 4,
 ) -> tuple[tuple[str, ...], str, list[dict], list[str]]:
     names: dict[str, int] = {}
 
@@ -25,7 +25,7 @@ def read_object_observations(
     numbered = read_object_lists(text, reference)
     if not names:
         raise ValueError("The observations contain no named objects.")
-    fields, outcome, rows = read_observations(numbered, max_inputs=max_inputs, max_rows=max_rows,
+    fields, outcome, rows = read_observations(numbered, max_inputs=max_inputs, max_rows=max_rows, min_rows=min_rows,
                                              allow_sequences=True)
     return fields, outcome, rows, list(names)
 

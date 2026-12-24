@@ -38,6 +38,17 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 24 signed object learning checks
+
+The signed desktop runtime at `2c246cf538` matched expectations across
+40 constructed chat turns. It checked 35 results and left five cases
+unresolved. All replies were retrieved unchanged from the originating
+session, and each different-session lookup returned HTTP 404. The
+tested turns used no model generation. They included learning a
+procedure from named objects and applying it in a fresh exchange.
+The machine was returned to the scored evaluation after the check.
+[Signed run results](evidence/SIGNED_OBJECT_LEARNING_2026-12-24.json)
+
 ### December 23 signed chat checks
 
 The [later restart check](evidence/SIGNED_DIALOGUE_RESTART_2026-12-23.json)
@@ -393,6 +404,14 @@ builds above predate the changes.
   contradictory observations, equality counts, and a procedure
   comparison that returns a counterexample using the original names.
   [Object learning checks](../tests/test_object_observations.py)
+
+- An ordinary question can follow named object observations in one
+  turn or draw on contiguous observation notes. Aura fits a rule on
+  the supplied examples, checks it on separately supplied cases, and
+  replays the forecast. A follow-up can replace a named input in a
+  checked question while preserving the observations. “Keep that rule” saves the checked examples
+  without treating the forecast as an observation.
+  [Forecast and retention checks](../tests/test_object_forecasts.py)
 
 - A question with named integer or list inputs can elicit a distinguishing
   measurement. The reader tries up to twelve settings, combining known

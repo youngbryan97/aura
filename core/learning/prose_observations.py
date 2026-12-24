@@ -198,8 +198,13 @@ def split_conditional(
     sentence: str, *, allow_sequences: bool = False, allow_objects: bool = False,
 ) -> tuple[str, str]:
     """Separate a complete condition from the statement or question it qualifies."""
-    condition = tuple(_CONDITION.finditer(sentence))
-    arrows = tuple(_ARROW.finditer(sentence))
+    layout = sentence
+    if allow_objects and "[" in sentence:
+        from core.learning.labelled_sequences import read_object_lists
+
+        layout = read_object_lists(sentence, lambda body: " " * (len(body) + 2))
+    condition = tuple(_CONDITION.finditer(layout))
+    arrows = tuple(_ARROW.finditer(layout))
     if arrows:
         if condition or len(arrows) != 1:
             raise ValueError("Use one explicit condition-to-outcome relation.")
@@ -210,7 +215,8 @@ def split_conditional(
     marker, = condition
     if marker.start() == 0:
         trailing = sentence[marker.end():]
-        boundary = _hide_sequence_punctuation(trailing, allow_sequences).rfind(",")
+        trailing_layout = layout[marker.end():]
+        boundary = _hide_sequence_punctuation(trailing_layout, allow_sequences).rfind(",")
         if boundary < 0:
             raise ValueError("A condition before its outcome needs one identifiable comma boundary.")
         inputs, output = trailing[:boundary], trailing[boundary + 1:]

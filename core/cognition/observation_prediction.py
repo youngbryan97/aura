@@ -165,8 +165,11 @@ def _aligned_question(
 
 def procedure_examples_from_prediction(text: str) -> dict[str, Any]:
     """Train on supplied measurements from the checked request. Omit its forecast."""
+    from core.learning.object_forecast import read_object_forecast
     from core.learning.observed_procedure import partition_named_rows
 
+    if forecast := read_object_forecast(text):
+        return forecast.examples
     reading = _read_question(text)
     if (reading.reference or (reading.passage and not reading.passage.roles)
             or not valid_label(reading.target) or not all(map(valid_label, reading.fields))):
@@ -292,8 +295,12 @@ def _structured_question(text: str) -> _Question:
 
 def read_observation_prediction(said: str) -> dict[str, str] | None:
     """Bind the entire statement or let the ordinary turn handle it."""
+    from core.learning.object_forecast import read_object_forecast
+
     if len(said) > _TEXT_LIMIT or said.count("?") != 1:
         return None
+    if read_object_forecast(said) is not None:
+        return {"text": said}
     try:
         if len(re.findall(r"[.\n;]", said)) < 4 and len(re.findall(r"[0-9]+|\[\s*\]", measurement_text(said).text)) < 9:
             return None
@@ -593,6 +600,7 @@ def _what_was_read(question: _Question, text: str) -> str:
 def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Establish consensus over the bounded grammar, then replay a witness."""
     from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
+    from core.learning.object_forecast import forecast_from_objects, read_object_forecast
     from core.learning.observed_procedure import _check, _check_rows
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
@@ -600,6 +608,8 @@ def predict_from_observations(given: Mapping[str, Any]) -> tuple[str, str, str, 
     evidence: dict[str, Any] = {"status": "unresolved"}
     try:
         text = ObservationPrediction.model_validate(given).text
+        if forecast := read_object_forecast(text):
+            return forecast_from_objects(forecast, text)
         try:
             question = _read_question(text)
         except ValueError:
@@ -767,9 +777,13 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
 
 def potential_observation_followup(said: str) -> bool:
     """Limit history reads to questions with values or potential measurements."""
+    from core.learning.object_forecast import read_object_replacement
+
     if not 0 < len(said) <= _TEXT_LIMIT:
         return False
     if read_input_revision(said) is not None:
+        return True
+    if "[" in said and (said.rstrip().endswith("?") or read_object_replacement(said) is not None):
         return True
     try:
         view = measurement_text(said).text
@@ -794,6 +808,7 @@ def potential_observation_followup(said: str) -> bool:
 def is_observation_note(said: str) -> bool:
     """Recognize a complete note of named measurements before using it as evidence."""
     from core.learning.active_procedure import _MAX_ROWS
+    from core.learning.object_observations import read_object_observations
 
     if not 0 < len(said) <= _TEXT_LIMIT or "?" in said:
         return False
@@ -802,7 +817,14 @@ def is_observation_note(said: str) -> bool:
         read_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
                           exact_rational=True, min_rows=1, allow_sequences=True)
     except ValueError:
-        if "[" in said or "]" in said or not said.rstrip().endswith("."):
+        if "[" in said or "]" in said:
+            try:
+                read_object_observations(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
+                                         min_rows=1)
+            except ValueError:
+                return False
+            return True
+        if not said.rstrip().endswith("."):
             return False
         try:
             observed_measurements(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, min_rows=1)
@@ -819,12 +841,18 @@ def _closed_note(note: str) -> str:
 
 def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, str] | None:
     """Read one new question over the measurements already supplied as whole notes."""
+    from core.learning.object_forecast import read_object_forecast
+
     if len(notes) < 2 or question.count("?") != 1 or observation_periods(question, allow_sequences=True):
         return None
     if not all(is_observation_note(note) for note in notes):
         return None
     combined = " ".join((*(_closed_note(note) for note in notes), question.strip()))
-    if len(combined) > _TEXT_LIMIT or len(observation_periods(combined, allow_sequences=True)) < 4:
+    if len(combined) > _TEXT_LIMIT:
+        return None
+    if read_object_forecast(combined) is not None:
+        return {"text": combined}
+    if len(observation_periods(combined, allow_sequences=True)) < 4:
         return None
     try:
         bound = _read_question(combined)
@@ -908,8 +936,12 @@ def continue_observations(
     For a bare observation, only a reply giving the requested distinguishing
     measurement can reopen a question. Recompute that request from source.
     """
+    from core.learning.object_forecast import read_object_forecast, revise_object_forecast
+
     if not potential_observation_followup(said) or read_observation_prediction(previous) is None:
         return None
+    if forecast := read_object_forecast(previous):
+        return revise_object_forecast(forecast, said) if allow_input_revision else None
     return _continue(previous, _read_question(previous), said, allow_new_frame, allow_input_revision)
 
 

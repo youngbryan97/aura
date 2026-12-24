@@ -1,0 +1,432 @@
+{
+  "date_local": "2026-12-24",
+  "revision": "2c246cf53824ad8d8f7e7bc445aab439887e5d58",
+  "launch_mode": "signed_app",
+  "source_current": true,
+  "shell_assets_match": true,
+  "health_before": {
+    "conversation_ready": true,
+    "certification_ready": true,
+    "integrity_blockers": []
+  },
+  "health_after": {
+    "status": "ok",
+    "conversation_ready": true,
+    "certification_ready": true,
+    "integrity_blockers": []
+  },
+  "surface": "Signed desktop runtime, chat through the desktop API",
+  "input_scope": "Constructed development cases",
+  "counts": {
+    "turns": 40,
+    "status": {
+      "native_problem_checked": 35,
+      "native_problem_unresolved": 5
+    },
+    "model_generation": 0,
+    "same_session_reply_matches": 40,
+    "different_session_http_404": 40
+  },
+  "turns": [
+    {
+      "case": 1,
+      "message": "Learn and keep a procedure from these observations:\nThe shipping order nofehn was [6, 8, 3] when the bin labels were [3, 8, 6]. When bin labels were [-3, 4, 9], the shipping order nofehn was [9, 4, -3]. bin labels=[1, 1, 8, 2] -> shipping order nofehn=[2, 8, 1, 1]. When bin labels were [], the shipping order nofehn was [].",
+      "expected_text": "all 2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 2,
+      "message": "Apply procedure 6196de6b39a6a96d8937e5ca4ddae0eb25e5972877b49a84fcb5bbcf917aabee to Bin labels are [4, -2, 7].",
+      "expected_text": "computes [7, -2, 4]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 3,
+      "message": "Apply the kept procedure for “shipping order nofehn” to Bin labels are [4, -2, 7].",
+      "expected_text": "computes [7, -2, 4]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 4,
+      "message": "Learn and keep a procedure from these observations:\nwhen shipment codes were [2, 5, 2], stack order nofehn was [2, 5, 2]. stack order nofehn was [-3, -3] when shipment codes were [-3, -3]. shipment codes=[8, 4, -5] -> stack order nofehn=[-5, 4, 8]. when shipment codes were [1, 11], stack order nofehn was [11, 1].",
+      "expected_text": "reused the computation for **shipping order nofehn**",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 5,
+      "message": "Apply the kept procedure for “stack order nofehn” to shipment codes=[7, -2].",
+      "expected_text": "computes [-2, 7]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 6,
+      "message": "The shipping order nofehn was [6, 8, 3] when the bin labels were [3, 8, 6]. When bin labels were [-3, 4, 9], the shipping order nofehn was [9, 4, -3]. bin labels=[1, 1, 8, 2] -> shipping order nofehn=[2, 8, 1, 1]. When bin labels were [], the shipping order nofehn was []. What is the shipping order nofehn when bin labels are [12, 3, 0, sorry, I meant 4]?",
+      "expected_text": "yielded [4, 3, 12]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 7,
+      "message": "When the load is 5, the echo is 5. When the load is 2, the echo is 2. When the load is 8, the echo is 8. When the load is 11, the echo is 11. What is the echo when the load is -9?",
+      "expected_text": "load = -10",
+      "expected_status": null,
+      "status": "native_problem_unresolved",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 8,
+      "message": "I got ten.",
+      "expected_text": "yielded 9.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 9,
+      "message": "What if the load were -12?",
+      "expected_text": "yielded 12.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 10,
+      "message": "The relay draves minus three to nine and four to sixteen. It draves zero to zero, five to twenty-five. What does it drave minus seven to?",
+      "expected_text": "yielded 49.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 11,
+      "message": "What if the input were eight?",
+      "expected_text": "yielded 64.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 12,
+      "message": "size=2, trim=2 -> echo=2. size=5, trim=5 -> echo=5. size=9, trim=9 -> echo=9. size=11, trim=11 -> echo=11. What is the echo when trim=13 and size=3?",
+      "expected_text": "size = 5, trim = 13",
+      "expected_status": null,
+      "status": "native_problem_unresolved",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 13,
+      "message": "I got 2.",
+      "expected_text": "size = 2, trim = 13",
+      "expected_status": null,
+      "status": "native_problem_unresolved",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 14,
+      "message": "It was 1.",
+      "expected_text": "yielded 2.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 15,
+      "message": "The scanner keeps a list of stickers. Fed in [9, 2, 6], list shows [6, 2, 9]. For [4, 1] I saw [1, 4]. [7, 7, 3, 5] came back as [5, 3, 7, 7]. One more: [8, 3, 1] showed up as [1, 3, 8]. What order will the list show if I feed in [2, 8, 4, 2, 5]?",
+      "expected_text": "yielded [5, 2, 4, 8, 2]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 16,
+      "message": "start 2 :: stop 4. 10 stop ◇ 5 start. 7 :: 14. 22 ◇ 11. What is the stop for start 9?",
+      "expected_text": "yielded 18.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 17,
+      "message": "(size, trim) -> calibration echo nofehn: (5, 4) gave 10. (12, -1) gave 24. (0, 5) gave 0. (8, 7) gave 16. What is the calibration echo nofehn for trim=2 and size=-9?",
+      "expected_text": "observed value of calibration echo nofehn?",
+      "expected_status": null,
+      "status": "native_problem_unresolved",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 18,
+      "message": "I got -18.",
+      "expected_text": "yielded -18.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 19,
+      "message": "Keep that rule.",
+      "expected_text": "2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 20,
+      "message": "Apply procedure for \"calibration echo nofehn\" to size=-9 and trim=2.",
+      "expected_text": "computes -18",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 21,
+      "message": "Each triple in the tote log lists filled, used and spilled in that order. The remaining amount for (9, 3, 1) was 5. The remaining amount is 4 for (5, 0, 1), for (8, 2, 3) it was 3 and for (6, -1, 2), 5. What remaining amount should I get with 2 spilled, 12 filled and 7 used?",
+      "expected_text": "yielded 3.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 22,
+      "message": "Hey, I tried the new reflector. Put in 3 and it veffed 9, then 8 veffed 64, it veffed 16 from -4. 0 veffed 0 and 1 veffed 1. Any idea what it’ll veff if I put in 11?",
+      "expected_text": "yielded 121.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 23,
+      "message": "Learn and keep a procedure from these observations:\npan=3 -> tare nofehn=6. pan=-4 -> tare nofehn=-8. pan=1 -> tare nofehn=2. pan=7 -> tare nofehn=14.",
+      "expected_text": "2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 24,
+      "message": "Learn and keep a procedure from these observations:\nmeter=-5 -> excursion nofehn=5. meter=2 -> excursion nofehn=2. meter=-3 -> excursion nofehn=3. meter=0 -> excursion nofehn=0.",
+      "expected_text": "2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 25,
+      "message": "Learn and keep a procedure from these observations:\ntare nofehn=1, excursion nofehn=3 -> load nofehn=4. tare nofehn=-3, excursion nofehn=7 -> load nofehn=4. tare nofehn=9, excursion nofehn=4 -> load nofehn=13. tare nofehn=-7, excursion nofehn=2 -> load nofehn=-5.",
+      "expected_text": "2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 26,
+      "message": "Learn and keep a procedure from these observations:\npan=-3, meter=-2 -> load nofehn=-4. pan=4, meter=7 -> load nofehn=15. pan=-1, meter=-6 -> load nofehn=4. pan=7, meter=0 -> load nofehn=14.",
+      "expected_text": "3 kept procedures",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 27,
+      "message": "Apply procedure for \"load nofehn\" to pan=-12 and meter=-5.",
+      "expected_text": "computes -19",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 28,
+      "message": "feed=7, drift=3 -> surplus nofehn=4 (kev=4, tir=7, dax=3). When drift was 7 and feed was 5, the surplus nofehn was -2 (tir=5, dax=7, kev=-2). (dax=9, kev=-12, tir=-3). (tir=one, kev=6, dax=-5). What is the surplus nofehn with feed minus four and drift six?",
+      "expected_text": "yielded -10.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 29,
+      "message": "(tir=4, dax=two, kev=?)",
+      "expected_text": "yielded 2.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 30,
+      "message": "What if drift were eleven?",
+      "expected_text": "yielded -7.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 31,
+      "message": "Keep that rule.",
+      "expected_text": "(kev=_, tir=7, dax=3)",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 32,
+      "message": "Apply procedure for \"surplus nofehn\" to (dax=minus two, tir=9, kev=_).",
+      "expected_text": "computes 11",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 33,
+      "message": "b=two, a=four -> c=two (2 | 2 | 4). b=3, a=6 -> c=3 (3 | 3 | 6). (5 | -4 | 1). (-7 | 10 | 3). What is c when a=9 and b=4?",
+      "expected_text": "b and c in slots 1 and 2",
+      "expected_status": null,
+      "status": "native_problem_unresolved",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 34,
+      "message": "b=5, a=eight -> c=three (5 | three | 8)",
+      "expected_text": "yielded 5.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 35,
+      "message": "What if b were minus two?",
+      "expected_text": "yielded 11.",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 36,
+      "message": "What would the surplus nofehn be if feed is eleven and drift is 3?",
+      "expected_text": "computes 8",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 37,
+      "message": "What if drift were 9?",
+      "expected_text": "computes 2",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 38,
+      "message": "Apply the kept procedure for \"shipping order nofehn\" to Bin labels=[fir, elm, fir, birch].",
+      "expected_text": "[\"birch\", \"fir\", \"elm\", \"fir\"]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 39,
+      "message": "Learn and keep a procedure from these observations:\nWhen tray is [bracken, grey, grey], dispatch list nofehn is [grey, grey, bracken]. dispatch list nofehn was [rose, light] when tray was [light, rose]. tray=[dust, lilac, sky, reed] -> dispatch list nofehn=[reed, sky, lilac, dust]. tray=[] -> dispatch list nofehn=[].",
+      "expected_text": "all 2 distinct check cases",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    },
+    {
+      "case": 40,
+      "message": "If the tray is [dawn, pool, dawn, glow], what would the dispatch list nofehn be?",
+      "expected_text": "[\"glow\", \"dawn\", \"pool\", \"dawn\"]",
+      "expected_status": "native_problem_checked",
+      "status": "native_problem_checked",
+      "checked": true,
+      "exact_retrieval": true,
+      "other_session_http": 404
+    }
+  ]
+}
