@@ -421,6 +421,34 @@ def _asks_about_a_concrete_path(text: str) -> bool:
 _MAY_NEED_THE_SCREEN = frozenset({"on_machine", "sent", "kept", "known", "written", "computed"})
 
 
+def _is_put_somewhere_here(said: str) -> bool:
+    """Whether what ``said`` asks for is put in or taken from something on this machine: a window, a file, a folder of this person's or one of
+    its programs (core/language/where_it_is_put.py). True while the grammar is loading, so that nothing is ruled out unread."""
+    from pathlib import Path
+
+    from core.epistemics.where_a_request_is_done import installed_program_names
+    from core.language.where_it_is_put import put_in_one_of
+
+    try:
+        folders = [one.name for one in Path.home().iterdir() if one.is_dir() and not one.name.startswith(".")]
+        named = {one.lower() for one in (*folders, *installed_program_names())}
+        return put_in_one_of(said, named.union(_DESKTOP_OBJECTIVE_SURFACE_TERMS)) is not False
+    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+        logger.info("where a request is put was not read: %s", exc)
+        return True
+
+
+def _is_a_text_for_her_reply(read: object, said: str) -> bool:
+    """A text that was asked for is her reply, unless it is to be put somewhere on this machine or at an address.
+
+    Each recogniser of screen work finds what it looks for in what the text is about. 23 December 2026, of 541 public
+    writing requests 52 were screen work: "highlight" was pointing at the screen, "playing video games" was a game to
+    play, and "Google", "document" and "job application" were surfaces. 18 of them were answered with a promise to
+    operate the desktop.
+    """
+    return getattr(read, "effect", None) == "written" and not extract_direct_application_targets(said) and not _is_put_somewhere_here(said)
+
+
 def _names_a_program_here(said: str) -> bool:
     """Whether ``said`` names a program on this machine, read by meaning with the inference model her reply check uses
     (core/epistemics/where_a_request_is_done.py): a program's name in any spelling is a candidate, and the reader is
@@ -528,6 +556,8 @@ def looks_like_desktop_objective(user_message: str) -> bool:
     except (ImportError, RuntimeError, TypeError, ValueError):
         # not a failure: the substrate reader is one signal; the checks below still run.
         pass
+    if _is_a_text_for_her_reply(read, user_message):
+        return False
     # Being shown where something is on the screen is done on the screen (core/perception/screen_highlight.py).
     # "Can you highlight the back button?" went to chat and nothing was drawn (15 November 2026).
     if asks_to_have_it_pointed_at(user_message):
@@ -805,7 +835,6 @@ def looks_like_desktop_objective(user_message: str) -> bool:
         sanitized_text, _DESKTOP_OBJECTIVE_SURFACE_TERMS
     ):
         return _learned_actuation_decision(user_message) is True
-
     try:
         from core.conversation.request_mood import assess_request_mood
 
@@ -825,9 +854,7 @@ def looks_like_desktop_objective(user_message: str) -> bool:
         # not a failure: the mood judgement is one signal of several, and
         # without it the checks below decide the turn.
         pass
-
     by_pattern = bool(_DIRECT_DESKTOP_ACTION_RE.search(sanitized_text))
-
     # What actually ran, for requests like this one.
     #
     # The patterns above are seventeen enumerations of screen work. The

@@ -147,6 +147,9 @@ def _status_represents_governed_action_result(status: str | None) -> bool:
     ):
         return True
     return proof_status in {
+        # The executor stopped to be told it may. 23 December 2026 the check of answers refused that sentence as an
+        # answer, and another model answered in place of the question.
+        "approval_required",
         "desktop_objective",
         "desktop_task",
         "computer_use",
