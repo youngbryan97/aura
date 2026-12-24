@@ -884,8 +884,8 @@ def _finite_product_game(given: Mapping[str, Any]) -> _EngineAnswer:
     ), receipt
 
 
-def _finite_transition_account(given: Mapping[str, Any]) -> _EngineAnswer:
-    from core.cognition.transition_account import TransitionAccount, read_transition_account
+def settle_transition_account(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    from core.cognition.transition_account import TransitionAccount, read_transition_account, trial_question
 
     source = TransitionAccount.model_validate({key: value for key, value in given.items() if key != "within_s"})
     spec = read_transition_account(source.text)
@@ -894,6 +894,8 @@ def _finite_transition_account(given: Mapping[str, Any]) -> _EngineAnswer:
                 "The account needs identifiable trials with a stated goal and starting state.", {"status": "unresolved"})
     asked, _, method, receipt = _finite_trace_model(spec, use_memory=False)
     if receipt["status"] != "proved":
+        if question := trial_question(receipt.get("next_observation")):
+            method += " " + question
         return asked, "The trials leave the question open.", method, receipt
     proof = receipt["abstraction"]
     value, _ = proof["outcomes"][proof["start_class"]]
@@ -1865,7 +1867,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
     "finite predicate reading": solve_predicate_question,
-    "finite transition account": _finite_transition_account,
+    "finite transition account": settle_transition_account,
     "prediction from observations": _observation_prediction,
     "boolean expression": evaluate_boolean_expression,
     "boolean law": derive_boolean_law,
@@ -1920,7 +1922,7 @@ ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "grounded finite trace": _grounded_finite_trace,
     "observed task evaluation": _observed_task_evaluation,
     "finite product game": _finite_product_game, "finite trace model": _finite_trace_model, "finite trace acquisition": _finite_trace_acquisition,
-    "finite transition account": _finite_transition_account,
+    "finite transition account": settle_transition_account,
     "stochastic choice acquisition": _stochastic_choice_acquisition,
     "motion investigation": _motion_investigation,
     "finite abstraction transfer": _finite_abstraction_transfer,

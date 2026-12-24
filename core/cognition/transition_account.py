@@ -54,6 +54,78 @@ _OUTCOMES = re.compile(
 )
 
 
+_ARRIVAL = re.compile(
+    rf"(?:I (?:reached|got to|landed in|ended up at)|it (?:led|took) me to) (?P<after>{_QUOTE})\.?",
+    re.IGNORECASE,
+)
+_INVENTORY = re.compile(rf"only (?P<items>{_LIST})\.?", re.IGNORECASE)
+
+
+def possible_trial_reply(text: str) -> bool:
+    """A whole trial report or an answer fragment with a named observation."""
+    if len(text) > 4096 or ('"' not in text and "“" not in text):
+        return False
+    return any(form.fullmatch(text.strip()) for form in (
+        _ARRIVAL, _INVENTORY, *_ATTEMPT, _AVAILABLE, _STOPPED, _OUTCOMES,
+    ))
+
+
+def trial_question(gap: dict[str, Any] | None) -> str:
+    if not gap:
+        return ""
+    place, control, kind = gap["state"], gap.get("action"), gap["kind"]
+    if kind in ("observe", "observe_outcome"):
+        return f"Which state did you reach when you tried {control!r} at {place!r}?"
+    if kind in ("observe_actions", "observe_state"):
+        return f"Which controls were available at {place!r}, or did the trial end there?"
+    if kind in ("observe_outcome_inventory", "reconcile"):
+        return f"What are all the possible outcomes of {control!r} at {place!r}?"
+    return ""
+
+
+def _quote(label: str) -> str | None:
+    if '"' not in label:
+        return f'"{label}"'
+    if "”" not in label and "“" not in label:
+        return f"“{label}”"
+    return None
+
+
+def trial_reply(words: str, gap: dict[str, Any] | None) -> str | None:
+    """Only the requested slots can be borrowed. A new outcome comes from the owner."""
+    if not gap or not possible_trial_reply(words):
+        return None
+    words = words.strip()
+    state, action, kind = gap["state"], gap.get("action"), gap["kind"]
+    place, control = _quote(state), _quote(action) if action else None
+    forms: tuple[re.Pattern[str], ...]
+    if kind in ("observe", "observe_outcome"):
+        forms = _ATTEMPT
+        if (result := _ARRIVAL.fullmatch(words)) and place and control:
+            words = f'At {place} I tried {control} and reached {result["after"]}.'
+    elif kind in ("observe_actions", "observe_state"):
+        forms = (_AVAILABLE, _STOPPED)
+        if (items := _INVENTORY.fullmatch(words)) and place:
+            words = f'At {place} the only controls were {items["items"]}.'
+    elif kind in ("observe_outcome_inventory", "reconcile"):
+        forms = (_OUTCOMES,)
+        if (items := _INVENTORY.fullmatch(words)) and place and control:
+            words = f'At {place} {control} can only reach {items["items"]}.'
+    else:
+        return None
+    for form in forms:
+        if match := form.fullmatch(words):
+            try:
+                if _label(match["state"] or match["after"]) != state:
+                    return None
+                if action and _label(match["action"]) != action:
+                    return None
+            except ValueError:
+                return None
+            return words
+    return None
+
+
 class TransitionAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 

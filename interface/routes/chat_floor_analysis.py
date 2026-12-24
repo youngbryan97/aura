@@ -131,6 +131,9 @@ async def _work_observed_native_problem(
             and status == "native_problem_unresolved"
             and ((isinstance(proposal, dict) and proposal.get("selected_trial")) or worker.get("proposed_layout"))):
         measurement = answer.receipt["source_sha256"]
+    if (medium == "operator" and answer.backend == "finite transition account"
+            and status == "native_problem_unresolved" and worker.get("next_observation")):
+        measurement = answer.receipt["source_sha256"]
     return OperationOutput(answer.text, answer.complete, status=status,
                            computation_deferred=answer.receipt["status"] == "deferred",
                            measurement_problem_sha256=measurement,
@@ -410,6 +413,52 @@ def _admit_measurements(
     return True
 
 
+def _continued_trials(
+    exchanges: list[dict[str, Any]], said: str, session: str, *, answering_turn: str = "",
+) -> tuple[str, str] | None:
+    """Rebuild the exact account through every delivered request for an observation."""
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.transition_account import possible_trial_reply, read_transition_account, trial_reply
+    from core.cognition.worked_apart import settle_transition_account
+    from core.conversation.rolling_dialogue import MAX_PAIRS
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    chain = []
+    for prior in reversed(exchanges[-MAX_PAIRS:]):
+        if not isinstance(prior, dict) or not isinstance(text := prior.get("user"), str) or len(text) > 4096:
+            return None
+        chain.append(prior)
+        if read_transition_account(text) is not None:
+            break
+        if not possible_trial_reply(text):
+            return None
+    else:
+        return None
+    chain.reverse()
+    if not _admit_measurements(exchanges, chain, [True] * len(chain), session, answering_turn):
+        return None
+
+    combined = chain[0]["user"]
+    for prior, reply in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
+        notation = read_native_request(combined)
+        if (not notation or json.loads(notation)["backend"] != "finite transition account"
+                or prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest()):
+            return None
+        _, answer, method, receipt = settle_transition_account({"text": combined})
+        if receipt.get("status") != "unresolved" or prior["aura"] != f"{answer} {method}":
+            return None
+        added = trial_reply(reply, receipt.get("next_observation"))
+        if added is None:
+            return None
+        combined += " " + added
+    result = read_native_request(combined)
+    if not result or json.loads(result)["backend"] != "finite transition account":
+        return None
+    return result, canonical_request_hash({
+        "session": session, "trials": [item["dialogue_binding"] for item in chain],
+    })
+
+
 def _answered_measurement(
     exchanges: list[dict[str, Any]], value: int | tuple[int, ...], session: str, turn: str,
 ) -> tuple[str, str] | None:
@@ -457,20 +506,22 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
             read_input_revision,
         )
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
+        from core.cognition.transition_account import possible_trial_reply
         from core.conversation.turn_evidence_custody import current_turn_evidence_custody
         from core.learning.prose_observations import reported_value
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
         reading = reported_value(said)
-        if reading is not None or possible_clarification(said) or potential_observation_followup(said):
+        trial = possible_trial_reply(said)
+        if trial or reading is not None or possible_clarification(said) or potential_observation_followup(said):
             recent = await _recent_completed_conversation_exchanges(
                 current_user_message=said, session_id=scope.session_id,
-                limit=4 if reading is None and possible_clarification(said) else _OBSERVATION_HISTORY,
+                limit=4 if not trial and reading is None and possible_clarification(said) else _OBSERVATION_HISTORY,
                 allow_cross_session=False,
             )
             carry = clarified_predicate if possible_clarification(said) else _continued_prediction
-            continuation = None
-            if reading is not None and (custody := current_turn_evidence_custody()) is not None:
+            continuation = await asyncio.to_thread(_continued_trials, recent, said, scope.session_id) if trial else None
+            if continuation is None and reading is not None and (custody := current_turn_evidence_custody()) is not None:
                 continuation = await asyncio.to_thread(
                     _answered_measurement, recent, reading, scope.session_id, custody.turn_id,
                 )

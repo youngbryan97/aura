@@ -50,6 +50,13 @@ This reader handles complete clauses with quoted labels. The account
 grants no authority to operate the controls it mentions.
 [Trial account checks](../tests/test_transition_account.py)
 
+When a trial or list of controls is missing, the owner can answer
+with a fragment. Aura reopens the last delivered question and
+reconstructs each prior observation before solving again. A changed
+speaker, reordered exchange or altered question breaks that chain.
+An unexpected result can contradict an earlier inventory.
+[Dialogue checks](../tests/test_transition_dialogue.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.
