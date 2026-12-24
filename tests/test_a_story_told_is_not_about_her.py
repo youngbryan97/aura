@@ -138,3 +138,16 @@ def test_a_story_told_as_it_happens_is_a_story():
 def test_what_somebody_wants_now_is_put_to_her_wherever_it_stands(message):
     said = message.split(". ")[1]
     assert said in what_is_put_to_her(message)
+
+
+@pytest.mark.parametrize(("message", "reached_for"), [
+    ("The ferry was in the news. Who steered it?", ()),
+    ("My sister sent an email about the harbour. How deep is it?", ()),
+    ("The latest ferry has two engines. Why does it need both?", ()),
+    ("The ferry sank. Can you search for who steered it?", ("web_search",)),
+    ("The ferry sank. What is the latest news on it?", ("web_search",)),
+    ("The page is open. Click the blue button.", ("computer_use",)),
+    ("What is the weather in Oslo?", ("web_search",)),
+])
+def test_what_stands_before_a_question_asks_nothing_of_her(message, reached_for):
+    assert tuple(one for one in needed_capabilities(message) if one != "desktop_task") == reached_for

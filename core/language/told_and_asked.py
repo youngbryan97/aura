@@ -14,7 +14,7 @@ from typing import Any
 from core.language.english_grammar import held, parse
 from core.language.typography import quotation_spans
 
-__all__ = ["what_is_put_to_her"]
+__all__ = ["what_is_asked_of_her", "what_is_put_to_her"]
 
 #: A sentence that is part of a story where the story goes on before and after it, and may be meant for her where it does not: "I asked about the
 #: news", "I could see the door".
@@ -150,22 +150,24 @@ def _with_what_stands_around(found: list[bool | str | None]) -> list[bool]:
 
 
 @functools.lru_cache(maxsize=64)
-def _put_to_her(text: str) -> str:
+def _put_to_her(text: str) -> tuple[str, str]:
+    """What is put to her with the statement right before each question, and without."""
     sentences, found = [], []
     # No sentence goes on over an empty line, and the parser reads one that does where a story follows a question.
     for block in re.split(r"\n\s*\n", text):
         document = parse(block) if block.strip() else ()
         if document is None:
-            return text
+            return text, text
         for sentence in document.sents if document else ():
             sentences.append(sentence)
             found.append(_told(sentence, quotations(block)))
     told = _with_what_stands_around(found)
     if all(told) or not any(told):
-        return text
+        return text, text
     # What stands right before a question is often what it asks about: "The screen is black. Why?"
     kept = [sentence.text.strip() for at, sentence in enumerate(sentences) if not told[at] or (at + 1 < len(told) and not told[at + 1])]
-    return text if len(kept) == len(sentences) else " ".join(kept)
+    asked = " ".join(sentence.text.strip() for at, sentence in enumerate(sentences) if not told[at])
+    return text if len(kept) == len(sentences) else " ".join(kept), asked
 
 
 def what_is_put_to_her(message: Any) -> str:
@@ -175,4 +177,11 @@ def what_is_put_to_her(message: Any) -> str:
     The statement right before a question stays with it. The whole message comes back where nothing in it is only told, where nothing
     else is there, and while her grammar is loading."""
     text = str(message or "")
-    return _put_to_her(text) if text.strip() and held() else text
+    return _put_to_her(text)[0] if text.strip() and held() else text
+
+
+def what_is_asked_of_her(message: Any) -> str:
+    """The same without the statement right before a question. It says what the question is about, and asks nothing of her: "The ferry was in
+    the news. Who steered it?" is no request to look at the news."""
+    text = str(message or "")
+    return _put_to_her(text)[1] if text.strip() and held() else text
