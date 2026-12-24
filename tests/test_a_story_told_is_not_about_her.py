@@ -114,3 +114,27 @@ def test_a_story_told_by_somebody_in_it_is_a_story():
 ])
 def test_what_somebody_says_of_themself_may_be_meant_for_her(message):
     assert what_is_put_to_her(message).startswith(message.partition(". ")[0])
+
+
+AS_IT_HAPPENS = """The ferry leaves at six. I carry the tin box down to the quay, and the latest paper blows out of my hand. Piet runs after it.
+I open the box on the bench. The entry is gone, and the gulls scream."""
+
+
+def test_a_story_told_as_it_happens_is_a_story():
+    asked = f"{AS_IT_HAPPENS} The engine starts.\n\nWho runs after the paper?"
+    assert what_is_put_to_her(asked) == "The engine starts. Who runs after the paper?"
+    assert needed_capabilities(asked) == ()
+
+
+@pytest.mark.parametrize("message", [
+    "The shop is shut. I need the latest prices. It opens late. What does bread cost?",
+    "The shop is shut. I want a short answer. It opens late. When does it open?",
+    "The shop is shut. I am looking for the news. It opens late. Where is it?",
+    "The shop is shut. I have opened the file. It opens late. What is in it?",
+    "The shop is shut. I think the search is broken. It opens late. Is it?",
+    "The shop is shut. My question is about the news. It opens late. What happened?",
+    "The shop is shut. What matters is that I need the news. It opens late. What happened?",
+])
+def test_what_somebody_wants_now_is_put_to_her_wherever_it_stands(message):
+    said = message.split(". ")[1]
+    assert said in what_is_put_to_her(message)

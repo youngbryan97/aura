@@ -22,6 +22,8 @@ _INSIDE_A_STORY = "inside a story"
 #: What a verb of the teller's own is about where the sentence may be meant for her: a wish, a thought, something said, or how things stand
 #: with them. And what is theirs in the same way: "my last question". The names are WordNet's.
 _MAY_BE_MEANT_FOR_HER = frozenset({"emotion", "cognition", "communication", "stative"})
+#: The same for what holds as somebody speaks: "I need the news", "I like short answers". To say something, or to be somewhere, is none of these.
+_HOLDS_NOW = frozenset({"emotion", "cognition", "stative"})
 #: A verb that says something is or was so, and one that may be an order.
 _SAYS_SO, _MAY_BE_AN_ORDER = ("VBZ", "VBP", "VBD"), ("VB", "VBP")
 #: What says how a thing is to be, as "The answer should be one word" does.
@@ -69,11 +71,19 @@ def _recounted(sentence: Any, theirs: list[Any]) -> bool | str | None:
     """Whether a sentence with the teller in it recounts what happened, as "I opened the door and my brother ran out" does.
 
     False where it says how things are now, or was put as a wish still open: "I am on a MacBook", "I was hoping for a short answer". One
-    about what the teller thought or said goes with a story on both sides of it. None where the teller is one of several, "We waited",
+    about what the teller thought or said, or of what happens now, goes with a story on both sides of it. None where the teller is one of several, "We waited",
     since the other may be her: that goes with whatever stands around it.
     """
     root = sentence.root
     helpers = [one.tag_ for one in _of(root, "aux", "auxpass")]
+    if root.tag_ in ("VBP", "VBZ") and not helpers:
+        # "I open the door and my brother runs out": a story may be told as it happens.
+        for word in theirs:
+            head = word.head
+            if ((word.dep_ == "poss" and _about(head.lemma_.lower(), "n") in _MAY_BE_MEANT_FOR_HER)
+                    or (word.dep_ in ("nsubj", "nsubjpass") and head.lemma_ != "be" and _about(head.lemma_.lower(), "v") in _HOLDS_NOW)):
+                return False
+        return _INSIDE_A_STORY
     if root.tag_ != "VBD" and "VBD" not in helpers:
         return _INSIDE_A_STORY if "MD" in helpers and "VBP" not in helpers else False
     for word in theirs:
