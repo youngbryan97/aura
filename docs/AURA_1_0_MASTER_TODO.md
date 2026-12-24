@@ -49,6 +49,12 @@ disagree on one result, other results remain available if every plan
 uses the same rules for them and all of their prerequisites.
 [Joint planning checks](../tests/test_kept_procedure_goal.py)
 
+An owner can describe which named measurements correspond across two
+tasks. The planner checks each link and replays the retained rules under
+that correspondence. The reply gives the result in the new vocabulary
+and names the assumed links. The checked calculation leaves the
+correspondence itself as the owner's premise.
+
 ### December 24 signed object learning checks
 
 The signed desktop runtime at `2c246cf538` matched expectations across

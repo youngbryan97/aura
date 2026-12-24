@@ -177,6 +177,15 @@ def _link_label(phrase: str) -> str:
     return phrase
 
 
+def measurement_role_link(sentence: str) -> tuple[str, str] | None:
+    """Read a complete clause that relates two named measurements."""
+    for form in _LINKS:
+        if link := form.fullmatch(sentence.strip()):
+            alias, name = link.groups()
+            return _link_label(alias), _link_label(name)
+    return None
+
+
 def _partition(text: str, max_rows: int) -> tuple[list[re.Match[str]], tuple[tuple[str, str, int, int], ...]]:
     """Move just the question for alignment. Never sort or rewrite the evidence."""
     sentences = list(_SENTENCE.finditer(text))
@@ -191,11 +200,11 @@ def _partition(text: str, max_rows: int) -> tuple[list[re.Match[str]], tuple[tup
         if words.endswith("?"):
             question = sentence
             continue
-        link = next((m for form in _LINKS if (m := form.fullmatch(words))), None)
+        link = measurement_role_link(words)
         if link is None:
             examples.append(sentence)
             continue
-        alias, name = map(_link_label, link.groups())
+        alias, name = link
         if alias == name or {alias, name} & used:
             raise ValueError("A role cannot participate in competing or chained analogies.")
         used.update((alias, name))

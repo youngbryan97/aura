@@ -50,6 +50,7 @@ on:
       - core/utils/english_cardinals.py
       - core/learning/measurement_words.py
       - core/learning/measurement_roles.py
+      - core/learning/measurement_role_transfer.py
       - tests/test_spoken_measurements.py
       - core/learning/ordered_observations.py
       - core/learning/tabular_observations.py

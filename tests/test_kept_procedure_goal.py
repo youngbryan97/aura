@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from core.learning.kept_procedure_goal import compute_kept_goal, compute_kept_goals
+from core.learning.measurement_role_transfer import transferred_measurement_question
 from core.learning.observed_procedure import work_observed_procedure
 
 LENGTH = "items=[3, 2] -> count=2. items=[7] -> count=1. items=[4, 4, 2] -> count=3. items=[] -> count=0."
@@ -29,6 +30,14 @@ SORT = (
 LOOKUP = (
     "ordered=[9, 5, 7] and slot=1 -> selected=5. ordered=[4, 7, 12, 3] and slot=2 -> selected=12. "
     "ordered=[7, 2, 1] and slot=1 -> selected=2. ordered=[-3, 0] and slot=1 -> selected=0."
+)
+ANALOGY = (
+    'By “supply names”, I mean “items”. Think of “minutes per set” as “rate”. '
+    'Think of “break time” as “allowance”. Work time is like balance. '
+)
+TRANSFER_QUESTION = (
+    "What would the work time be if supply names are [maple, spruce, maple], "
+    "minutes per set is seven and break time is two?"
 )
 
 
@@ -108,6 +117,22 @@ def test_renaming_preserves_objects_between_steps_and_excludes_numeric_sorting()
     assert compute_kept_goal(condition, "selected", (lookup, sorting), "request")[2] == {}
 
 
+def test_a_new_vocabulary_uses_a_complete_supplied_correspondence():
+    text = ANALOGY + TRANSFER_QUESTION
+    transferred = transferred_measurement_question(text, max_results=4)
+    assert transferred is not None
+    assert transferred.targets == ("balance",)
+    assert transferred.condition == 'items=["maple", "spruce", "maple"], rate=7, allowance=2'
+    bad = (
+        text.replace('“break time” as “allowance”', '“break time” as “rate”'),
+        text.replace('Think of “break time” as “allowance”. ', ''),
+        text.replace("Work time is like balance.", "Work time is like allowance."),
+        text.replace("minutes per set is seven", "minutes per set is around seven"),
+        'He wrote "Think of break time as allowance." ' + text,
+    )
+    assert all(transferred_measurement_question(question, max_results=4) is None for question in bad)
+
+
 @pytest.mark.asyncio
 async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypatch):
     from core.ethics.conscience import Verdict
@@ -144,6 +169,14 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
     assert partial["status"] == "native_problem_unresolved", partial
     assert partial["live_turn_contract"]["semantic_completion_satisfied"] is False
     assert "**count** = 4" in partial["response"] and "**rebate** unresolved" in partial["response"]
+    predicted = await ask(ANALOGY + TRANSFER_QUESTION)
+    assert predicted["status"] == "native_problem_checked", predicted
+    assert "**work time** = 19" in predicted["response"] and "stated correspondences" in predicted["response"]
+    two = await ask(
+        'Set count is like count. ' + ANALOGY + TRANSFER_QUESTION.replace("the work time", "set count and work time"),
+    )
+    assert two["status"] == "native_problem_checked", two
+    assert "**set count** = 3" in two["response"] and "**work time** = 19" in two["response"]
     with scoped_turn("other-owner", "fresh"):
         assert await chat_floor_analysis.run_explicit_native_problem(question) is None
         assert await chat_floor_analysis.run_explicit_native_problem(joint) is None

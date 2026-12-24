@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from hashlib import sha256
 from json import dumps
 from sqlite3 import Error as SqliteError
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.language.quantity_relations import require_point_observations
 from core.learning.kept_procedure_goal import MAX_GOAL_RESULTS, compute_kept_goals
+from core.learning.measurement_role_transfer import transferred_measurement_question
 from core.learning.prose_observations import named_joint_question
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
@@ -26,11 +28,15 @@ async def recall_joint_measurements(said: str) -> JSONResponse | None:
     if (not said.rstrip().endswith("?") or said.count("?") != 1
             or not _active_owner(said) or (scope := current_shared_past_scope()) is None):
         return None
-    try:
-        require_point_observations(said)
-        condition, targets = named_joint_question(said)
-    except ValueError:
-        return None
+    transfer = transferred_measurement_question(said, max_results=MAX_GOAL_RESULTS)
+    if transfer is None:
+        try:
+            require_point_observations(said)
+            condition, targets = named_joint_question(said)
+        except ValueError:
+            return None
+    else:
+        condition, targets = transfer.condition, transfer.targets
     if len(targets) > MAX_GOAL_RESULTS:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
@@ -41,8 +47,8 @@ async def recall_joint_measurements(said: str) -> JSONResponse | None:
         )
     except (OSError, SqliteError, TimeoutError):
         return None
-    if not any(isinstance(examples := record.get("examples"), dict) and examples.get("outcome") in targets
-               for record in records):
+    if transfer is None and not any(isinstance(examples := record.get("examples"), dict)
+                                    and examples.get("outcome") in targets for record in records):
         return None
     digest = sha256(said.encode()).hexdigest()
     try:
@@ -52,28 +58,39 @@ async def recall_joint_measurements(said: str) -> JSONResponse | None:
     except TimeoutError:
         result = _open("Checking the kept dependencies reached its time limit.", deferred=True)
     else:
-        if status == "missing":
+        if status == "missing" and transfer is None:
             return None
-        result = _render(digest, status, detail, proof)
+        if status == "missing":
+            result = _open("The stated correspondences did not lead to a checked calculation from the supplied inputs.")
+        else:
+            aliases = {original: name for name, original in transfer.pairs} if transfer else {}
+            result = _render(digest, status, detail, proof, aliases)
+            if transfer and result.computation_evidence:
+                pairs = ", ".join(f"**{name}** as **{original}**" for name, original in transfer.pairs)
+                result = replace(result, text=f"Using your stated correspondences, I treated {pairs}.\n\n{result.text}")
+    source = "your stated correspondences, kept rules and supplied inputs" if transfer else "kept rules and the supplied inputs"
     return await _deliver_source_computation(
-        said, result, "kept rules and the supplied inputs", scope.session_id, partial_evidence=True,
+        said, result, source, scope.session_id, partial_evidence=True,
     )
 
 
-def _render(digest: str, status: str, detail: str, proof: dict[str, Any]) -> OperationOutput:
+def _render(
+    digest: str, status: str, detail: str, proof: dict[str, Any], aliases: dict[str, str],
+) -> OperationOutput:
     if status not in {"checked", "partial"}:
         return _open(detail)
-    lines = "\n".join(f"- **{name}** = {dumps(value, ensure_ascii=False)}"
-                      for name, value in proof["results"].items())
+    results = {proof["outcome"]: proof["result"]} if "outcome" in proof else proof["results"]
+    lines = "\n".join(f"- **{aliases.get(name, name)}** = {dumps(value, ensure_ascii=False)}"
+                      for name, value in results.items())
     text = f"The kept rules predict these results.\n\n{lines}"
-    if proof["unresolved"]:
-        missing = ", ".join(f"**{name}**" for name in proof["unresolved"])
+    if proof.get("unresolved"):
+        missing = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["unresolved"])
         text += f"\n\nThe supplied inputs and kept rules leave {missing} unresolved."
-    if proof["ambiguous"]:
-        disputed = ", ".join(f"**{name}**" for name in proof["ambiguous"])
+    if proof.get("ambiguous"):
+        disputed = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["ambiguous"])
         text += f"\n\nSeveral combinations of kept rules could supply {disputed}."
-    if proof["unused_inputs"]:
-        unused = ", ".join(f"**{name}**" for name in proof["unused_inputs"])
+    if proof.get("unused_inputs"):
+        unused = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["unused_inputs"])
         text += f" The checked results did not use {unused}."
     complete = status == "checked"
     evidence = (digest, proof["receipt_sha256"], *(step["rule_receipt"] for step in proof["steps"]))
