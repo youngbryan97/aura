@@ -50,6 +50,7 @@ from core.brain.llm.latent_cortex.output_quality import (
     evaluate_latent_output,
 )
 from core.container import ServiceContainer
+from core.conversation.adds_no_answer import stand_by
 from core.conversation.continuation import continuation_state_text, goes_on, space_between, stopped_for_room
 from core.conversation.persistence import ConversationRevisionConflictError
 from core.conversation.requested_artifact import the_file_this_turn_saved
@@ -3982,6 +3983,7 @@ async def _run_cognitive_engine_chat_turn(
             retry_content = repair_thought.get("content") or repair_thought.get("response")
         raw_retry_text = str(retry_content if retry_content is not None else repair_thought or "")
         retry_text = _strip_user_visible_context_leaks(raw_retry_text)
+        stand_by(visible, rejected_reply, retry_text)
         if (
             not retry_text
             or retry_text == "…"
@@ -4031,12 +4033,11 @@ async def _run_cognitive_engine_chat_turn(
             )
             if str(reason or "").strip()
         }
-        retry_recent_user_messages = list(route_recent_user_messages)
         retry_assessment = (await asyncio.to_thread(
             assess_user_facing_reply,
             visible,
             retry_text,
-            recent_user_messages=retry_recent_user_messages,
+            recent_user_messages=list(route_recent_user_messages),
             grounding=route_assessment_grounding,
             antecedent=route_assessment_antecedent,
             generation_stop_reason=retry_stop_reason,

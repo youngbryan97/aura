@@ -10,7 +10,7 @@ from typing import Any
 
 from core.language import what_a_word_names as wordnet
 
-__all__ = ["picks_an_answer"]
+__all__ = ["picks_an_answer", "names_a_part_of"]
 
 #: These ask for an account of something, and a name is none.
 _FOR_AN_ACCOUNT = frozenset({"how", "why"})
@@ -52,6 +52,21 @@ def _is_offered(span: Any, orders: frozenset[int]) -> bool:
         if before is not None and any(_is_to_choose_or_say(before[at]) for at in requested_predicates(before)):
             return True
     return False
+
+
+def names_a_part_of(request: str, reply: str) -> bool:
+    """Whether ``reply`` is some of the words of ``request`` as they stand there, and an account of something is not asked for."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import asks_openly
+
+    if not reply.strip() or reply.rstrip().endswith("?"):
+        return False
+    document, answer = parse(request), parse(reply)
+    if document is None or answer is None or not (named := _said(answer)):
+        return False
+    if any(word.lower_ in _FOR_AN_ACCOUNT and asks_openly(word) for word in document):
+        return False
+    return len(named) < len(_said(document)) and any(True for _ in _where_it_stands(document, named))
 
 
 def picks_an_answer(request: str, reply: str) -> bool:
