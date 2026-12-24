@@ -59,6 +59,12 @@ expired or missing sample. The heartbeat tests show that changing these
 inputs changes the computed experience state.
 [Body measurement checks](../tests/test_phenomenal_body_pressure.py)
 
+The registered experience engine and the heartbeat now use one
+instance. Sensory steps, heartbeat steps, and updates to the self-model
+signals cannot change that instance concurrently. The heartbeat still
+publishes its own time-stamped reading for downstream consumers.
+[Shared engine checks](../tests/test_shared_phenomenal_engine.py)
+
 ### December 23 signed chat checks
 
 The [later restart check](evidence/SIGNED_DIALOGUE_RESTART_2026-12-23.json)

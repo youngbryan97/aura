@@ -1,13 +1,15 @@
 from __future__ import annotations
-from typing import Dict, Optional
+
+from threading import RLock
 
 from .active_inference import GenerativeModel
 from .affective_core import AffectiveCore
 from .attachment import AttachmentState, AttachmentSystem, get_attachments
-from .global_workspace import GlobalWorkspace, Coalition
-from .phenomenal_field import PhenomenalField
-from .types import RuntimeBody, Event, ExperienceState, AttachmentEvent
+from .global_workspace import Coalition, GlobalWorkspace
 from .maths import clamp
+from .phenomenal_field import PhenomenalField
+from .types import AttachmentEvent, Event, ExperienceState, RuntimeBody
+
 
 class PhenomenalEngine:
     """
@@ -18,17 +20,18 @@ class PhenomenalEngine:
     The output is meant to drive behavior.
     """
     def __init__(self) -> None:
+        self._step_lock = RLock()
         self.t = 0
         self.generative_model = GenerativeModel()
         self.affect = AffectiveCore()
         self.field = PhenomenalField()
         self.workspace = GlobalWorkspace()
-        self.last_state: Optional[ExperienceState] = None
+        self.last_state: ExperienceState | None = None
         # Self-model → phenomenal signals (agency/embodiment/continuity/presence).
         # SelfAwareness sets these; step() blends them into the body so the self-model's
         # sense of itself actually modulates the phenomenal inference — a real
         # self↔experience loop, not a no-op bridge.
-        self._self_signals: Dict[str, float] = {}
+        self._self_signals: dict[str, float] = {}
 
     @property
     def attachments(self) -> AttachmentSystem:
@@ -41,16 +44,20 @@ class PhenomenalEngine:
     # ── self-model signal intake (was previously absent → SelfAwareness was no-op) ──
 
     def set_agency(self, value: float) -> None:
-        self._self_signals["agency"] = clamp(float(value))
+        with self._step_lock:
+            self._self_signals["agency"] = clamp(float(value))
 
     def set_embodiment(self, value: float) -> None:
-        self._self_signals["embodiment"] = clamp(float(value))
+        with self._step_lock:
+            self._self_signals["embodiment"] = clamp(float(value))
 
     def set_continuity(self, value: float) -> None:
-        self._self_signals["continuity"] = clamp(float(value))
+        with self._step_lock:
+            self._self_signals["continuity"] = clamp(float(value))
 
     def set_presence(self, value: float) -> None:
-        self._self_signals["presence"] = clamp(float(value))
+        with self._step_lock:
+            self._self_signals["presence"] = clamp(float(value))
 
     def _apply_self_signals(self, body: RuntimeBody) -> RuntimeBody:
         """Blend the self-model's self-signals into the body driving inference.
@@ -64,7 +71,7 @@ class PhenomenalEngine:
             return body
         import dataclasses
 
-        updates: Dict[str, float] = {}
+        updates: dict[str, float] = {}
         if "agency" in sig:
             updates["agency"] = clamp(0.5 * body.agency + 0.5 * sig["agency"])
         if "continuity" in sig:
@@ -82,8 +89,19 @@ class PhenomenalEngine:
         self,
         body: RuntimeBody,
         event: Event,
-        person_key: Optional[str] = None,
+        person_key: str | None = None,
         recurrent_cycles: int = 5,
+    ) -> ExperienceState:
+        """Keep updates ordered across the sensory worker and heartbeat."""
+        with self._step_lock:
+            return self._step(body, event, person_key, recurrent_cycles)
+
+    def _step(
+        self,
+        body: RuntimeBody,
+        event: Event,
+        person_key: str | None,
+        recurrent_cycles: int,
     ) -> ExperienceState:
         self.t += 1
         # Let the self-model's self-signals modulate the body before inference,
@@ -171,7 +189,7 @@ class PhenomenalEngine:
         self.last_state = state
         return state
 
-    def _policy_priors(self, a, belief: Dict[str, float], broadcast: Dict[str, object]) -> Dict[str, float]:
+    def _policy_priors(self, a, belief: dict[str, float], broadcast: dict[str, object]) -> dict[str, float]:
         priors = {
             "continue_goal": clamp(0.20 + 0.50 * max(0.0, a.valence) + 0.25 * belief.get("agency", 0.5) - 0.30 * a.distress),
             "seek_information": clamp(0.15 + 0.45 * a.curiosity + 0.25 * (1.0 - belief.get("certainty", 0.7))),
@@ -188,7 +206,7 @@ class PhenomenalEngine:
             priors["seek_information"] = clamp(priors["seek_information"] + 0.20)
         return priors
 
-    def _memory_weights(self, a, integration: float, broadcast: Dict[str, object]) -> Dict[str, float]:
+    def _memory_weights(self, a, integration: float, broadcast: dict[str, object]) -> dict[str, float]:
         return {
             "episodic_write": clamp(0.20 + 0.35 * abs(a.valence) + 0.35 * a.arousal + 0.25 * integration),
             "semantic_update": clamp(0.15 + 0.40 * a.curiosity + 0.20 * integration),

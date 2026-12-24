@@ -157,7 +157,6 @@ class PhenomenalIntegrator:
         self._published: Optional[HeartbeatInfluence] = None
         self.engine = PhenomenalEngine()
         self.reporter = ExperienceReporter(self.engine.attachments)
-        self.last_state: Optional[ExperienceState] = None
         self.step_count = 0
         # Serializes engine.step + last_state/step_count mutation across the
         # async step() and the thread-pool _pulse_blocking() paths so concurrent
@@ -287,7 +286,6 @@ class PhenomenalIntegrator:
                     person_key=person_key,
                     recurrent_cycles=recurrent_cycles,
                 )
-                self.last_state = state
                 self._published = HeartbeatInfluence.read(state)
                 self.step_count += 1
 
@@ -413,8 +411,12 @@ class PhenomenalIntegrator:
             logger.exception("Failed to get bond status for %s: %s", person_key, exc)
             return {"person": person_key, "trust": 0.0, "care": 0.0, "degraded": True}
 
+    @property
+    def last_state(self) -> Optional[ExperienceState]:
+        """Read the same engine state after sensory frames and heartbeats."""
+        return self.engine.last_state
+
     def get_last_state(self) -> Optional[ExperienceState]:
-        """Return the most recent phenomenal state."""
         return self.last_state
 
     def get_routing_hints(self) -> Dict[str, Any]:
@@ -686,7 +688,6 @@ class PhenomenalIntegrator:
                     ),
                     person_key=person_key,
                 )
-                self.last_state = state
                 self._published = HeartbeatInfluence.read(state)
                 self.step_count += 1
             return state
