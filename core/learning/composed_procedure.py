@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import count
 from typing import Any
 
 from core.learning.procedure_induction import Instruction, Program, TaskInstance
@@ -96,6 +97,42 @@ def _connections(available: Mapping[int, _Roles], target: _Roles) -> tuple[tuple
     return tuple(sorted(found, key=lambda order: (len(order), order)))
 
 
+def _shortest_way_to_each(
+    connections: tuple[tuple[int, ...], ...], records: tuple[dict[str, Any], ...], target: _Roles,
+) -> tuple[tuple[int, ...], ...]:
+    """One connection for each calculation, the shortest of those that make it.
+
+    A kept composition names the receipts of the parts it was joined from. A
+    way through it and a way through those parts are therefore one calculation
+    and no rivals. Nothing else counts as the same: two procedures learned
+    apart stay two, even where their programs agree.
+    """
+    kept = {record.get("receipt_sha256"): record for record in records}
+    numbers = count()
+    computed: dict[tuple[Any, tuple[int, ...]], int] = {}
+
+    def follow(receipts: Any, known: dict[str, int]) -> dict[str, int]:
+        for receipt in receipts:
+            record, examples = kept[receipt], kept[receipt]["examples"]
+            fields, outcome = tuple(examples["fields"]), examples["outcome"]
+            given = receipt, tuple(known[role] for role in fields)
+            if given not in computed:
+                try:
+                    parts = composition_steps(record["composition"], fields, outcome)
+                    computed[given] = follow([part for _, part in parts], dict(zip(fields, given[1], strict=True)))[outcome]
+                except (KeyError, ValueError, RecursionError):
+                    # It was not joined from kept parts, or not all of them are here.
+                    computed[given] = next(numbers)
+            known[outcome] = computed[given]
+        return known
+
+    ways: dict[int, tuple[int, ...]] = {}
+    for path in connections:
+        start = {role: -1 - at for at, role in enumerate(target.fields)}
+        ways.setdefault(follow([records[i].get("receipt_sha256") for i in path], start)[target.outcome], path)
+    return tuple(ways.values())
+
+
 def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
     """Find whole connections before spending the bounded parent replay budget."""
     from core.learning.observed_procedure import MAX_EXAMPLES_BYTES, _partitions, _read_source
@@ -120,6 +157,8 @@ def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple
     if connections is None:
         return ()
     needed = {index for connection in connections for index in connection}
+    if len(needed) > MAX_PARENTS:
+        needed = {index for way in _shortest_way_to_each(connections, records, target) for index in way}
     if len(needed) > MAX_PARENTS:
         # Truncating competing connections could create false uniqueness.
         return ()
