@@ -24,7 +24,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Callable, Collection, Hashable, Iterator, Mapping
+from collections.abc import Callable, Collection, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from random import Random
 from typing import TYPE_CHECKING, Any, Protocol
@@ -163,6 +163,60 @@ class _Argued:
                         "Every way the statements can hold together was gone through.", sets_out=tuple(said.sets_out))
             for put, asked, one in zip(said.asked, problem["asked"], came_to, strict=True) if one is not None
         )
+
+
+class ReadThrough(Protocol):
+    """What a request tells and asks, read to its last word. ``answers`` are each question's place and what it comes to."""
+
+    said: list[str]
+    beside: list[str]
+
+    @property
+    def answers(self) -> Sequence[tuple[tuple[int, int], str]]: ...
+
+    @property
+    def how(self) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _Whole:
+    """A way that reads the whole of a request or none of it: ``read`` gives what it told and what its questions come to."""
+
+    producer: str
+    read: Callable[[str], ReadThrough | None]
+
+    def parts(self, request: str) -> tuple[SettledPart, ...]:
+        found = self.read(request) if len(request) <= LONGEST_READ_ONCE else None
+        if found is None:
+            return ()
+        premises = tuple(one.rstrip(" .!?") for one in found.said)
+        asked = [(start, request[start:stop].rstrip(" .!?"), answer) for (start, stop), answer in found.answers if answer]
+        return tuple(SettledPart(self.producer, words, (start, start + len(words)), premises, answer, found.how, sets_out=_as_they_run(request, found.beside))
+                     for start, words, answer in asked)
+
+
+def _as_they_run(request: str, pieces: Sequence[str]) -> tuple[str, ...]:
+    """Pieces written one straight after another are one piece: a list of options is, however many lines it takes."""
+    runs: list[tuple[int, int]] = []
+    for piece in pieces:
+        if (start := request.find(piece, runs[-1][1] if runs else 0)) < 0:
+            return tuple(pieces)
+        if runs and not request[runs[-1][1]:start].strip():
+            start = runs.pop()[0]
+        runs.append((start, request.index(piece, start) + len(piece)))
+    return tuple(request[slice(*run)] for run in runs)
+
+
+def _the_way_gone(request: str) -> ReadThrough | None:
+    from core.cognition.where_the_steps_lead import asked_of_a_walk
+
+    return asked_of_a_walk(request)
+
+
+def _what_is_there(request: str) -> ReadThrough | None:
+    from core.cognition.what_is_there import asked_of_what_is_there
+
+    return asked_of_what_is_there(request)
 
 
 def _sentences(request: str) -> list[tuple[int, int]]:
@@ -479,3 +533,5 @@ BY_DEFINITION = _ByDefinition("working out what a definition gives")
 CHANGED_HANDS = _ChangedHands("following what changes hands")
 ARGUED = _Argued("following an argument through")
 COUNTED = _Counted("counting how many of a kind")
+WALKED = _Whole("following the way somebody goes", _the_way_gone)
+DESCRIBED = _Whole("picking out what is described", _what_is_there)

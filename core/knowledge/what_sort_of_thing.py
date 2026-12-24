@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["Sort", "sort_told", "sorts_of"]
+__all__ = ["Sort", "sort_told", "sorts_of", "titled_as"]
 
 #: As much of an article as its first sentence is looked for in.
 _OPENING = 700
@@ -120,6 +120,16 @@ def sorts_of(names: tuple[str, ...]) -> tuple[tuple[Sort, ...], ...]:
         # A list of the senses says "may refer to", and its first "is" is about one of them.
         if "refer to" not in hit.snippet[:120] and "(disambiguation)" not in hit.title and (said := _sort_said(hit.snippet, hit.title))[0]
     ) for name in names)
+
+
+@functools.lru_cache(maxsize=4096)
+def titled_as(name: str) -> frozenset[str]:
+    """What the brackets after ``name`` say in the titles of her encyclopedia: "Fuchsia (color)" and "Fuchsia (moth)" say it can be a
+    color and a moth. They tell its articles apart, so each is said of one of them, and none says which is meant."""
+    from core.knowledge.local_corpus import get_local_corpus_store
+
+    titles = (hit.title for hit in get_local_corpus_store().titled_many((name,), passage_chars=1).get(name, ()))
+    return frozenset(said[1].casefold() for title in titles if (said := re.fullmatch(rf"{re.escape(name)}\s+\(([^()]+)\)", title, re.IGNORECASE)))
 
 
 def _also_called(name: str, store: Any) -> list[Any]:

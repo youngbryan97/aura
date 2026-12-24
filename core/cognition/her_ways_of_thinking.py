@@ -93,10 +93,12 @@ from core.cognition.settled_from_the_words import (
     BY_DEFINITION,
     CHANGED_HANDS,
     COUNTED,
+    DESCRIBED,
     FILLING_IN,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
     SEATED,
+    WALKED,
     ReadsWords,
 )
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
@@ -442,7 +444,19 @@ async def every_seating(concern: Concern) -> Worked | None:
     return await _read_and_settled(SEATED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED):
+@a_way_she_can(WALKED.producer, "follows the way somebody goes, step by step and turn by turn, and says where they end and which way they face",
+               available=lambda concern: bool(WALKED.parts(concern.what)), exact_input=True)
+async def where_a_way_leads(concern: Concern) -> Worked | None:
+    return await _read_and_settled(WALKED, concern)
+
+
+@a_way_she_can(DESCRIBED.producer, "keeps things as they are described and where they stand, and picks out, counts or describes those a question is about",
+               available=lambda concern: bool(DESCRIBED.parts(concern.what)), exact_input=True)
+async def what_was_described(concern: Concern) -> Worked | None:
+    return await _read_and_settled(DESCRIBED, concern)
+
+
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED):
     _reads_words(_reader)
 
 
