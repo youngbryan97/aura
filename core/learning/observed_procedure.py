@@ -16,6 +16,7 @@ from typing import Any, NamedTuple
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.prose_observations import (
+    NamedValues,
     read_named_values,
     read_observations,
     sequence_speech,
@@ -168,7 +169,10 @@ def _check(program: Program, inputs: tuple[SemanticValue, ...], source_sha: str)
     compiled = compile_source_independent_program_to_floor(
         program, inputs, provenance_receipt_sha256=source_sha,
     )
-    exact = execute_semantic_floor_program(compiled)
+    try:
+        exact = execute_semantic_floor_program(compiled)
+    except Stuck as exc:
+        raise ValueError(f"The procedure {program.describe()} cannot produce a checked value for these inputs.") from exc
     native = normalize_semantic_value(program.run(inputs))
     if native != exact.result:
         raise ValueError("The native procedure and Floor disagree.")
@@ -513,6 +517,30 @@ def _apply(request: Any, source_sha: str) -> tuple[str, dict[str, Any]]:
     return summary, {**body, "receipt_sha256": _digest(body)}
 
 
+def read_application_inputs(text: str) -> NamedValues:
+    """Read only explicit roles and values in the current application."""
+    spoken = sequence_speech(text)
+    return read_named_values(spoken.text if spoken else text, allow_sequences=True)
+
+
+def matches_application_inputs(artifact: dict[str, Any], values: NamedValues) -> bool:
+    """The recorded input roles and types must cover the entire request."""
+    examples = artifact.get("examples")
+    if not isinstance(examples, dict) or examples.get("schema") != NAMED_EXAMPLES_SCHEMA:
+        return False
+    fields = examples.get("fields")
+    if not isinstance(fields, list) or not all(isinstance(name, str) for name in fields):
+        return False
+    if values.keys() != set(fields):
+        return False
+    try:
+        support, _ = _partitions(examples)
+    except (TypeError, ValueError, KeyError):
+        return False
+    return all(type(values[name]) is type(given)
+               for name, given in zip(examples["fields"], support[0].inputs, strict=True))
+
+
 def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | None) -> Any:
     try:
         request = json.loads(text, object_pairs_hook=_unique_object)
@@ -529,8 +557,7 @@ def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | 
                 raise ValueError("A procedure needs retained input names to accept a prose application.") from None
             support, _ = _partitions(examples)
             fields = examples["fields"]
-            spoken = sequence_speech(text)
-            values = read_named_values(spoken.text if spoken else text, allow_sequences=True)
+            values = read_application_inputs(text)
             if values.keys() != set(fields):
                 missing = [
                     f"“{name}” ({'integer list' if type(value) is tuple else 'whole number'})"

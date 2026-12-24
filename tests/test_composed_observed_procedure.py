@@ -149,9 +149,11 @@ async def test_ordinary_owner_chat_reuses_the_chain_and_cannot_borrow_foreign_pa
     kept = await ask("north", "trial-combined", prefix + PIPELINE)
     assert "through the measured **staged labels**" in kept["response"]
     applied = await ask("north", "trial-reuse", 'Apply procedure for "dispatch labels" to crate labels=[4, 2, 7].')
-    # The two procedures share an outcome name. The selected reference
-    # must therefore identify the one whose inputs are crate labels.
-    assert applied["status"] == "native_problem_unresolved"
+    assert applied["status"] == "native_problem_checked" and "[2, 4]" in applied["response"]
+    other = await ask("north", "trial-parent", 'Apply procedure for "dispatch labels" to staged labels=[4, 2, 7].')
+    assert other["status"] == "native_problem_checked" and "[2, 7]" in other["response"]
+    short = await ask("north", "trial-open", 'Apply procedure for "dispatch labels" to [4, 2, 7].')
+    assert short["status"] == "native_problem_unresolved"
     import re
 
     reference = re.search(r"[0-9a-f]{64}", kept["response"]).group()

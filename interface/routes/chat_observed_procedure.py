@@ -72,7 +72,9 @@ def _recent_procedures(owner: str) -> tuple[dict[str, Any], ...]:
     return _memory().recent(lambda family, recipe: _belongs_to(owner, family, recipe))
 
 
-def _named_procedures(owner: str, result: str) -> tuple[dict[str, Any], ...]:
+def _named_procedures(owner: str, result: str, source: str) -> tuple[dict[str, Any], ...]:
+    from core.learning.observed_procedure import matches_application_inputs, read_application_inputs
+
     def same_result(recipe: dict[str, Any]) -> bool:
         examples = recipe.get("examples")
         return isinstance(examples, dict) and examples.get("outcome") == result
@@ -80,8 +82,22 @@ def _named_procedures(owner: str, result: str) -> tuple[dict[str, Any], ...]:
     def owned_legacy(family: str, recipe: dict[str, Any]) -> bool:
         return _belongs_to(owner, family, recipe)
 
-    return _memory().analogues("", _result_key(owner, result), limit=2,
-                               compatible=same_result, accepts_unindexed=owned_legacy)
+    memory = _memory()
+    structure = _result_key(owner, result)
+    try:
+        named_inputs = read_application_inputs(source)
+    except ValueError:
+        named_inputs = {}
+    if named_inputs:
+        matching = memory.analogues(
+            "", structure, limit=2, accepts_unindexed=owned_legacy,
+            compatible=lambda recipe: same_result(recipe) and matches_application_inputs(recipe, named_inputs),
+        )
+        if matching:
+            return matching
+    # A unique result can still ask for missing inputs. When several
+    # results remain, the caller requests an exact procedure reference.
+    return memory.analogues("", structure, limit=2, compatible=same_result, accepts_unindexed=owned_legacy)
 
 
 def _memory() -> FloorPolicyMemory:
@@ -107,7 +123,7 @@ async def _compute(asked: ProcedureRequest, owner: str, request_digest: str) -> 
             if not retained or retained.get("receipt_sha256") != reference:
                 return _open("I couldn't find that kept procedure in your account.")
         elif asked.result_name:
-            matches = await run_blocking_io(_named_procedures, owner, asked.result_name, timeout_s=0.75)
+            matches = await run_blocking_io(_named_procedures, owner, asked.result_name, asked.source, timeout_s=0.75)
             if not matches:
                 return _open("I couldn't find a procedure for that result in your account.")
             if len(matches) != 1:

@@ -149,3 +149,37 @@ async def test_an_outcome_name_can_reopen_only_a_unique_procedure_for_the_same_o
     assert json.loads(ambiguous.body)["status"] == "native_problem_unresolved"
     assert "More than one kept procedure" in json.loads(ambiguous.body)["response"]
     assert "computes 13" in json.loads(explicit.body)["response"]
+
+
+@pytest.mark.asyncio
+async def test_result_name_uses_the_supplied_type_when_the_field_name_is_shared(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    prefix = "Learn and keep a procedure from these observations:\n"
+    first = "load=2 -> reading=4. load=3 -> reading=6. load=5 -> reading=10. load=-7 -> reading=-14."
+    second = (
+        "load=[2,5,11] -> reading=18. load=[-7,2,4,9] -> reading=8. "
+        "load=[4,1,4] -> reading=9. load=[-8,8] -> reading=0."
+    )
+
+    async def ask(words):
+        with scoped_turn("shared-label-owner", uuid4().hex):
+            response = await chat_floor_analysis.run_explicit_native_problem(words)
+        payload = json.loads(response.body)
+        assert not payload["live_turn_contract"]["model_generation_used"]
+        return payload
+
+    for observed in (first, second):
+        learned = await ask(prefix + observed)
+        assert learned["status"] == "native_problem_checked", learned["response"]
+    for values, computed in (("load=-9", -18), ("load=[-9,4,4]", -1)):
+        answer = await ask(f'Apply the kept procedure for “reading” to {values}.')
+        assert answer["status"] == "native_problem_checked"
+        assert f"computes {computed} " in answer["response"]
+    unresolved = await ask('Apply the kept procedure for “reading” to load=true.')
+    assert unresolved["status"] == "native_problem_unresolved"
+    assert "More than one kept procedure" in unresolved["response"]
+    # Total is partial on the empty list in the native and Floor vocabularies.
+    empty = await ask('Apply the kept procedure for “reading” to load=[].')
+    assert empty["status"] == "native_problem_unresolved"
+    assert "total(in0) cannot produce a checked value" in empty["response"]
