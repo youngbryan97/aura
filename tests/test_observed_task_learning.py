@@ -787,6 +787,20 @@ def test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed
     ):
         remember(single(owner, outcome, name))
 
+    # Newest-family lookup used to discard both useful sources before
+    # comparing their structures. Each intervening family is distinct.
+    for length in range(1, 16):
+        states = {f"check-{i}": {
+            "observation": "unrelated",
+            "owner": "against",
+            "transitions": {"advance": f"check-{i + 1}"},
+        } for i in range(length)}
+        states[f"check-{length}"] = {"observation": "settled", "terminal": 0}
+        other = FiniteObservationWorld.model_validate({"start": "check-0", "states": states})
+        new_store = FiniteOutcomeMemory(path, scope="same-owner")
+        new_store.keep(other, abstract_finite_outcomes(other))
+        assert new_store.retained
+
     target = FiniteObservationWorld.model_validate({"start": "prepare", "states": {
         "prepare": {"observation": "waiting", "transitions": {"open": "commit", "retry": "decline"}},
         "commit": {"observation": "can commit", "transitions": {"save": "complete"}},

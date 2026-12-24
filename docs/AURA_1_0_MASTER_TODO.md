@@ -148,6 +148,38 @@ builds above predate the changes.
   between turns could not authorize carrying the old input forward.
   [Measurement continuation tests](../tests/test_observation_prediction.py)
 
+- At `1b5978e0a`, a comparison of “the previous image” and “this one”
+  kept the two source spans and the order of the underlying observations.
+  The reader stopped at a private view and withheld ambiguous pairs.
+  Joint attention remains a separate measurement.
+  [Shared-activity checks](../tests/test_pointing_in_a_shared_activity.py)
+- At `7ea4f3cb1`, the browser reader left exact text goals unconfirmed
+  when CSS could conceal or change the underlying phrase. The checks
+  cover transparent text, clipping and generated text. General visual
+  occlusion and contrast still need independent observation.
+  [Visible status checks](../tests/test_browser_observation_trials.py)
+- At `e11ab9a95`, the planner took a governed file reading and an
+  observed HTTP body through typed text projections into a comparison.
+  The receipts retained the source digests and both HTTP addresses
+  were part of the HTTP observation identity. The tests checked both
+  source orders, a partial body, and the projection size limit.
+  [Mixed-source checks](../tests/test_chat_binding_clarification.py)
+- At `533f01b77`, a short measured comparison could bind a uniquely
+  recoverable spelling to the instrument's declared field. Competing
+  spellings or a second request left the whole turn outside this path.
+  [Reading checks](../tests/test_reading_comparison.py)
+
+- At `5f5746711`, revisions can replace several explicitly named
+  inputs in one checked question while preserving its observations
+  and requested outcome. The probes included conditional sentences
+  with the question before and after the input values.
+  [Revision tests](../tests/test_observation_prediction.py)
+- The retained proof lookup now filters incompatible structures before
+  spending its candidate budget. Two earlier proofs survived fifteen
+  newer unrelated families and supplied two decisions in a new world.
+  The composed certificate matched the one computed from scratch.
+  [Proof reuse checks](../tests/test_observed_task_learning.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

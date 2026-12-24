@@ -7,6 +7,7 @@ on:
       - .github/workflows/outcome-replay.yml
       - tools/replay_outcome_transfer.py
       - core/cognition/finite_outcome_memory.py
+      - core/cognition/floor_policy_memory.py
       - core/cognition/finite_state_abstraction.py
       - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
@@ -54,7 +55,8 @@ jobs:
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-sqlite.xml \
             tests/test_observed_task_learning.py::test_learns_transaction_rules_and_replays_a_verified_commit \
             tests/test_observed_task_learning.py::test_projection_requires_support_and_checks_each_training_trace \
-            tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task
+            tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task \
+            tests/test_observed_task_learning.py::test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world
       - name: Learn and check procedures from prose in a clean runtime
         shell: bash
         run: |

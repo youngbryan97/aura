@@ -131,8 +131,24 @@ class FiniteOutcomeMemory:
             return {}
         sources = []
         try:
+            states = world.checked()
+            needed = _decision_signatures(states).keys()
+            if not needed:
+                return {}
+
+            def compatible(raw: dict[str, Any]) -> bool:
+                # This test only decides which retained candidates get read.
+                # The full verifier still runs before using any outcome.
+                try:
+                    source = FiniteOutcomeSource.model_validate(raw)
+                    return (len(source.world.states) <= _MAX_CLASSES
+                            and not needed.isdisjoint(_decision_signatures(source.world.checked())))
+                except (TypeError, ValueError, RecursionError):
+                    self.rejected += 1
+                    return False
+
             candidates = self.store.candidates(self._family) + self.store.analogues(
-                self._family, self._family, limit=_MAX_CANDIDATES,
+                self._family, self._family, limit=_MAX_CANDIDATES, compatible=compatible,
             )
             for raw in candidates:
                 try:
@@ -143,7 +159,6 @@ class FiniteOutcomeMemory:
                     self.rejected += 1
                     continue
                 sources.append(source)
-            states = world.checked()
             chosen = _source_order(states, sources)
             if not chosen:
                 return {}

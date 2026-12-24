@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from itertools import chain, islice
 from pathlib import Path
 from typing import Any
@@ -62,8 +63,9 @@ class FloorPolicyMemory:
 
     def analogues(
         self, key: str, structure: str, *, limit: int = _MAX_PER_FAMILY,
+        compatible: Callable[[dict[str, Any]], bool] | None = None,
     ) -> tuple[dict[str, Any], ...]:
-        """Read the newest valid recipe per related family before taking another."""
+        """Apply the optional structural filter before using the selection limit."""
         if not self._path.is_file():
             return ()
         limit = min(_MAX_RECIPES, max(1, limit))
@@ -80,7 +82,7 @@ class FloorPolicyMemory:
             )
             for family, body, digest in rows:
                 recipe = self._valid_recipe(body, digest)
-                if recipe is None:
+                if recipe is None or compatible is not None and not compatible(recipe):
                     continue
                 rank = family_sizes.get(family, 0)
                 if rank >= _MAX_PER_FAMILY:
