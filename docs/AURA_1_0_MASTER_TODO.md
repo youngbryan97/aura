@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 24 questions with several outcomes
+
+A question can request two to four named results from the same inputs.
+Aura plans their checked procedures together and runs shared prerequisites
+once. It can deliver a verified subset when a requested result has no
+typed path from the supplied inputs. The reply names both the unresolved
+result and any inputs unused in the checked calculation. Competing plans
+leave the answer unresolved.
+[Joint planning checks](../tests/test_kept_procedure_goal.py)
+
 ### December 24 signed object learning checks
 
 The signed desktop runtime at `2c246cf538` matched expectations across

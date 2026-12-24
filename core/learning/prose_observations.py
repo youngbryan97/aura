@@ -176,6 +176,27 @@ _PREDICTION = re.compile(r"what\s+(?:will|would)\s+(?:the\s+)?(?P<label>.+?)\s+b
 
 def named_question(question: str, *, forecast: bool = False) -> tuple[str, str]:
     """Separate a named result from the whole condition that supplies its inputs."""
+    condition, requested = _question_parts(question, forecast=forecast)
+    label = " ".join(requested.casefold().split())
+    if not valid_label(label):
+        raise ValueError("The question must name a single outcome.")
+    return condition, label
+
+
+def named_joint_question(question: str) -> tuple[str, tuple[str, ...]]:
+    """Read the whole list of requested outcomes under a shared condition."""
+    condition, requested = _question_parts(question, forecast=True)
+    if ";" in requested:
+        raise ValueError("The question must ask for a list of named outcomes.")
+    labels = tuple(
+        " ".join(item.casefold().split()).removeprefix("the ") for item in _CONJUNCTION.split(requested)
+    )
+    if len(labels) < 2 or not all(map(valid_label, labels)) or len(set(labels)) != len(labels):
+        raise ValueError("The question must ask for distinct named outcomes.")
+    return condition, labels
+
+
+def _question_parts(question: str, *, forecast: bool) -> tuple[str, str]:
     condition, outcome = split_conditional(
         question.strip().removesuffix("?"), allow_sequences=True, allow_objects=forecast,
     )
@@ -184,14 +205,10 @@ def named_question(question: str, *, forecast: bool = False) -> tuple[str, str]:
     if forecast and (_ARROW.search(question) or re.search(r"\b(?:was|were)\b", requested, re.I)):
         raise ValueError("An earlier observation cannot be supplied by prediction.")
     if form is not None:
-        label = " ".join(form["label"].casefold().split())
-    elif _ARROW.search(question):
-        label = " ".join(requested.rstrip("=:").strip().casefold().removeprefix("the ").split())
-    else:
-        raise ValueError("The question must name the outcome it asks for.")
-    if not valid_label(label):
-        raise ValueError("The question must name a single outcome.")
-    return condition, label
+        return condition, form["label"]
+    if _ARROW.search(question):
+        return condition, requested.rstrip("=:").strip().casefold().removeprefix("the ")
+    raise ValueError("The question must name the outcome it asks for.")
 
 
 def split_conditional(

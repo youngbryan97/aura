@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from core.learning.kept_procedure_goal import compute_kept_goal
+from core.learning.kept_procedure_goal import compute_kept_goal, compute_kept_goals
 from core.learning.observed_procedure import work_observed_procedure
 
 LENGTH = "items=[3, 2] -> count=2. items=[7] -> count=1. items=[4, 4, 2] -> count=3. items=[] -> count=0."
@@ -60,6 +60,25 @@ def test_incomplete_conflicting_and_tampered_rule_sets_supply_no_result():
     assert compute_kept_goal(CONDITION, "balance", (*pool[:-1], altered), "request")[2] == {}
 
 
+def test_joint_goal_checks_a_shared_dependency_once_and_preserves_requested_order():
+    pool = tuple(map(keep, (DUE, LENGTH, CHARGE)))
+    status, detail, proof = compute_kept_goals(CONDITION, ("balance", "count"), pool, "request")
+    assert status == "checked", detail
+    assert list(proof["results"].items()) == [("balance", 19), ("count", 4)]
+    assert [step["outcome"] for step in proof["steps"]] == ["count", "subtotal", "balance"]
+    assert not proof["unresolved"] and not proof["unused_inputs"]
+
+
+def test_joint_goal_can_check_a_partial_result_when_a_prerequisite_is_unavailable():
+    pool = tuple(map(keep, (DUE, LENGTH)))
+    status, detail, proof = compute_kept_goals(CONDITION, ("balance", "count"), pool, "request")
+    assert status == "partial", detail
+    assert proof["results"] == {"count": 4}
+    assert proof["unresolved"] == ["balance"]
+    assert proof["unused_inputs"] == ["allowance", "rate"]
+    assert compute_kept_goals(CONDITION, ("count", "count"), pool, "request")[2] == {}
+
+
 def test_renaming_preserves_objects_between_steps_and_excludes_numeric_sorting():
     reversal, sorting, lookup = tuple(map(keep, (REVERSE, SORT, LOOKUP)))
     condition = "items=[oak, sage, oak, larch], slot=2"
@@ -99,12 +118,24 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
     result = await ask(question)
     assert result["status"] == "native_problem_checked", result
     assert "**balance** = 19" in result["response"] and "**subtotal** = 24" in result["response"]
+    joint = "What would the count and the balance be if items are [12, 3, 3, 2], rate is six, and allowance is five?"
+    result = await ask(joint)
+    assert result["status"] == "native_problem_checked", result
+    assert "**count** = 4" in result["response"] and "**balance** = 19" in result["response"]
+    partial = await ask(joint.replace("the count and the balance", "the count and the rebate"))
+    assert partial["status"] == "native_problem_unresolved", partial
+    assert partial["live_turn_contract"]["semantic_completion_satisfied"] is False
+    assert "**count** = 4" in partial["response"] and "**rebate** unresolved" in partial["response"]
     with scoped_turn("other-owner", "fresh"):
         assert await chat_floor_analysis.run_explicit_native_problem(question) is None
+        assert await chat_floor_analysis.run_explicit_native_problem(joint) is None
     await ask("Learn and keep a procedure from these observations:\n" + RIVAL)
     unresolved = await ask(question)
     assert unresolved["status"] == "native_problem_unresolved", unresolved
     assert "Several combinations" in unresolved["response"]
+    unresolved = await ask(joint)
+    assert unresolved["status"] == "native_problem_unresolved", unresolved
+    assert "Several combinations" in unresolved["response"] and "**balance** =" not in unresolved["response"]
     for observation in (REVERSE, LOOKUP):
         stored = await ask("Learn and keep a procedure from these observations:\n" + observation)
         assert stored["status"] == "native_problem_checked", stored

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
 from core.cognition.cognitive_event import EventGraph
@@ -37,6 +38,8 @@ from core.learning.semantic_program_ir import semantic_value_to_json
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 MAX_GOAL_RECIPES = 24
+MAX_GOAL_RESULTS = 4
+MAX_GOAL_EXPANSIONS = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +61,7 @@ def _kind(value: Any, *, named_objects: bool = False) -> str:
 
 
 def _dependency_recipes(
-    artifacts: tuple[dict[str, Any], ...], initial: set[str], target: str,
+    artifacts: tuple[dict[str, Any], ...], initial: set[str], targets: tuple[str, ...],
 ) -> dict[str, dict[str, Any]]:
     """Find ancestors of the requested result before replaying any artifact."""
     writers: dict[str, list[dict[str, Any]]] = {}
@@ -66,7 +69,7 @@ def _dependency_recipes(
         examples = artifact.get("examples")
         if isinstance(examples, dict) and valid_label(examples.get("outcome")):
             writers.setdefault(examples["outcome"], []).append(artifact)
-    needed = [target]
+    needed = list(targets)
     visited = set(initial)
     selected = {}
     while needed:
@@ -141,19 +144,21 @@ def _floor_step(procedure: Procedure, state: Mapping[str, Any], source: str) -> 
     })
 
 
-def _uses_supplied_inputs(plan: ProcedurePlan, registry: ProcedureRegistry, initial: set[str]) -> bool:
+def _unused_inputs(
+    plan: ProcedurePlan, registry: ProcedureRegistry, initial: set[str],
+) -> set[str] | None:
     read = set()
     written = set(initial)
     for procedure_id in plan.procedure_ids:
         step = registry.get(procedure_id)
         if step is None:
-            return False
+            return None
         read.update(requirement.key for requirement in step.signature.preconditions)
         for effect in step.signature.effects:
             if effect.key in written:
-                return False
+                return None
             written.add(effect.key)
-    return initial <= read
+    return initial - read
 
 
 def _reachable(initial: Mapping[str, str], procedures: tuple[Procedure, ...]) -> tuple[str, ...]:
@@ -176,8 +181,16 @@ def _reachable(initial: Mapping[str, str], procedures: tuple[Procedure, ...]) ->
 def compute_kept_goal(
     condition: str, target: str, artifacts: tuple[dict[str, Any], ...], source: str,
 ) -> tuple[str, str, dict[str, Any]]:
-    """Use the normal planner and Floor executor on a local, reversible rule graph."""
-    if not valid_label(target) or len(condition) > MAX_SOURCE_BYTES:
+    """Compute one outcome with the original single-outcome receipt format."""
+    return compute_kept_goals(condition, (target,), artifacts, source)
+
+
+def compute_kept_goals(
+    condition: str, targets: tuple[str, ...], artifacts: tuple[dict[str, Any], ...], source: str,
+) -> tuple[str, str, dict[str, Any]]:
+    """Plan the requested outcomes together and independently check each step."""
+    if (not 1 <= len(targets) <= MAX_GOAL_RESULTS or not all(map(valid_label, targets))
+            or len(set(targets)) != len(targets) or len(condition) > MAX_SOURCE_BYTES):
         return "missing", "", {}
     try:
         initial = read_application_inputs(condition)
@@ -186,46 +199,59 @@ def compute_kept_goal(
         types = {name: _kind(value, named_objects=named_objects) for name, value in initial.items()}
     except ValueError:
         return "missing", "", {}
-    if target in initial:
+    if set(targets) & initial.keys():
         return "missing", "", {}
     try:
-        recipes = _dependency_recipes(artifacts, set(initial), target)
+        recipes = _dependency_recipes(artifacts, set(initial), targets)
         if not recipes:
             return "missing", "", {}
         registry = ProcedureRegistry()
         procedures = tuple(procedure for _, recipe in sorted(recipes.items())
                            for procedure in _register_recipe(registry, recipe))
         eligible = _reachable(types, procedures)
-        goals = {effect.kind for procedure in procedures if procedure.procedure_id in eligible
-                 for effect in procedure.signature.effects if effect.key == target}
+        kinds = {target: set() for target in targets}
+        for procedure in procedures:
+            effect, = procedure.signature.effects
+            if effect.key in kinds and procedure.procedure_id in eligible:
+                kinds[effect.key].add(effect.kind)
+        goals = [tuple(Precondition(name, kind) for kind in sorted(options))
+                 for name, options in kinds.items() if options]
+        unresolved = [name for name, options in kinds.items() if not options]
         if not goals:
             return "missing", "", {}
 
-        source_sha = canonical_request_hash({"condition": condition, "target": target, "source": source})
+        single = len(targets) == 1
+        target_record = {"target": targets[0]} if single else {"targets": targets}
+        source_sha = canonical_request_hash({"condition": condition, **target_record, "source": source})
         roots = {key: frozenset({"owner-measurement:" + source_sha}) for key in initial}
 
         def floor_step(procedure: Procedure, state: Mapping[str, Any], context: Mapping[str, Any]) -> BackendResult:
             return _floor_step(procedure, state, source_sha)
 
         backends = {Backend.FLOOR: floor_step}
-        paths: dict[frozenset[str], ProcedurePlan] = {}
-        for kind in sorted(goals):
+        paths: dict[frozenset[str], tuple[ProcedurePlan, set[str]]] = {}
+        budget = MAX_GOAL_EXPANSIONS
+        for requirements in product(*goals):
+            if budget < 1:
+                return "open", "The retained dependencies exceeded the planning budget.", {}
             found = plan_procedure_candidates(
-                registry, initial, (Precondition(target, kind),), backends=backends,
+                registry, initial, requirements, backends=backends,
                 eligible=eligible, state_sources=roots, require_owned_inputs=True, max_steps=len(eligible) + 1,
-                max_expansions=256, max_plans=32,
+                max_expansions=budget, max_plans=32,
             )
+            budget -= found.expanded
             if not found.complete:
                 return "open", "The retained dependencies exceeded the planning budget.", {}
             for plan in found.plans:
-                if _uses_supplied_inputs(plan, registry, set(initial)):
-                    paths.setdefault(frozenset(plan.procedure_ids), plan)
+                unused = _unused_inputs(plan, registry, set(initial))
+                if unused is not None and (not unused or unresolved):
+                    paths.setdefault(frozenset(plan.procedure_ids), (plan, unused))
+                    if len(paths) > 1:
+                        return "open", "Several combinations of kept rules can reach the requested results.", {}
         if not paths:
             return "missing", "", {}
-        if len(paths) != 1:
-            return "open", "Several combinations of kept rules can reach this result from these inputs.", {}
 
-        plan, = paths.values()
+        (plan, unused), = paths.values()
         outcome = execute_procedure_plan(
             registry, plan, initial, backends=backends, state_sources=roots,
             require_owned_inputs=True, closed_types=True, event_graph=EventGraph(),
@@ -233,11 +259,18 @@ def compute_kept_goal(
         executed = outcome.execution
         if not outcome.completed or executed is None:
             return "open", "A step in the proposed calculation did not pass its check.", {}
-        proof = {
-            "schema": "aura.kept_procedure_goal.v1", "source_sha256": source_sha, "outcome": target,
-            "result": executed.steps[-1].evidence["value"],
-            "steps": [step.evidence for step in executed.steps],
-        }
-        return "checked", "", {**proof, "receipt_sha256": canonical_request_hash(proof)}
+        steps = [step.evidence for step in executed.steps]
+        by_name = {step["outcome"]: step["value"] for step in steps}
+        if single:
+            target, = targets
+            proof = {"schema": "aura.kept_procedure_goal.v1", "outcome": target, "result": by_name[target]}
+        else:
+            proof = {
+                "schema": "aura.kept_procedure_goals.v1",
+                "results": {name: by_name[name] for name in targets if name not in unresolved},
+                "unresolved": unresolved, "unused_inputs": sorted(unused),
+            }
+        proof.update(source_sha256=source_sha, steps=steps)
+        return ("partial" if unresolved else "checked"), "", {**proof, "receipt_sha256": canonical_request_hash(proof)}
     except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck) as exc:
         return "open", (str(exc) or type(exc).__name__)[:240], {}

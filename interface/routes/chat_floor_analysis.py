@@ -482,9 +482,11 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
                 if carry is _continued_prediction:
                     revision = read_input_revision(said)
     if notation is None and allow_named:
+        from interface.routes.chat_joint_measurements import recall_joint_measurements
         from interface.routes.chat_rule_recall import recall_measurement_rule
 
-        return await recall_measurement_rule(said, recent)
+        result = await recall_measurement_rule(said, recent)
+        return result if result is not None else await recall_joint_measurements(said)
     if notation is None:
         return None
     result = await _work_observed_native_problem(
@@ -711,7 +713,7 @@ async def run_bound_source_computation(
 
 
 async def _deliver_source_computation(
-    said: str, output: OperationOutput, source: str, session_id: str,
+    said: str, output: OperationOutput, source: str, session_id: str, *, partial_evidence: bool = False,
 ) -> JSONResponse:
     """Keep the observed input and checked result with the exact delivered answer."""
     from core.conversation.answer_provenance import answer_provenance_from_turn
@@ -720,10 +722,13 @@ async def _deliver_source_computation(
     from interface.routes import chat_preflight
     from interface.routes.chat_http_shapes import observed_capability_response
 
-    if output.complete and output.computation_evidence:
+    if output.computation_evidence and (output.complete or partial_evidence):
+        calculation_scope = f"The calculation uses {source} as its input."
+        if not output.complete:
+            calculation_scope += " Other requested outcomes are unresolved."
         record_supporting_reply_evidence(
             said, producer="native computation", source=said, observed=output.text,
-            scope=f"The calculation uses {source} as its input.", evidence_roots=output.computation_evidence,
+            scope=calculation_scope, evidence_roots=output.computation_evidence,
         )
     provenance = answer_provenance_from_turn(output.text, response_path=output.status, model_native_inference=False)
     metadata = {"answer_provenance": provenance.to_dict()}
