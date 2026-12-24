@@ -112,7 +112,11 @@ def test_the_classifier_decides_between_the_whole_transcript_and_none() -> None:
         and node.body.id == "VISIBLE_CONVERSATION_EXCHANGES"
     ]
     assert branches, "the visible window is no longer chosen for the turn"
-    assert any(
-        isinstance(branch.orelse, ast.Constant) and branch.orelse.value == 0
-        for branch in branches
-    ), "a turn the classifier misses no longer falls to zero"
+    # A bare question ("Why?") reads the few exchanges it may point back to. Whatever is left after that reads none.
+    for branch in branches:
+        left, asked = branch.orelse, []
+        while isinstance(left, ast.IfExp):
+            asked.append(ast.unparse(left.test))
+            left = left.orelse
+        assert asked in ([], ["fragment_followup"]), "something else opens the transcript to a turn the classifier misses"
+        assert isinstance(left, ast.Constant) and left.value == 0, "a turn the classifier misses no longer falls to zero"
