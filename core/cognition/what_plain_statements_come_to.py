@@ -13,11 +13,12 @@ from __future__ import annotations
 import functools
 import itertools
 import re
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from core.cognition.what_a_clause_claims import DID, WAS, Clauses
+from core.cognition.where_one_stands import Line, a_line_of, ends_named, on_one_line, those_placed
 from core.language.options_offered import Offered, options_offered
 from core.language.words_of_a_sentence import Word, can_say_what_is_done, names_in, words_of
 from core.reasoning.said_of_all import ANYBODY, of_whom
@@ -55,7 +56,7 @@ class Put:
 @dataclass(slots=True)
 class Plain:
     """What a text states, each statement in every way it can be taken, what it asks, and whether every statement was read.
-    ``sets_out`` are the sentences that only lead up to it."""
+    ``sets_out`` are the sentences that only lead up to it, and ``line`` is everyone who stands in the order it speaks of."""
 
     stated: list[tuple[Any, ...]] = field(default_factory=list)
     premises: list[str] = field(default_factory=list)
@@ -139,6 +140,7 @@ def what_is_put(text: str) -> Plain | None:
     unread: dict[str, tuple[Word, ...]] = {}
     about: set[str] = set() if offered is None else set(re.findall(r"\w+", whole[slice(*offered.span)].lower()))
     choices: list[str] = []
+    line: Line | None = None
     sets_out: list[str] = []
     questions: list[tuple[Any, tuple[Word, ...]]] = []
     for span in spans:
@@ -152,6 +154,14 @@ def what_is_put(text: str) -> Plain | None:
             choices.append(said)
             continue
         words = words_of(past_its_label(span), roots, names)
+        if (found := a_line_of(words)) is not None:
+            if line is not None:
+                return None
+            line = found
+            clauses.line = line
+            sets_out.append(said)
+            about |= _spoken_of(words)
+            continue
         if (opened := _opens_an_argument(words)) is not None:
             # What stands before "the following argument:" tells what it is about.
             told, words = [], words[opened:]
@@ -177,7 +187,7 @@ def what_is_put(text: str) -> Plain | None:
             put.asked.append(Put((start, words[-1].stop), FOLLOWS, (tuple(last),), asks))
         elif asks is not None:
             return None
-        elif (found := _which(clauses, words, offered, names) or _whether(clauses, words, told, offered)) is not None:
+        elif (found := _which(clauses, words, offered, names) or _who(clauses, words, line, offered) or _whether(clauses, words, told, offered)) is not None:
             put.asked.append(found)
     if not questions and offered is not None and (found := _so_of_them(clauses, MUST, offered, names, offered.span)) is not None:
         # Statements to choose from and no question: which of them is so.
@@ -198,6 +208,8 @@ def what_is_put(text: str) -> Plain | None:
             put.sets_out.append(said)
         else:
             put.all_read = False
+    if not _put_in_places(put, line):
+        return None
     put.sets_out.extend(sets_out)
     put.sets_out.extend(choices if offered is None else [line.strip() for line in whole[slice(*offered.span)].splitlines() if line.strip()])
     return put if put.stated else None
@@ -328,6 +340,54 @@ def _so_of_them(clauses: Clauses, kind: str, offered: Offered, names: Collection
     return Put(span, kind, tuple(goals), answers)
 
 
+def _who(clauses: Clauses, words: Sequence[Word], line: Line | None, offered: Offered | None) -> Put | None:
+    """A question which of those in an order something is so of: "Who finished second?", "Which book is the oldest?"."""
+    from core.reasoning.said_of_all import put_of
+
+    if line is None or words[0].low not in ("who", "which", "what"):
+        return None
+    at = 2 if len(words) > 2 and words[1].root == line.kind else 1
+    asked = [one for one in clauses.goes(words[at:]) if those_placed([one])]
+    if not asked:
+        return None
+    answers = {}
+    for place, (who, shown) in enumerate(line.those.items(), 1):
+        option = offered.that_says(who) if offered is not None else None
+        if offered is not None and option is None:
+            return None
+        answers[str(place)] = f"{shown[:1].upper()}{shown[1:]}." if option is None else f"({option.label}) {option.says.rstrip(' .')}."
+    return Put((words[0].start, words[-1].stop), MUST, tuple(tuple(put_of(one, who) for one in asked) for who in line.those), answers)
+
+
+def _put_in_places(put: Plain, line: Line | None) -> bool:
+    """Put where each one stands as a place in the order that is asked about. False where there is no one such order."""
+    goals = [one for asked in put.asked for ways in asked.goals for one in ways]
+    if line is None or not those_placed(goals):
+        put.stated, put.premises, put.all_read = _without(put, lambda ways: not those_placed(ways))
+        return bool(put.stated) and not those_placed(goals)
+    of = next(iter(ends_named(goals)))
+    # What puts them in another order is left, and leaves what the rest comes to as it was. What else is told of one of them may have
+    # changed how they stand: "Ben overtook Ana."
+    others = [ways for ways in put.stated if not those_placed(ways) and set(line.those) & {who for one in ways for who in of_whom(one)}]
+    apart = [ways for ways in put.stated if those_placed(ways) and on_one_line(ways, len(line.those), of) is None]
+    if apart and any(one.kind == MAY for one in put.asked):
+        return False
+    put.stated, put.premises, _ = _without(put, lambda ways: ways not in others and ways not in apart)
+    put.all_read &= not others
+    if not put.stated or on_one_line(goals, len(line.those), of) is None:
+        return False
+    put.stated = [tuple(on_one_line(ways, len(line.those), of) or ()) for ways in put.stated]
+    put.asked = [replace(one, goals=tuple(tuple(on_one_line(ways, len(line.those), of) or ()) for ways in one.goals)) for one in put.asked]
+    put.line = list(line.those)
+    return True
+
+
+def _without(put: Plain, kept: Callable[[Any], bool]) -> tuple[list[tuple[Any, ...]], list[str], bool]:
+    """The statements of ``put`` that are ``kept``, their words, and whether that is all of them and every one was read."""
+    pairs = [(ways, said) for ways, said in zip(put.stated, put.premises, strict=True) if kept(ways)]
+    return [ways for ways, _ in pairs], [said for _, said in pairs], put.all_read and len(pairs) == len(put.stated)
+
+
 def _whether(clauses: Clauses, words: Sequence[Word], told: Sequence[tuple[str, list[Any]]], offered: Offered | None) -> Put | None:
     """A question that a yes or a no answers, about somebody the text named and something it said."""
     from core.cognition.who_is_spoken_of import ASKS
@@ -336,7 +396,7 @@ def _whether(clauses: Clauses, words: Sequence[Word], told: Sequence[tuple[str, 
     at = _past_what_asks(words)
     if at >= len(words) or words[at].low not in ASKS:
         return None
-    known = {who for _, ways in told for claim in ways for who in of_whom(claim)} - {ANYBODY}
+    known = {who for _, ways in told for claim in ways for who in of_whom(claim)} - {ANYBODY} | set(clauses.line.those if clauses.line else ())
     said = {what for _, ways in told for claim in ways for what in _things_said(claim)}
     verb, rest = words[at], [one for one in words[at + 1:] if one.low != "?"]
     found: dict[int, tuple[list[Any], str]] = {}

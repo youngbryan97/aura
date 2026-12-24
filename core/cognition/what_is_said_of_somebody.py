@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from core.cognition.where_one_stands import Line, stands, those_placed
 from core.language.words_of_a_sentence import (
     ARTICLES,
     BESIDE,
@@ -53,9 +54,11 @@ def each_way(readings: Iterator[Any] | Sequence[Any]) -> list[Any]:
 
 @dataclass(slots=True)
 class SaidOfSomebody:
-    """``said_so`` are the things said of somebody, as they are kept."""
+    """``said_so`` are the things said of somebody, as they are kept, and ``line`` is everyone the text puts in one order, where it
+    does."""
 
     said_so: dict[str, tuple[Word, ...]] = field(default_factory=dict)
+    line: Line | None = None
 
     def _who_is(self, words: Sequence[Word]) -> list[Of]:
         """What follows "everyone": nothing, "who is ...", or "in the room"."""
@@ -116,12 +119,12 @@ class SaidOfSomebody:
         if verb.root == "be":
             return [then(one) for one in self.is_so([NOT, *rest] if turned else rest)]
         elif verb.root == "do" and rest and rest[0].pos in ("VERB", "AUX"):
-            found = self.is_so(rest[1:]) if rest[0].root == "be" else self._as_said(rest)
+            found = self.is_so(rest[1:]) if rest[0].root == "be" else self._where(rest[1:]) or self._as_said(rest)
         elif verb.pos in ("VERB", "AUX") or verb.tag.startswith("V"):
             if rest and rest[0].low == "no":
                 turned ^= True
                 rest = rest[1:]
-            found = self._as_said([verb, *rest])
+            found = self._where(rest) or self._as_said([verb, *rest])
         else:
             return []
         return [then(["not", one] if turned else one) for one in found]
@@ -192,8 +195,14 @@ class SaidOfSomebody:
         return self._among(words, {",", *joins}, either if "or" in joins else both)
 
     def _thing(self, words: Sequence[Word]) -> list[Of]:
-        """One thing said of somebody, kept as it was said. Nothing where a word in it carries a claim."""
-        return self._as_said(words)
+        """One thing said of somebody: where they stand among others, or whatever else it is, kept as it was said. Nothing where a word
+        in it carries a claim."""
+        return self._where(words) or self._as_said(words)
+
+    def _where(self, words: Sequence[Word]) -> list[Of]:
+        """Where somebody stands in the one order there is. "Under pressure" is no place in it."""
+        stood = stands(bare(words), ANYBODY, self.line.kind) if self.line is not None else None
+        return [stood] if stood is not None and self.line is not None and set(those_placed([stood])) <= {ANYBODY, *self.line.those} else []
 
     def _as_said(self, words: Sequence[Word]) -> list[Of]:
         words = tuple(one for one in bare(words) if one.low not in ARTICLES and one.low not in ("always", "also"))
