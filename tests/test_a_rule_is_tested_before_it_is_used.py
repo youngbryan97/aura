@@ -7,7 +7,7 @@ import pytest
 
 from core.cognition.observation_prediction import predict_from_observations
 from core.cognition.worked_apart import passes_required_replay
-from core.reasoning.observed_affine import predict_observed_polynomial
+from core.reasoning.observed_affine import cases_beside, predict_observed_polynomial
 from core.reasoning.observed_quotients import predict_observed_affine_quotient
 
 SPOKEN = (
@@ -51,6 +51,35 @@ def test_a_spare_case_along_one_quantity_does_not_test_the_other():
     assert refuted.get("result") != found["untested_prediction"]
 
 
+def test_where_one_more_case_is_not_enough_she_says_so_and_names_the_first():
+    """Six numbers and five cases: any rule of that form still fits after a sixth. She said that one more would do and named none."""
+    def outcome(a, b):
+        return a * a + 2 * a * b - b * b + 3
+
+    cases = [(27, 46), (30, 76), (40, 26), (11, 16), (30, 25)]
+    asked, named = (34, 25), []
+    for _ in range(3):
+        rows = " ".join(f"When a is {a} and b is {b}, c is {outcome(a, b)}." for a, b in cases)
+        _asked, result, why, proof = predict_from_observations({"text": f"{rows} What is c when a is {asked[0]} and b is {asked[1]}?"})
+        if proof["status"] == "proved":
+            break
+        assert proof["reason"] == "untested"
+        named.append(("It takes more than one new observation" in why, len(proof["proposed_observation"]["predictions"])))
+        cases.append(tuple(map(int, proof["proposed_observation"]["inputs"])))
+    assert named == [(True, 0), (False, 1)] and result == str(outcome(*asked))
+
+
+@pytest.mark.parametrize("parts", [1, 2, 10])
+def test_a_case_is_asked_for_in_the_parts_its_quantity_was_seen_in(parts):
+    """A case at 1317/256 was asked for where the quantity had been seen in halves."""
+    points = [(Fraction(one, parts),) for one in (7, 12, 19, 23)]
+    asked = (Fraction(15, parts),)
+    for _ in range(4):
+        nearest = next(iter(cases_beside(points, asked)))
+        assert (nearest[0] * parts).denominator == 1 and nearest not in points
+        points.append(nearest)
+
+
 def test_a_product_that_fits_as_well_keeps_the_question_open():
     """(2, 8), (7, 5), (3, 5), (2, 7) lie on a plane and on a * b + 8, which give 25 and 26."""
     rows = [((a, b), a * b + 8) for a, b in ((2, 8), (7, 5), (3, 5), (2, 7))]
@@ -91,7 +120,7 @@ def test_the_next_case_lies_beside_the_requested_one_and_on_both_sides():
     assert beside([(1, 2), (9, 4), (3, 9)], (5, 6)) == [("4", "6"), ("6", "6"), ("3", "6"), ("7", "6")]
     # The quantity that already has cases on the line goes on, and one seen above nothing stays above it.
     assert beside([(1, 2), (9, 4), (5, 9)], (5, 1)) == [("5", "2"), ("5", "3"), ("5", "4"), ("5", "5")]
-    assert beside([("1/2",), ("5/2",)], ("3/2",)) == [("5/4",), ("7/4",), ("1",), ("2",)]
+    assert beside([("1/2",), ("5/2",)], ("3/2",)) == [("1",), ("2",), ("3",), ("7/2",)]
 
 
 def test_a_rule_that_bends_beside_the_question_is_seen():

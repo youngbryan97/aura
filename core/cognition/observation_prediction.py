@@ -425,10 +425,12 @@ def _predict_polynomial(question: _Question, asked: str, source: str) -> tuple[s
                      else "The rules need another independently observed case."))
     elif proof["reason"] == "untested":
         case = _case_in_words(proof)
+        several = bool((proof.get("proposed_observation") or {}).get("first_of_several"))
         method = (f"{scope} One rule of this kind fits, and it gives {proof['untested_prediction']} here. "
                   "That rests on an observation nothing else checks, so I can't call it settled. "
-                  + (f"An observation with {case} would test it, and the rule expects "
-                     f"{proof['proposed_observation']['predictions'][0]} there." if case else "One more observed case would test it."))
+                  + (f"It takes more than one new observation to test it. One with {case} would be the first." if case and several
+                     else f"An observation with {case} would test it, and the rule expects "
+                     f"{proof['proposed_observation']['predictions'][0]} there." if case else "More observed cases would test it."))
     elif proof["reason"] == "no_defined_fit":
         method = f"{scope} No such ratio fits with a nonzero denominator at those points."
     else:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from itertools import combinations_with_replacement
-from math import comb, prod
+from math import comb, lcm, prod
 from typing import Any
 
 from core.reasoning.artifact_synthesis import _solve_linear_system
@@ -60,7 +60,11 @@ def cases_beside(points: Sequence[tuple[Fraction, ...]], query: tuple[Fraction, 
     They used to lie between a case already seen and the requested one, so all of them fell short of it, and a rule that bent
     in the part left over was missed. MEASURED 23 December 2026 on made-up rules of other shapes, with every case she asked for
     given: 43 of the 289 values she called settled were wrong. The step is an eighth of what that quantity has ranged over.
-    A quantity seen only in whole numbers stays whole, and one seen with one sign keeps it.
+    It is taken in the finest parts that quantity has been seen in: whole numbers stay whole, halves stay halves. One seen with one
+    sign keeps it.
+
+    An eighth of a range is a finer part than any seen, so each case asked for was finer than the last. The same day, on 4,000 rules, one
+    reached 1317/256, and the outcome there had more digits than she reads.
     """
     seen = [*points, query]
 
@@ -71,11 +75,11 @@ def cases_beside(points: Sequence[tuple[Fraction, ...]], query: tuple[Fraction, 
     for index in sorted(range(len(query)), key=lambda index: -on_the_line(index)):
         values = [point[index] for point in seen]
         step = (max(values) - min(values)) / 8
-        if step >= 1 or all(value.denominator == 1 for value in values):
-            step = Fraction(max(1, round(step)))
+        parts = 1 if step >= 1 else lcm(*(value.denominator for value in values))
+        step = Fraction(max(1, round(step * parts)), parts)
         for away in range(1, 13):
             for side in (-1, 1):
-                value = query[index] + side * away * (step or 1)
+                value = query[index] + side * away * step
                 if (min(values) > 0 and value <= 0) or (min(values) >= 0 and value < 0) or (max(values) < 0 and value >= 0):
                     continue
                 probe = (*query[:index], value, *query[index + 1:])
@@ -87,17 +91,21 @@ def _case_that_would_test(
     matrix: list[list[Fraction]], target: list[Fraction], weights: Sequence[Fraction], coefficients: Sequence[Fraction],
     points: Sequence[tuple[Fraction, ...]], query: tuple[Fraction, ...], terms: Sequence[tuple[int, ...]],
 ) -> dict[str, Any] | None:
-    """A new case after which no single observation decides the answer, and what the rule expects of it.
+    """A new case after which no single observation decides the answer, and what the rule expects of it. Where one more is not enough, the
+    nearest that tells her something the observations do not, as the first of several.
 
     Written as a sum of the observations, a case that nears the requested one
     comes to weigh each of them as the requested one does. Each weight that must
     not vanish is a nonzero polynomial along the way, so only a few cases fail.
     """
+    first = None
     for probe in cases_beside(points, query):
         features = _features(probe, terms)
         if stands_without_any_one([*matrix, features], target, [*weights, Fraction(0)]):
             return {"inputs": list(map(str, probe)), "predictions": [str(_dot(features, coefficients))]}
-    return None
+        if first is None and _solve_linear_system([list(column) for column in zip(*matrix, strict=True)], features, len(matrix)) is None:
+            first = {"inputs": list(map(str, probe)), "predictions": [], "first_of_several": True}
+    return first
 
 
 def predict_observed_affine(
