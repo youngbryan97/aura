@@ -136,6 +136,18 @@ builds above predate the changes.
   the old correspondence.
   [Reference tests](../tests/test_borrowed_meaning.py)
 
+- At `2e5204f5c`, a direct question about the local calendar used one
+  host clock reading. In the desktop route test, December 23 and
+  Christmas Eve were distinguished without language generation. Other
+  time zones, quoted questions, and hypothetical dates remained outside
+  the local reading.
+  [Calendar tests](../tests/test_local_calendar.py)
+- At `292cc8061`, a partial numerical follow-up required a receipt for
+  the exact earlier problem. A generic computation receipt with the
+  wrong problem digest, an unfinished reply, or an unsolicited remark
+  between turns could not authorize carrying the old input forward.
+  [Measurement continuation tests](../tests/test_observation_prediction.py)
+
 ### December 22 continuation evidence
 
 The integer Floor worker now plans a search followed by a check that its

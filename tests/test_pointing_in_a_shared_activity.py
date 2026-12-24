@@ -49,6 +49,24 @@ def test_marked_shared_view_reaches_the_correct_person_turn_and_activity(activit
     assert not taking.of_this_turn(said)
 
 
+def test_two_temporal_references_keep_their_spans_and_observation_order(activity):
+    together, held = activity
+    held.shown("a gauge", 3, shared=True)
+    held.shown("a lever", 5, shared=True)
+    held.shown("a lever", 7, shared=True)
+    held.shown("a lamp", 12, shared=True)
+    question = "What changed between the previous image and this one?"
+    data = json.loads(together.pointed_view(held, question, at=9))
+    assert data["authority"] == "interpretation_only"
+    references = data["references"]
+    assert [question[slice(*entry["span"])] for entry in references] == ["the previous image", "this one"]
+    assert [entry["observation"] for entry in references] == ["a gauge", "a lever"]
+    assert all(not entry["attention_confirmed"] for entry in references)
+    assert not together.pointed_view(held, "Compare that thing with this one.", at=9)
+    held.shown("private", 8)
+    assert not together.pointed_view(held, question, at=9)
+
+
 def test_a_shared_title_does_not_make_a_new_observation_public(activity):
     together, held = activity
     held.shown("blue", 3, shared=True)

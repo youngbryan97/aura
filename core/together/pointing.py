@@ -25,25 +25,33 @@ _POINT = re.compile(
 )
 
 
-def pointing_depth(said: str) -> int | None:
+def pointing_references(said: str) -> tuple[tuple[tuple[int, int], int], ...]:
     if not _POINT.search(said):
-        return None
-    matches = list(_POINT.finditer(speaker_framing(said)))
-    if len(matches) != 1:
-        return None
-    match = matches[0]
-    if match.group().lower().startswith("the ") and not match["before"]:
-        return None
-    return int(bool(match["before"]))
+        return ()
+    terms = []
+    for match in _POINT.finditer(speaker_framing(said)):
+        if match.group().lower().startswith("the ") and not match["before"]:
+            return ()
+        terms.append((match.span(), int(bool(match["before"]))))
+    # Distinct temporal roles can distinguish two views. Two unqualified
+    # pointers leave the referents ambiguous within this instrument.
+    return tuple(terms) if 1 <= len(terms) <= 2 and len({depth for _, depth in terms}) == len(terms) else ()
 
 
-def reading(views: tuple[Shown, ...], *, at: float, depth: int, allow_display: bool) -> str:
+def reading(
+    views: tuple[Shown, ...], *, at: float, references: tuple[tuple[tuple[int, int], int], ...],
+    allow_display: bool,
+) -> str:
     """Private, simultaneous rival and missing observations break the chain."""
+    if not references:
+        return ""
     eligible = sorted(
         (v for v in views if 0 <= at - v.at <= _RECENT_SECONDS),
         key=lambda v: v.at, reverse=True,
     )
+    readings = []
     last = None
+    required_depth = max(depth for _, depth in references)
     for stamp, group in groupby(eligible, key=lambda v: v.at):
         frame = list(group)
         if len(frame) != 1:
@@ -54,15 +62,20 @@ def reading(views: tuple[Shown, ...], *, at: float, depth: int, allow_display: b
             return ""
         if label == last:
             continue
-        if depth == 0:
-            return json.dumps({
-                "kind": "possible_visual_referent",
-                "source": "shared_view" if view.shared else "observed_playback_window",
-                "seconds_before_speech": round(at - stamp, 3),
-                "observation": label[:400],
-                "attention_confirmed": False,
-                "authority": "interpretation_only",
-            }, ensure_ascii=False)
-        depth -= 1
+        readings.append({
+            "source": "shared_view" if view.shared else "observed_playback_window",
+            "seconds_before_speech": round(at - stamp, 3),
+            "observation": label[:400],
+            "attention_confirmed": False,
+        })
+        if len(readings) > required_depth:
+            break
         last = label
-    return ""
+    if len(readings) <= required_depth:
+        return ""
+    bound = [{"span": span, **readings[depth]} for span, depth in references]
+    return json.dumps({
+        "authority": "interpretation_only",
+        **({"kind": "possible_visual_referent", **bound[0]} if len(bound) == 1
+           else {"kind": "possible_visual_referents", "references": bound}),
+    }, ensure_ascii=False)
