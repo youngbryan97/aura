@@ -24,6 +24,7 @@ on:
       - tests/test_scaled_pixel_trials.py
       - tests/test_palette_pixel_trials.py
       - tests/test_route_fragments.py
+      - tests/test_extra_controls.py
       - tests/fixtures/browser_workflows.json
       - tools/run_browser_observation_trial.py
       - core/cognition/finite_game_history.py
@@ -108,7 +109,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/browser-trial-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-browser.xml \
             tests/test_browser_observation_trials.py tests/test_scaled_pixel_trials.py tests/test_palette_pixel_trials.py \
-            tests/test_route_fragments.py
+            tests/test_route_fragments.py tests/test_extra_controls.py
       - uses: actions/upload-artifact@v4
         with:
           name: outcome-replay

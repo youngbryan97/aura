@@ -424,6 +424,13 @@ builds above predate the changes.
   the suggestion in both trials. These were resettable pages with a
   supplied goal and a shared owner and instrument.
 
+- In [a larger set of controls](../tests/test_extra_controls.py) a browser
+  trial learned a choice among three canvas regions. After a resize,
+  rearrangement and two additions, it reached and confirmed the goal in
+  three visits. The same budget without the earlier route ran out. A
+  changed effect refuted the proposal. Duplicate regions, a missing
+  original region and conflicting earlier choices prevented transfer.
+
 - In [viewport trials](CONTINUOUS_COMPUTATIONAL_EMBODIMENT.md#learning-a-route-from-a-rendered-viewport),
   the registered browser workflow discovered trial targets in raw screenshots
   and checked the resulting storage record after closing the page. The

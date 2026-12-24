@@ -558,6 +558,8 @@ def acquire_public_history(
         body["route_search"] = {"proposed": route_memory.proposed, "refuted": route_memory.refuted}
         if route_memory.rejoined:
             body["route_search"]["rejoined_probes"] = route_memory.rejoined
+        if route_memory.expanded:
+            body["route_search"]["expanded_probes"] = route_memory.expanded
         if route_memory.transferred:
             body["route_search"]["projected_probes"] = route_memory.transferred
         if route_memory.fallback_transferred:

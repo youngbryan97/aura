@@ -24,6 +24,15 @@ _LIMIT = 32
 _MAX_JOINED_ROUTES = 128
 
 
+def _fingerprints(values: list[str]) -> tuple[str, ...]:
+    """Only record small, distinct sets of opaque visual identifiers."""
+    if (2 <= len(values) <= _LIMIT
+            and all(isinstance(v, str) and len(v) == 64 and not v.strip("0123456789abcdef") for v in values)
+            and len(set(values)) == len(values)):
+        return tuple(sorted(values))
+    return ()
+
+
 def _reading(state: StateObservation) -> str:
     return digest(state.model_dump(mode="json"))
 
@@ -36,6 +45,8 @@ class _Route:
     class_actions: tuple[str, ...] = ()
     prefix: tuple[TransitionObservation, ...] = ()
     skipped: int = 0
+    choice_sets: tuple[tuple[str, ...], ...] = ()
+    expanded: bool = False
 
 
 def _decode(record: dict[str, Any], projected: bool) -> _Route | None:
@@ -46,7 +57,11 @@ def _decode(record: dict[str, Any], projected: bool) -> _Route | None:
             and isinstance(names, list) and (not names or len(names) == len(actions))
             and isinstance(states, list) and len(states) == len(actions) + 1
             and all(isinstance(value, str) and len(value) == 64 for value in states + actions + names)):
-        return _Route(tuple(states), tuple(actions), projected, tuple(names))
+        sets = record.get("choice_sets")
+        choices = ()
+        if names and isinstance(sets, list) and len(sets) == len(actions):
+            choices = tuple(_fingerprints(items) if isinstance(items, list) else () for items in sets)
+        return _Route(tuple(states), tuple(actions), projected, tuple(names), choice_sets=choices)
     return None
 
 
@@ -89,6 +104,7 @@ class ObservedRouteMemory:
         self._joined: set[str] = set()
         self._joins_left = _MAX_JOINED_ROUTES
         self.rejoined = 0
+        self.expanded = 0
         self._prediction: tuple[_Route, str] | None = None
         self.transferred = 0
         self.proposed = 0
@@ -144,6 +160,7 @@ class ObservedRouteMemory:
         cursor = trace.start
         classes = []
         class_actions = []
+        choice_sets = []
         for i, value in enumerate(readings):
             row = trace.states.get(cursor)
             if row is None or row.model_dump(mode="json") != value or row.owner != "hers":
@@ -162,6 +179,7 @@ class ObservedRouteMemory:
             if aliases and set(aliases) != set(options):
                 return False
             class_actions.append(digest(aliases.get(action, action)))
+            choice_sets.append(list(_fingerprints(list(aliases.values()))))
             targets = {edge.after for edge in trace.observations if edge.before == cursor and edge.action == action}
             if len(targets) != 1:
                 return False
@@ -172,6 +190,8 @@ class ObservedRouteMemory:
             route["classes"] = classes
             if self.action_classes is not None:
                 route["class_actions"] = class_actions
+                if any(choice_sets):
+                    route["choice_sets"] = choice_sets
             structure = classes[0]
         if self.projection_only and structure is None:
             return False
@@ -226,6 +246,36 @@ class ObservedRouteMemory:
         return [route for projected in modes for record in records
                 if (route := _decode(record, projected)) is not None]
 
+    def _expanded_candidate(
+        self, row: StateObservation, current: str, path: tuple[TransitionObservation, ...], depth: int,
+    ) -> _Route | None:
+        """An enlarged display may suggest one probe if all matching subsets agree."""
+        visible = set(self._aliases(row).values())
+        if len(visible) < 3:
+            return None
+        best = None
+        wanted = None
+        for route in self._recent or ():
+            for index, previous in enumerate(route.choice_sets):
+                if not previous or not set(previous) < visible:
+                    continue
+                # Rebuild the scoped anchor before trusting its decomposition.
+                value = digest(["action-classes.v1", list(previous)])
+                if route.states[index] != digest([self.family, "projection", row.owner, row.terminal, value]):
+                    continue
+                candidate = route.class_actions[index]
+                if candidate not in map(digest, previous):
+                    continue
+                if wanted is not None and candidate != wanted:
+                    return None
+                wanted = candidate
+                remaining = len(route.actions) - index
+                if len(path) + remaining > depth or (best and len(best.actions) - best.skipped <= remaining):
+                    continue
+                states = (*route.states[:index], current, *route.states[index + 1:])
+                best = replace(route, states=states, prefix=path, skipped=index, expanded=True)
+        return best
+
     def _join(self, trace: FiniteTraceSpec, depth: int) -> list[_Route]:
         """Join fresh prefixes to learned tails by state, never by position in the trace."""
         if self._recent is None:
@@ -251,7 +301,12 @@ class ObservedRouteMemory:
                         continue
                     additions.append(replace(route, prefix=path, skipped=index))
                     self._joins_left -= 1
-        return sorted(additions, key=lambda r: (r.projected, len(r.prefix) + len(r.actions) - r.skipped))
+            if self._joins_left and renamed and self.action_classes is not None:
+                candidate = self._expanded_candidate(row, renamed, path, depth)
+                if candidate is not None:
+                    additions.append(candidate)
+                    self._joins_left -= 1
+        return sorted(additions, key=lambda r: (r.expanded, r.projected, len(r.prefix) + len(r.actions) - r.skipped))
 
     def observe(self, result: StateObservation) -> None:
         """A counterexample cancels the remaining suffix, even on the last visit."""
@@ -333,6 +388,7 @@ class ObservedRouteMemory:
                         self._prediction = route, route.states[index + 1]
                         self.proposed += 1
                         self.rejoined += int(bool(route.prefix or route.skipped))
+                        self.expanded += int(route.expanded and index == route.skipped)
                         self.transferred += int(route.projected)
                         kind = "observe" if row.legal_actions is not None else "probe_action"
                         return {"kind": kind, "state": cursor, "path": path, "action": action}
@@ -356,6 +412,10 @@ class RankedRouteMemory:
     @property
     def rejoined(self) -> int:
         return sum(memory.rejoined for memory in self._ranked)
+
+    @property
+    def expanded(self) -> int:
+        return sum(memory.expanded for memory in self._ranked)
 
     @property
     def transferred(self) -> int:

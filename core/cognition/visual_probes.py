@@ -16,6 +16,7 @@ class VisualProbes:
     appearances: tuple[str, ...]
     scale_classes: tuple[str, ...]
     palette_classes: tuple[str, ...]
+    disjoint: bool
 
 
 def _block_size(crop: np.ndarray) -> int:
@@ -95,6 +96,8 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
     if count > 8192:
         raise ValueError("too many separate edges")
     centers = {}
+    boxes = []
+    disjoint = True
     examined = 0
     for index, region in enumerate(ndimage.find_objects(components), start=1):
         if region is None:
@@ -114,7 +117,13 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
         if not inside[height // 2, width // 2] or inside.sum() < width * height * 0.4:
             continue
         x, y = cols.start + width // 2, rows.start + height // 2
+        # A surrounding panel can itself have a contrasting edge and
+        # centre. Its children and that panel are not independent choices.
+        if any(cols.start < right and left < cols.stop and rows.start < bottom and top < rows.stop
+               for left, top, right, bottom in boxes):
+            disjoint = False
         if not any(abs(x - a) <= 2 and abs(y - b) <= 2 for a, b in centers):
+            boxes.append((cols.start, rows.start, cols.stop, rows.stop))
             patch = hashlib.sha256(f"{width}x{height}:".encode())
             patch.update(rgb[rows, cols].tobytes())
             centers[x, y] = (patch.hexdigest(), rgb[rows, cols])
@@ -123,4 +132,4 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
     ordered = tuple(sorted(centers, key=lambda point: (point[1], point[0])))
     appearances = tuple(centers[point][0] for point in ordered)
     classes, palettes = _appearance_classes(tuple(centers[point][1] for point in ordered))
-    return VisualProbes(frame.hexdigest(), ordered, appearances, classes, palettes)
+    return VisualProbes(frame.hexdigest(), ordered, appearances, classes, palettes, disjoint)

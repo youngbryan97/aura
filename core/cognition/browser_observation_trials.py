@@ -273,9 +273,9 @@ class _PixelEpisode(_Episode):
             # requires an exact second capture within this particular experiment.
             proposals = dict(zip(frame.appearances, frame.centers, strict=True))
             fingerprint += ":" + canonical_request_hash(sorted(proposals))
-            if len(set(frame.scale_classes)) == len(proposals):
+            if frame.disjoint and len(set(frame.scale_classes)) == len(proposals):
                 self.crop_classes[fingerprint] = dict(zip(frame.appearances, frame.scale_classes, strict=True))
-            if all(frame.palette_classes) and len(set(frame.palette_classes)) == len(proposals):
+            if frame.disjoint and all(frame.palette_classes) and len(set(frame.palette_classes)) == len(proposals):
                 self.palette_classes[fingerprint] = dict(zip(frame.appearances, frame.palette_classes, strict=True))
         else:
             proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
