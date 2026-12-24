@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -13,6 +14,39 @@ class VisualProbes:
     fingerprint: str
     centers: tuple[tuple[int, int], ...]
     appearances: tuple[str, ...]
+    scale_classes: tuple[str, ...]
+
+
+def _block_size(crop: np.ndarray) -> int:
+    """Largest square tile that repeats one RGB value within every block.
+
+    Edge coordinates include one extra row and column on the far side.
+    Preserve those samples separately, including any changes along them.
+    """
+    height, width = crop.shape[:2]
+    size = math.gcd(width - 1, height - 1)
+    if size == 1:
+        return 1
+    changes_x = np.any(crop[:, 1:] != crop[:, :-1], axis=(0, 2))
+    changes_y = np.any(crop[1:] != crop[:-1], axis=(1, 2))
+    for changes in (changes_x, changes_y):
+        size = int(np.gcd.reduce(np.flatnonzero(changes) + 1, initial=size))
+    return size
+
+
+def _scale_classes(crops: tuple[np.ndarray, ...]) -> tuple[str, ...]:
+    """Remove only exact pixel repetition at a common scale for the whole set."""
+    scale = math.gcd(*(_block_size(crop) for crop in crops))
+    signatures = []
+    for crop in crops:
+        # The stride divides both dimensions minus one, so it also
+        # retains the trailing boundary and its corner.
+        grid = crop[::scale, ::scale]
+        h, w = grid.shape[:2]
+        key = hashlib.sha256(f"rgb-grid.v1:{w}x{h}:".encode())
+        key.update(grid.tobytes())
+        signatures.append(key.hexdigest())
+    return tuple(signatures)
 
 
 def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
@@ -65,8 +99,10 @@ def visual_probes(png: bytes, viewport: tuple[int, int]) -> VisualProbes:
         if not any(abs(x - a) <= 2 and abs(y - b) <= 2 for a, b in centers):
             patch = hashlib.sha256(f"{width}x{height}:".encode())
             patch.update(rgb[rows, cols].tobytes())
-            centers[x, y] = patch.hexdigest()
+            centers[x, y] = (patch.hexdigest(), rgb[rows, cols])
             if len(centers) > 32:
                 raise ValueError("too many possible trial targets")
     ordered = tuple(sorted(centers, key=lambda point: (point[1], point[0])))
-    return VisualProbes(frame.hexdigest(), ordered, tuple(centers[point] for point in ordered))
+    appearances = tuple(centers[point][0] for point in ordered)
+    classes = _scale_classes(tuple(centers[point][1] for point in ordered))
+    return VisualProbes(frame.hexdigest(), ordered, appearances, classes)

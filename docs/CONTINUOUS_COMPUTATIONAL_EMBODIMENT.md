@@ -1048,8 +1048,16 @@ each click. A different predicted successor discards that continuation.
 Duplicate crops disable this transfer. The [movement test](../tests/test_browser_observation_trials.py)
 changes both action locations, changes an intermediate region in a
 separate trial, and checks that lookalikes require fresh exploration.
-These tests measure reuse under translation with stable appearance.
-They leave control identity across changes in rendering open.
+
+The [scale trials](../tests/test_scaled_pixel_trials.py) also change the
+size of every control. The instrument looks for one block size across
+all regions. It can collapse a block to one pixel only when every RGB
+sample in the block agrees. The resulting grids preserve relative sizes.
+A one-unit colour change inside a region or a stretch on one axis breaks
+the match. The route store keeps fingerprints. A later trial has to
+identify each region again, check the whole screen before pressing,
+and verify the result in a new browser context. Antialiasing, font changes
+and general recognition of redrawn controls remain open.
 
 These development tasks use a resettable trial page and a specified
 success condition. They leave arbitrary desktop control discovery,

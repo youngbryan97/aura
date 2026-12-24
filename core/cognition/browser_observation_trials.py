@@ -121,6 +121,7 @@ class _Episode:
         self.surface_goal = surface_goal
         self.resources = AsyncExitStack()
         self.actions: dict[str, _Target] = {}
+        self.crop_classes: dict[str, dict[str, str]] = {}
         self.context: Any = None
         self.page: Any = None
         self.changed = False
@@ -231,6 +232,9 @@ class _Episode:
 class _PixelEpisode(_Episode):
     """A screenshot can suggest experiments, never an exhaustive inventory."""
 
+    def action_classes(self, reading: StateObservation) -> dict[str, str] | None:
+        return self.crop_classes.get(reading.observation.removeprefix("pixels:"))
+
     @staticmethod
     def project(reading: StateObservation) -> str | None:
         # A terminal hypothesis only predicts that the independent goal was reached.
@@ -259,6 +263,8 @@ class _PixelEpisode(_Episode):
             # requires an exact second capture within this particular experiment.
             proposals = dict(zip(frame.appearances, frame.centers, strict=True))
             fingerprint += ":" + canonical_request_hash(sorted(proposals))
+            if len(set(frame.scale_classes)) == len(proposals):
+                self.crop_classes[fingerprint] = dict(zip(frame.appearances, frame.scale_classes, strict=True))
         else:
             proposals = {canonical_request_hash(["region", x, y]): (x, y) for x, y in frame.centers}
         if self.surface_goal is None:
@@ -428,6 +434,7 @@ async def run_browser_observation_trial(
         routes = memory.routes(
             instrument=instrument, goal=canonical_request_hash(goal_identity),
             projection=episode.project if isinstance(episode, _PixelEpisode) else None,
+            action_classes=episode.action_classes if isinstance(episode, _PixelEpisode) else None,
         ) if memory else None
         acquisition = acquire_public_history(
             instrument=port, observation_budget=observation_budget,

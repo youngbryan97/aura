@@ -6,7 +6,7 @@ It cannot create a transition, close an inventory or supply an action name.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +27,7 @@ class _Route:
     states: tuple[str, ...]
     actions: tuple[str, ...]
     projected: bool
+    class_actions: tuple[str, ...] = ()
 
 
 class ObservedRouteMemory:
@@ -35,10 +36,12 @@ class ObservedRouteMemory:
     def __init__(
         self, store: FloorPolicyMemory, scope: str, instrument: str, goal: str,
         *, projection: Callable[[StateObservation], str | None] | None = None,
+        action_classes: Callable[[StateObservation], Mapping[str, str] | None] | None = None,
     ) -> None:
         self.store = store
         self.family = digest(["aura.observed_route.v1", scope, instrument, goal])
         self.projection = projection
+        self.action_classes = action_classes
         self._routes: list[_Route] | None = None
         self._prediction: tuple[_Route, str] | None = None
         self.transferred = 0
@@ -58,16 +61,26 @@ class ObservedRouteMemory:
     def _key(self, initial: str) -> str:
         return digest([self.family, initial])
 
-    def _project(self, row: StateObservation) -> str | None:
+    def _aliases(self, row: StateObservation) -> Mapping[str, str]:
+        if row.terminal is not None or self.action_classes is None:
+            return {}
+        names = self.action_classes(row)
+        return names if names and len(set(names.values())) == len(names) else {}
+
+    def _project(self, row: StateObservation, *, rename: bool = False) -> str | None:
         if self.projection is None:
             return None
         value = self.projection(row)
         if value is None:
             return None
+        if rename and (names := self._aliases(row)):
+            value = digest(["action-classes.v1", sorted(names.values())])
         return digest([self.family, "projection", row.owner, row.terminal, value])
 
     def _matches(self, route: _Route, row: StateObservation, expected: str) -> bool:
-        return (self._project(row) if route.projected else _reading(row)) == expected
+        if not route.projected:
+            return _reading(row) == expected
+        return self._project(row, rename=bool(route.class_actions)) == expected
 
     def keep(self, trace: FiniteTraceSpec, replay: dict[str, Any]) -> bool:
         """Accept the host's fresh goal check only for a path the trace also measured."""
@@ -80,11 +93,12 @@ class ObservedRouteMemory:
             return False
         cursor = trace.start
         classes = []
+        class_actions = []
         for i, value in enumerate(readings):
             row = trace.states.get(cursor)
             if row is None or row.model_dump(mode="json") != value or row.owner != "hers":
                 return False
-            if (group := self._project(row)) is not None:
+            if (group := self._project(row, rename=True)) is not None:
                 classes.append(group)
             if i == len(actions):
                 if row.terminal != 1:
@@ -94,6 +108,10 @@ class ObservedRouteMemory:
             options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
             if row.terminal is not None or action not in options:
                 return False
+            aliases = self._aliases(row)
+            if aliases and set(aliases) != set(options):
+                return False
+            class_actions.append(digest(aliases.get(action, action)))
             targets = {edge.after for edge in trace.observations if edge.before == cursor and edge.action == action}
             if len(targets) != 1:
                 return False
@@ -102,6 +120,8 @@ class ObservedRouteMemory:
         structure = None
         if len(classes) == len(readings):
             route["classes"] = classes
+            if self.action_classes is not None:
+                route["class_actions"] = class_actions
             structure = classes[0]
         try:
             return self.store.keep(self._key(route["states"][0]), route, structure=structure)
@@ -112,10 +132,13 @@ class ObservedRouteMemory:
     def _load(self, start: StateObservation) -> list[_Route]:
         # Test exact candidates first. The projection can only nominate probes.
         initial, group = _reading(start), self._project(start)
+        renamed = self._project(start, rename=True)
         key = self._key(initial)
         try:
             direct = self.store.candidates(key)
             related = self.store.analogues(key, group) if group else ()
+            if renamed and renamed != group:
+                related += self.store.analogues(key, renamed)
         except (OSError, sqlite3.Error, ValueError) as exc:
             record_degradation("observed_route_memory", exc, action="exploring from current readings")
             return []
@@ -123,13 +146,17 @@ class ObservedRouteMemory:
         # A matching start can still lead to a later view whose controls
         # moved. Try the same route's projection after all exact matches.
         alternatives = (*direct, *related) if group else ()
-        for rows, field, expected in ((direct, "states", initial), (alternatives, "classes", group)):
+        for rows, field in ((direct, "states"), (alternatives, "classes")):
             for row in rows:
                 states, actions = row.get(field), row.get("actions")
+                projected = field == "classes"
+                names = row.get("class_actions", []) if projected else []
+                expected = initial if not projected else renamed if names else group
                 if (isinstance(actions, list) and 1 <= len(actions) <= _LIMIT
+                        and isinstance(names, list) and (not names or len(names) == len(actions))
                         and isinstance(states, list) and len(states) == len(actions) + 1 and states[0] == expected
-                        and all(isinstance(value, str) and len(value) == 64 for value in states + actions)):
-                    candidate = _Route(tuple(states), tuple(actions), field == "classes")
+                        and all(isinstance(value, str) and len(value) == 64 for value in states + actions + names)):
+                    candidate = _Route(tuple(states), tuple(actions), projected, tuple(names))
                     if candidate not in valid:
                         valid.append(candidate)
         return sorted(valid, key=lambda route: (route.projected, len(route.actions)))
@@ -165,10 +192,14 @@ class ObservedRouteMemory:
                 if index == length or row.terminal is not None:
                     break
                 options = row.legal_actions if row.legal_actions is not None else trace.action_hints.get(cursor, [])
-                action = next((name for name in options
-                               if digest(name) == route.actions[index]), None)
-                if action is None:
+                aliases = self._aliases(row) if route.class_actions else {}
+                if aliases and set(aliases) != set(options):
                     break
+                wanted = (route.class_actions or route.actions)[index]
+                matches = [name for name in options if digest(aliases.get(name, name)) == wanted]
+                if len(matches) != 1:
+                    break
+                action, = matches
                 edge = edges.get((cursor, action))
                 if edge is None:
                     # Each probe starts over. Leave enough for the second visit to success.

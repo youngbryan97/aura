@@ -130,12 +130,15 @@ class FiniteOutcomeMemory:
     def routes(
         self, *, instrument: str, goal: str,
         projection: Callable[[StateObservation], str | None] | None = None,
+        action_classes: Callable[[StateObservation], Mapping[str, str] | None] | None = None,
     ) -> ObservedRouteMemory | None:
         from core.cognition.observed_route_memory import ObservedRouteMemory
 
         if not self._retention_allowed or self._family == _FAMILY:
             return None
-        return ObservedRouteMemory(self.store, self._family, instrument, goal, projection=projection)
+        return ObservedRouteMemory(
+            self.store, self._family, instrument, goal, projection=projection, action_classes=action_classes,
+        )
 
     def boundary(self, world: FiniteObservationWorld, partition: Mapping[str, int]) -> dict[int, Outcome]:
         """Recheck sources, match structure, then lift only matching decisions into this task."""
