@@ -60,7 +60,9 @@ def test_days_come_to_what_the_calendar_says(seed):
     ("Today is January 31, 2021. What is the date a month from now?", "Sunday, February 28, 2021."),
     ("Yesterday, May 2, 2020, we went to the lake. What is the date today?", "Sunday, May 3, 2020."), ("The show is tomorrow (Fri, May 7, 2021). What is the date today?", "Thursday, May 6, 2021."),
     ("They married on May 2, 1990. Today is their tenth anniversary. What is the date tomorrow?", "Wednesday, May 3, 2000."), ("Ben was born on June 9, 1984. Today is his 21st birthday. What was the date yesterday?", "Wednesday, June 8, 2005."),
-    ("They moved in on May 2, 1990. It is their five-year anniversary today. What is the date today?", "Tuesday, May 2, 1995."), ("Today is the first Monday of 2019. What is the date tomorrow?", "Tuesday, January 8, 2019."),
+    ("They moved in on May 2, 1990. It is their five-year anniversary today. What is the date today?", "Tuesday, May 2, 1995."),
+    ("They moved in on May 2, 1990. It is their 5-year anniversary today. What is the date today?", "Tuesday, May 2, 1995."),
+    ("They moved in on May 2, 1990. Today is their 25 year anniversary. What is the date tomorrow?", "Sunday, May 3, 2015."), ("Today is the first Monday of 2019. What is the date tomorrow?", "Tuesday, January 8, 2019."),
     ("This is the last day of 1899. What is the date tomorrow?", "Monday, January 1, 1900."), ("Today is May 2, 1990. What is the date 48 hours later?", "Friday, May 4, 1990."), ("What was the date on the last Friday of 2020?", "Friday, December 25, 2020."),
     ("Today is March 3, 2021. What was the date yesterday?\nOptions:\n(A) 03/02/2021\n(B) 02/03/2021\n(C) 03/04/2021", "(A) 03/02/2021."),
 ])
@@ -109,6 +111,8 @@ def test_what_a_text_leaves_unsaid_of_today_is_left_open(words):
     "The shop is closed on Monday. What is the date in ten days?", "I have a meeting tomorrow. What should I wear?", "What is the best day to visit?", "How many days are in February?",
     "Today is Monday, May 7, 2021. What is the date tomorrow?", "If today is Monday, what is the date tomorrow?", "If it is Monday today, what day was it 3 months ago?",
     "What day of the week was I born?", "What's date?", "Yesterday Ana said it was May 2, 2020. What is the date today?", "Today is her tenth anniversary. What is the date tomorrow?",
+    "They married on May 2, 1990. Today is the second couple's anniversary. What is the date today?",
+    "They married on May 2, 1990. It is their 5-month anniversary today. What is the date today?",
     "They married on May 2, 1990. Today is not their tenth anniversary. What is the date today?", "They married on May 2, 1990. Their tenth anniversary was yesterday. What is the date today?", "Today is May 7, 2021. The calendar is a day fast. What is the date tomorrow?", "How many weeks are there between May 1, 2021 and May 10, 2021?",
     "Today is May 7, 2021. Yesterday was May 1, 2021. What is the date tomorrow?", "What is the date of the battle?", "What is the date next Friday?",
 ])

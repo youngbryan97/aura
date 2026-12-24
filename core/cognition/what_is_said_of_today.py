@@ -263,14 +263,23 @@ def _years_to_the_day(words: Sequence[str], told: OnTheCalendar) -> bool:
     from core.language.days_in_text import ordinal
     from core.language.what_a_word_names import names_a_kind_of
 
+    # "5-year" comes here as two words.
+    words = [f"{one}-{after}" if after == "year" and count_in_words(one) else one
+             for before, one, after in zip(["", *words], words, [*words[1:], ""], strict=False) if one != "year" or not count_in_words(before)]
     speaks = _speaks_of_days(words)
     if told.then is None or told.today is not None or len(speaks) not in (1, 2) or "today" not in words or not names_a_kind_of(words[-1] if words[-1] != "today" else words[-2], "day_of_remembrance"):
         return False
-    counted = [much for one in words if (much := ordinal(one) or _years_long(one))]
-    if len(counted) != 1 or len(speaks) == 2:
+    counted = [(much, one) for one in words if (much := ordinal(one) or _years_long(one))]
+    if len(counted) != 1 or len(speaks) == 2 or _is_somebodys(counted[0][1], words):
         return False
     then = told.then
-    return _is_today(told, lambda today: today, told.going(lambda _: then, 0, 12 * counted[0]))
+    return _is_today(told, lambda today: today, told.going(lambda _: then, 0, 12 * counted[0][0]))
+
+
+def _is_somebodys(counted: str, words: Sequence[str]) -> bool:
+    """Whether a number counts those a day belongs to, as in "the second couple's anniversary". Also where the grammar is not there to ask."""
+    read = _parsed(" ".join(words))
+    return read is None or any(one.dep_ == "poss" and any(part.lower_ == counted.partition("-")[0] for part in one.subtree) for one in read)
 
 
 def _years_long(word: str) -> int | None:
