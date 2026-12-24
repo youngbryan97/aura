@@ -95,6 +95,7 @@ from core.cognition.settled_from_the_words import (
     COUNTED,
     DESCRIBED,
     FILLING_IN,
+    MARKED,
     PUT_TOGETHER,
     RULE_OF_EXAMPLES,
     SEATED,
@@ -457,13 +458,19 @@ async def what_was_described(concern: Concern) -> Worked | None:
     return await _read_and_settled(DESCRIBED, concern)
 
 
+@a_way_she_can(MARKED.producer, "works out what an expression of true and false comes to, and what closes the brackets left open in a row of them",
+               available=lambda concern: bool(MARKED.parts(concern.what)), exact_input=True)
+async def what_the_marks_come_to(concern: Concern) -> Worked | None:
+    return await _read_and_settled(MARKED, concern)
+
+
 @a_way_she_can(TABLED.producer, "reads a table somebody writes out, and works out what is asked of its rows and columns from the cells",
                available=lambda concern: bool(TABLED.parts(concern.what)), exact_input=True)
 async def what_a_table_told(concern: Concern) -> Worked | None:
     return await _read_and_settled(TABLED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED):
     _reads_words(_reader)
 
 
