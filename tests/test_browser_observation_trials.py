@@ -480,6 +480,53 @@ def test_surface_goal_does_not_count_hidden_or_preexisting_content(tmp_path):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("style", [
+    ".status em { color: transparent }",
+    ".status { -webkit-text-fill-color: transparent }",
+    ".status { clip-path: inset(100%) }",
+    ".status { width: 12px; white-space: nowrap; overflow: hidden }",
+    ".status::before { content: 'Not ' }",
+    ".status em::after { content: ' pending review' }",
+    ".generated::before { content: 'Not ' }",
+])
+def test_text_goals_leave_unverified_paint_and_generated_content_open(tmp_path, style):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        document = f"""
+          <style>{style}</style>
+          <p class="status">Pending</p>
+          <button onclick="document.querySelector('.status').innerHTML=
+              '<span class=generated></span>Dispatch <em>accepted</em>'; this.disabled=true">Begin</button>
+        """
+        async with _host(tmp_path, document) as (fresh, load, _):
+            goal = VisibleTextGoal(kind="visible_text", text="Dispatch accepted")
+            receipt = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert receipt["status"] == "unresolved"
+            assert receipt["reason"] == "visible_text_appearance_unconfirmed"
+
+    asyncio.run(run())
+
+
+def test_style_uncertainty_in_one_field_does_not_hide_another_field(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        document = """
+          <style>.banner::before { content: 'Draft: ' }</style>
+          <p class="banner">Notes</p>
+          <p id="status">Pending</p>
+          <button onclick="document.querySelector('#status').innerHTML='Dispatch <em>accepted</em>';
+                           this.disabled=true">Begin</button>
+        """
+        async with _host(tmp_path, document) as (fresh, load, _):
+            goal = VisibleTextGoal(kind="visible_text", text="Dispatch accepted")
+            receipt = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert receipt["status"] == "verified", receipt["reason"]
+
+    asyncio.run(run())
+
+
 def test_surface_goal_requires_a_separate_current_readback(tmp_path):
     from core.cognition.surface_goal import VisibleTextGoal
 

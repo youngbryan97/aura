@@ -67,33 +67,46 @@ _READ = page_script(r"""nodes => {
             return fail('incomplete_control_inventory');
     }
     const normalized = text => (text || '').trim().replace(/\s+/g, ' ');
-    const fields = [];
-    let phrase = '', count = 0, characters = 0;
+    const fields = [], unconfirmedFields = [];
+    let phrase = '', unconfirmed = false, count = 0, characters = 0;
     const range = document.createRange();
     const finishPhrase = () => {
         const value = normalized(phrase);
-        if (value) fields.push(value);
+        if (value) (unconfirmed ? unconfirmedFields : fields).push(value);
         phrase = '';
+        unconfirmed = false;
     };
-    const readText = (node, keepLines = false, depth = 0) => {
+    const transparent = color => color === 'transparent'
+        || /(?:^rgba\([^)]*,|\/)\s*0(?:\.0+)?%?\)$/.test(color);
+    const hasEffect = (value, neutral = 'none') => !!value && value !== neutral;
+    const hasGeneratedContent = (element, pseudo) => {
+        const content = getComputedStyle(element, pseudo).content;
+        return !!content && !['none', 'normal', '""', "''"].includes(content);
+    };
+    const clipsOverflow = /^(?:auto|scroll|hidden|clip)$/;
+    const clipped = (rect, clips) => clips.some(({x, y, left, top, right, bottom}) =>
+        (x && (rect.left < left - 0.5 || rect.right > right + 0.5))
+        || (y && (rect.top < top - 0.5 || rect.bottom > bottom + 0.5)));
+    const readText = (node, inherited, depth = 0) => {
         if (++count > 4096 || depth > 96) return false;
         if (node.nodeType === Node.TEXT_NODE) {
             const value = node.data;
+            let unsupported = false;
             if (value.trim()) {
                 range.selectNodeContents(node);
-                if (!Array.from(range.getClientRects()).some(rect => rect.width > 0 && rect.height > 0)) return true;
+                const boxes = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
+                if (!boxes.length) return true;
+                unsupported = inherited.unsupported || inherited.unconfirmedColor
+                    || boxes.some(rect => clipped(rect, inherited.clips));
             }
             characters += value.length;
             if (characters > 8192) return false;
-            if (!keepLines) {
-                phrase += value;
-            } else {
-                const lines = value.split(/\r\n|\n|\r/);
-                lines.forEach((line, index) => {
-                    if (index) finishPhrase();
-                    phrase += line;
-                });
-            }
+            const lines = inherited.keepLines ? value.split(/\r\n|\n|\r/) : [value];
+            lines.forEach((line, index) => {
+                if (index) finishPhrase();
+                unconfirmed ||= unsupported && !!line.trim();
+                phrase += line;
+            });
             return true;
         }
         if (!(node instanceof Element)) return true;
@@ -110,16 +123,38 @@ _READ = page_script(r"""nodes => {
         // controls and explicit line breaks cannot create text by adjacency.
         const separate = node.matches('svg,math') || (style.display !== 'inline' && style.display !== 'contents');
         if (separate) finishPhrase();
-        const linesPreserved = /^(?:pre|break-spaces)/.test(style.whiteSpace);
-        for (const child of node.childNodes) {
-            if (!readText(child, linesPreserved, depth + 1)) return false;
+        const before = hasGeneratedContent(node, '::before')
+            || (style.display === 'list-item' && hasGeneratedContent(node, '::marker'));
+        const after = hasGeneratedContent(node, '::after');
+        const unsupportedPaint = hasEffect(style.clip, 'auto') || [
+            style.clipPath, style.webkitClipPath, style.maskImage, style.webkitMaskImage,
+            style.filter, style.webkitFilter, style.textTransform,
+        ].some(value => hasEffect(value));
+        const unsupported = inherited.unsupported || before || after || unsupportedPaint;
+        const x = separate && clipsOverflow.test(style.overflowX);
+        const y = separate && clipsOverflow.test(style.overflowY);
+        let clips = inherited.clips;
+        if (x || y) {
+            const bounds = node.getBoundingClientRect();
+            const left = bounds.left + node.clientLeft, top = bounds.top + node.clientTop;
+            clips = [...clips, {x, y, left, top, right: left + node.clientWidth, bottom: top + node.clientHeight}];
         }
+        const textStyle = {
+            unsupported, clips, keepLines: /^(?:pre|break-spaces)/.test(style.whiteSpace),
+            unconfirmedColor: transparent(style.webkitTextFillColor || style.color),
+        };
+        // Generated inline content affects its neighbors, even without DOM text.
+        unconfirmed ||= before;
+        for (const child of node.childNodes) {
+            if (!readText(child, textStyle, depth + 1)) return false;
+        }
+        unconfirmed ||= after;
         if (separate) finishPhrase();
         return true;
     };
-    if (!readText(document.body)) return fail('surface_too_large');
+    if (!readText(document.body, {clips: [], unsupported: false})) return fail('surface_too_large');
     finishPhrase();
-    if (fields.join(' ').length > 4096) return fail('surface_too_large');
+    if ([...fields, ...unconfirmedFields].join(' ').length > 4096) return fail('surface_too_large');
     const ids = new Map();
     for (const e of all) {
         if (e.id) ids.set(e.id, ids.has(e.id) ? null : e);
@@ -178,7 +213,7 @@ _READ = page_script(r"""nodes => {
         return [role(e), controlName(e), disabled(e),
                 e.matches('input') ? e.checked : e.getAttribute('aria-pressed'), context(e)];
     });
-    return invalidReference ? fail('unresolved_control_label') : {fields, rows};
+    return invalidReference ? fail('unresolved_control_label') : {fields, unconfirmedFields, rows};
 }""")
 
 
@@ -193,6 +228,8 @@ def _surface_condition_matches(raw: dict[str, Any], goal: SurfaceCondition) -> b
     """Apply the shared typed precondition semantics to an observed value."""
     if isinstance(goal, VisibleTextGoal):
         seen = any(" ".join(text.split()) == goal.text for text in raw["fields"])
+        if not seen and goal.text in raw.get("unconfirmedFields", ()):
+            raise TraceReadStopped("visible_text_appearance_unconfirmed", {})
         return Precondition("visible", "boolean", equals=True).satisfied_by({"visible": seen})
     index = _control_for_goal(raw, goal)
     if index is None:
@@ -231,6 +268,8 @@ def _inventory(result: dict[str, Any]) -> tuple[str, dict[str, int | tuple[int, 
             actions[key] = (parent[0], index) if parent else index
     reading = json.dumps({
         "text": canonical_request_hash(result["fields"]),
+        **({"unconfirmed_text": canonical_request_hash(result["unconfirmedFields"])}
+           if result.get("unconfirmedFields") else {}),
         "controls": canonical_request_hash(controls),
         "available": len(actions),
     }, separators=(",", ":"))
