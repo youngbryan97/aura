@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 
 from core.language.sentence_ends import sentences_in
 
@@ -38,6 +39,7 @@ __all__ = [
     "asks_more_than_one_thing",
     "asks_what_she_did",
     "asks_what_the_person_said",
+    "holds_of_what_is_asked",
     "recalls_what_the_person_said",
     "recounts_what_she_did",
     "sentences_in",
@@ -222,6 +224,16 @@ def asking_clauses(text: str) -> tuple[str, ...]:
             if asks:
                 found.append(piece if piece.endswith("?") or not interrogative else piece + "?")
     return tuple(dict.fromkeys(found))
+
+
+def holds_of_what_is_asked(text: str, holds: Callable[[str], bool]) -> bool:
+    """Whether a thing holds of what a message asks for. One that asks for nothing is taken as a whole, and it holds.
+
+    LIVE, 2026-12-24: a counting problem had two words in what it told that a person uses to ask how she feels. Her answer to
+    it was replaced by how she feels.
+    """
+    asked = asking_clauses(text)
+    return not asked or any(holds(clause) for clause in asked)
 
 
 def asking_part(text: str) -> str:

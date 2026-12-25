@@ -42,7 +42,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -590,8 +589,6 @@ _CONTRACTION_SUFFIXES = frozenset(
     }
 )
 
-#: The small words French shortens before a vowel, all of them: de, le, la, ce, je, ne, se, te, me, que.
-_ELIDED_WORDS = frozenset({"d", "l", "c", "j", "n", "s", "t", "m", "qu"})
 #: Python/JS string prefixes. ``f'Model loaded'`` inside a code block is a
 #: quoted string, not a corrupted word — found by sweeping this repo's own
 #: markdown, where these were the only two false positives in 272 files.
@@ -2366,7 +2363,7 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
       correct a typo of theirs without being refused for it.
     """
     from core.conversation.escaped_controls import without_maths
-    from core.language.words_of_the_language import is_a_word
+    from core.language.words_of_the_language import is_a_word, is_elided
 
     raw = without_maths(str(reply_text or ""))
     if "'" not in raw and "’" not in raw:
@@ -2380,10 +2377,7 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
         if len(prefix) <= 2 and prefix[:1].isupper():
             continue
         # Ballon d'Or, Hulihe'e, Qur'an: a name out of another language, elided before a capital or on a stem English lacks.
-        if len(prefix) == 1 and suffix[:1].isupper() or prefix[:1].isupper() and not is_a_word(prefix):
-            continue
-        # d'etat, l'oeuvre: French drops the end of a small word before a vowel or an h and nowhere else.
-        if prefix.lower() in _ELIDED_WORDS and unicodedata.normalize("NFD", suffix)[0].lower() in "aeiouyh":
+        if len(prefix) == 1 and suffix[:1].isupper() or prefix[:1].isupper() and not is_a_word(prefix) or is_elided(prefix, suffix):
             continue
         # f'Model loaded' — a string literal in code Aura is writing.
         if prefix.lower() in _STRING_LITERAL_PREFIXES:
@@ -3664,11 +3658,8 @@ def is_self_condition_turn(user_message: Any) -> bool:
     text = _normalize(user_message)
     if not text or _SELF_CONDITION_NON_WELFARE_RE.search(text) or not _SELF_CONDITION_RE.search(text):
         return False
-    # LIVE 24 December 2026: a counting problem had two such words in what it told, and her answer to it was replaced by
-    # how she feels. Where a message asks for something, it is about her condition only if what it asks is.
-    from core.language.asking_clauses import asking_clauses
-    asked = [_normalize(clause) for clause in asking_clauses(str(user_message))]
-    return not asked or any(_SELF_CONDITION_RE.search(clause) for clause in asked)
+    from core.language.asking_clauses import holds_of_what_is_asked
+    return holds_of_what_is_asked(str(user_message), lambda clause: bool(_SELF_CONDITION_RE.search(_normalize(clause))))
 
 
 def is_casual_conversational_turn(user_message: Any) -> bool:

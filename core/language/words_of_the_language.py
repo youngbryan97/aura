@@ -12,12 +12,13 @@ a long word) is that word; anything else is not a word.
 from __future__ import annotations
 
 import re
+import unicodedata
 from functools import cache
 from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["as_said_inside", "is_a_word", "the_word", "words_of"]
+__all__ = ["as_said_inside", "is_a_word", "is_elided", "the_word", "words_of"]
 
 #: Where a system keeps its word list.
 _LISTS = (Path("/usr/share/dict/words"), Path("/usr/share/dict/web2"))
@@ -25,10 +26,19 @@ _LISTS = (Path("/usr/share/dict/words"), Path("/usr/share/dict/web2"))
 #: Small words that join a name rather than name anything.
 _JOINING = frozenset("a an the of to in on at by for and or with from".split())
 
+#: The small words French shortens before a vowel, all of them: de, le, la, ce, je, ne, se, te, me, que.
+_ELIDED_WORDS = frozenset({"d", "l", "c", "j", "n", "s", "t", "m", "qu"})
+
 
 def is_a_word(written: str) -> bool:
     """Whether what is written is a word of the language, as the system's word list has it. With no list, nothing is."""
     return _is_known(str(written or "").strip().lower(), _known())
+
+
+def is_elided(before: str, after: str) -> bool:
+    """Whether an apostrophe between the two stands for what French drops, as in d'etat and l'oeuvre: the end of a small word before
+    a vowel or an h, and nowhere else."""
+    return before.lower() in _ELIDED_WORDS and unicodedata.normalize("NFD", after)[:1].lower() in tuple("aeiouyh")
 
 
 @cache
