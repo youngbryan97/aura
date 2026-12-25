@@ -40,6 +40,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.brain.llm.how_much_one_decode_may_write import MOST_WITH_NO_WINDOW_MEASURED  # noqa: E402
+from core.runtime.response_policy import LONGEST_DECLARED_WAIT_S  # noqa: E402
 from outside_bar.run import DELIVERY_POLL_SECONDS, _opened  # noqa: E402
 from tools.g12_analysis import two_sided_mcnemar, wilson  # noqa: E402
 from tools.run_g12_bbeh import load_cases, task_of  # noqa: E402
@@ -56,6 +57,9 @@ AS_HER_WINDOW = {"Content-Type": "application/json", "X-Aura-Surface": "desktop-
 #: room for the rest of the turn. The runner itself waits a little longer than it says.
 WILL_WAIT = 2400
 RUNNER_WAITS = 2700
+#: Where she has been slower than that of late, the wait is worked out from her last answers, as many as this. On 24 December 2026 the
+#: host held itself to a third of its power for heat, she wrote 11 to 12 tokens a second, and an answer was cut off by this clock.
+LAST_ANSWERS = 10
 #: How a command ends that asked as many as it was allowed and left some.
 MORE_TO_ASK = 4
 #: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
@@ -190,11 +194,29 @@ def chosen(cases: list[dict[str, Any]], *, math: int = 0, ifbench: int = 0, bbeh
     return taken
 
 
-def her_reply(base: str, request: str, session: str) -> dict[str, Any]:
+def how_long_to_wait(output: Path) -> float:
+    """The seconds she is told: enough for her model's 32,768 tokens at the rate of her last answers, never fewer than WILL_WAIT and
+    never more than her app lets an asker say."""
+    tokens = seconds = 0.0
+    paths = sorted((output / "rows").glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+    counted = 0
+    for path in paths:
+        row = json.loads(path.read_text(encoding="utf-8"))
+        written = ((row.get("payload") or {}).get("live_turn_contract") or {}).get("generated_tokens") or 0
+        if written and not row["broke"]:
+            tokens, seconds, counted = tokens + written, seconds + row["seconds"], counted + 1
+        if counted == LAST_ANSWERS:
+            break
+    room = WILL_WAIT - 32_768 / 16
+    return float(WILL_WAIT) if not tokens else min(LONGEST_DECLARED_WAIT_S, max(WILL_WAIT, 32_768 * seconds / tokens + room))
+
+
+def her_reply(base: str, request: str, session: str, will_wait: float = WILL_WAIT) -> dict[str, Any]:
     """What her app sent, as her window reads it: at once, or from the delivery route once it is ready."""
-    ends = time.monotonic() + RUNNER_WAITS
-    body = json.dumps({"message": request, "session_id": session, "will_wait_s": WILL_WAIT}).encode()
-    status, said = _opened(urllib.request.Request(f"{base}/api/chat", data=body, headers=AS_HER_WINDOW), RUNNER_WAITS)
+    runner_waits = will_wait + RUNNER_WAITS - WILL_WAIT
+    ends = time.monotonic() + runner_waits
+    body = json.dumps({"message": request, "session_id": session, "will_wait_s": will_wait}).encode()
+    status, said = _opened(urllib.request.Request(f"{base}/api/chat", data=body, headers=AS_HER_WINDOW), runner_waits)
     key = str(said.get("idempotency_key") or "")
     while status == 202 and key:
         if time.monotonic() >= ends:
@@ -322,14 +344,15 @@ def ask(args: argparse.Namespace) -> int:
     print(json.dumps({"requests": len(cases), "pending": len(pending)}), flush=True)
     in_a_row = 0
     for done, case in enumerate(pending[:args.at_most], 1):
+        will_wait = how_long_to_wait(output)
         began = time.time()
         try:
-            payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}")
+            payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}", will_wait)
         except (OSError, TimeoutError, ValueError) as exc:
             payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         row = {**{key: case[key] for key in ("benchmark", "id", "group", "half") if key in case}, "source_commit": args.commit, "began": began,
                # How many of the run's questions this copy of her had been asked before this one, and so could remember.
-               "asked_before_it": args.asked_already + done - 1,
+               "asked_before_it": args.asked_already + done - 1, "will_wait_s": round(will_wait),
                "seconds": round(time.time() - began, 1), "request_sha256": hashlib.sha256(case["request"].encode()).hexdigest(),
                "reply": str(payload.get("response") or ""), "broke": what_broke(payload), "payload": payload}
         path = _row_path(output, case)

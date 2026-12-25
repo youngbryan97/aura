@@ -93,7 +93,7 @@ def test_only_what_broke_is_asked_again_and_it_is_kept(tmp_path, monkeypatch) ->
     replies = {"1?": [{"error": "OSError: refused"}, ANSWERED], "2?": [ANSWERED]}
     cases = [{"benchmark": "math500", "id": at, "group": "", "truth": "4", "request": f"{at}?"} for at in ("1", "2")]
     monkeypatch.setattr(arm, "every_request", lambda: cases)
-    monkeypatch.setattr(arm, "her_reply", lambda _base, request, _session: replies[request].pop(0))
+    monkeypatch.setattr(arm, "her_reply", lambda _base, request, *_: replies[request].pop(0))
     args = Namespace(**{**ASKING, "output": tmp_path, "math": 2})
     assert arm.ask(args) == 0
     with pytest.raises(SystemExit):
@@ -195,3 +195,24 @@ def test_the_planning_problems_asked_before_are_the_benchmarks_own():
     before = json.loads(arm.ASKED_BEFORE.read_text(encoding="utf-8"))
     assert set(before) == set(arm.PLANNING)
     assert all(len(set(ids)) == len(ids) >= 150 and all(one.startswith(f"{name}:") for one in ids) for name, ids in before.items())
+
+
+def test_the_wait_grows_with_how_slowly_she_has_answered_of_late(tmp_path) -> None:
+    (tmp_path / "rows").mkdir()
+
+    def answered(name: str, tokens: int | None, seconds: float, broke: str = "") -> None:
+        (tmp_path / "rows" / f"{name}.json").write_text(json.dumps(
+            {"broke": broke, "seconds": seconds, "payload": {"live_turn_contract": {"generated_tokens": tokens}}}), encoding="utf-8")
+
+    assert arm.how_long_to_wait(tmp_path) == arm.WILL_WAIT
+    answered("quick", 20_000, 1_000)
+    assert arm.how_long_to_wait(tmp_path) == arm.WILL_WAIT
+    # What broke, and what no model wrote, say nothing of her rate.
+    answered("cut off", 9_000, 2_700, "TimeoutError")
+    answered("by a solver", None, 2_000)
+    assert arm.how_long_to_wait(tmp_path) == arm.WILL_WAIT
+    answered("slow", 22_000, 2_818)
+    assert arm.WILL_WAIT < arm.how_long_to_wait(tmp_path) == pytest.approx(32_768 * 3_818 / 42_000 + 352)
+    answered("very slow", 100, 2_000)
+    answered("slower still", 100, 9_000)
+    assert arm.how_long_to_wait(tmp_path) == arm.LONGEST_DECLARED_WAIT_S
