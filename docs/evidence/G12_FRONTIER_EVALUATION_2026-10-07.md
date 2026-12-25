@@ -523,3 +523,45 @@ it that read as an instruction, which is none for nearly every reply. Each publi
 
 BBEH Mini's answers are graded by our own copy of the rules in its authors' `evaluate.py`. On 100,000 made-up answers (seed 20261223),
 31,442 of them right, the copy and their file gave the same mark every time. No question of the benchmark was used for that.
+
+### What broke in MATH-500 and in BBEH, and a later commit for what is asked again
+
+*Written on 24 December, before any score of the second asking was worked out.* IFBench ended with 39 broken replies of 300, the ones in
+the table above. Of the first 150 replies to MATH-500, 5 broke:
+
+| replies | what broke them | mend |
+|---|---|---|
+| 1 | the slash in a formula was read as the path of a file, so she was taken to be asked for work on the machine, and the turn ended waiting for a yes | a slash that divides names no path |
+| 1 | the code that draws a problem's figure was read as an order for a picture, and the turn ended waiting for a yes | code that comes with a problem is material, and a tool that makes things is called for only where something is ordered |
+| 1 | a check for replies that begin again took a line of working for one, since each line of a sum is most of the line above it, and cut the draft there; the second try ran out of room | a reply begins again only where it returns to its own first paragraph and most of what follows is old |
+| 2 | our own tests, run beside her, took the machine's memory. Her runtime stops her model when memory runs that short, and it did. The first question got nothing, and the next was given up while her model was loading | where the asker said how long they will wait, her model is waited for and asked again |
+
+The third fault also took lines out of replies that did not break. Put to the 7,500 published solutions of MATH's training problems, written
+the way she writes formulas, the old check took something out of 419 and the new one out of none. The replies it shortened in the scored run stand as they were
+served, because the rule above asks again only for what broke.
+
+A sixth fault broke nothing by itself. The runner tells her that the asker will wait 40 minutes. On 23 December she was changed to
+use that time, and the change reached only the replies she thinks about in private first. A plainer reply still had the clock she sets
+for herself, between 91 and 148 seconds, and the room that fits it. Of the 290 replies to IFBench that her model wrote, 162 had room for
+fewer than 3,000 tokens. Of those, 51 took more than one piece from her model, against 8 of the other 128. All 162 stand under the rule above if they
+did not break, and they count in the score at `19962b52f`. What is asked again has the whole wait.
+
+Of the first 89 replies to BBEH Mini, nine broke:
+
+| replies | what broke them | mend |
+|---|---|---|
+| 2 | her model had finished the answer, a long list with no full stop in it. The check that holds each sentence against the turn's record took the list for one sentence, longer than the 512 tokens its reader can take, stopped on an error, and the turn ended with nothing sent | a sentence too long for that reader is left unread, and an error that comes after a finished answer no longer keeps it from being sent |
+| 2 | the answer was the letters of the choices, such as "BD, A". The last letter was read as the word "a", so the answer was taken to be cut off in the middle of a sentence and was withheld | letters that name choices she was given are no words |
+| 1 | two words of the problem were read as somebody asking how she feels, and her mood was sent in place of the answer | a message is about how she feels only where that is what it asks |
+| 1 | the machine's memory was at 90%, and her runtime stopped her model | none in her. It is asked again |
+| 1 | the runner's own clock. From 16:34 on 24 December the host held itself to a third of its power for heat, she wrote 11 to 12 tokens a second instead of 19 to 25, and the reply was not done after 45 minutes | the wait she is told is worked out from how fast she wrote her last ten answers, and is never shorter than it was. Where heat holds the host back, the runner lets it cool before the next question |
+| 2 | the two questions after that one were refused as busy, because she was still writing the reply that had been cut off | a question refused as busy is put to her again until she is free |
+
+All of these are mended at `1104fd352`, which also holds everything named in the section before. What broke in any benchmark is asked again
+at that commit, and not at `044fc573c`. Nothing had been asked again when this was written.
+
+MuSR and MMLU-Pro had not begun when this was written. Whichever of them has still not begun once this page is on main is asked at `1104fd352` from its first
+question to its last, and its score is named with that commit.
+
+The last three mends are in the runner that puts the questions to her, and not in her. The rest of BBEH's first asking, from its 90th question on, uses that runner,
+taken from `1104fd352`. She herself stays at `19962b52f` for all 115.
