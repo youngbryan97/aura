@@ -565,3 +565,24 @@ question to its last, and its score is named with that commit.
 
 The last three mends are in the runner that puts the questions to her, and not in her. The rest of BBEH's first asking, from its 90th question on, uses that runner,
 taken from `1104fd352`. She herself stays at `19962b52f` for all 115.
+
+### What broke since then, and the commit that every broken question is asked again at
+
+*Written on 25 December, before any score of the second asking was worked out.* BBEH Mini ended with 10 broken replies of 115, MuSR with 1 of
+40. None of the first 28 replies to MMLU-Pro broke.
+
+| replies | what broke them | mend |
+|---|---|---|
+| 1, BBEH's 91st | the answer was the letters of two choices, taken for a sentence cut off in the middle. This is the second fault in the table for BBEH above, and she was still at `19962b52f` | the mend named there |
+| 1, MuSR | her model wrote a title and a line saying that it would now look into the question, and stopped. The line was taken out, as it should be. The title left over was then taken for a reply, so she was not asked for another, and a later check left nothing to send | where something was taken out and only titles are left, there is no reply yet, and her turn is asked again |
+
+The second mend is not in `1104fd352`. Every broken question of every benchmark is therefore asked again at `e387d3919`, which holds all the
+mends named on this page. It differs from `1104fd352` in one other thing: a sentence counts as telling her something only if it says that
+something is so. Nothing had been asked again when this was written. MMLU-Pro is asked at `1104fd352` from its first question to its last.
+
+A question that breaks again is asked again once its cause is mended, until there is a whole answer. An answer that arrived whole is never
+asked for again, right or wrong. The report gives both scores: the first asking, with every broken reply counted as a miss, and the score once each has
+been answered. It also says how many questions were asked again and how often. Her model alone is treated the same way.
+
+The runner no longer lets the host cool between two questions. It did so before three questions of BBEH, and that cost more time than it won.
+Since 04:33 on 25 December it asks one after another. The wait she is told still follows how fast she has been writing.
