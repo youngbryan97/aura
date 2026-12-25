@@ -11,8 +11,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.language.action_authority import action_source
+from core.language.measured_speech import AccountedSpeech, measured_speech
 from core.language.quantity_relations import require_point_observations
 from core.learning.learned_layout import LearnedLayout
+from core.learning.measurement_words import MeasurementText, measurement_text
 
 # Whole words and signed integers only. Splitting a range, a code or a
 # decimal into observations would change what the person actually supplied.
@@ -41,6 +44,7 @@ class PassageReading:
     units: tuple[str, ...] = ()
     ordered_rows: bool = False
     layout: LearnedLayout | None = None
+    case_ends: tuple[int, ...] = ()
 
     def reported_row(self, values: list[int], result: int) -> str:
         if self.layout:
@@ -51,8 +55,9 @@ class PassageReading:
         """Each pair is a half-open character interval in the original turn."""
         return {
             "schema": "aura.aligned_measurements.v1" if self.roles else "aura.repeated_observations.v1",
-            **({"roles": list(self.roles), "opening_end": self.opening_end,
-                "repairs": [list(span) for span in self.repairs]} if self.roles else {}),
+            **({"roles": list(self.roles)} if self.roles else {}),
+            **({"opening_end": self.opening_end, "repairs": [list(span) for span in self.repairs]}
+               if self.roles or self.opening_end or self.repairs else {}),
             **({"recovered_frame": "unique_units_and_direction"} if self.recovered_frame else {}),
             **({"ordered_rows": True} if self.ordered_rows else {}),
             **(self.layout.evidence() if self.layout else {}),
@@ -70,6 +75,14 @@ class PassageReading:
         }
 
 
+def passage_surface(text: str) -> tuple[MeasurementText, AccountedSpeech]:
+    """Account for cardinal spelling and explicit self-correction in the same source coordinates."""
+    if not action_source(text).allows(0, len(text)):
+        raise ValueError("The passage does not assert these observations.")
+    numbers = measurement_text(text)
+    return numbers, measured_speech(numbers.text, punctuated_opening=True)
+
+
 def infer_passages(
     text: str, *, max_inputs: int, max_rows: int, min_observations: int = 4, offset: int = 0,
 ) -> PassageReading:
@@ -78,8 +91,11 @@ def infer_passages(
         raise ValueError("The alignment requires at least two observed cases and a source offset.")
     if len(text) > 4096 or not text.rstrip().endswith("?") or text.count("?") != 1:
         raise ValueError("The repeated cases need one final question.")
+    numbers, speech = passage_surface(text)
+    text = speech.text
     require_point_observations(text)
     tokens = []
+    ends = []
     cursor = 0
     slots = []
     holes = []
@@ -90,6 +106,7 @@ def infer_passages(
         cursor = match.end()
         if match.lastgroup == "space":
             continue
+        ends.append(cursor)
         if match.lastgroup in ("hole", "integer"):
             if match.lastgroup == "hole":
                 holes.append(len(slots))
@@ -132,9 +149,16 @@ def infer_passages(
     inputs = tuple(tuple(int(row[i][0]) for i in variables) for row in groups)
     if len(set(inputs[:-1])) != len(known):
         raise ValueError("The repeated frame contains duplicate input cases.")
+
+    def at(position: int) -> int:
+        return offset + numbers.original(position)
+
     return PassageReading(
         inputs=inputs, outputs=tuple(int(row[target][0]) for row in known),
-        spans=tuple(tuple((offset + item.start(), offset + item.end()) for item in row) for row in groups),
+        spans=tuple(tuple((at(item.start()), at(item.end())) for item in row) for row in groups),
         input_columns=tuple(variables), target_column=target,
         sentences_per_case=frame.count("."),
+        repairs=tuple((at(begin), at(kept), at(end)) for begin, kept, end in speech.repairs),
+        opening_end=at(speech.opening_end) if speech.opening_end else 0,
+        case_ends=tuple(at(end) for end in ends[width - 1::width]),
     )

@@ -148,9 +148,10 @@ its new inputs stay out of the stored measurements.
 In another conversation the same owner can ask a new question with the
 same wording. Aura rechecks the wording, the fixed settings and the
 computation. Two matching procedures require an explicit reference.
-Anonymous positions cannot supply named inputs to other plans. This
-supports recurring whole-number questions, including spoken numbers
-on reuse. A new sentence structure still needs separate evidence.
+Anonymous positions cannot supply named inputs to other plans.
+Recurring passages can mix digits and spoken numbers. The reader
+records exact spans for explicit corrections in both reports and new
+questions. A new sentence structure still needs separate evidence.
 [Passage replay](../tests/test_passage_procedure.py) ·
 [Owner chat](../tests/test_passage_procedure_chat.py)
 

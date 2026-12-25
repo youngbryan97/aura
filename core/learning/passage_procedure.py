@@ -5,11 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from core.language.action_authority import action_source
 from core.language.quantity_relations import unasserted_observation
 from core.learning.active_procedure import _MAX_ROWS
-from core.learning.measurement_words import measurement_text
-from core.learning.repeated_observations import PassageReading, infer_passages
+from core.learning.repeated_observations import PassageReading, infer_passages, passage_surface
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 
 PASSAGE_SCHEMA = "aura.passage_procedure_examples.v1"
@@ -22,15 +20,15 @@ def passage_key(question: str) -> str | None:
     if len(question) > 4096 or not question.rstrip().endswith("?") or not _HOLE.search(question):
         return None
     try:
-        text = measurement_text(question).text
+        _, speech = passage_surface(question)
     except ValueError:
         return None
+    text = speech.text
     return " ".join(_NUMBER.sub("#", text).casefold().split()) if _NUMBER.search(text) else None
 
 
 def _read(text: str, *, minimum: int = 4) -> PassageReading:
-    if (len(text) > 4096 or unasserted_observation(text)
-            or not action_source(text).allows(0, len(text))):
+    if len(text) > 4096 or unasserted_observation(text):
         raise ValueError("The procedure needs a direct account of observations and a question.")
     return infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
                           min_observations=minimum)
@@ -50,13 +48,14 @@ def passage_examples(text: str, reading: PassageReading) -> dict[str, Any]:
     count = len(reading.outputs)
     boundary = support_size(count)
     width = reading.sentences_per_case
-    stops = [i + 1 for i, character in enumerate(text) if character == "."]
-    first = text[:stops[width - 1]]
-    observed = text[:stops[width * count - 1]]
+    stops = reading.case_ends
+    observed = text[:stops[count - 1]]
     start, end = reading.spans[0][reading.target_column]
+    start = next((begin for begin, kept, repaired_end in reading.repairs
+                  if (kept, repaired_end) == (start, end)), start)
     a, b = reading.spans[-1][reading.target_column]
-    example = (first[:start] + text[a:b] + first[end:-1] + "?").strip()
-    train = text[:stops[width * boundary - 1]]
+    example = (text[reading.opening_end:start] + text[a:b] + text[end:stops[0] - 1] + "?").strip()
+    train = text[:stops[boundary - 1]]
     fitted = _read(train + " " + example, minimum=2)
     if (fitted.input_columns != reading.input_columns or fitted.target_column != reading.target_column
             or fitted.sentences_per_case != width or fitted.outputs != reading.outputs[:boundary]
@@ -88,13 +87,12 @@ def passage_inputs(question: str, examples: dict[str, Any]) -> tuple[int, ...]:
         raise ValueError("The question has a different form from the kept passage.")
     source = examples["measurements"]
     original = _read(source + " " + examples["example"])
-    for candidate in dict.fromkeys((question.strip(), measurement_text(question).text.strip())):
-        try:
-            reading = _read(source + " " + candidate)
-        except ValueError:
-            continue
-        if (reading.input_columns == original.input_columns and reading.target_column == original.target_column
-                and reading.outputs == original.outputs and reading.inputs[:-1] == original.inputs[:-1]
-                and reading.sentences_per_case == original.sentences_per_case):
-            return reading.inputs[-1]
-    raise ValueError("The new case must preserve the setting, wording and requested position.")
+    # Interpret an opening and correction relative to this new utterance.
+    # The full original case is still hashed and reconstructed on replay.
+    _, speech = passage_surface(question)
+    reading = _read(source + " " + speech.text.strip())
+    if (reading.input_columns != original.input_columns or reading.target_column != original.target_column
+            or reading.outputs != original.outputs or reading.inputs[:-1] != original.inputs[:-1]
+            or reading.sentences_per_case != original.sentences_per_case):
+        raise ValueError("The new case must preserve the setting, wording and requested position.")
+    return reading.inputs[-1]

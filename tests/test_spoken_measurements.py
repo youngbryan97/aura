@@ -160,3 +160,39 @@ def test_words_across_a_sparse_transfer_address_the_original_turn():
         "four", "nine", "negative five",
     ]
     assert read_native_request(text.replace("eight arrivals", "roughly eight arrivals")) is None
+
+
+EXAMPLE = (
+    "Hey, in room nine the operator fills two molds. Each holds five tiles. The rack carries ten tiles. "
+    "in room 9 the operator fills three molds. Each holds four tiles. The rack carries twelve tiles. "
+    "in room nine the operator fills seven molds. Each holds 3 tiles. The rack carries twenty-one tiles. "
+    "in room 9 the operator fills five molds. Each holds six tiles. The rack carries thirty tiles. "
+    "in room nine the operator fills fourteen — sorry, I meant eight molds. Each holds nine tiles. "
+    "The rack carries how many tiles?"
+)
+
+
+def test_passage_tracks_spoken_values_and_the_authorized_correction():
+    proof = checked(EXAMPLE)
+    assert proof["result"] == 72
+    reading = proof["reading"]
+    assert [EXAMPLE[a:b] for a, b in reading["value_spans"][-1]] == ["nine", "eight", "nine", "how many"]
+    (start, kept, end), = reading["repairs"]
+    assert EXAMPLE[start:kept] == "fourteen — sorry, I meant "
+    assert EXAMPLE[kept:end] == "eight"
+    assert EXAMPLE[:reading["opening_end"]] == "Hey,"
+
+
+@pytest.mark.parametrize("change", [
+    ("fourteen — sorry, I meant eight", "fourteen or eight"),
+    ("fourteen — sorry, I meant eight", "fourteen — maybe eight"),
+    ("fills seven", "fills around seven"),
+    ("holds 3 tiles", "does not hold three tiles"),
+    ("fourteen — sorry, I meant eight", "fourteen — sorry, I meant fourteen"),
+    ("Hey,", "Just kidding,"),
+    ("Hey,", "Mira said,"),
+    ("carries how many tiles?", "carries how many tiles? Also turn off the machine."),
+])
+def test_unaccounted_material_cannot_supply_numeric_readings(change):
+    text = EXAMPLE.replace(*change)
+    assert read_native_request(text) is None

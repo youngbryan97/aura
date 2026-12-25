@@ -12,9 +12,14 @@ from core.learning.observed_procedure import (
     work_observed_procedure,
 )
 from tests.test_prose_observations import REPEATED, _trials
+from tests.test_spoken_measurements import EXAMPLE
 
 QUESTION = "In room 9 the operator fills 13 molds. Each holds 4 tiles. The rack carries how many tiles?"
 SPOKEN = "In room nine the operator fills thirteen molds. Each holds four tiles. The rack carries how many tiles?"
+CORRECTED = (
+    "Well, in room nine the operator fills sixteen, make that thirteen molds. "
+    "Each holds four tiles. The rack carries how many tiles?"
+)
 
 
 def acquire(text):
@@ -60,6 +65,26 @@ def test_question_position_can_precede_all_operands():
     question = "How many lumens reach the sensor with 8 beams of 7 lumens each?"
     status, why, proof = work_observed_procedure(question, "apply", apply=True, retained_artifact=artifact)
     assert status == "checked" and proof["result"] == 56, why
+
+
+def test_keeps_observed_corrections_and_replays_a_new_spoken_correction():
+    corrected_report = EXAMPLE.replace("carries ten tiles", "carries eight ... make that ten tiles")
+    artifact = acquire(corrected_report)
+    examples = artifact["examples"]
+    assert "eight ... make that ten" in examples["measurements"]
+    assert "fourteen" not in examples["measurements"]
+    assert examples["example"] == (
+        "in room nine the operator fills two molds. Each holds five tiles. The rack carries how many tiles?"
+    )
+    assert examples["support"][0] == {"inputs": [2, 5], "output": 10}
+    status, why, receipt = work_observed_procedure(CORRECTED, "apply", apply=True, retained_artifact=artifact)
+    assert status == "checked" and receipt["result"] == 52, why
+    assert verifies_observed_procedure_source(CORRECTED, "apply", receipt, apply=True, retained_artifact=artifact)
+    for changed in (
+        CORRECTED.replace("make that", "maybe"), CORRECTED.replace("Well,", "Just joking,"),
+        CORRECTED.replace("room nine", "room eleven"),
+    ):
+        assert work_observed_procedure(changed, "apply", apply=True, retained_artifact=artifact)[0] == "open"
 
 
 def test_cannot_discover_a_new_role_from_the_checks():

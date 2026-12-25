@@ -35,7 +35,7 @@ from core.learning.prose_observations import (
     split_conditional,
     valid_label,
 )
-from core.learning.repeated_observations import PassageReading, infer_passages
+from core.learning.repeated_observations import PassageReading, infer_passages, passage_surface
 from core.learning.semantic_program_ir import (
     MAX_SEMANTIC_PROGRAM_INPUTS,
     SemanticValue,
@@ -78,7 +78,8 @@ def _destination(text: str, start: int, arity: int, limit: int) -> PassageReadin
         )
     except ValueError:
         passage = infer_passages(body, max_inputs=arity, max_rows=limit, min_observations=2, offset=start)
-        if has_explicit_measurements(body, passage):
+        _, accounted = passage_surface(body)
+        if question_names_condition(accounted.text) or has_explicit_measurements(accounted.text, passage):
             raise ValueError("The stated conditions did not align.") from None
         return passage
     # A fixed named input or the other side of a correspondence cannot
@@ -266,9 +267,10 @@ def _structured_question(text: str) -> _Question:
         reference = ""
         try:
             passage = infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
-            if has_explicit_measurements(text, passage):
+            _, accounted = passage_surface(text)
+            if question_names_condition(accounted.text) or has_explicit_measurements(accounted.text, passage):
                 raise ValueError("Use the measured conditions and outcome.")
-            _transfer_roles(text, passage)
+            _transfer_roles(accounted.text, passage)
         except ValueError:
             try:
                 passage = align_measurements(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1)
@@ -603,7 +605,7 @@ def _what_was_read(question: _Question, text: str) -> str:
         changes = ", ".join(
             f"{old} → {text[kept:end]}"
             for begin, kept, end in repairs
-            for old in re.findall(r"^[+−-]?[0-9]+", text[begin:kept])
+            for old in re.findall(r"^(.+?)\s*(?:[—–,]|\.\.\.)", text[begin:kept])
         )
         reading = f"I used the correction {changes}. " + reading
     return reading

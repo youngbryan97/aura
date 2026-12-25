@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from tests.test_chat_observed_procedure import scoped_turn
-from tests.test_passage_procedure import QUESTION, REPEATED, SPOKEN, acquire
+from tests.test_passage_procedure import CORRECTED, EXAMPLE, QUESTION, REPEATED, SPOKEN, acquire
 
 
 @pytest.mark.asyncio
@@ -43,6 +43,13 @@ async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(
     assert "computes 52" in await ask(SPOKEN, uuid4().hex)
     result = await ask(f"Apply procedure {reference} to {QUESTION}", uuid4().hex)
     assert "computes 52" in result and "prediction" in result
+
+    session = uuid4().hex
+    corrected = EXAMPLE.replace("room nine", "room five").replace("room 9", "room 5")
+    assert "fourteen → eight" in await ask(corrected, session)
+    assert "2 distinct check cases" in await ask("Keep that rule.", session)
+    result = await ask(CORRECTED.replace("room nine", "room five"), uuid4().hex)
+    assert "computes 52" in result
 
 
 @pytest.mark.asyncio
