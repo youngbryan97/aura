@@ -160,6 +160,10 @@ def test_what_is_told_in_a_question_about_others_is_no_order_for_a_picture(monke
     ("Can you draw a row of six kites?", "a row of six kites"),
     ("Draw a row of six kites. How many ways can they be colored?", "a row of six kites"),
     ("I would like a picture of a row of six kites. Is that possible?", "a row of six kites"),
+    ("How about a 400 by 300 picture showing a row of six kites?", "a row of six kites"),
+    ('How about an 800 by 600 picture showing "copper kettle resting on faded green linen"?', "copper kettle resting on faded green linen"),
+    ("A picture of a row of six kites would help. Can it be done?", "a row of six kites"),
+    ("Paint a row of six kites \u2014 also, what year did kite racing begin in?", "a row of six kites"),
 ])
 def test_a_picture_that_is_asked_for_beside_a_question_is_still_one(monkeypatch, said, shown):
     _points_at(monkeypatch, pointing({PICTURE[1][""].sentence: (said.split(". ")[0], 18.0), PICTURE[2]["prompt"]: (shown, 9.0)}))

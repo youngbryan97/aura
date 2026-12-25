@@ -106,10 +106,27 @@ def _asks_the_world(said: str, at: tuple[int, int], read: Read, registration: An
     about = [one for one in grammar.sents if one.start_char < at[1] and at[0] < one.end_char and one.text.strip()]
     ordered = [grammar[index].idx for index in directed_predicates(grammar)]
     asks = [bool(question_operator(one.text)) or bool(makes) and one.text.rstrip().endswith("?") for one in (grammar.sents if makes else about)]
-    if not (any(asks) and all(any(word.dep_ in ("nsubj", "nsubjpass") for word in one) for one in about) if makes else all(asks)):
+    if not (any(asks) and all(map(_tells_of_something, about)) and not _orders_it_plainly(grammar, at) if makes else all(asks)):
         return False
     return (bool(about) and not any(at[0] <= index < at[1] for index in ordered)
             and not any({"1", "2"} & set(word.morph.get("Person")) for one in about for word in one if word.pos_ in {"PRON", "DET"}))
+
+
+def _tells_of_something(sentence: Any) -> bool:
+    """Whether a sentence says that something is so. "How about a picture of a kite that flies?" has no verb of its own that does, and "A picture of a kite
+    would help" says what would be so: both ask for the picture (25 December 2026). In a question "would" is only how it is put."""
+    from core.language.what_she_is_asked_to_do import question_operator
+
+    own = [word for word in sentence if word.tag_ in ("VBZ", "VBD", "VBP", "MD")
+           and not any(over.dep_ in ("acl", "relcl", "ccomp") for over in (word, *word.ancestors))]
+    wished = any(word.lower_ in ("would", "'d", "’d") and word.head == sentence.root for word in own) and not question_operator(sentence.text)
+    return bool(own) and not wished and any(word.dep_ in ("nsubj", "nsubjpass") for word in sentence)
+
+
+def _orders_it_plainly(grammar: Any, at: tuple[int, int]) -> bool:
+    """Whether what is asked for begins with a bare verb that nobody is said to do: "Paint a kite, and who flew the first one?" """
+    first = next((word for word in grammar if at[0] <= word.idx < at[1] and not word.is_punct and not word.is_space), None)
+    return first is not None and first.tag_ == "VB" and not any(word.dep_ in ("nsubj", "nsubjpass", "aux", "mark") and word.i < first.i for word in first.children)
 
 
 def _asks_for_words_instead(said: str, at: tuple[int, int], read: Read, form: type) -> bool:

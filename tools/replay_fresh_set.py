@@ -89,7 +89,7 @@ def as_it_would_answer(name: str, given: Mapping[str, Any]) -> dict[str, Any]:
         few = {key: given.get(key) for key in ("query", "search_field", "received_month", "received_year", "mailbox_selection")}
         return done | few | {"total": 1, "matching_messages": 1, "results": [{"from": "A", "subject": "B"}], "messages": [{"from": "A", "subject": "B"}]}
     if name == "image_gen":
-        return done | {"type": "image", "url": "/data/generated_images/stand-in.png"}
+        return done | {"type": "image", "url": "/data/generated_images/gen_stand-in.png"}
     if name == "sovereign_terminal":
         return done | {"return_code": 0, "stdout": "ok", "terminal_view": {"path": given.get("target"), "text": "A line of text."}}
     return done
