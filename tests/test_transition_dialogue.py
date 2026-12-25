@@ -10,9 +10,21 @@ import pytest
 from core.cognition.native_problem import native_directive_input
 from tests.test_transition_account import ACCOUNT
 
+SHORTHAND_ACCOUNT = (
+    'At “draft”, the only controls were “review” and “cancel”. '
+    'At “draft” I tried “review” and reached “read” (“read” offa “draft” via “review”). '
+    'At “read” I tried “sign” and reached “marked” (“marked” offa “read” via “sign”). '
+    'At “draft” I tried “cancel” and reached “lost” (“lost” offa “draft” via “cancel”). '
+    'At “read” I could only “sign”. At “marked” I could only “file”. '
+    'At “lost” the trial ended. At “archived” the trial ended. '
+    'Can I guarantee reaching “archived” from “draft”?'
+)
+SHORTHAND_ANSWER = '“archived” offa “marked” via “file”.'
+
 
 def test_the_registered_reader_preserves_the_entire_problem():
     assert json.loads(native_directive_input(ACCOUNT))["inputs"] == {"text": ACCOUNT}
+    assert native_directive_input("\n " + ACCOUNT + "  ") == native_directive_input(ACCOUNT)
 
 
 @pytest.mark.asyncio
@@ -54,6 +66,14 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     def verify(history, words, session):
         result = assess(history, words, session)
         if result:
+            if words == SHORTHAND_ANSWER:
+                assert json.loads(result[0])["inputs"]["text"] == SHORTHAND_ACCOUNT + " " + words
+                assert assess(history, words.replace("“file”", "“sign”"), session) is None
+                assert assess(history, words.replace("“archived”", "“elsewhere”"), session) is None
+                assert assess(history, words.replace("“marked”", "“draft”"), session) is None
+                assert assess(history, words.replace("offa", "never offa"), session) is None
+                assert assess(history, 'As a joke, ' + words, session) is None
+                assert assess(history, words, "another-session") is None
             for index in range(len(history)):
                 for key, value in (
                     ("measurement_problem_sha256", "a" * 64), ("answer_provenance", {}),
@@ -89,3 +109,37 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert learned["status"] == "native_problem_checked", learned
     assert "after, before, action" in learned["response"] and "```aura-policy" in learned["response"]
     assert 'An optimal first action is "review".' in learned["response"]
+
+    session = uuid4().hex
+    pending = await ask(SHORTHAND_ACCOUNT, session)
+    assert pending["status"] == "native_problem_unresolved", pending
+    assert "Which state did you reach when you tried 'file' at 'marked'?" in pending["response"]
+    final = await ask(SHORTHAND_ANSWER, session)
+    assert final["status"] == "native_problem_checked", final
+    assert "```aura-policy" in final["response"]
+    assert 'An optimal first action is "review".' in final["response"]
+    assert seen == [1, 2, 1]
+
+    from tests.test_parallel_wording import EVENTS, account, note
+
+    session = uuid4().hex
+    separated = account([note(EVENTS[i]) for i in (1, 2, 0)])
+    pending = await ask(separated.replace('At “marked” I could only “file”. ', ''), session)
+    assert pending["status"] == "native_problem_unresolved" and "Which controls" in pending["response"]
+    trial = await ask('Only “file”.', session)
+    assert trial["status"] == "native_problem_unresolved" and "Which state" in trial["response"]
+    result = await ask(note(EVENTS[3]), session)
+    assert result["status"] == "native_problem_checked" and "matched 3 records" in result["response"]
+    assert 'An optimal first action is "review".' in result["response"]
+    assert seen == [1, 2, 1, 1, 2]
+
+
+@pytest.mark.parametrize("kind", ["observe", "observe_outcome"])
+def test_learned_trial_reply_uses_the_requested_source_and_action(kind):
+    from core.cognition.transition_account import learned_trial_reply
+
+    gap = {"kind": kind, "state": "marked", "action": "file"}
+    answer = learned_trial_reply(SHORTHAND_ANSWER, gap, SHORTHAND_ACCOUNT)
+    assert answer == SHORTHAND_ANSWER
+    assert learned_trial_reply(SHORTHAND_ANSWER, gap, ACCOUNT) is None
+    assert learned_trial_reply(SHORTHAND_ANSWER, gap | {"kind": "observe_actions"}, SHORTHAND_ACCOUNT) is None

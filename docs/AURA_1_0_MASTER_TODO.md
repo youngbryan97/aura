@@ -105,6 +105,13 @@ can reuse the inferred reading for a new report with known labels.
 A reported action does not establish the complete set of available actions.
 [Alignment and replay checks](../tests/test_parallel_wording.py)
 
+After a question about a missing trial, the owner can answer in that
+account's shorthand, with or without quoted labels. The source state and
+control must match the outstanding question. Replay keeps the original
+wording and checks that it adds exactly one observation. The shorthand
+can use only known states. A full report can introduce a new state.
+[Follow-up and speaker checks](../tests/test_transition_dialogue.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

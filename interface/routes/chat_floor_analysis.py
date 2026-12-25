@@ -418,7 +418,13 @@ def _continued_trials(
 ) -> tuple[str, str] | None:
     """Rebuild the exact account through every delivered request for an observation."""
     from core.cognition.native_problem import read_native_request
-    from core.cognition.transition_account import possible_trial_reply, read_transition_account, trial_reply
+    from core.cognition.transition_account import (
+        learned_trial_reply,
+        possible_trial_reply,
+        possible_trial_shorthand,
+        read_transition_account,
+        trial_reply,
+    )
     from core.cognition.worked_apart import settle_transition_account
     from core.conversation.rolling_dialogue import MAX_PAIRS
     from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -430,7 +436,7 @@ def _continued_trials(
         chain.append(prior)
         if read_transition_account(text) is not None:
             break
-        if not possible_trial_reply(text):
+        if not possible_trial_reply(text) and not possible_trial_shorthand(text):
             return None
     else:
         return None
@@ -447,7 +453,8 @@ def _continued_trials(
         _, answer, method, receipt = settle_transition_account({"text": combined})
         if receipt.get("status") != "unresolved" or prior["aura"] != f"{answer} {method}":
             return None
-        added = trial_reply(reply, receipt.get("next_observation"))
+        gap = receipt.get("next_observation")
+        added = trial_reply(reply, gap) or learned_trial_reply(reply, gap, combined)
         if added is None:
             return None
         combined += " " + added
@@ -506,20 +513,31 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
             read_input_revision,
         )
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
-        from core.cognition.transition_account import possible_trial_reply
+        from core.cognition.transition_account import possible_trial_reply, possible_trial_shorthand
         from core.conversation.turn_evidence_custody import current_turn_evidence_custody
         from core.learning.prose_observations import reported_value
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
 
         reading = reported_value(said)
         trial = possible_trial_reply(said)
-        if trial or reading is not None or possible_clarification(said) or potential_observation_followup(said):
+        shorthand = not trial and possible_trial_shorthand(said)
+        clarification = possible_clarification(said)
+        other = reading is not None or clarification or potential_observation_followup(said)
+        if shorthand and not other:
+            # A shorthand learned from the speaker need not contain quotes or
+            # numbers. Only reopen the longer chain after a measured question.
+            last = await _recent_completed_conversation_exchanges(
+                current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
+            )
+            trial = bool(last and last[-1].get("measurement_problem_sha256"))
+        if trial or other:
             recent = await _recent_completed_conversation_exchanges(
                 current_user_message=said, session_id=scope.session_id,
-                limit=4 if not trial and reading is None and possible_clarification(said) else _OBSERVATION_HISTORY,
+                limit=4 if not trial and reading is None and clarification else _OBSERVATION_HISTORY,
                 allow_cross_session=False,
             )
-            carry = clarified_predicate if possible_clarification(said) else _continued_prediction
+            trial = trial or bool(shorthand and recent and recent[-1].get("measurement_problem_sha256"))
+            carry = clarified_predicate if clarification else _continued_prediction
             continuation = await asyncio.to_thread(_continued_trials, recent, said, scope.session_id) if trial else None
             if continuation is None and reading is not None and (custody := current_turn_evidence_custody()) is not None:
                 continuation = await asyncio.to_thread(

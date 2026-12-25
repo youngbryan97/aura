@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,6 +15,9 @@ from core.cognition.finite_trace_model import (
     TransitionObservation,
 )
 from core.language.typography import quotation_spans
+
+if TYPE_CHECKING:
+    from core.learning.paired_wording import LearnedWording
 
 _QUOTE = r'(?:"[^"\r\n]{1,96}"|“[^”\r\n]{1,96}”)'
 _SEPARATOR = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
@@ -68,6 +71,15 @@ def possible_trial_reply(text: str) -> bool:
     return any(form.fullmatch(text.strip()) for form in (
         _ARRIVAL, _INVENTORY, *_ATTEMPT, _AVAILABLE, _STOPPED, _OUTCOMES,
     ))
+
+
+def possible_trial_shorthand(text: str) -> bool:
+    """Bound the candidate. Only replay against the learned form can accept it."""
+    words = text.strip()
+    if not 0 < len(words) <= 256 or not words.isprintable():
+        return False
+    bare = _TOKEN.sub(" label ", words.removesuffix("."))
+    return not any(mark in bare for mark in ".?!") and len(re.findall(r"\w+", bare)) >= 3
 
 
 def trial_question(gap: dict[str, Any] | None) -> str:
@@ -126,6 +138,35 @@ def trial_reply(words: str, gap: dict[str, Any] | None) -> str | None:
     return None
 
 
+def learned_trial_reply(words: str, gap: dict[str, Any] | None, original_account: str) -> str | None:
+    """Recover only the new trial answering the last checked observation request."""
+    from core.language.action_authority import action_source
+
+    if (not gap or gap.get("kind") not in {"observe", "observe_outcome"}
+            or not possible_trial_shorthand(words) or not action_source(words).allows(0, len(words))):
+        return None
+    decoded = _decode_account(original_account)
+    if decoded is None or (wording := decoded[2]) is None:
+        return None
+    phrase = words.strip().removesuffix(".")
+    try:
+        event = TransitionObservation.model_validate(wording.read(phrase))
+    except ValueError:
+        return None
+    if event.before != gap["state"] or event.action != gap["action"] or event.after not in decoded[0].states:
+        return None
+    # Keep the report in its own words. Converting it to an explicit trial
+    # would promote a learned reading to an independent training example.
+    sentence = phrase + "."
+    if possible_trial_reply(sentence):
+        return None
+    replay = _decode_account(original_account + " " + sentence)
+    if (replay is None or replay[2] != wording
+            or replay[0].observations != [*decoded[0].observations, event]):
+        return None
+    return sentence
+
+
 class TransitionAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -133,7 +174,9 @@ class TransitionAccount(BaseModel):
 
 
 def transition_account_source(text: str) -> dict[str, str] | None:
-    return {"text": text} if read_transition_account(text) is not None else None
+    # Delivered dialogue trims outer whitespace. Hash the same account on
+    # the first read and on replay, preserving every character within it.
+    return {"text": text.strip()} if read_transition_account(text) is not None else None
 
 
 def _label(quoted: str) -> str:
@@ -160,7 +203,7 @@ def _sentences(text: str) -> tuple[str, ...]:
 
 def _read_trials(
     sentences: tuple[str, ...], *, start: str, goal: str,
-) -> tuple[FiniteTraceSpec, str] | None:
+) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
     from core.learning.paired_wording import learn_wording
 
     names = {start, goal}
@@ -171,6 +214,7 @@ def _read_trials(
     examples = []
     unknown = []
     explanation = ""
+    wording = None
     for sentence in sentences:
         if match := _AVAILABLE.fullmatch(sentence):
             state = _label(match["state"])
@@ -245,7 +289,7 @@ def _read_trials(
     spec = FiniteTraceSpec(start=start, states=states, observations=observed, action_inventories=inventories,
                           outcome_inventories=outcomes, require_outcome_inventories=bool(outcomes),
                           show_policy=True)
-    return spec, explanation
+    return spec, explanation, wording
 
 
 def read_transition_account(text: str) -> dict[str, Any] | None:
@@ -255,6 +299,11 @@ def read_transition_account(text: str) -> dict[str, Any] | None:
 
 
 def decode_account(text: str) -> tuple[FiniteTraceSpec, str] | None:
+    parsed = _decode_account(text)
+    return (parsed[0], parsed[1]) if parsed else None
+
+
+def _decode_account(text: str) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
     sentences = _sentences(text.strip())
