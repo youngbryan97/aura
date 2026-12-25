@@ -636,6 +636,21 @@ def _terminal_word_is_a_unit(body: str, terminal_start: int) -> bool:
 _WORDS_OF_PROSE = 12
 
 
+def ends_on_a_label(body: str, *, ended_by_the_model: bool = False) -> bool:
+    """Whether the last word is a name in capitals, as in "BD, A" or "the state is OR", and no small word of a sentence cut there.
+
+    LIVE 24 December 2026: two answers she had ended herself on a line like "BD, A" were read as stopping at the article "a". The
+    letters were trimmed off as words cut short, and what was left was withheld. "I" is a word, and so is an "A" that opens a
+    sentence, unless she ended the reply on it. Words in a text all in capitals say nothing by their capitals.
+    """
+    last = re.search(r"(?<![A-Za-z'’])[A-Z]{1,4}$", body)
+    if last is None or last.group() == "I":
+        return False
+    before = body[:last.start()]
+    opens_a_sentence = last.group() == "A" and (before.endswith("\n") or before.rstrip(" ")[-1:] in ("", ".", "!", "?"))
+    return any(letter.islower() for letter in before) and (ended_by_the_model or not opens_a_sentence)
+
+
 def ends_on_its_answer(reply_text: str) -> bool:
     """"The answer is: Yes", "**Total:** 42", "So the letter is (B)", on a line of its own under the working: a short last line
     that names a thing and says what it is, with no full stop, is where a worked answer ends. LIVE 23 December 2026: a right
@@ -681,7 +696,9 @@ def _has_truncated_tail(
     # is cut whether it is 23 characters or 230, and the floor below is about
     # not demanding punctuation from a legitimately terse reply — a different
     # question that was silently answering this one.
-    dangling = len(body.split()) >= 2 and bool(_DANGLING_FUNCTION_WORD_TAIL_RE.search(body))
+    ended_by_the_model = her_model_ended_it(generation_stop_reason)
+    label = ended_by_the_model and ends_on_a_label(body, ended_by_the_model=True)
+    dangling = len(body.split()) >= 2 and not label and bool(_DANGLING_FUNCTION_WORD_TAIL_RE.search(body))
     items = [line for line in body.splitlines() if line.strip()]
     # "object a" closes a step whole when the list has already named object a.
     if _one_item_to_a_line(items) and (not dangling or " ".join(body.split()[-2:]) in "\n".join(items[:-1])):
@@ -732,7 +749,6 @@ def _has_truncated_tail(
         return True
     # A last word of one or two letters is read as a word cut in two. Only a stop from outside cuts a word: a reply her
     # model ended itself closes on "(A)", "B" or "m/s" because that is what it says.
-    ended_by_the_model = her_model_ended_it(generation_stop_reason)
     terminal_word_match = re.search(r"([A-Za-z]+)[.!?\"'”’)\]]*$", body)
     if terminal_word_match and len(body) >= 40 and not ended_by_the_model:
         terminal_word = terminal_word_match.group(1).lower()
@@ -835,13 +851,13 @@ def _has_truncated_tail(
     if not match:
         return False
     last_word = match.group(1).lower()
-    if len(last_word) <= 2 and len(body) >= 40 and (
+    if len(last_word) <= 2 and len(body) >= 40 and not label and (
         not ended_by_the_model or last_word in _SHORT_WORDS_THAT_NEED_MORE
     ):
         return True
     # "(A)", "(a)" and "B" name something. The article is a lower-case "a" with nothing closed after it.
     names_something = len(last_word) == 1 and (match.group(1).isupper() or body.endswith((")", "]")))
-    if last_word in _INCOMPLETE_TAIL_WORDS and not (ended_by_the_model and names_something):
+    if last_word in _INCOMPLETE_TAIL_WORDS and not label and not (ended_by_the_model and names_something):
         return True
     if trailing_block is not None:
         return _has_truncated_tail(

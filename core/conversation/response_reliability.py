@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
@@ -589,6 +590,8 @@ _CONTRACTION_SUFFIXES = frozenset(
     }
 )
 
+#: The small words French shortens before a vowel, all of them: de, le, la, ce, je, ne, se, te, me, que.
+_ELIDED_WORDS = frozenset({"d", "l", "c", "j", "n", "s", "t", "m", "qu"})
 #: Python/JS string prefixes. ``f'Model loaded'`` inside a code block is a
 #: quoted string, not a corrupted word — found by sweeping this repo's own
 #: markdown, where these were the only two false positives in 272 files.
@@ -2378,6 +2381,9 @@ def has_malformed_contraction(reply_text: Any, prompt: Any = "") -> bool:
             continue
         # Ballon d'Or, Hulihe'e, Qur'an: a name out of another language, elided before a capital or on a stem English lacks.
         if len(prefix) == 1 and suffix[:1].isupper() or prefix[:1].isupper() and not is_a_word(prefix):
+            continue
+        # d'etat, l'oeuvre: French drops the end of a small word before a vowel or an h and nowhere else.
+        if prefix.lower() in _ELIDED_WORDS and unicodedata.normalize("NFD", suffix)[0].lower() in "aeiouyh":
             continue
         # f'Model loaded' — a string literal in code Aura is writing.
         if prefix.lower() in _STRING_LITERAL_PREFIXES:
@@ -5884,7 +5890,7 @@ def complete_truncated_tail(text: Any, *, generation_stop_reason: Any = "") -> s
         if not match:
             break
         tail = match.group(1).lower().strip("'")
-        if tail in _DANGLING_TAIL_WORDS or (len(tail) <= 2 and len(repaired) >= 40):
+        if not ends_on_a_label(repaired) and (tail in _DANGLING_TAIL_WORDS or (len(tail) <= 2 and len(repaired) >= 40)):
             repaired = repaired[: match.start()].rstrip(" ,;:—–-")
             continue
         break
@@ -7984,5 +7990,6 @@ from .response_surface_checks import (  # noqa: E402,F401  (re-exported for call
     _only_says_she_is_there_and_will_answer,
     _shows_reckoning,
     _terminal_word_is_a_unit,
+    ends_on_a_label,
     ends_on_its_answer,
 )

@@ -686,6 +686,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
     @staticmethod
     def _complete_substantive_truncated_foreground_reply(text: Any) -> str:
         """Close a useful foreground draft that was clipped only at the tail."""
+        from core.conversation.response_surface_checks import ends_on_a_label
 
         repaired = str(text or "").strip()
         if len(repaired) < 80 or len(repaired.split()) < 12:
@@ -738,7 +739,7 @@ class UnitaryResponsePhase(_ShapesTheReply, _AmplifiesTheDraft, _AnswersFromWhat
         }
         for _ in range(3):
             match = re.search(r"\s+([A-Za-z]+)$", repaired)
-            if not match:
+            if not match or ends_on_a_label(repaired):
                 break
             tail = match.group(1).lower()
             likely_partial_stem = len(tail) <= 4 and tail not in safe_short_tail_words

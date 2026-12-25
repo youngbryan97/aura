@@ -800,6 +800,7 @@ def _complete_repairable_truncated_reply(user_message: Any, reply_text: Any) -> 
 
     try:
         from core.conversation.response_reliability import assess_user_facing_reply
+        from core.conversation.response_surface_checks import ends_on_a_label
 
         original_assessment = assess_user_facing_reply(user_message, original)
     except _CHAT_RECOVERABLE_ERRORS as exc:
@@ -818,6 +819,8 @@ def _complete_repairable_truncated_reply(user_message: Any, reply_text: Any) -> 
         if not match:
             break
         tail = match.group(1).lower()
+        if ends_on_a_label(repaired):
+            break
         if tail in _INCOMPLETE_TAIL_WORDS or (len(tail) <= 2 and len(repaired) >= 40):
             repaired = repaired[: match.start()].rstrip(" ,;:—-")
             continue
