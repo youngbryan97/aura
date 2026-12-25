@@ -189,6 +189,8 @@ class _Episode:
         raw = await self.read_snapshot(
             READ_TABLE, {"caption": caption, "maxRows": max_rows, "maxColumns": max_columns},
         )
+        if isinstance(raw, dict) and raw.get("busy") is True:
+            raise TraceReadStopped("surface_busy", {})
         return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns)
 
     async def read(self, *, text_only: bool = False) -> tuple[str, dict[str, _Target], bool]:
@@ -216,9 +218,28 @@ class _Episode:
         self.check_scope()
         return reading, actions, reached
 
+    async def _wait_for_render[T](self, sample: Callable[[], Awaitable[T]]) -> T:
+        """Read a declared pending update without sending another action."""
+        deadline = asyncio.get_running_loop().time() + 1.25
+        while True:
+            try:
+                self.check_scope()
+                return await sample()
+            except TraceReadStopped as exc:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if str(exc) != "surface_busy" or remaining <= 0:
+                    raise
+            await asyncio.sleep(min(0.06, remaining))
+
+    async def _settled_control_read(self) -> tuple[str, dict[str, _Target], bool]:
+        async def sample() -> tuple[str, dict[str, _Target], bool]:
+            await self._observe_controls()
+            return await self.read()
+
+        return await self._wait_for_render(sample)
+
     async def observe(self) -> PublicObservation:
-        await self._observe_controls()
-        self.reading, self.actions, self.reached = await self.read()
+        self.reading, self.actions, self.reached = await self._settled_control_read()
         terminal = 1 if self.reached else -1 if not self.actions else None
         return PublicObservation(StateObservation(
             observation=self.reading, legal_actions=sorted(self.actions) if terminal is None else [], terminal=terminal,
@@ -265,7 +286,7 @@ async def observe_trial_table(
     async with episode.resources:
         try:
             await episode.open()
-            return await episode.read_table(caption, max_rows, max_columns)
+            return await episode._wait_for_render(lambda: episode.read_table(caption, max_rows, max_columns))
         except TraceReadStopped:
             return None
 
@@ -332,8 +353,11 @@ class _PixelEpisode(_Episode):
         self.check_scope()
         return fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
 
+    async def _observation_read(self) -> tuple[str, dict[str, _Target], bool]:
+        return await self.read()
+
     async def observe(self) -> PublicObservation:
-        self.reading, self.actions, self.reached = await self.read()
+        self.reading, self.actions, self.reached = await self._observation_read()
         return PublicObservation(
             StateObservation(observation=self.reading, terminal=1 if self.reached else None),
             () if self.reached else tuple(sorted(self.actions)),
@@ -343,9 +367,8 @@ class _PixelEpisode(_Episode):
 class _AdaptiveEpisode(_PixelEpisode):
     """Test the native representation on each new surface, retaining an open inventory."""
 
-    async def observe(self) -> PublicObservation:
-        await self._observe_controls()
-        return await super().observe()
+    async def _observation_read(self) -> tuple[str, dict[str, _Target], bool]:
+        return await self._settled_control_read()
 
     async def read(self) -> tuple[str, dict[str, _Target], bool]:
         try:

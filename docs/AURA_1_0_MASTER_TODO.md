@@ -232,6 +232,14 @@ The replay must match every intermediate observation, the actions
 and every cell before the numbers can teach a procedure. The trial
 has no access to a signed-in browser or a remote service.
 
+When a native page marks a region busy during an update, the trial
+resamples it briefly without sending another action. Text and table
+cells shown during that update cannot satisfy the goal. A control
+observed before a new busy state must be read again before use. An
+update that exceeds the read budget leaves the trial open.
+[Browser workflow checks](../tests/test_browser_observation_trials.py) ·
+[Table checks](../tests/test_browser_measurements.py)
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 For a registered pure computation, the description can identify each

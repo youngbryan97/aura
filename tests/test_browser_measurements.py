@@ -129,3 +129,21 @@ def test_same_caption_different_values_on_reopening_cannot_supply_examples():
             assert result["reason"] in {"success_did_not_repeat", "public_reading_changed", "action_or_observation_changed"}
 
     asyncio.run(run())
+
+
+def test_measurements_are_read_after_the_named_table_finishes_loading():
+    provisional = DOCUMENT.replace("<table>", '<table aria-busy="true">').replace("<td>6</td>", "<td>300</td>")
+    finished = provisional + """
+    <script>
+      setTimeout(() => {
+        const table = document.querySelector('table');
+        table.tBodies[0].rows[0].cells[0].textContent = '6';
+        table.removeAttribute('aria-busy');
+      }, 160);
+    </script>
+    """
+    result = asyncio.run(learn(finished))
+    assert result["ok"] and result["effect_verified"], result
+    assert result["receipt"]["observation"]["rows"][0] == ["6", "3", "9"]
+    incomplete = asyncio.run(learn(provisional))
+    assert not incomplete["ok"] and "receipt" not in incomplete

@@ -18,6 +18,11 @@ READ_SURFACE = page_script(r"""nodes => {
         e.matches('option') ? 'option' : e.type;
     const visible = e => e.getClientRects().length && e.checkVisibility({opacityProperty: true,
         visibilityProperty: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
+    // A page can expose old controls and provisional results during an update.
+    // Its busy state can defer observation, but never establishes a goal.
+    if (Array.from(document.querySelectorAll('[aria-busy="true"]')).some(e => visible(e) ||
+            (e === document.body || e === document.documentElement)))
+        return fail('surface_busy');
     for (const e of all) {
         if (e.shadowRoot || e.matches('iframe,frame,object,embed')) return fail('unsupported_surface');
         if (textOnly) continue;

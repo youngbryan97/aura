@@ -18,6 +18,9 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
     const table = selected[0];
     const visible = e => e.checkVisibility({opacityProperty: true, visibilityProperty: true,
         contentVisibilityAuto: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
+    if (visible(table) && (table.closest('[aria-busy="true"]') ||
+            Array.from(table.querySelectorAll('[aria-busy="true"]')).some(visible)))
+        return {busy: true};
     const header = table.tHead;
     if (!header || header.rows.length !== 1 || table.rows.length > maxRows + 1 || !visible(table)) return null;
     const dataRows = Array.from(table.tBodies).flatMap(section => Array.from(section.rows));

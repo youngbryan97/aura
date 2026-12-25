@@ -1175,3 +1175,70 @@ def test_acquires_and_replays_a_route_to_a_pixel_only_terminal_condition(tmp_pat
                 await run_browser_observation_trial(fresh, load, observation="controls", surface_goal=goal)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("status, expected", [("Calibrated", "verified"), ("Service needed", "unresolved")])
+def test_delayed_surface_is_read_after_its_pending_update(tmp_path, status, expected):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        # The same text is briefly displayed in both versions. Only the
+        # current result after the declared update may become a terminal.
+        markup = """
+        <main><p>Ready to start</p><button onclick="calibrate()">Calibrate</button></main>
+        <script>
+        function calibrate() {
+            const main = document.querySelector('main');
+            main.setAttribute('aria-busy', 'true');
+            main.textContent = 'Calibrated';
+            setTimeout(() => {
+                main.textContent = FINAL_STATUS;
+                main.removeAttribute('aria-busy');
+            }, 160);
+        }
+        </script>
+        """.replace("FINAL_STATUS", repr(status))
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            goal = VisibleTextGoal(kind="visible_text", text="Calibrated")
+            result = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert result["status"] == expected, result
+            if expected == "verified":
+                assert result["replay"]["reason"] == "goal_confirmed"
+                assert len(result["replay"]["actions"]) == 1
+
+    asyncio.run(run())
+
+
+def test_unfinished_update_keeps_the_inventory_and_goal_open(tmp_path):
+    from core.cognition.surface_goal import VisibleTextGoal
+
+    async def run():
+        markup = """<main aria-busy="true">
+                     <p>Calibrated</p><button onclick="localStorage.setItem('out','1')">Save</button>
+                    </main>"""
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            goal = VisibleTextGoal(kind="visible_text", text="Calibrated")
+            result = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert result["status"] == "unresolved" and result["reason"] == "surface_busy", result
+            assert result["acquisition"]["instrument_activity"]["accepted_actions"] == 0
+
+    asyncio.run(run())
+
+
+def test_update_after_observation_withholds_the_retained_control(tmp_path):
+    async def run():
+        markup = """<button onclick="localStorage.setItem('out','1')">Save</button>"""
+        async with _host(tmp_path, markup) as (fresh, load, runs):
+            episode = _Episode(fresh, load, "out", "1")
+            async with episode.resources:
+                before = await episode.reset()
+                action, = before.reading.legal_actions
+                await get_page_gateway().read(
+                    runs[-1], page_script("() => document.body.setAttribute('aria-busy','true')"),
+                    source="test.browser_trial",
+                )
+                with pytest.raises(TraceReadStopped, match="surface_busy"):
+                    await episode.attempt(action)
+                assert not await episode.matches_stored_goal()
+
+    asyncio.run(run())
