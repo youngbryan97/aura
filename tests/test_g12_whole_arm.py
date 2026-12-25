@@ -216,3 +216,15 @@ def test_the_wait_grows_with_how_slowly_she_has_answered_of_late(tmp_path) -> No
     answered("very slow", 100, 2_000)
     answered("slower still", 100, 9_000)
     assert arm.how_long_to_wait(tmp_path) == arm.LONGEST_DECLARED_WAIT_S
+
+
+def test_a_request_she_turned_away_as_busy_is_put_to_her_again(monkeypatch) -> None:
+    said = [{"status": arm.STILL_BUSY}, {"status": arm.STILL_BUSY}, ANSWERED]
+    sessions = []
+    monkeypatch.setattr(arm.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(arm, "her_reply", lambda _base, _request, session, _wait: sessions.append(session) or said.pop(0))
+    assert arm.once_she_is_free("http://her", "2+2?", 60.0) is ANSWERED
+    assert len(set(sessions)) == 3
+    # Where she stays busy for as long as she would have had, that is what is on record.
+    said[:] = [{"status": arm.STILL_BUSY}]
+    assert arm.once_she_is_free("http://her", "2+2?", 0.0) == {"status": arm.STILL_BUSY}

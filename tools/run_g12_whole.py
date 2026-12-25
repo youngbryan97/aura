@@ -60,6 +60,8 @@ RUNNER_WAITS = 2700
 #: Where she has been slower than that of late, the wait is worked out from her last answers, as many as this. On 24 December 2026 the
 #: host held itself to a third of its power for heat, she wrote 11 to 12 tokens a second, and an answer was cut off by this clock.
 LAST_ANSWERS = 10
+#: What her app says where it turns a request away because she is still at work on another.
+STILL_BUSY = "foreground_busy"
 #: How a command ends that asked as many as it was allowed and left some.
 MORE_TO_ASK = 4
 #: How sure her app says it was where what it sent is no answer of hers: a refusal of the lane, or another model's words.
@@ -228,6 +230,20 @@ def her_reply(base: str, request: str, session: str, will_wait: float = WILL_WAI
     return {"http_status": status, **said}
 
 
+def once_she_is_free(base: str, request: str, will_wait: float) -> dict[str, Any]:
+    """Her reply, asked for again where she turned the request away unread because she was still at work on the last one.
+
+    On 25 December 2026 a reply was cut off by the runner's clock while she went on writing it. The next two questions were refused
+    as busy in under two minutes each, and both counted as broken though she had not been asked.
+    """
+    ends = time.monotonic() + will_wait
+    while True:
+        payload = her_reply(base, request, f"g12-{uuid.uuid4().hex[:16]}", will_wait)
+        if payload.get("status") != STILL_BUSY or time.monotonic() >= ends:
+            return payload
+        time.sleep(DELIVERY_POLL_SECONDS)
+
+
 def _stops(said: Any) -> set[str]:
     """Every way a generation is recorded to have stopped, wherever the reply's own record keeps it."""
     if isinstance(said, dict):
@@ -347,7 +363,7 @@ def ask(args: argparse.Namespace) -> int:
         will_wait = how_long_to_wait(output)
         began = time.time()
         try:
-            payload = her_reply(args.base, case["request"], f"g12-{uuid.uuid4().hex[:16]}", will_wait)
+            payload = once_she_is_free(args.base, case["request"], will_wait)
         except (OSError, TimeoutError, ValueError) as exc:
             payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         row = {**{key: case[key] for key in ("benchmark", "id", "group", "half") if key in case}, "source_commit": args.commit, "began": began,
