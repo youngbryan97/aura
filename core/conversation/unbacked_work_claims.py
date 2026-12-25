@@ -269,6 +269,16 @@ def _is_worked_in_mathematics(draft: str, start: int, end: int, maths: tuple[tup
     return _labels_reckoning(opening) or introduces_equation(opening, draft[first:last])
 
 
+def only_titles_are_left(written: str, left: str) -> bool:
+    """Whether something was taken out of what she wrote, and nothing but its titles stands now.
+
+    LIVE 25 December 2026, on a question of the scored run: "# Finding the leak", then a sentence that only said she would look
+    into it, and there her model ended. The sentence was rightly taken out. The title was taken for a reply, so her turn was not
+    asked again, and nothing was sent."""
+    lines = [line for line in left.splitlines() if line.strip()]
+    return left.strip() != written.strip() and bool(lines) and all(_HEADING.match(line) for line in lines)
+
+
 def _words_of(text: str) -> str:
     return " " + " ".join(re.findall(r"\w+(?:'\w+)*", text.replace("\u2019", "'").lower())) + " "
 

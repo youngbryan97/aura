@@ -468,7 +468,7 @@ async def _stabilize_user_facing_reply(
     from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
 
     checked = _what_she_finished(str(await _through_the_record_off_the_loop(user_message, reply_text) or "").strip())
-    broken = _what_is_not_speech(user_message, checked)
+    broken = _what_is_not_speech(user_message, checked, written=str(reply_text or ""))
     if not broken:
         carry_the_record_to_the_next_turn()
         return checked
@@ -491,7 +491,7 @@ async def _stabilize_user_facing_reply(
     second = (_what_she_finished(str(await _through_the_record_off_the_loop(user_message, again) or "").strip())
               if again else "")
     carry_the_record_to_the_next_turn()
-    if second and not _what_is_not_speech(user_message, second):
+    if second and not _what_is_not_speech(user_message, second, written=str(again or "")):
         return second
     return checked
 
@@ -515,10 +515,14 @@ def _what_she_finished(text: str) -> str:
     return finished
 
 
-def _what_is_not_speech(user_message: str, text: str) -> tuple[str, ...]:
-    """The reasons this text is not her speech at all, or none."""
+def _what_is_not_speech(user_message: str, text: str, *, written: str | None = None) -> tuple[str, ...]:
+    """The reasons this text is not her speech at all, or none. ``written`` is the draft it was before the record was read."""
     if not text:
         return ("empty_reply",)
+    from core.conversation.unbacked_work_claims import only_titles_are_left
+
+    if written is not None and only_titles_are_left(written, text):
+        return ("only_a_title_left",)
     from core.conversation.surface_disposition import integrity_failures
 
     assessment = _assessment_or_none(user_message, text, ())

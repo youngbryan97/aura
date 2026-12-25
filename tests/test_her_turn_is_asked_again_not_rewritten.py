@@ -153,3 +153,43 @@ def test_a_lock_cut_short_by_the_prompt_budget_is_taken_out_too():
     kept = given[0]["content"]
     assert lock[:40] not in kept and head[-40:] not in kept
     assert "## RESPONSE CONTRACT" in kept, "the lane's contract stays"
+
+
+def _served_of(monkeypatch, drafts, question="Who left the gate open?"):
+    from interface.routes import chat_reply_repair
+
+    waiting, asked = iter(drafts[1:]), []
+
+    class _Gate:
+        async def think(self, prompt, **kwargs):
+            asked.append(prompt)
+            return next(waiting)
+
+    monkeypatch.setattr(chat_reply_repair, "_apply_aura_voice_shaping_compat", lambda text, _message: text)
+    monkeypatch.setattr(chat_reply_repair, "resolve_inference_gate", lambda: _Gate())
+
+    async def scenario():
+        with asked_module.a_turn_is_asked():
+            asked_module.keep(prompt=question, messages=[{"role": "user", "content": question}], system_prompt="", max_tokens=566)
+            return await chat_reply_repair._stabilize_user_facing_reply(question, drafts[0])
+
+    return asyncio.run(scenario()), asked
+
+
+def test_a_title_over_nothing_but_an_announcement_is_asked_again(monkeypatch):
+    """LIVE 25 December 2026, in the scored run: her model ended after a title and a line that said she would now look into it.
+    The line was taken out, the title was taken for a reply, and nothing was sent."""
+    answer = "Rosa left it open: she was the last one through, and the latch was still warm."
+    served, asked = _served_of(monkeypatch, ["# Finding who left the gate open\n\nLet me go through the clues and weigh them.", answer])
+    assert served == answer and asked == ["Who left the gate open?"]
+
+
+def test_a_title_with_something_under_it_is_served_as_it_stands(monkeypatch):
+    draft = "# Who left the gate open\n\nRosa did. She was the last one through."
+    served, asked = _served_of(monkeypatch, [draft])
+    assert served == draft and not asked
+
+
+def test_a_title_she_was_asked_for_is_a_reply(monkeypatch):
+    served, asked = _served_of(monkeypatch, ["# The Gate at Night"], "Give me a title for a story about a gate.")
+    assert served == "# The Gate at Night" and not asked
