@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from collections.abc import Mapping
 from hashlib import sha256
 from typing import Any
@@ -14,6 +13,7 @@ from fastapi.responses import JSONResponse
 from core.cognition.invoking_herself import result_form_of
 from core.cognition.operation_requests import OperationReading as _OperationReading
 from core.cognition.operation_requests import read_operations as _read_operations
+from core.conversation.generated_images import generated_image, image_metadata
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.tool_result_contracts import literal_tool_output
 from interface.routes.chat_http_shapes import OperationOutput
@@ -259,11 +259,10 @@ async def execute_bound_operation(
         text = literal_tool_output(output) if output else "The command exited successfully with no output."
         complete = True
     elif complete and result.get("type") == "image":
-        url = result.get("url")
-        if not isinstance(url, str) or not re.fullmatch(r"/data/generated_images/[A-Za-z0-9_-]+[.]png", url):
+        if not (url := generated_image(name, result)):
             return OperationOutput("The image was produced without an address Aura can display.",
                                    status="operation_output_unavailable")
-        text = f"![Generated image]({url})"
+        return OperationOutput(f"![Generated image]({url})", True, generated_image=url)
     elif complete:
         text = str(result.get("message") or "The requested action completed and its effect was verified.")
     else:
@@ -333,7 +332,10 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
         control = {"approval": output.approval} if output.approval is not None else {}
         return await notice(output.text, output.status, **control)
     record_response_path(output.status, model_generation=False)
-    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False)
+    images = image_metadata([output.generated_image])
+    await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False,
+                                       **({"exchange_metadata": images} if images else {}))
     return observed_capability_response(
         said, output.text, status=output.status, complete=output.complete, terminal_view=output.terminal_view,
+        data=images or None,
     )

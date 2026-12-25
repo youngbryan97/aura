@@ -1,3 +1,23 @@
+.msg-generated-image {
+    margin: 0.8em 0 0;
+    max-inline-size: min(100%, 42rem);
+}
+.msg-generated-image:first-child { margin-block-start: 0; }
+.msg-generated-image a {
+    display: block;
+    color: var(--text);
+    font-size: 0.87em;
+    text-underline-offset: 0.2em;
+}
+.msg-generated-image img:not([hidden]) {
+    display: block;
+    max-inline-size: 100%;
+    max-block-size: 65vh;
+    margin-block-end: 0.55em;
+    border-radius: 0.65rem;
+    object-fit: contain;
+}
+.msg-generated-image a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 :is(.msg-content, .message-reading) :is(h1, h2, h3, h4, h5, h6) {
     font-family: inherit;
     font-size: 1em;

@@ -191,6 +191,16 @@ THREE = _read(("Find the next low tide",), ("Work out when to leave", 1), ("Remi
 WHEN_TO_LEAVE = Worked("mathematics", "departure time", "leave at 13:40", "subtract 30 minutes from 14:10")
 
 
+def test_a_picture_summary_cannot_complete_or_repeat_a_save_without_the_picture_receipt(her):
+    her.does = {"": [("image_gen", {"ok": True, "summary": "Saved a PNG.", "effect_verified": True})]}
+    request = _request(her, his=True, steps=[Step("", generated_image="/data/generated_images/gen_old.png")])
+    for _ in range(2):
+        result = asyncio.run(word.do_what_she_said(request, lambda _line: None))
+        assert request.steps[0].stands == MAY_BE_DONE and not result.again
+        assert not request.steps[0].generated_image
+    assert not her.came and len(her.asked) == 1
+
+
 def test_each_step_is_given_what_those_before_it_came_to_and_it_is_done_when_all_are(her):
     her.steps = THREE
     her.does = {"Find the next low tide": [("search", OK)], "Work out when to leave": [("sums", WHEN_TO_LEAVE)],

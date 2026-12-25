@@ -115,6 +115,11 @@ async def ui_conversation_snapshot(
             "said_after_ids": list(entry.get("said_after_ids") or []),
             "said_after_at": list(entry.get("said_after_at") or []),
         }
+        if surface == "owner":
+            if entry.get("generated_images"):
+                stored["metadata"] = {"generated_images": entry["generated_images"]}
+            if entry.get("said_after_images"):
+                stored["said_after_images"] = entry["said_after_images"]
         if position is None:
             restored.append(stored)
             if exchange_id:

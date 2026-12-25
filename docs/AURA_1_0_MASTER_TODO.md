@@ -38,6 +38,19 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 24 image delivery
+
+A verified local image address now travels with the answer or with
+the completed Work step. A delayed picture belongs to its original
+owner exchange, including after the Work ledger and chat history
+reload. The renderer requires a separate attachment record. Pasting
+the same Markdown cannot make it fetch a picture. The desktop
+renderer was checked in isolated Chromium using an existing PNG,
+including the missing-file case. Signed end-to-end delivery of a
+fresh generation still needs a runtime check.
+[Image receipts](../tests/test_image_gen_routing_honesty.py) ·
+[Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
+
 ### December 24 linked calculations in ordinary requests
 
 An owner can use a previous or numbered result as a named input to

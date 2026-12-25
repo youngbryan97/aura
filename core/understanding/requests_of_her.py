@@ -80,6 +80,8 @@ class Step:
     skill_arguments: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Exact owner confirmation card for this step, when the runtime has issued one.
     held_act_id: str = ""
+    #: A verified local image address from this step, never extracted from its summary.
+    generated_image: str = ""
 
 
 @dataclass

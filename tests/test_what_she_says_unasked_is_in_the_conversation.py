@@ -470,6 +470,90 @@ async def test_delayed_work_result_stays_under_its_owner_acknowledgement(store, 
 
 
 @pytest.mark.asyncio
+async def test_generated_work_picture_reaches_only_its_acknowledgement_after_restart(store, monkeypatch, tmp_path):
+    from hashlib import sha256
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from core.cognition import invoking_herself
+    from core.conversation import sitting
+    from core.runtime import foreground_guard, service_access
+    from core.understanding import her_model_between_turns
+    from core.understanding.carriers import turning_to_herself as carrier
+    from core.understanding.requests_of_her import MET, RequestsOfHer, Step, Try, WorkChatAnchor
+    from core.understanding.steps_of_a_promise import DONE, OPEN
+    from interface.routes import chat_carrying_out
+
+    entry = _exchange("e1", "Illustrate the garden.", "Queued in Work.")
+    url = "/data/generated_images/gen_garden.png"
+    session = entry["session_id"]
+    ledger = RequestsOfHer(tmp_path / "work.json")
+    request = ledger.asked(entry["user"], effect="on_machine", conversation=session)
+    request.his = True
+    request.chat_anchor = WorkChatAnchor(session, sha256(b"owner-a").hexdigest(), "e1")
+    request.tries = [Try(1.0, "render")]
+    step = Step("")
+    request.steps = [step]
+    entry["metadata"] = {"work_subject_id": request.id}
+    store.record_exchange(entry["user"], entry["aura"], cid="e1", session_id=session,
+                          principal_id="owner-a", principal_surface="owner", exchange_metadata=entry["metadata"])
+    chat_memory_state._conversation_log.append(entry)
+    monkeypatch.setattr(carrier, "get_requests_of_her", lambda: ledger)
+    monkeypatch.setattr(her_model_between_turns, "nobody_waiting", AsyncMock())
+    monkeypatch.setattr(invoking_herself, "came_of", lambda *_: None)
+
+    async def invoke(concern, **_kwargs):
+        await concern.begins("image_gen", "read_write_artifacts")
+        return SimpleNamespace(way="image_gen", deferral=None, found={
+            "ok": True, "type": "image", "effect_verified": True, "url": url,
+            "summary": "Illustration saved", "path": "/private/owner/output.png",
+        })
+
+    monkeypatch.setattr(invoking_herself, "invoked", invoke)
+    await carrier._take(request, step)
+    assert step.stands == DONE and step.generated_image == url and url not in step.says
+    request.steps.extend([
+        Step("retry", stands=OPEN, way="image_gen", generated_image="/data/generated_images/gen_stale.png"),
+        Step("read", stands=DONE, way="read", generated_image="/data/generated_images/gen_wrong.png"),
+        Step("blocked", stands=DONE, way="image_gen", goes_on_from=[1], says="Invalid dependency",
+             generated_image="/data/generated_images/gen_blocked.png"),
+    ])
+    await ledger.changed(request, stands=MET)
+    restored = RequestsOfHer(ledger._where()).get(request.id)
+    assert restored.steps[0].generated_image == url
+    events = []
+    monkeypatch.setattr(service_access, "resolve_orchestrator", lambda: SimpleNamespace(_publish_telemetry=events.append))
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", None)
+    await chat_carrying_out.tell_what_it_came_to(restored)
+    assert not events
+    remark, = entry["said_after"]
+    assert remark["generated_images"] == [url]
+    monkeypatch.setattr(foreground_guard, "_ACTIVE", {})
+    monkeypatch.setattr(foreground_guard, "_SET_ASIDE", {})
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION",
+                        sitting.DeskConversation(session, "owner-a", "e1", sitting.time.time(), work_subject_id=request.id))
+    await chat_carrying_out.tell_what_it_came_to(restored)
+    assert events[0]["metadata"]["generated_images"] == [url]
+    assert events[0]["metadata"]["transcript_remark_id"] == remark["id"]
+    assert "/private/" not in json.dumps(events)
+    assert "Invalid dependency" not in json.dumps(events)
+    chat_memory_state._conversation_log.clear()
+    store.record_exchange("Another picture", f"![Generated image]({url})", cid="e2", session_id=session,
+                          principal_id="owner-a", principal_surface="owner", exchange_metadata={"generated_images": [url]})
+    surface = _CHAT_REQUEST_SURFACE.set("owner")
+    principal = _CHAT_REQUEST_PRINCIPAL.set("owner-a")
+    try:
+        first, second = chat_memory_state._load_durable_conversation_exchanges_sync(limit=5, include_terminal_notices=True)
+        assert first["said_after_images"] == {remark["id"]: [url]} and "generated_images" not in first
+        assert first["said_after_ids"] == [remark["id"]]
+        assert second["generated_images"] == [url] and "said_after_images" not in second
+        assert url not in str(chat_memory_state._load_durable_conversation_exchanges_sync(limit=5)[0])
+    finally:
+        _CHAT_REQUEST_PRINCIPAL.reset(principal)
+        _CHAT_REQUEST_SURFACE.reset(surface)
+
+
+@pytest.mark.asyncio
 async def test_work_restore_survives_one_notice_write_failure(store, monkeypatch, tmp_path):
     from hashlib import sha256
     from sqlite3 import OperationalError

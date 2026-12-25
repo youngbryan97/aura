@@ -606,19 +606,22 @@ async def _execute_operation_group(
     # Replay a delivered group as one observation, including a timeout or
     # shortfall alongside the surviving results. No member's arguments are
     # retained as a binding for a future dispatch.
-    metadata = None
+    from core.conversation.generated_images import image_metadata
+
+    images = image_metadata([result.generated_image for _, result in visible if result.complete])
+    metadata: dict[str, Any] = dict(images)
     if pure_inquiry:
         from core.conversation.inquiry_delivery import group_binding
 
         statuses = tuple(output.status for output in outputs) + ("operation_not_reached",) * (len(members) - len(outputs))
         if binding := group_binding(text, statuses):
-            metadata = {"inquiry_binding": binding}
+            metadata["inquiry_binding"] = binding
     await chat_preflight._log_exchange(
         said, text, session_id=scope.session_id, record_experience=False,
         **({"exchange_metadata": metadata} if metadata else {}),
     )
     approval = outputs[-1].approval if outputs else None
-    return observed_capability_response(said, text, status=status, complete=complete, approval=approval)
+    return observed_capability_response(said, text, status=status, complete=complete, approval=approval, data=images or None)
 
 
 async def _compute_from_results(

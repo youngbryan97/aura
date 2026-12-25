@@ -201,8 +201,13 @@ def can_be_taken(steps: Sequence[Step]) -> list[Step]:
 
 def completed_returns(steps: Sequence[Step]) -> Iterator[str]:
     """The saved results of completed steps supported by their prerequisites."""
+    return (step.says for step in completed_steps(steps))
+
+
+def completed_steps(steps: Sequence[Step]) -> Iterator[Step]:
+    """Use the same dependency check for text and attachments."""
     _, settled, _ = _dependency_state(steps)
-    return (step.says for index, step in enumerate(steps) if index in settled)
+    return (step for index, step in enumerate(steps) if index in settled)
 
 
 def _dependency_state(steps: Sequence[Step]) -> tuple[set[int], set[int], set[int]]:

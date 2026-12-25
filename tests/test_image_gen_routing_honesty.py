@@ -65,6 +65,31 @@ class TestImageGenInputShape:
             ImageGenInput(**{"strength": 0.75})
 
 
+def test_picture_delivery_requires_the_return_of_the_matching_skill():
+    from core.conversation.generated_images import generated_image, image_metadata, work_images
+    from core.runtime.skill_contract import SkillExecutionResult, SkillStatus
+
+    url = "/data/generated_images/gen_test_123.png"
+    success = {"type": "image", "ok": True, "url": url, "effect_verified": True}
+    assert generated_image("image_gen", success) == url
+    assert not generated_image("other", success)
+    for change in ({"status": "deferred"}, {"ok": False}, {"skill": "other"}, {"type": "html"},
+                   {"effect_verified": 1}, {"input_dispatched": False}, {"retry_safe": True}):
+        assert not generated_image("image_gen", success | change)
+    for bad in (None, "https://example.org/i.png", "/data/generated_images/gen_a/../b.png", url + "?other",
+                url + "#fragment", url + "\n", url + '.html', url.replace('gen_', 'upload_')):
+        assert not generated_image("image_gen", success | {"url": bad})
+        assert image_metadata([bad]) == {}
+    for name in ("image_gen", "another"):
+        outcome = SkillExecutionResult(name, SkillStatus.SUCCESS_VERIFIED, success,
+                                       receipt_id="one", verification_evidence={"saved": True})
+        assert generated_image("image_gen", outcome) == (url if name == "image_gen" else "")
+    item = {"from_work": True, "work_subject_id": "mine", "id": "one", "generated_images": [url, url]}
+    assert work_images([item], "mine") == {"said_after_images": {"one": [url]}}
+    assert not work_images([item], "other")
+    assert not work_images([item | {"from_work": False}], "mine")
+
+
 @pytest.mark.asyncio
 async def test_save_and_respond_writes_inside_governed_scope(tmp_path, monkeypatch):
     """Live RENDER THIS failure (Jul 2026): every authorization gate passed,

@@ -49,3 +49,16 @@ const richTable = render('  | Measurement | Result |\n  | --- | --- |\n  | Time 
 assert.ok(richTable.includes('<th scope="col">Measurement</th>'));
 assert.ok(richTable.includes('<td><strong>Faster</strong></td>'));
 assert.equal(render('A | B | C\n| --- | --- |\n| value | item |').includes('<table>'), false);
+
+const local = '/data/generated_images/gen_tide.png';
+const markup = '![Generated image](' + local + ')';
+assert.ok(!render(markup).includes('<img'));
+const direct = render(markup, { generatedImages: [local, local] });
+assert.equal((direct.match(/<img /g) || []).length, 1);
+assert.ok(direct.includes('src="' + local + '"') && !direct.includes(markup));
+const work = render('The result is ready.', { generatedImages: [local] });
+assert.ok(work.startsWith('The result is ready.<figure') && work.includes('<img '));
+for (const bad of [null, '//host/file.png', local + '?other', local + '\n', local + '" onload="x',
+                   '/data/generated_images/gen_a/../b.png', 'https://example.org/x.png']) {
+    assert.ok(!render(markup, { generatedImages: [bad] }).includes('<img'));
+}

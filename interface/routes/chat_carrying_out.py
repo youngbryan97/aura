@@ -799,27 +799,37 @@ def resume_held_work(request: Request) -> bool:
 
 async def tell_what_it_came_to(request: Request) -> None:
     """Deliver the recorded result to a conversation currently about the work."""
+    from core.conversation.generated_images import image_metadata
     from core.runtime.tool_result_contracts import literal_tool_output
     from core.understanding.carriers.turning_to_herself import SAYS
-    from core.understanding.steps_of_a_promise import DONE
+    from core.understanding.steps_of_a_promise import completed_steps
 
     if request.deferred_until is not None:
         return
     message = the_message(request)
-    if (request.his and request.conversation != HERSELF and request.stands in {MET, PARTLY}
-            and not request.made.get("told")):
+    steps = tuple(completed_steps(request.steps)) if (
+        request.his and request.conversation != HERSELF and request.stands in {MET, PARTLY}
+    ) else ()
+    if steps and not request.made.get("told"):
         # Only the owner can receive the checked steps, and only in the
         # matching Work exchange. Keep the text out of general grounding.
-        outputs = "\n\n".join(step.says for step in request.steps if step.stands == DONE and step.says)
+        outputs = "\n\n".join(step.says for step in steps if step.says)
         if outputs:
             literal = outputs if len(outputs) <= SAYS else f"{outputs[:SAYS]}…"
             message += f"\n\n{literal_tool_output(literal)}"
     attempt = request.tries[-1] if request.tries else None
     remark_id = ""
+    pictures = {}
     if attempt is not None:
-        occurrence = json.dumps((request.id, dataclasses.asdict(attempt), message), ensure_ascii=False, sort_keys=True)
+        if request.chat_anchor:
+            pictures = image_metadata([step.generated_image for step in steps if step.way == "image_gen"])
+        # Preserve historical text-only occurrence IDs.
+        parts = [request.id, dataclasses.asdict(attempt), message]
+        if pictures:
+            parts.append(pictures)
+        occurrence = json.dumps(parts, ensure_ascii=False, sort_keys=True)
         remark_id = sha256(occurrence.encode()).hexdigest()[:32]
-    await _show_in_its_conversation(message, request, completion_id=remark_id)
+    await _show_in_its_conversation(message, request, completion_id=remark_id, **pictures)
 
 
 def the_message(request: Request) -> str:
@@ -849,7 +859,9 @@ def the_message(request: Request) -> str:
     return "\n\n".join(lines)
 
 
-async def _show_in_its_conversation(message: str, request: Request, *, completion_id: str = "") -> None:
+async def _show_in_its_conversation(
+    message: str, request: Request, *, completion_id: str = "", generated_images: list[str] | None = None,
+) -> None:
     """Keep Work in its own record when the desktop conversation has another subject."""
     from core.conversation.said_unasked import desk_remark_is_current, new_remark_id, prepare_desk_remark, she_said_unasked
     from core.conversation.sitting import bind_desk_conversation, current_desk_conversation
@@ -862,12 +874,15 @@ async def _show_in_its_conversation(message: str, request: Request, *, completio
     if not message:
         return
     anchor = request.chat_anchor if completion_id else None
+    pictures = {}
     at_work = (conversation is not None and conversation.work_subject_id == request.id
                and request.conversation in {line_of(conversation.session_id), HERSELF})
     if anchor is not None:
+        from core.conversation.generated_images import image_metadata
         from interface.routes.chat_unasked import keep_work_result
 
-        if not await keep_work_result(anchor, request.id, message, completion_id):
+        pictures = image_metadata(generated_images)
+        if not await keep_work_result(anchor, request.id, message, completion_id, **pictures):
             return
         if (not at_work or conversation is None or anchor.session_id != conversation.session_id
                 or anchor.exchange_id != conversation.exchange_id or not anchor.belongs_to(conversation.principal)):
@@ -887,5 +902,5 @@ async def _show_in_its_conversation(message: str, request: Request, *, completio
                 or not desk_remark_is_current(conversation.exchange_id, work_subject_id=request.id)):
             return
         publish({"type": "aura_message", "message": message,
-                 "metadata": {"work_asked_for": request.id, "stands": request.stands,
+                 "metadata": {"work_asked_for": request.id, "stands": request.stands, **pictures,
                               "transcript_remark_id": remark_id, "transcript_exchange_id": conversation.exchange_id}})

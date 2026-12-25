@@ -7,7 +7,7 @@
             .replace(/>/g, '&gt;').replace(/\u00a0/g, '&nbsp;');
     }
 
-    function render(t, { desktopControls = false } = {}) {
+    function render(t, { desktopControls = false, generatedImages = [] } = {}) {
         let h = escapeHtml(String(t ?? '').replace(/\r\n?/g, '\n'));
         const blocks = [];
         const structuralBlocks = new Set();
@@ -24,6 +24,23 @@
         };
 
         h = protectMessageCodeBlocks(h, protectBlock, desktopControls);
+
+        // Text (including a model's draft or a pasted URL) cannot create an
+        // attachment. Only the saved image list for this delivery can do so.
+        if (Array.isArray(generatedImages)) {
+            for (const url of new Set(generatedImages)) {
+                if (typeof url !== 'string' || !/^\/data\/generated_images\/gen_[A-Za-z0-9_-]{1,180}\.png$/.test(url)) continue;
+                const figure = protectBlock('<figure class="msg-generated-image">'
+                    + '<a href="' + url + '" target="_blank" rel="noopener noreferrer">'
+                    + '<img decoding="async" src="' + url + '" alt="Generated image">'
+                    + '<span>Open full image</span></a></figure>');
+                const rows = h.split('\n');
+                const row = rows.indexOf('![Generated image](' + url + ')');
+                if (row === -1) rows.push(figure);
+                else rows[row] = figure;
+                h = rows.join('\n');
+            }
+        }
 
         // Keep a source's address in the link rather than in the reading flow.
         h = h.replace(/(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|\[([^\[\]\n]+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/gi,
@@ -235,5 +252,22 @@
         }
     }
 
-    globalThis.AuraChatReading = Object.freeze({ render, scrollRegion });
+    function watchImages(node, resized) {
+        for (const img of node.querySelectorAll('.msg-generated-image img')) {
+            const ready = () => {
+                if (!img.naturalWidth) {
+                    img.hidden = true;
+                    img.nextElementSibling.textContent = 'Image unavailable. Retry opening the saved file.';
+                }
+                resized();
+            };
+            if (img.complete) ready();
+            else {
+                img.addEventListener('load', ready, { once: true });
+                img.addEventListener('error', ready, { once: true });
+            }
+        }
+    }
+
+    globalThis.AuraChatReading = Object.freeze({ render, scrollRegion, watchImages });
 })();

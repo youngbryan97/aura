@@ -13,6 +13,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from core.container import ServiceContainer
+from core.conversation.generated_images import image_metadata
 from core.conversation.said_unasked import is_remark_id
 from core.conversation.sitting import desk_context
 from core.conversation.transcript_scope import desktop_transcript_host
@@ -29,6 +30,7 @@ __all__ = ["_keep_what_she_said_unasked", "_last_said_at", "_said_after"]
 
 async def keep_work_result(
     anchor: WorkChatAnchor, work_id: str, words: str, remark_id: str, *, action_episode: dict[str, Any] | None = None,
+    generated_images: list[str] | None = None,
 ) -> bool:
     """Save delayed Work without inserting it into the conversation on screen."""
     from interface.routes import chat_memory_state as state
@@ -40,6 +42,7 @@ async def keep_work_result(
 
     episode = ActionEpisode.from_dict(action_episode)
     evidence = {"action_episode": episode.to_dict()} if episode and episode.authority_proven else {}
+    evidence.update(image_metadata(generated_images))
     try:
         kept = await run_durable_receipt_io(
             record, session_id=anchor.session_id, principal_digest=anchor.principal_digest,

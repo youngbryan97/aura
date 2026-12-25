@@ -1964,6 +1964,8 @@ function conversationEntriesToMessages(entries) {
             const metadata = withEntryTimestamp(Number(observedAt) > 0 ? { timestamp: observedAt } : {}, entry);
             const remarkId = item?.id || entry.said_after_ids?.[nth];
             if (remarkId) metadata.transcript_remark_id = String(remarkId);
+            const pictures = item?.generated_images || (remarkId && entry.said_after_images?.[remarkId]);
+            if (Array.isArray(pictures)) metadata.generated_images = pictures;
             if (entry.id) {
                 metadata.historyTurnId = `${entry.id}:after:${remarkId || (nth + 1)}`;
                 metadata.historyParentId = String(entry.id);
@@ -3613,6 +3615,7 @@ async function renderChatDeliveryAnswer(item, data) {
     if (data.response_confidence) metadata.responseConfidence = data.response_confidence;
     // A file the turn wrote out of her reply is shown beneath her words.
     if (data.saved_file) metadata.savedFile = String(data.saved_file);
+    if (!notice && Array.isArray(data.data?.generated_images)) metadata.generated_images = data.data.generated_images;
     await appendMsg(role, notice ? String(data.notice) : data.response, false, metadata, formed || whereItsReplyGoes(messages, user));
     if (!notice) dismissSupersededChatNotice(messages, exchangeId, identity);
     discardChatDraft(item);
@@ -7159,9 +7162,9 @@ $('chat-form').onsubmit = async e => {
     if (requestPromise) await requestPromise;
 };
 
-function renderMessageMarkdown(text, isHtml = false) {
+function renderMessageMarkdown(text, isHtml = false, generatedImages = []) {
     if (isHtml) return text;
-    return globalThis.AuraChatReading?.render(text, { desktopControls: true })
+    return globalThis.AuraChatReading?.render(text, { desktopControls: true, generatedImages })
         ?? `<span class="msg-literal">${escHtml(text)}</span>`;
 }
 
@@ -7216,7 +7219,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
 
     const render = role === 'user'
         ? (t) => `<span class="msg-literal">${escHtml(t)}</span>`
-        : (t) => renderMessageMarkdown(t, isHtml);
+        : (t) => renderMessageMarkdown(t, isHtml, isAura ? metadata.generated_images : []);
 
     // Build thought toggle HTML if thought metadata is present
     const thoughtHtml = (() => {
@@ -7264,6 +7267,11 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
             renderBindingReply(div, metadata.bindingReplyTo);
         }
         div.classList.remove('typing');
+        if (isAura && metadata.generated_images?.length) {
+            globalThis.AuraChatReading?.watchImages(div, () => {
+                if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
+            });
+        }
         if (!state.userScrolledUp) messages.scrollTop = messages.scrollHeight;
     };
 
@@ -7272,6 +7280,7 @@ async function appendMsg(role, text, isHtml = false, metadata = {}, beforeNode =
         // A card is laid out by its parts; typing out the joined string first
         // and then swapping in the card is the flicker it exists to remove.
         && !narrated
+        && !metadata.generated_images?.length
         && !/```(?:mermaid|aura-plot|aura-policy)|^\|.+\|\s*$/m.test(text)
         && text.length > 5
         && !isHtml

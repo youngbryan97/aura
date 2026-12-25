@@ -40,6 +40,7 @@ import re
 from core.runtime.errors import describe_error, record_degradation
 from core.utils.injected_blocks import stamp_runtime_payload
 from core.conversation.delivered_history import delivered_history_metadata
+from core.conversation.generated_images import image_metadata, work_images
 from core.conversation.said_unasked import is_remark_id
 from core.conversation.said_unasked import keep_with_identity as _keep_with
 import threading
@@ -2126,6 +2127,9 @@ def _load_durable_conversation_exchanges_sync(
                 continue
             remark = {"id": nth if valid_remark_id else "", "words": content, "at": at,
                       "from_work": row.get("origin") == WORK_ORIGIN,
+                      **(image_metadata(metadata.get("generated_images")) if include_terminal_notices
+                         and principal_surface == "owner" and isinstance(metadata, dict)
+                         and metadata.get("work_result_notice") is True else {}),
                       "work_subject_id": metadata.get("work_subject_id") if isinstance(metadata, dict) else None,
                       "action_episode": metadata.get("action_episode") if isinstance(metadata, dict) else None}
             if valid_remark_id:
@@ -2223,6 +2227,7 @@ def _load_durable_conversation_exchanges_sync(
                         "said_after": [remark["words"] for remark in work_results],
                         "said_after_ids": [remark["id"] for remark in work_results],
                         "said_after_at": [remark["at"] for remark in work_results],
+                        **work_images(work_results, work_subject_id),
                         **({"binding_reply_to": user_row["binding_reply_to"]} if user_row.get("binding_reply_to") else {}),
                     } if include_terminal_notices else {}),
                 }))
@@ -2232,6 +2237,10 @@ def _load_durable_conversation_exchanges_sync(
             reader=(str(state.get("session_id") or "")[:64], principal_id, principal_surface, str(user_row.get("content") or "").strip()),
         )
         work_subject_id = metadata.get("work_subject_id")
+        if (include_terminal_notices and principal_surface == "owner" and aura_row.get("revision", 1) == 1
+                and isinstance(source := aura_row.get("metadata"), dict)):
+            metadata.update(image_metadata(source.get("generated_images")))
+            metadata.update(work_images(remarks, work_subject_id))
         work_notices = [remark for remark in remarks if remark["from_work"]]
         dialogue = [remark for remark in remarks if not remark["from_work"]]
         candidates.append(

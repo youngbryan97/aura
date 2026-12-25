@@ -234,10 +234,16 @@
     return awaitDelivery(item);
   }
 
-  function bubble(text, kind) {
+  function bubble(text, kind, generatedImages) {
     const node = document.createElement("div");
     node.className = `msg ${kind}`;
-    node.textContent = text;
+    const reading = globalThis.AuraChatReading;
+    if (kind === "her" && reading && Array.isArray(generatedImages) && generatedImages.length) {
+      node.innerHTML = reading.render(text, { generatedImages });
+      reading.watchImages(node, () => {
+        if (node === log.lastElementChild) log.scrollTop = log.scrollHeight;
+      });
+    } else node.textContent = text;
     log.appendChild(node);
     log.scrollTop = log.scrollHeight;
     return node;
@@ -316,7 +322,8 @@
       // An empty reply is reported as one. Rendering nothing would leave the
       // window looking like the message was never sent, and the person would
       // send it again.
-      bubble(reply || noticeText(data) || "Aura completed the turn without a deliverable reply.", reply ? "her" : "err");
+      bubble(reply || noticeText(data) || "Aura completed the turn without a deliverable reply.",
+        reply ? "her" : "err", replyEnvelope(data).data?.generated_images);
       clearPending(item.key);
     } catch (error) {
       // The failure is shown in the transcript rather than swallowed: a
@@ -396,11 +403,12 @@
     for (const entry of recent) {
       if (!entry || typeof entry !== "object") continue;
       if (typeof entry.user === "string" && entry.user.trim()) bubble(entry.user, "me");
-      if (typeof entry.aura === "string" && entry.aura.trim()) bubble(entry.aura, "her");
-      for (const item of Array.isArray(entry.said_after) ? entry.said_after : []) {
+      if (typeof entry.aura === "string" && entry.aura.trim()) bubble(entry.aura, "her", entry.metadata?.generated_images);
+      for (const [index, item] of (Array.isArray(entry.said_after) ? entry.said_after : []).entries()) {
         const words = String(item && typeof item === "object" ? item.words || "" : item || "").trim();
         if (words) {
-          bubble(words, "her");
+          const id = item?.id || entry.said_after_ids?.[index];
+          bubble(words, "her", item?.generated_images || (id && entry.said_after_images?.[id]));
           shown.add(words);
         }
       }
@@ -437,7 +445,8 @@
         busy(true);
         const recovered = await sendDurably(pending);
         const reply = replyText(recovered);
-        bubble(reply || noticeText(recovered) || "Aura completed the recovered turn without a deliverable reply.", reply ? "her" : "err");
+        bubble(reply || noticeText(recovered) || "Aura completed the recovered turn without a deliverable reply.",
+          reply ? "her" : "err", replyEnvelope(recovered).data?.generated_images);
         clearPending(pending.key);
       }
     } catch (error) {

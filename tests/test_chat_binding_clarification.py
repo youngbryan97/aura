@@ -3155,13 +3155,14 @@ async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt
     registration = _registration(ImageGenSkill, "read_write_artifacts")
     monkeypatch.setattr(invoking_herself, "discoverable_skills", lambda: {registration.name: registration})
     calls = []
+    logged = []
 
     async def dispatch(name, arguments, **_context):
         calls.append((name, arguments))
         return {"ok": True, "type": "image", "effect_verified": True, "url": "/data/generated_images/gen_fixture.png"}
 
     async def log_exchange(*_args, **_kwargs):
-        return None
+        logged.append(_kwargs.get("exchange_metadata"))
 
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
@@ -3171,6 +3172,8 @@ async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt
         )
     payload = json.loads(response.body)
     assert payload["response"] == "![Generated image](/data/generated_images/gen_fixture.png)"
+    assert payload["data"] == {"generated_images": ["/data/generated_images/gen_fixture.png"]}
+    assert logged == [payload["data"]]
     assert payload["live_turn_contract"]["semantic_completion_satisfied"]
     name, arguments = calls.pop()
     assert name == registration.name
@@ -3180,6 +3183,40 @@ async def test_visual_artifact_uses_a_proved_subject_and_the_saved_image_receipt
     assert bind_exact_literal_action(ImageGenInput, "Make a picture with seed 41 of a castle at dusk.")[0] == {
         "prompt": "a castle at dusk", "seed": 41,
     }
+
+
+@pytest.mark.asyncio
+async def test_owner_picture_replays_the_saved_reference_without_remaking_it(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from core.skills.image_gen import ImageGenSkill
+    from interface.routes import chat, chat_capability_inventory, chat_delivery, chat_memory_state, chat_preflight
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    log = []
+    for module in (chat, chat_preflight, chat_delivery, chat_memory_state):
+        monkeypatch.setattr(module, "_conversation_log", log)
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("generation")))
+    _registry(monkeypatch, _registration(ImageGenSkill, "read_write_artifacts"))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *_args, **_kwargs: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **_kwargs: SimpleNamespace(verdict=Verdict.APPROVE)))
+    url = "/data/generated_images/gen_lantern.png"
+    dispatch = AsyncMock(return_value={"ok": True, "type": "image", "url": url, "effect_verified": True})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex}, client=SimpleNamespace(host="test"))
+    body = chat.ChatRequest(message="Create an image of a lantern in watercolor style.", session_id=uuid4().hex)
+    for replay in (False, True):
+        payload = json.loads((await chat.api_chat(body, request, None, None)).body)
+        assert payload.get("data") == {"generated_images": [url]}, payload
+        assert payload["delivery_replayed"] is replay and url in payload["response"]
+        assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert dispatch.await_count == 1
+    assert chat_memory_state._conversation_log[-1]["metadata"]["generated_images"] == [url]
 
 
 @pytest.mark.asyncio

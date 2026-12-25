@@ -128,10 +128,12 @@ def _to_be_done(request: Request, step: Step) -> str:
 async def _take(request: Request, step: Step) -> Mapping[str, Any] | None:
     """Take one step: turn to one part of herself for it, and keep how it then stands."""
     from core.cognition.invoking_herself import Concern, came_of, invoked
+    from core.conversation.generated_images import generated_image
     from core.skills.action_scope import within_scope
     from core.understanding.her_model_between_turns import nobody_waiting
 
     ledger = get_requests_of_her()
+    step.generated_image = ""
 
     async def begins(_skill: str, does: str) -> None:
         step.stands, step.reaches = BEGUN, not within_scope(does, NO_MORE_THAN)
@@ -158,6 +160,19 @@ async def _take(request: Request, step: Step) -> Mapping[str, Any] | None:
         step.way = turned.way
     started_effect = step.stands == BEGUN and step.reaches
     done, says = _settled_return(returned, effect_started=started_effect)
+    if done and step.way == "image_gen":
+        from core.brain.inference_gate import _what_a_tool_returned
+        from core.runtime.skill_contract import SkillExecutionResult
+
+        # A summary alone cannot settle the picture. An apparently successful
+        # save without a usable receipt cannot safely be repeated either.
+        if not (picture := generated_image(step.way, returned)):
+            done = None
+        else:
+            if request.his and request.conversation != HERSELF:
+                step.generated_image = picture
+            if isinstance(returned, SkillExecutionResult):
+                says = _what_a_tool_returned(returned.output)
     measured = None
     deferral = None if turned is None else turned.deferral
     if deferral is None and undispatched_tool_deferral(returned):
