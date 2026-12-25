@@ -11,6 +11,12 @@ from tools import run_g12_whole as arm
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture(autouse=True)
+def _a_cool_host(monkeypatch) -> None:
+    """How warm the machine is that runs these is no part of them: on a warm one, every question asked here was rested before."""
+    monkeypatch.setattr(arm, "held_back_for_heat", lambda: 0)
+
+
 def _cases(n: int) -> list[dict[str, object]]:
     return [{"benchmark": benchmark, "id": f"{benchmark}-{at}", "group": f"task {at % 5}", "truth": "4", "request": f"{at}?"}
             for benchmark in ("math500", "ifbench", "bbeh") for at in range(n)]
@@ -245,6 +251,8 @@ def test_the_host_is_left_to_cool_only_where_it_is_held_back_and_no_longer_than_
 
 
 def test_a_host_that_cannot_say_is_not_waited_for(monkeypatch) -> None:
+    monkeypatch.undo()
+
     def no_such_command(*_args, **_kwargs):
         raise FileNotFoundError("notifyutil")
 
