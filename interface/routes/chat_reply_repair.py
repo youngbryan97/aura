@@ -556,7 +556,8 @@ async def _repair_final_degraded_reply_assessment_reasons(
 ) -> Any:
     from .chat import _build_grounded_self_process_repair_reply
     assessment_reasons = set(getattr(assessment, "reasons", ()) or ())
-    if _is_simple_affect_check_request(user_message):
+    # Where only her own words are served, a text of the runtime's in their place ends the turn with nothing sent.
+    if not desktop_cognitive_engine_required and _is_simple_affect_check_request(user_message):
         self_condition_repair = _build_grounded_self_condition_reply(user_message)
         if self_condition_repair:
             condition_assessment = (

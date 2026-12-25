@@ -3662,9 +3662,13 @@ def is_self_condition_turn(user_message: Any) -> bool:
     """
 
     text = _normalize(user_message)
-    if not text or _SELF_CONDITION_NON_WELFARE_RE.search(text):
+    if not text or _SELF_CONDITION_NON_WELFARE_RE.search(text) or not _SELF_CONDITION_RE.search(text):
         return False
-    return bool(_SELF_CONDITION_RE.search(text))
+    # LIVE 24 December 2026: a counting problem had two such words in what it told, and her answer to it was replaced by
+    # how she feels. Where a message asks for something, it is about her condition only if what it asks is.
+    from core.language.asking_clauses import asking_clauses
+    asked = [_normalize(clause) for clause in asking_clauses(str(user_message))]
+    return not asked or any(_SELF_CONDITION_RE.search(clause) for clause in asked)
 
 
 def is_casual_conversational_turn(user_message: Any) -> bool:

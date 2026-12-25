@@ -135,3 +135,27 @@ def test_a_story_told_as_it_happens_is_a_story():
 def test_what_somebody_wants_now_is_put_to_her_wherever_it_stands(message):
     said = message.split(". ")[1]
     assert said in what_is_put_to_her(message)
+
+
+@pytest.mark.parametrize("message, about_her", [
+    ("I packed three lamps and a kettle. My aunt, feeling better by then, gave me two more lamps. How many lamps do I have?", False),
+    ("My brother asked me, are you okay, and I dropped four of the nine plates. How many plates are left?", False),
+    ("Are you okay though?", True),
+    ("You okay", True),
+    ("I got the job. How are you feeling after that?", True),
+    ("How are you feeling, and how many lamps are left?", True),
+])
+def test_a_question_is_about_her_condition_only_where_that_is_what_it_asks(message, about_her):
+    from core.conversation.response_reliability import is_self_condition_turn
+
+    assert is_self_condition_turn(message) is about_her
+
+
+async def test_her_answer_is_not_replaced_by_how_she_feels(monkeypatch):
+    """At the desktop only her own words are served, so a text of the runtime's put in their place sends nothing at all."""
+    from interface.routes import chat_reply_repair
+
+    monkeypatch.setattr(chat_reply_repair, "_build_grounded_self_condition_reply", lambda _message: "I feel settled.")
+    left = await chat_reply_repair._repair_final_degraded_reply_assessment_reasons(
+        None, None, True, [], "There are five lamps.", "", "Are you okay?")
+    assert left is chat_reply_repair._FALL_THROUGH or "settled" not in str(left[0])
