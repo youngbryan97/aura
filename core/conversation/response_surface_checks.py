@@ -646,6 +646,9 @@ def ends_on_its_answer(reply_text: str) -> bool:
     said = re.fullmatch(r"[^\n:]*?\w(?:\s+is\b\s*:?|\s*:)[\s*_`]*(?P<value>[^\s*_`].*?)[\s*_`]*", lines[-1].strip(" \t*_`")) if len(lines) > 1 else None
     if said is None or len(lines[-1].split()) >= _WORDS_OF_PROSE or said["value"].endswith((",", ":", ";", "-", "—")):
         return False
+    # A line that opens a quotation and does not close it was cut in the middle of what it quotes. 6" is a measure.
+    if len(re.findall(r'(?<![\d\\])"', lines[-1])) % 2 or lines[-1].count("“") > lines[-1].count("”"):
+        return False
     last = said["value"].split()[-1]
     return not last.isalpha() or not last.islower() or last not in _INCOMPLETE_TAIL_WORDS
 
