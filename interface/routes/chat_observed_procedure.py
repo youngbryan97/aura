@@ -10,6 +10,7 @@ from sqlite3 import Error as SqliteError
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
+from core.learning.passage_procedure import PASSAGE_SCHEMA, passage_inputs, passage_key
 from core.learning.prose_observations import valid_label
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
@@ -80,7 +81,11 @@ def _result_key(owner: str, result: str) -> str:
 
 def _belongs_to(owner: str, family: str, recipe: dict[str, Any]) -> bool:
     reference = recipe.get("receipt_sha256")
-    return isinstance(reference, str) and family == _key(owner, reference)
+    examples = recipe.get("examples")
+    # This index supplies named connections only. Positions in an unnamed
+    # passage cannot stand in for roles in another saved computation.
+    return (isinstance(reference, str) and family == _key(owner, reference)
+            and isinstance(examples, dict) and examples.get("schema") != PASSAGE_SCHEMA)
 
 
 def _candidate_procedures(owner: str, source: str) -> tuple[dict[str, Any], ...]:
@@ -141,12 +146,35 @@ def _open(text: str, *, deferred: bool = False) -> OperationOutput:
     return OperationOutput(text, status=status, computation_deferred=deferred)
 
 
+def _passage_index(owner: str, form: str) -> str:
+    return canonical_request_hash({"owner": owner, "question_form": form})
+
+
+def _matching_passages(owner: str, form: str, question: str) -> tuple[dict[str, Any], ...]:
+    def compatible(recipe: dict[str, Any]) -> bool:
+        examples = recipe.get("examples")
+        if not isinstance(examples, dict) or examples.get("schema") != PASSAGE_SCHEMA:
+            return False
+        try:
+            passage_inputs(question, examples)
+        except (TypeError, ValueError, KeyError):
+            return False
+        return True
+
+    return _memory().analogues("", _passage_index(owner, form), limit=2, compatible=compatible)
+
+
 async def _keep_checked_rule(owner: str, artifact: dict[str, Any]) -> bool:
-    result_name = artifact["examples"]["outcome"]
+    examples = artifact["examples"]
+    if examples["schema"] == PASSAGE_SCHEMA:
+        if not (form := passage_key(examples["example"])):
+            return False
+        structure = _passage_index(owner, form)
+    else:
+        structure = _result_key(owner, examples["outcome"])
     try:
         return await run_blocking_io(
-            lambda: _memory().keep(_key(owner, artifact["receipt_sha256"]), artifact,
-                                   structure=_result_key(owner, result_name)),
+            lambda: _memory().keep(_key(owner, artifact["receipt_sha256"]), artifact, structure=structure),
             timeout_s=0.75,
         )
     except (OSError, SqliteError, TimeoutError):
@@ -229,6 +257,14 @@ async def _compute(
         text = f"{subject} computes {value} for these inputs."
         if not artifact["input_previously_checked"]:
             text += " This case is a prediction from the procedure. Its outcome hasn't been observed."
+    elif artifact["examples"]["schema"] == PASSAGE_SCHEMA:
+        if not await _keep_checked_rule(owner, artifact):
+            return _open("The procedure passed its checks, but I couldn't confirm it was kept.")
+        count = len(artifact["check_receipts"])
+        example = artifact["examples"]["example"]
+        text = (f"I kept the calculation and its wording. It reproduced the training cases and all "
+                f"{count} distinct check cases. Keep the same setting and change the inputs in a question "
+                f"like this one.\n\n{example}\n\nThe precise reference is `{receipt_id}`.")
     else:
         if not (names := artifact["examples"].get("fields")):
             return _open("Name each input and the outcome in the observations so the procedure can be applied.")
@@ -431,11 +467,27 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
     browser_request = _LEARN_BROWSER.fullmatch(said.strip())
     asked = read_procedure_request(said)
     previous = asked is None and _KEEP_PREVIOUS.fullmatch(" ".join(said.split())) is not None
-    if asked is None and not previous and file_request is None and browser_request is None:
-        return None
     if (scope := current_shared_past_scope()) is None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    if asked is None and not previous and file_request is None and browser_request is None:
+        if not (form := passage_key(said)):
+            return None
+        try:
+            matches = await run_blocking_io(_matching_passages, owner, form, said, timeout_s=0.75)
+        except (OSError, SqliteError, TimeoutError):
+            return None
+        if not matches:
+            return None
+        if len(matches) != 1:
+            result = _open("Several kept calculations fit this question. Which reference should I use?")
+            return await _deliver_source_computation(said, result, "the saved calculations", scope.session_id)
+        reference = matches[0].get("receipt_sha256")
+        if not isinstance(reference, str) or not re.fullmatch(r"[0-9a-f]{64}", reference):
+            return None
+        # The index can nominate a reference only. Reopen it under this
+        # owner's key in _compute, and recheck the entire new case there.
+        asked = ProcedureRequest(said, reference)
     if file_request is not None:
         result = await _learn_from_file(said, file_request["source"], owner)
         return await _deliver_source_computation(said, result, "the measured examples read from the file", scope.session_id)

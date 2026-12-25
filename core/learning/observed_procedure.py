@@ -30,6 +30,7 @@ from core.learning.object_observations import (
     reindex_objects,
     validate_object_examples,
 )
+from core.learning.passage_procedure import PASSAGE_SCHEMA, passage_inputs, verify_passage
 from core.learning.procedure_induction import Instruction, ProcedureInducer, Program, TaskInstance
 from core.learning.prose_observations import (
     NamedValues,
@@ -193,6 +194,8 @@ def _partitions(examples: Any) -> tuple[tuple[TaskInstance, ...], tuple[TaskInst
                 or not all(valid_label(label) for label in labels) or labels != sorted(set(labels))
                 or not valid_label(outcome) or outcome in labels):
             raise ValueError("The observation names must be distinct and ordered.")
+    elif schema == PASSAGE_SCHEMA:
+        verify_passage(examples)
     elif schema != EXAMPLES_SCHEMA or examples.keys() != {"schema", "support", "checks"}:
         raise ValueError("The source needs a procedure example document.")
     support, checks = _rows(examples["support"]), _rows(examples["checks"])
@@ -416,6 +419,9 @@ def _transfer_candidate(
 def _reusable_program(
     examples: dict[str, Any], support: tuple[TaskInstance, ...], priors: tuple[dict[str, Any], ...],
 ) -> tuple[Program, str, dict[str, Any]] | None:
+    if examples["schema"] == PASSAGE_SCHEMA:
+        # Anonymous column numbers provide no shared semantic role across procedures.
+        return None
     fields = tuple(examples.get("fields", ()))
     outcome = examples.get("outcome")
     parents = replay_parents(priors)
@@ -656,6 +662,12 @@ def matches_application_inputs(artifact: dict[str, Any], values: NamedValues | L
 
 
 def _read_source(text: str, *, apply: bool, retained_artifact: dict[str, Any] | None) -> Any:
+    if apply and isinstance(retained_artifact, dict):
+        saved = retained_artifact.get("examples")
+        if isinstance(saved, dict) and saved.get("schema") == PASSAGE_SCHEMA:
+            # A positional JSON vector would skip all the fixed conditions.
+            inputs = passage_inputs(text, saved)
+            return {"schema": APPLICATION_SCHEMA, "artifact": retained_artifact, "inputs": list(inputs)}
     try:
         request = json.loads(text, object_pairs_hook=_unique_object)
     except json.JSONDecodeError:

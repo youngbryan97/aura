@@ -54,6 +54,8 @@ on:
       - core/learning/observed_procedure.py
       - core/learning/prose_observations.py
       - core/learning/repeated_observations.py
+      - core/learning/passage_procedure.py
+      - tests/test_passage_procedure.py
       - core/learning/observation_pairs.py
       - core/voice/duplex/spoken_form.py
       - core/utils/english_cardinals.py
@@ -152,7 +154,7 @@ jobs:
         run: |
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
-            tests/test_prose_observations.py tests/test_count_relations.py tests/test_procedure_connections.py \
+            tests/test_prose_observations.py tests/test_passage_procedure.py tests/test_count_relations.py tests/test_procedure_connections.py \
             tests/test_transition_account.py tests/test_paired_wording.py tests/test_parallel_wording.py tests/test_constrained_wording.py tests/test_number_wording.py tests/test_unique_correspondence.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash

@@ -136,6 +136,24 @@ The check establishes consistency with those assumptions. It cannot
 verify what happened in the environment.
 [Constraint and replay checks](../tests/test_constrained_wording.py)
 
+### December 24 keeping calculations from repeated passages
+
+When a question identifies a missing quantity in a recurring passage,
+the owner can ask Aura to keep the rule without naming any fields.
+The training cases alone must identify the varying positions. At least
+two separate observations check the computation. The saved example uses
+the first training case with a blank for its result. The forecast and
+its new inputs stay out of the stored measurements.
+
+In another conversation the same owner can ask a new question with the
+same wording. Aura rechecks the wording, the fixed settings and the
+computation. Two matching procedures require an explicit reference.
+Anonymous positions cannot supply named inputs to other plans. This
+supports recurring whole-number questions, including spoken numbers
+on reuse. A new sentence structure still needs separate evidence.
+[Passage replay](../tests/test_passage_procedure.py) ·
+[Owner chat](../tests/test_passage_procedure_chat.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

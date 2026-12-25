@@ -1,0 +1,81 @@
+"""Check the owner and the exact question before reusing a learned passage."""
+
+import json
+import re
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from tests.test_chat_observed_procedure import scoped_turn
+from tests.test_passage_procedure import QUESTION, REPEATED, SPOKEN, acquire
+
+
+@pytest.mark.asyncio
+async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(tmp_path, monkeypatch):
+    from core.ethics.conscience import Verdict
+    from core.security.defensive_runtime import IngressDecision
+    from interface.routes import chat
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat, "read_what_this_turn_asks", AsyncMock(side_effect=AssertionError("reached generation")))
+    monkeypatch.setattr("core.security.defensive_runtime.inspect_chat_ingress",
+                        lambda *a, **kw: IngressDecision(allowed=True))
+    monkeypatch.setattr("core.ethics.conscience.get_conscience",
+                        lambda: SimpleNamespace(evaluate=lambda **kw: SimpleNamespace(verdict=Verdict.APPROVE)))
+
+    async def ask(text, session):
+        request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex}, client=SimpleNamespace(host="test"))
+        response = await chat.api_chat(chat.ChatRequest(message=text, session_id=session), request, None, None)
+        result = json.loads(response.body)
+        assert result["live_turn_contract"]["model_generation_used"] is False, result
+        assert result["status"] == "native_problem_checked", result
+        return result["response"]
+
+    session = uuid4().hex
+    assert "yielded 72." in await ask(REPEATED, session)
+    kept = await ask("Keep that rule.", session)
+    assert "2 distinct check cases" in kept and "2 molds" in kept
+    assert "8 molds" not in kept
+    reference = re.search(r"[0-9a-f]{64}", kept)[0]
+    assert "computes 52" in await ask(QUESTION, uuid4().hex)
+    assert "computes 52" in await ask(SPOKEN, uuid4().hex)
+    result = await ask(f"Apply procedure {reference} to {QUESTION}", uuid4().hex)
+    assert "computes 52" in result and "prediction" in result
+
+
+@pytest.mark.asyncio
+async def test_lookup_keeps_settings_and_owners_separate_and_refuses_rival_rules(tmp_path, monkeypatch):
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from interface.routes import chat_observed_procedure as route
+    from interface.routes import chat_preflight
+
+    monkeypatch.setenv("AURA_STATE_ROOT", str(tmp_path))
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    owner = canonical_request_hash({"principal": "a", "surface": "owner"})
+    first = acquire(REPEATED)
+    assert await route._keep_checked_rule(owner, first)
+
+    async def ask(text, who="a"):
+        with scoped_turn(who, uuid4().hex):
+            response = await route.run_chat_procedure(text)
+        return json.loads(response.body) if response else None
+
+    assert await ask(QUESTION, "b") is None
+    assert await ask(QUESTION.replace("room 9", "room 5")) is None
+    assert await ask("Just kidding, " + QUESTION) is None
+    assert await ask('Mira asked: "' + QUESTION + '"') is None
+    assert "computes 52" in (await ask(QUESTION))["response"]
+    other = acquire(REPEATED.replace("room 9", "room 5"))
+    assert await route._keep_checked_rule(owner, other)
+    assert "computes 52" in (await ask(QUESTION))["response"]
+    rival = acquire(REPEATED.replace("10 tiles", "7 tiles").replace("12 tiles", "7 tiles")
+                    .replace("21 tiles", "10 tiles").replace("30 tiles", "11 tiles"))
+    assert await route._keep_checked_rule(owner, rival)
+    result = await ask(QUESTION)
+    assert result["status"] == "native_problem_unresolved" and "reference" in result["response"]
+    for rule, answer in ((first, 52), (rival, 17)):
+        request = f'Apply procedure {rule["receipt_sha256"]} to {QUESTION}'
+        assert f"computes {answer}" in (await ask(request))["response"]
+        assert (await ask(request, "b"))["status"] == "native_problem_unresolved"

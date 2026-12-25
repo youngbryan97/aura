@@ -169,12 +169,14 @@ def procedure_examples_from_prediction(text: str) -> dict[str, Any]:
     """Train on supplied measurements from the checked request. Omit its forecast."""
     from core.learning.object_forecast import read_object_forecast
     from core.learning.observed_procedure import partition_named_rows
+    from core.learning.passage_procedure import passage_examples
 
     if forecast := read_object_forecast(text):
         return forecast.examples
     reading = _read_question(text)
-    if (reading.reference or (reading.passage and not reading.passage.roles)
-            or not valid_label(reading.target) or not all(map(valid_label, reading.fields))):
+    if not reading.reference and reading.passage and not reading.passage.roles:
+        return passage_examples(text, reading.passage)
+    if reading.reference or not valid_label(reading.target) or not all(map(valid_label, reading.fields)):
         raise ValueError("The reading needs one set of measured inputs and a named outcome.")
     fields = tuple(sorted(reading.fields))
     order = tuple(reading.fields.index(name) for name in fields)
