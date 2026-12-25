@@ -62,6 +62,10 @@ _ARRIVAL = re.compile(
     re.IGNORECASE,
 )
 _INVENTORY = re.compile(rf"only (?P<items>{_LIST})\.?", re.IGNORECASE)
+_TRIAL_LOG = re.compile(
+    r"(?:my (?:trial (?:log|notes|records)|recorded trials)|I (?:logged|recorded) these trials)\s*:\s*",
+    re.IGNORECASE,
+)
 
 
 def possible_trial_reply(text: str) -> bool:
@@ -201,6 +205,23 @@ def _sentences(text: str) -> tuple[str, ...]:
     return tuple(sentences)
 
 
+def _logged_wording(
+    inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
+) -> LearnedWording:
+    from core.learning.constrained_wording import infer_record_fields
+
+    choices: dict[str, set[str]] = {}
+    for inventory in inventories:
+        state, actions = inventory.state, set(inventory.actions)
+        if state in stopped or len(actions) != len(inventory.actions) or choices.setdefault(state, actions) != actions:
+            raise ValueError("The control inventories disagree.")
+    legal = {(place, action) for place, actions in choices.items() for action in actions}
+    return infer_record_fields(
+        {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped},
+        {("before", "action"): legal}, records,
+    )
+
+
 def _read_trials(
     sentences: tuple[str, ...], *, start: str, goal: str,
 ) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
@@ -213,10 +234,16 @@ def _read_trials(
     outcomes = []
     examples = []
     unknown = []
+    log = False
     explanation = ""
     wording = None
     for sentence in sentences:
-        if match := _AVAILABLE.fullmatch(sentence):
+        if header := _TRIAL_LOG.match(sentence):
+            if log or observed or unknown or not sentence.endswith("."):
+                return None
+            log = True
+            unknown.append(sentence[header.end():-1])
+        elif match := _AVAILABLE.fullmatch(sentence):
             state = _label(match["state"])
             items = [_label(item[0]) for item in _TOKEN.finditer(match["items"])]
             inventories.append(ActionInventoryObservation(state=state, actions=items))
@@ -249,7 +276,16 @@ def _read_trials(
     if examples or unknown:
         controls = {item for reading in inventories for item in reading.actions}
         controls.update(trial.action for trial in observed)
-        if examples:
+        if log:
+            # Later, fully worded answers to a gap are observations only.
+            # They cannot participate in choosing the log's field order.
+            if examples or start not in stopped | {item.state for item in inventories}:
+                return None
+            wording = _logged_wording(inventories, stopped, unknown)
+            explanation = ("I assumed each log entry describes one trial in the same order. "
+                           "Only one order fits the available controls in the first two entries. "
+                           "I checked that order against the remaining entries. ")
+        elif examples:
             wording = learn_wording(("before", "action", "after"), examples)
             wording.require_asserted()
             explanation = f"I inferred this from {len(examples) - 1} paired trials and checked it on another. "
@@ -276,7 +312,8 @@ def _read_trials(
                 return None
             observed.append(trial)
         order = ", ".join(role for _, role, _ in wording.bindings)
-        explanation = f"The changing words give {order}, in that order. " + explanation
+        subject = "fields" if log else "changing words"
+        explanation = f"The {subject} give {order}, in that order. " + explanation
     if not observed:
         return None
     # Being asked to reach a label cannot supply an observation of a

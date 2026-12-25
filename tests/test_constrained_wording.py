@@ -1,0 +1,135 @@
+"""Induction without translations. The request supplies no field order."""
+
+from itertools import permutations, product
+
+import pytest
+
+from core.cognition.transition_account import decode_account, learned_trial_reply
+from core.cognition.worked_apart import passes_required_replay, settle_transition_account
+from core.learning.constrained_wording import infer_record_fields
+
+SETUP = (
+    'At “idle” I could only “arm” or “mute”. At “armed” I could only “take”. '
+    'At “captured” I could only “save”. At “silent” the trial ended. At “stored” the trial ended. '
+)
+ROWS = [("idle", "arm", "armed"), ("armed", "take", "captured"),
+        ("idle", "mute", "silent"), ("captured", "save", "stored")]
+QUESTION = 'Can I guarantee reaching “stored” from “idle”?'
+
+
+def line(row, order=(2, 0, 1)):
+    return "welp, {} offa {} w/ {}.".format(*(row[i] for i in order))
+
+
+def report(order=(2, 0, 1), rows=ROWS):
+    return SETUP + "My trial notes: " + " ".join(line(row, order) for row in rows) + " " + QUESTION
+
+
+@pytest.mark.parametrize("order", permutations(range(3)))
+def test_field_order_from_inventory_only(order):
+    text = report(order)
+    spec, reading = decode_account(text)
+    assert [(item.before, item.action, item.after) for item in spec.observations] == ROWS
+    assert "first two" in reading and "assumed" in reading and "remaining" in reading
+    source = {"text": text}
+    result = settle_transition_account(source)
+    assert result[3]["status"] == "proved" and "guarantees reaching" in result[1]
+    assert "aura-policy" in result[2] and passes_required_replay("finite transition account", source, result)
+    different = text.replace("reaching “stored”", "reaching “silent”")
+    assert decode_account(different)[0].observations == spec.observations
+    assert not passes_required_replay("finite transition account", {"text": different}, result)
+
+
+def test_refuse_to_use_later_entries_or_a_goal_to_break_a_tie():
+    # The first two could be read backwards. The third would break the tie.
+    text = report().replace('“arm” or “mute”', '“arm”, “take” or “mute”').replace(
+        'only “take”', 'only “take” or “arm”').replace('only “save”', 'only “save” or “take”')
+    assert decode_account(text) is None
+    assert settle_transition_account({"text": text})[3]["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("change", [
+    ("My trial notes: ", ""), ("My trial notes: ", "His trial notes: "),
+    ("My trial notes: ", "Suppose these were my trial notes: "),
+    ("welp,", "Just kidding,"),
+    ("offa", "not offa"), ("offa", "might be offa"), ("offa", "if"),
+    ("welp, silent offa idle w/ mute", "welp, silent offa idle w/ take"),
+    ("welp, silent offa idle w/ mute", "welp, armed offa idle w/ arm"),
+    ("welp, silent offa idle w/ mute", "welp, silent offa idle w/ mute and delete it"),
+    ("welp, stored", "welp, lost"), ("welp, stored", "well, stored"),
+    ("At “captured” I could only “save”. ", ""),
+    ("At “idle”", "At “idle” I could only “take”. At “idle”"),
+    ("At “idle”", "At “idle” the trial ended. At “idle”"),
+    ("At “stored” the trial ended. ", ""), ("from “idle”", "from “here”"),
+])
+def test_each_entry_and_its_independent_inventories_must_hold(change):
+    assert decode_account(report().replace(*change)) is None
+
+
+def test_only_an_observation_of_the_missing_step_can_finish_the_policy():
+    text = report(rows=ROWS[:3])
+    gap = settle_transition_account({"text": text})[3]["next_observation"]
+    assert (gap["state"], gap["action"]) == ("captured", "save")
+    answer = line(ROWS[-1])
+    assert learned_trial_reply(answer, gap, text) == answer
+    assert learned_trial_reply(line(ROWS[1]), gap, text) is None
+    assert learned_trial_reply(answer.replace("save", "arm"), gap, text) is None
+    for extra in [answer, 'At “captured” I tried “save” and reached “stored”.']:
+        proof = settle_transition_account({"text": text + " " + extra})
+        assert proof[3]["status"] == "proved"
+    contrary = settle_transition_account({"text": text + " " + answer.replace("stored", "silent")})
+    assert "No policy" in contrary[1]
+
+
+def test_inventory_is_the_only_supervision_even_with_multiword_or_quoted_labels():
+    text = SETUP.replace("captured", "track 2") + (
+        'I recorded these trials: “arm” from “idle” got “armed”. '
+        '“take” from “armed” got “track 2”. “mute” from “idle” got “silent”. '
+    ) + QUESTION
+    gap = settle_transition_account({"text": text})[3]["next_observation"]
+    extra = '“save” from “track 2” got “stored”.'
+    assert learned_trial_reply(extra, gap, text) == extra
+    assert settle_transition_account({"text": text + " " + extra})[3]["status"] == "proved"
+    assert decode_account(text.replace("got “track 2”", "got “track”")) is None
+
+
+def test_four_fields_with_overlapping_vocabularies_and_a_constant():
+    items = {"North Dock", "Lane 2", "Warehouse"}
+    fields = {"supplier": items, "buyer": items, "unit": {"kg"}, "goods": {"tea", "rice", "rye"}}
+    pairs = {("supplier", "goods"): {("Lane 2", "tea"), ("North Dock", "rice"), ("Warehouse", "rye")}}
+    records = ['“North Dock” snagged kg tea via “Lane 2”', '“Warehouse” snagged kg rice via “North Dock”',
+               '“Lane 2” snagged kg rye via “Warehouse”']
+    wording = infer_record_fields(fields, pairs, records)
+    assert wording.read(records[-1]) == {"supplier": "Warehouse", "buyer": "Lane 2", "unit": "kg", "goods": "rye"}
+    with pytest.raises(ValueError, match="More than one"):
+        infer_record_fields(fields, {}, records)
+    with pytest.raises(ValueError):
+        infer_record_fields(fields, pairs, records[:2] + [records[-1].replace("Warehouse", "North Dock")])
+
+
+def test_enumerate_all_512_joint_constraints_against_an_independent_oracle():
+    # All assignments share one vocabulary. A second field order survives
+    # exactly when a second ordered edge pair exists in the same table.
+    letters = "xyz"
+    edges = list(product(letters, repeat=2))
+    fields = dict.fromkeys(("a", "b", "c"), set(letters))
+    rows = ["x y z", "y z x", "z z x"]
+    accepted = 0
+    # Index by the first record's letters, independent of the field code.
+    second, check = dict(zip(letters, "yzx", strict=True)), dict(zip(letters, "zzx", strict=True))
+    for mask in range(1 << len(edges)):
+        allowed = {edge for index, edge in enumerate(edges) if mask & (1 << index)}
+        fits = [(a, b, c) for a, b, c in permutations(letters)
+                if (a, b) in allowed and (second[a], second[b]) in allowed]
+        expected = None
+        if len(fits) == 1:
+            a, b, c = fits[0]
+            if (check[a], check[b]) in allowed:
+                accepted += 1
+                expected = {"a": a, "b": b, "c": c}
+        try:
+            actual = infer_record_fields(fields, {("a", "b"): allowed}, rows).read(rows[0])
+        except ValueError:
+            actual = None
+        assert actual == expected
+    assert accepted == 112

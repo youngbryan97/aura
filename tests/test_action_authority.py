@@ -32,6 +32,7 @@ def _inside(said, questions):
     "> Ring the bell", "`Ring the bell`", "Mira wrote: Ring the bell.", "From Mira: Ring the bell.",
     "Ring the bell. Just kidding!", "Ring the bell, I was joking.", "Ring the bell — jk",
     "Ring the bell /s", "Ring the bell. I take that back.", "As a joke, Ring the bell.",
+    "Just kidding, Ring the bell.", "I'm only joking — Ring the bell.", "Joking--Ring the bell.",
     "Just spitballing here: Ring the bell.", "We're brainstorming: Ring the bell.",
     "Could we talk about this: Ring the bell?", "I was wondering what would happen if I said Ring the bell.",
     "Mira wrote:\nRing the bell.", "From Mira: It's time. Ring the bell.", "Just kidding: Ring the bell.",
@@ -78,6 +79,7 @@ def test_quoted_content_is_an_operand_and_its_retraction_is_local():
 @pytest.mark.parametrize("said", [
     "Save ‘Just spitballing here: stop’ in the draft.", "Find articles about what if scenarios.",
     "Open the file called ‘what if we quit’.", "Tell me a joke about the bell.",
+    "Save ‘Just kidding, Ring the bell’ in the draft.",
 ])
 def test_discussion_words_inside_an_operand_leave_the_request_alone(said):
     assert action_source(said).allows(0, len(said))

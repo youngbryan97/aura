@@ -125,6 +125,17 @@ wording and checks that it adds exactly one observation. The shorthand
 can use only known states. A full report can introduce a new state.
 [Follow-up and speaker checks](../tests/test_transition_dialogue.py)
 
+An owner can also label a section as their trial log and give the
+control inventories without translating a single entry. Aura tests
+the possible field orders against the first two records. Each control
+must have been available at the proposed starting state. Only a unique
+order survives, and a distinct third record must fit without breaking
+a tie. The question supplies no evidence for that choice. This assumes
+one trial per entry with a fixed wording and complete inventories.
+The check establishes consistency with those assumptions. It cannot
+verify what happened in the environment.
+[Constraint and replay checks](../tests/test_constrained_wording.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

@@ -22,7 +22,7 @@ _IMAGINED = re.compile(
     r"(?:hypothetically\b|what if\b|suppose\b|imagine (?:if|that|you|i|we)\b|"
     r"(?:let['’]s |let us )?pretend\b|(?:let['’]s|let us) say\b|"
     r"(?:as (?:a )?joke|in jest|for example|for the sake of argument)\b|"
-    r"(?:just |only )?(?:kidding|joking)\s*:|"
+    r"(?:i(?:['’]m| am| was) )?(?:just |only )?(?:kidding|joking)\s*(?:[:,—–]|--|\s-)|"
     r"(?:(?:i|we)(?:['’]m|['’]re| am| are| was| were) )?(?:just |only )?(?:spitballing|brainstorming)\b|"
     r"(?:(?:can|could|shall|should|would) (?:we|you)|let['’]s|let us) (?:talk about|discuss|brainstorm|spitball)\b|"
     r"i(?:['’]m| am| was) (?:just )?wondering (?:what (?:would|could|might) happen if|what if)\b|"

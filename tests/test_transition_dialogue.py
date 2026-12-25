@@ -133,6 +133,16 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert 'An optimal first action is "review".' in result["response"]
     assert seen == [1, 2, 1, 1, 2]
 
+    from tests.test_constrained_wording import ROWS, line, report
+
+    session = uuid4().hex
+    pending = await ask(report(rows=ROWS[:3]), session)
+    assert pending["status"] == "native_problem_unresolved" and "Which state" in pending["response"]
+    result = await ask(line(ROWS[-1]), session)
+    assert result["status"] == "native_problem_checked" and "first two entries" in result["response"]
+    assert 'An optimal first action is "arm".' in result["response"]
+    assert seen == [1, 2, 1, 1, 2, 1]
+
 
 @pytest.mark.parametrize("kind", ["observe", "observe_outcome"])
 def test_learned_trial_reply_uses_the_requested_source_and_action(kind):
