@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -60,6 +61,9 @@ RUNNER_WAITS = 2700
 #: Where she has been slower than that of late, the wait is worked out from her last answers, as many as this. On 24 December 2026 the
 #: host held itself to a third of its power for heat, she wrote 11 to 12 tokens a second, and an answer was cut off by this clock.
 LAST_ANSWERS = 10
+#: How long the host is left to cool between two questions at the most, and how often that is looked at. On 25 December 2026, held to 20 W
+#: for ten hours by its own guard against heat, it was let go again after two minutes at rest.
+REST_SECONDS, REST_LOOKS_EVERY = 300, 10
 #: What her app says where it turns a request away because she is still at work on another.
 STILL_BUSY = "foreground_busy"
 #: How a command ends that asked as many as it was allowed and left some.
@@ -230,6 +234,26 @@ def her_reply(base: str, request: str, session: str, will_wait: float = WILL_WAI
     return {"http_status": status, **said}
 
 
+def held_back_for_heat() -> int:
+    """How far macOS holds this host back for heat: 0 where it does not, 2 and more where it does so markedly. 0 on any other system."""
+    try:
+        said = subprocess.run(["notifyutil", "-g", "com.apple.system.thermalpressurelevel"], capture_output=True, text=True, timeout=10, check=True).stdout
+        return int(said.split()[-1])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return 0
+
+
+def let_the_host_cool() -> float:
+    """Wait, where the host is held back for heat, until it no longer is, and say for how many seconds that was. The guard holds it to a
+    power at which it stays just too warm to be let go, so that without a rest it writes at half its rate for as long as it is asked."""
+    if held_back_for_heat() < 2:
+        return 0.0
+    began = time.monotonic()
+    while time.monotonic() - began < REST_SECONDS and held_back_for_heat() > 0:
+        time.sleep(REST_LOOKS_EVERY)
+    return time.monotonic() - began
+
+
 def once_she_is_free(base: str, request: str, will_wait: float) -> dict[str, Any]:
     """Her reply, asked for again where she turned the request away unread because she was still at work on the last one.
 
@@ -360,7 +384,7 @@ def ask(args: argparse.Namespace) -> int:
     print(json.dumps({"requests": len(cases), "pending": len(pending)}), flush=True)
     in_a_row = 0
     for done, case in enumerate(pending[:args.at_most], 1):
-        will_wait = how_long_to_wait(output)
+        rested, will_wait = let_the_host_cool(), how_long_to_wait(output)
         began = time.time()
         try:
             payload = once_she_is_free(args.base, case["request"], will_wait)
@@ -368,7 +392,7 @@ def ask(args: argparse.Namespace) -> int:
             payload = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         row = {**{key: case[key] for key in ("benchmark", "id", "group", "half") if key in case}, "source_commit": args.commit, "began": began,
                # How many of the run's questions this copy of her had been asked before this one, and so could remember.
-               "asked_before_it": args.asked_already + done - 1, "will_wait_s": round(will_wait),
+               "asked_before_it": args.asked_already + done - 1, "will_wait_s": round(will_wait), "rested_before_it_s": round(rested),
                "seconds": round(time.time() - began, 1), "request_sha256": hashlib.sha256(case["request"].encode()).hexdigest(),
                "reply": str(payload.get("response") or ""), "broke": what_broke(payload), "payload": payload}
         path = _row_path(output, case)

@@ -228,3 +228,25 @@ def test_a_request_she_turned_away_as_busy_is_put_to_her_again(monkeypatch) -> N
     # Where she stays busy for as long as she would have had, that is what is on record.
     said[:] = [{"status": arm.STILL_BUSY}]
     assert arm.once_she_is_free("http://her", "2+2?", 0.0) == {"status": arm.STILL_BUSY}
+
+
+def test_the_host_is_left_to_cool_only_where_it_is_held_back_and_no_longer_than_that_takes(monkeypatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(arm.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(arm.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    levels = [2, 2, 1, 0]
+    monkeypatch.setattr(arm, "held_back_for_heat", lambda: levels.pop(0))
+    assert arm.let_the_host_cool() == 2 * arm.REST_LOOKS_EVERY and not levels
+    for lightly in (0, 1):
+        levels[:] = [lightly]
+        assert arm.let_the_host_cool() == 0.0
+    monkeypatch.setattr(arm, "held_back_for_heat", lambda: 3)
+    assert arm.REST_SECONDS <= arm.let_the_host_cool() < arm.REST_SECONDS + arm.REST_LOOKS_EVERY + 1
+
+
+def test_a_host_that_cannot_say_is_not_waited_for(monkeypatch) -> None:
+    def no_such_command(*_args, **_kwargs):
+        raise FileNotFoundError("notifyutil")
+
+    monkeypatch.setattr(arm.subprocess, "run", no_such_command)
+    assert arm.held_back_for_heat() == 0
