@@ -48,8 +48,14 @@ the same Markdown cannot make it fetch a picture. The desktop
 renderer was checked in isolated Chromium using an existing PNG,
 including the missing-file case. Signed end-to-end delivery of a
 fresh generation still needs a runtime check.
+The companion window also reconciles a recovered reply with its
+restored exchange. It displays the reply and attachments once
+when the server supplies the same exchange ID. A reply still marked
+in progress is replaced in place. A separate exchange keeps its own
+reply even when the wording matches.
 [Image receipts](../tests/test_image_gen_routing_honesty.py) ·
-[Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py)
+[Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py) ·
+[Companion recovery checks](../tests/js/chat_delivery_ceiling.mjs)
 
 ### December 24 linked calculations in ordinary requests
 

@@ -207,6 +207,53 @@ function check(label, condition) {
     outcome.said_by === 'runtime' && companionController.posts === 0);
 }
 
+{
+  const companion = readFileSync(join(dirname(SRC), "companion_chat.js"), "utf8");
+  const functions = ["replyEnvelope", "replyText", "noticeText", "historyExchangeId", "showReply"];
+  const source = functions.map(name => extract(`  function ${name}(`, "\n  }\n", companion)).join("\n");
+  const restore = extract("  async function restoreConversation(", "\n  }\n", companion);
+  const moduleSource = `
+    const historyStatus = {};
+    const shown = new Set();
+    const exchangeReplies = new Map();
+    const messages = [];
+    let recent = [];
+    const readCompanionHistory = async () => ({ recent, history_status: "ready" });
+    const bubble = (text, kind, images) => {
+      const node = { text, kind, images, replaceWith(replacement) {
+        messages.splice(messages.indexOf(replacement), 1);
+        messages[messages.indexOf(node)] = replacement;
+      } };
+      messages.push(node);
+      return node;
+    };
+    ${source}
+    ${restore}
+    export async function recover(history, payload) {
+      recent = history;
+      messages.length = 0;
+      exchangeReplies.clear();
+      await restoreConversation();
+      showReply(payload, "empty");
+      return messages.slice();
+    }
+  `;
+  const { recover } = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
+  const id = "d".repeat(32);
+  const image = "/data/generated_images/gen_companion.png";
+  const history = { id, user: "Draw it.", aura: "Here it is.", status: "complete", metadata: { generated_images: [image] } };
+  const delivered = { result: { history_exchange_id: id, response: history.aura, data: { generated_images: [image] } } };
+  const identical = await recover([history], delivered);
+  check("companion recovery renders the completed reply and image once", identical.length === 2 && identical[1].images?.[0] === image);
+  const distinct = await recover([history], { result: { ...delivered.result, history_exchange_id: "e".repeat(32) } });
+  check("companion recovery preserves equal text from a different exchange", distinct.length === 3);
+  const partial = await recover([{ ...history, aura: "Drawing…", status: "working" }], delivered);
+  check("companion recovery replaces a partial reply in place", partial.length === 2 && partial[1].text === history.aura);
+  const notice = await recover([{ ...history, aura: "", notice: "Open question.", unanswered: true }],
+    { result: { history_exchange_id: id, notice: "Open question." } });
+  check("companion recovery renders a restored runtime notice once", notice.length === 2 && notice[1].kind === "err");
+}
+
 await import('./tool_progress_ownership.mjs');
 console.log(failures === 0 ? "\nall checks passed" : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

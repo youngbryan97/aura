@@ -27,6 +27,7 @@
   let inFlight = false;
   let restoring = true;
   let lastProgressSequence = 0;
+  const exchangeReplies = new Map();
 
   function idempotencyKey() {
     const id = window.crypto?.randomUUID?.()
@@ -249,6 +250,21 @@
     return node;
   }
 
+  function historyExchangeId(value) {
+    return typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : "";
+  }
+
+  function showReply(payload, emptyNotice) {
+    const data = replyEnvelope(payload);
+    const exchange = historyExchangeId(data.history_exchange_id);
+    const previous = exchangeReplies.get(exchange);
+    if (previous?.terminal) return;
+    const reply = replyText(payload);
+    const node = bubble(reply || noticeText(payload) || emptyNotice, reply ? "her" : "err", data.data?.generated_images);
+    previous?.node.replaceWith(node);
+    if (exchange) exchangeReplies.set(exchange, { node, terminal: true });
+  }
+
   /*
    * This window keeps running when the host orders it out, so a turn started
    * here and then collapsed is answered into a window nobody is looking at.
@@ -318,12 +334,10 @@
     storePending(item);
     try {
       const data = await sendDurably(item);
-      const reply = replyText(data);
       // An empty reply is reported as one. Rendering nothing would leave the
       // window looking like the message was never sent, and the person would
       // send it again.
-      bubble(reply || noticeText(data) || "Aura completed the turn without a deliverable reply.",
-        reply ? "her" : "err", replyEnvelope(data).data?.generated_images);
+      showReply(data, "Aura completed the turn without a deliverable reply.");
       clearPending(item.key);
     } catch (error) {
       // The failure is shown in the transcript rather than swallowed: a
@@ -403,7 +417,14 @@
     for (const entry of recent) {
       if (!entry || typeof entry !== "object") continue;
       if (typeof entry.user === "string" && entry.user.trim()) bubble(entry.user, "me");
-      if (typeof entry.aura === "string" && entry.aura.trim()) bubble(entry.aura, "her", entry.metadata?.generated_images);
+      let node = null;
+      if (typeof entry.aura === "string" && entry.aura.trim()) {
+        node = bubble(entry.aura, "her", entry.metadata?.generated_images);
+      } else if (entry.unanswered && typeof entry.notice === "string" && entry.notice.trim()) {
+        node = bubble(entry.notice, "err");
+      }
+      const exchange = historyExchangeId(entry.id);
+      if (exchange && node) exchangeReplies.set(exchange, { node, terminal: entry.status === "complete" });
       for (const [index, item] of (Array.isArray(entry.said_after) ? entry.said_after : []).entries()) {
         const words = String(item && typeof item === "object" ? item.words || "" : item || "").trim();
         if (words) {
@@ -444,9 +465,7 @@
       if (pending?.message && pending?.key) {
         busy(true);
         const recovered = await sendDurably(pending);
-        const reply = replyText(recovered);
-        bubble(reply || noticeText(recovered) || "Aura completed the recovered turn without a deliverable reply.",
-          reply ? "her" : "err", replyEnvelope(recovered).data?.generated_images);
+        showReply(recovered, "Aura completed the recovered turn without a deliverable reply.");
         clearPending(pending.key);
       }
     } catch (error) {
