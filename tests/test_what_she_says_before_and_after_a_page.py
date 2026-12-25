@@ -235,7 +235,7 @@ def test_each_question_decided_is_reported_as_progress(monkeypatch):
     }
     from core.self import where_i_stand
 
-    # Every item measured first, then each one thought about as it is answered.
+    # Every item is measured, and the measurement is what answers it: nothing is thought about after it.
     # The isolated test has no resident self-evidence to measure the fixture.
     monkeypatch.setattr(where_i_stand, "where_she_stands",
                         lambda *_: where_i_stand.Lean(toward=0.25, first=0.25, second=0.5,
@@ -243,7 +243,7 @@ def test_each_question_decided_is_reported_as_progress(monkeypatch):
     monkeypatch.setattr(where_i_stand, "themes_among", lambda names: [list(range(len(names)))])
     heard: list[str] = []
     asyncio.run(answered_and_thought(skill, "take the test", page, [], None, on_progress=heard.append))
-    assert heard == ["a question measured"] * 3 + ["a question thought about"] * 3
+    assert heard == ["a question measured"] * 3
 
     async def in_a_run():
         from core.runtime.still_getting_somewhere import it_got_somewhere
