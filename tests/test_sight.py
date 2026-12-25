@@ -851,6 +851,7 @@ def test_a_refusal_needs_no_camera_permission_and_only_answers_a_pending_request
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("grammars_loaded")
 @pytest.mark.parametrize("worked", [True, False])
 async def test_switching_the_camera_leaves_their_words_and_records_what_came_of_it(monkeypatch, worked) -> None:
     """What came of it was written in front of the person's words with orders: "Do not claim it did" (F06)."""
