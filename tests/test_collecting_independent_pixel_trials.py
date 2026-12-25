@@ -44,7 +44,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(collecting, 'time', SimpleNamespace(monotonic=clock.now))
     monkeypatch.setattr(input_lane, 'time', SimpleNamespace(monotonic=clock.now))
     monkeypatch.setattr(collecting, 'asyncio', SimpleNamespace(
-        sleep=clock.wait, create_task=asyncio.create_task, wait_for=asyncio.wait_for,
+        sleep=clock.wait, create_task=asyncio.create_task, wait_for=asyncio.wait_for, wait=asyncio.wait,
         shield=asyncio.shield, timeout=asyncio.timeout, CancelledError=asyncio.CancelledError))
     events = []
 
