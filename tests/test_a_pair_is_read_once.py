@@ -36,12 +36,21 @@ def readings(monkeypatch):
         def to(self, _device):
             return self
 
+    class Tokenizer:
+        model_max_length = 512
+
+        def num_special_tokens_to_add(self, pair=False):
+            return 3 if pair else 2
+
+        def __call__(self, *texts, **_how):
+            return Batch(said=texts[-1])
+
     monkeypatch.setattr(refutes, "_LOADED", {})
     monkeypatch.setattr(refutes, "_admitted", lambda: True)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(
         AutoModelForSequenceClassification=SimpleNamespace(from_pretrained=lambda *_a, **_k: Model()),
-        AutoTokenizer=SimpleNamespace(from_pretrained=lambda *_a, **_k: lambda _premise, said, **_kw: Batch(said=said)),
+        AutoTokenizer=SimpleNamespace(from_pretrained=lambda *_a, **_k: Tokenizer()),
     ))
     return made
 
