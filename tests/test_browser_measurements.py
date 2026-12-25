@@ -1,6 +1,7 @@
 """Real Chromium observations enter the same checked procedure learner."""
 
 import asyncio
+import json
 from copy import deepcopy
 
 import pytest
@@ -147,3 +148,24 @@ def test_measurements_are_read_after_the_named_table_finishes_loading():
     assert result["receipt"]["observation"]["rows"][0] == ["6", "3", "9"]
     incomplete = asyncio.run(learn(provisional))
     assert not incomplete["ok"] and "receipt" not in incomplete
+
+
+@pytest.mark.parametrize("insert", [True, False])
+def test_a_declared_update_can_insert_a_table_after_the_initial_read(insert):
+    content = DOCUMENT if insert else "<p>No measurements supplied</p>"
+    document = f"""
+    <main aria-busy="true"><p>Loading measurements</p></main>
+    <script>
+      setTimeout(() => {{
+        const panel = document.querySelector('main');
+        panel.innerHTML = {json.dumps(content)};
+        panel.removeAttribute('aria-busy');
+      }}, 160);
+    </script>
+    """
+    result = asyncio.run(learn(document))
+    assert result["ok"] is insert and result["effect_verified"] is insert, result
+    if insert:
+        assert len(result["receipt"]["observation"]["rows"]) == 4
+    else:
+        assert "receipt" not in result

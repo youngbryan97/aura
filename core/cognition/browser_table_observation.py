@@ -14,10 +14,17 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
     const tables = document.querySelectorAll('table');
     if (tables.length > 32) return null;
     const selected = Array.from(tables).filter(t => t.caption && norm(t.caption.innerText) === caption);
-    if (selected.length !== 1) return null;
-    const table = selected[0];
     const visible = e => e.checkVisibility({opacityProperty: true, visibilityProperty: true,
         contentVisibilityAuto: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
+    if (!selected.length) {
+        // The table may be inserted after the current render. An updating
+        // region gives reason to read again, never reason to invent a table.
+        const busy = document.querySelectorAll('[aria-busy="true"]');
+        return Array.from(busy).some(e => visible(e) || e === document.body || e === document.documentElement)
+            ? {busy: true} : null;
+    }
+    if (selected.length !== 1) return null;
+    const table = selected[0];
     if (visible(table) && (table.closest('[aria-busy="true"]') ||
             Array.from(table.querySelectorAll('[aria-busy="true"]')).some(visible)))
         return {busy: true};
