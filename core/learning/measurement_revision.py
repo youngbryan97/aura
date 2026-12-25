@@ -9,6 +9,29 @@ from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 
 _REVISION_PREFIX = re.compile(r"^(?:what if(?: we had)?|same (?:except(?: for)?|with)) ")
 _REVISED_VALUE = re.compile(r"(?P<value>[+-]?[0-9]{1,10}) (?P<role>.+)")
+_VALUE_REPLACEMENT = re.compile(
+    r"(?:what if (?:we (?:had|used) )?)?(?P<new>[+-]?[0-9]{1,10}) instead of (?P<old>[+-]?[0-9]{1,10})",
+)
+
+
+def read_value_replacement(said: str) -> tuple[int, int] | None:
+    """Read an old and new value. The caller must establish which input they refer to."""
+    from core.language.formal_clauses import formal_clauses
+
+    if not 0 < len(said) <= 240:
+        return None
+    clauses = formal_clauses(said, limit=1)
+    if len(clauses) != 1 or clauses[0].ending not in {"", ".", "?"}:
+        return None
+    try:
+        statement = measurement_text(clauses[0].words.casefold().removeprefix("wait, ")).text
+    except ValueError:
+        return None
+    replacement = _VALUE_REPLACEMENT.fullmatch(statement)
+    if replacement is None:
+        return None
+    old, new = int(replacement["old"]), int(replacement["new"])
+    return (old, new) if old != new else None
 
 
 def read_input_revision(said: str) -> dict[str, int] | None:

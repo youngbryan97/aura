@@ -152,6 +152,12 @@ Anonymous positions cannot supply named inputs to other plans.
 Recurring passages can mix digits and spoken numbers. The reader
 records exact spans for explicit corrections in both reports and new
 questions. A new sentence structure still needs separate evidence.
+After a checked answer, “thirteen instead of eight?” can change
+one input in that question. Aura requires a unique occurrence in the
+question and a varying input established by the observations. It
+replays the revised question against the same observations. An
+amount repeated in the question or used as a fixed setting leaves
+the input unresolved.
 [Passage replay](../tests/test_passage_procedure.py) ·
 [Owner chat](../tests/test_passage_procedure_chat.py)
 

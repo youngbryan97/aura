@@ -196,3 +196,26 @@ def test_passage_tracks_spoken_values_and_the_authorized_correction():
 def test_unaccounted_material_cannot_supply_numeric_readings(change):
     text = EXAMPLE.replace(*change)
     assert read_native_request(text) is None
+
+
+def test_a_followup_replaces_one_unambiguous_value_in_the_checked_case():
+    followup = "Wait, thirteen instead of eight?"
+    revised = continue_observations(EXAMPLE, followup, allow_input_revision=True)
+    assert revised == EXAMPLE.replace("fourteen — sorry, I meant eight", "13")
+    assert checked(revised)["result"] == 117
+    assert continue_observations(EXAMPLE, followup) is None
+    for words in (
+        "Thirteen instead of nine?", "Thirteen instead of fourteen?",
+        "Thirteen instead of ten?", "Thirteen instead of eight and close the page.",
+        "Roughly thirteen instead of eight?", "“Thirteen instead of eight?”",
+    ):
+        assert continue_observations(EXAMPLE, words, allow_input_revision=True) is None
+
+
+def test_replaces_a_complete_question_even_after_an_ellipsis_repair():
+    original = EXAMPLE.replace("fourteen — sorry, I meant eight", "fourteen ... make that eight")
+    end = original.index("in room nine", original.rindex("thirty tiles."))
+    new_question = "in room nine the operator fills thirteen molds. Each holds four tiles. The rack carries how many tiles?"
+    revised = continue_observations(original, new_question)
+    assert revised == original[:end].rstrip() + " " + new_question
+    assert checked(revised)["result"] == 52

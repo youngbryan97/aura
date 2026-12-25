@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.cognition.prediction_disagreement import _calculation, disagreement
 from core.language.quantity_relations import require_point_observations
 from core.learning.learned_layout import compact_question
-from core.learning.measurement_revision import read_input_revision
+from core.learning.measurement_revision import read_input_revision, read_value_replacement
 from core.learning.measurement_roles import (
     align_measurements,
     has_explicit_measurements,
@@ -747,6 +747,10 @@ def _question_input_span(previous: str, question: _Question, role: str) -> tuple
         offset = end + len(question_text) - len(question_text.lstrip()) + clause.index(condition)
         left, right = named_value_spans(condition, allow_sequences=True)[role]
         return question.fields.index(role), offset + left, offset + right
+    if reading.case_ends and not reading.roles and role in question.fields:
+        index = question.fields.index(role)
+        start, end = reading.spans[-1][reading.input_columns[index]]
+        return index, start, end
     if reading.question_span is None or not reading.units:
         return None
     names = {role}
@@ -787,6 +791,14 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
     reading = before.passage
     spans = reading.repairs if reading else before.speech.repairs if before.speech else ()
     repairs = {(kept, end): begin for begin, kept, end in spans}
+    question_start = 0
+    if reading:
+        if reading.question_span:
+            question_start = reading.question_span[0]
+        elif reading.case_ends:
+            question_start = reading.case_ends[-2]
+        else:
+            return None
     edits = []
     expected = list(before.inputs)
     assigned = set()
@@ -801,7 +813,7 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
             return None
         # Supersede a previous spoken correction to this operand as a unit.
         start = repairs.get((start, stop), start)
-        if reading and start < reading.question_span[0]:
+        if start < question_start:
             return None
         edits.append((start, stop, value))
         assigned.add(index)
@@ -832,13 +844,33 @@ def _revise_question(previous: str, before: _Question, values: dict[str, int]) -
     return combined if after.inputs == tuple(expected) else None
 
 
+def _revise_by_value(previous: str, before: _Question, old: int, new: int) -> str | None:
+    """A repeated amount is ambiguous even if only one occurrence can vary."""
+    reading = before.passage
+    if reading is None or reading.roles or not reading.case_ends or before.reference:
+        return None
+    positions = []
+    for column, (start, end) in enumerate(reading.spans[-1]):
+        if column == reading.target_column:
+            continue
+        supplied = measurement_text(previous[start:end].replace("−", "-")).text
+        if not re.fullmatch(r"[+-]?[0-9]{1,10}", supplied):
+            return None
+        if int(supplied) == old:
+            positions.append(column)
+    if len(positions) != 1 or positions[0] not in reading.input_columns:
+        return None
+    role = before.fields[reading.input_columns.index(positions[0])]
+    return _revise_question(previous, before, {role: new})
+
+
 def potential_observation_followup(said: str) -> bool:
     """Limit history reads to questions with values or potential measurements."""
     from core.learning.object_forecast import read_object_replacement
 
     if not 0 < len(said) <= _TEXT_LIMIT:
         return False
-    if read_input_revision(said) is not None:
+    if read_input_revision(said) is not None or read_value_replacement(said) is not None:
         return True
     if "[" in said and (said.rstrip().endswith("?") or read_object_replacement(said) is not None):
         return True
@@ -1018,6 +1050,8 @@ def _continue(
 ) -> str | None:
     if revision := read_input_revision(said):
         return _revise_question(previous, before, revision) if allow_input_revision else None
+    if replacement := read_value_replacement(said):
+        return _revise_by_value(previous, before, *replacement) if allow_input_revision else None
     if before.pairs:
         return None
     if before.table is not None:
@@ -1031,6 +1065,9 @@ def _continue(
         start, stop = before.passage.question_span
         examples = previous[:start] + " " + previous[stop:]
         earlier_question = previous[start:stop]
+    elif before.passage and before.passage.case_ends:
+        end = before.passage.case_ends[-2]
+        examples, earlier_question = previous[:end], previous[end:]
     else:
         layout = before.speech.text if before.speech is not None else previous
         end = observation_periods(layout, allow_sequences=True)[-count] + 1

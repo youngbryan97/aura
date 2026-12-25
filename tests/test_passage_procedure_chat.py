@@ -47,6 +47,8 @@ async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(
     session = uuid4().hex
     corrected = EXAMPLE.replace("room nine", "room five").replace("room 9", "room 5")
     assert "fourteen → eight" in await ask(corrected, session)
+    assert "yielded 117." in await ask("Wait, thirteen instead of eight?", session)
+    assert "yielded 63." in await ask("Seven instead of thirteen?", session)
     assert "2 distinct check cases" in await ask("Keep that rule.", session)
     result = await ask(CORRECTED.replace("room nine", "room five"), uuid4().hex)
     assert "computes 52" in result
