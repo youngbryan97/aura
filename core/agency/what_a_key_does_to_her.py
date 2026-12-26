@@ -163,11 +163,11 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
 
     def _another_is_hers(self, key: str, before: np.ndarray, after: np.ndarray, change: Change) -> bool:
         """Whether the key took another thing a step its way and left the one she took for hers: that one is hers now. Where something
-        lay before hers, that is why it stayed, and the other may well go about by itself."""
+        lay before hers, and hers has gone as more than one key goes, that is why it stayed, and the other may well go about by itself."""
         step = self.rules.step(key)
         if step is None or not self.hers.shows(after, self.at) >= STILL_KNOWN:
             return False
-        if self._into(self.hers, self.at, step) - {self.ground} or self._on_the_way(self.hers, self.at, step):
+        if len(self.gone_by.get(self.hers.colours, ())) > 1 and (self._into(self.hers, self.at, step) - {self.ground} or self._on_the_way(self.hers, self.at, step)):
             return False
         # What goes about by itself goes her way too at times.
         by_themselves = {place for kind, at in self.things if kind in self.rules.alive for place in kind.squares(at)}
@@ -189,8 +189,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
 
     def _only_a_part_is_hers(self, key: str, after: np.ndarray, change: Change) -> None:
         """Whether a part of what she took for herself went the key's way without the rest: that part is hers, and the rest is what
-        she had pushed along. It stayed behind, or went into something and is gone. Where she is there whole, or turned, she has no
-        such part, and one that only shifts within her is none."""
+        she had pushed along. It stayed behind, or went into something and is gone. Or it went another way: that goes about by itself, and
+        had only gone her way at the same time. Where she is there whole, or turned, she has no such part, and one that only shifts within
+        her is none."""
         if any(way.found(after) for way in self.hers.turned()):
             return
         whole, step = self.hers.squares(self.at), self.rules.step(key)
@@ -203,7 +204,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             down, across = thing.by
             left = {(place[0] + by[0], place[1] + by[1]) for place in rest for by in ((0, 0), thing.by)} - {(place[0] + down, place[1] + across) for place in part}
             gone = all(after[place] == self.ground for place in left if 0 <= place[0] < after.shape[0] and 0 <= place[1] < after.shape[1])
-            if not gone and (any(after[place] != colour for place, colour in rest.items())
+            aside = next((other.by for other in change.went if other.by != thing.by and other.drawn == rest), None)
+            if aside is None and not gone and (any(after[place] != colour for place, colour in rest.items())
                              or all((place[0] + down, place[1] + across) in whole for place in part)):
                 continue
             (hers, at), (other, there) = Shape.of(part), Shape.of(rest)
@@ -216,7 +218,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
                 self.things_first = [*self.things_first, (other, (there[0] + began[0], there[1] + began[1]))]
             self.body, self.at, self.first_look = hers, at, hers
             self.things.append((other, there))
-            self.rules.pushed.add(other)
+            if aside is None:
+                self.rules.pushed.add(other)
             self.stopped.clear()
             logger.info("only %d squares are hers, and %d went with them", len(part), len(rest))
             return

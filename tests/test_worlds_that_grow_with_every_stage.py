@@ -177,8 +177,21 @@ BEHIND = """
 
 def test_the_only_way_through_a_guard_is_tried_once():
     """It goes to and fro in the one row that leads to the end, and each can go on to where the other was."""
-    ends, her = _played(_of(DEADLY, BEHIND), 90)
+    world = _of(DEADLY, BEHIND)
+
+    def knows_what_it_does(her):
+        if world.stage == 1 and not her.rules.deadly:
+            her.rules.deadly |= {kind for kind, _at in her.things if kind.colours == {SHADES["m"]}}
+
+    ends, her = _played(world, 90, knows_what_it_does)
     assert len(ends) == 2 and her.rules.passes_them
+
+
+def test_one_that_went_her_way_at_first_is_parted_from_her_as_it_goes_another():
+    """The two took their first step together, and she held them for one body until something else parted them."""
+    figures = []
+    ends, _her = _played(_of(DEADLY, BEHIND), 40, lambda her: figures.append(her.body and her.body.colours))
+    assert {SHADES["@"], SHADES["m"]} in figures and figures[-1] == {SHADES["@"]} and len(ends) == 2
 
 
 def test_two_holes_of_a_kind_that_sent_her_lead_to_each_other_on_the_next_stage():

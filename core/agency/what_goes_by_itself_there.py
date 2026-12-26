@@ -306,7 +306,7 @@ class MeetsWhatGoes(StandsThere):
     def _what_there_is(self) -> None:
         """The kinds of thing there are now, how many of each, and how many she has taken: what lies under her is hers if such are taken."""
         there, under = Counter(kind for kind, _at in self.things), self._takes_here()
-        self.rules.taken_now = Taken(self.took + under, there - under)
+        self.rules.taken_now = Taken(self.took + under, there - under, frozenset() if self.body is None else self.hers.colours)
         self.rules.opening.there_are(self.rules.taken_now)
         self._suppose_the_like_of_it()
 

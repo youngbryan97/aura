@@ -148,14 +148,15 @@ class BringsThingsThere(BringsOneThing):
         been on, on any stage, and can come onto from here, she comes onto before that."""
         if self.body is None or self.first is None or self.state(self.picture) == self.began or not self.things_first:
             return None
-        ends, came_to_nothing = [end for end in self._ends() if end not in self.came_about], set(self.came_to_nothing)
+        ends, came_to_nothing, begun = [end for end in self._ends() if end not in self.came_about], set(self.came_to_nothing), self.begun_again
         again = self._again_as_this_came_to_nothing(lambda: any(self._bring(end, all_the_way=True) is not None for end in ends))
         if again is None:
             return None
         known, why = self.rules.entered | self.rules.solid | self.rules.pushed | self.rules.alive, self.why
         new = self._go_onto(lambda what: isinstance(what, Shape) and what not in known and not self._is_of_the_walls(what), "a thing she has not been on")
         if new is not None:
-            self.came_to_nothing = came_to_nothing
+            # She does not begin again yet.
+            self.came_to_nothing, self.begun_again = came_to_nothing, begun
             return new
         self.why = why
         return again

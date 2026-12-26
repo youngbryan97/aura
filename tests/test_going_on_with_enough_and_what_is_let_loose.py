@@ -498,7 +498,7 @@ BEHIND_A_WALL = ("""
 
 def test_what_goes_her_way_while_a_wall_keeps_her_is_not_she():
     world, seen = _begun(*BEHIND_A_WALL)
-    her = _goes(world, seen, "right", "right", "down", "down")
+    her = _goes(world, seen, "right", "left", "right", "right", "down", "down")
     assert her.stage == 1 and her.body.colours == {SHADES["@"]} and her.at == (5, 5)
 
 

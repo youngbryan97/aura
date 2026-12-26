@@ -92,6 +92,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     floor: int | None = None
     #: The ground she has gone about on, as it was last.
     walks_on: int | None = None
+    #: In which colours she has gone by which keys.
+    gone_by: dict[frozenset[int], set[str]] = field(default_factory=dict)
     #: The colours that showed when a stage was last begun.
     shown_before: set[int] = field(default_factory=set)
     stage: int = 0

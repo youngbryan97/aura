@@ -117,8 +117,9 @@ class TriesWhatIsNew(LearnsFromHerActs):
     def _from_the_other_way(self, kind: Shape, key: str) -> bool:
         """Whether it lay there as the stage began, and has kept her out by the one key alone that goes the other way."""
         down, across = self.rules.step(key) or (0, 0)
-        return any(one == kind for one, _at in self.things_first) and (
-            self.stayed_put.get((self.hers, kind), set()) == {other for other in self.keys if self.rules.step(other) == (-down, -across)} != set())
+        if self._is_of_the_walls(kind) or not any(one == kind for one, _at in self.things_first):
+            return False
+        return self.stayed_put.get((self.hers, kind), set()) == {other for other in self.keys if self.rules.step(other) == (-down, -across)} != set()
 
     def _try_it_from_another_side(self) -> Act | None:
         """Against a thing no larger than a place that kept her out while something stood behind it, or that lets her in by some keys and not

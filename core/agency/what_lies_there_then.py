@@ -338,7 +338,7 @@ class LiesThere:
             at = edge.popleft()
             for step in steps:
                 to = at[0] + step[0], at[1] + step[1]
-                if to in came or (floor.opens(to) is False and not self.lies_in(0, to, self.rules.filled | self.into)):
+                if to in came or (floor.opens(to) is False and not self.lies_in(0, to, self.rules.filled | self.into) and not self._has_let_her_in(to)):
                     continue
                 from_there = sides if carried else [(-step[0], -step[1])]
                 if alike and not any((at[0] + side[0], at[1] + side[1]) in hers and (to[0] + side[0], to[1] + side[1]) in hers for side in from_there):

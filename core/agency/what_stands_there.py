@@ -245,6 +245,25 @@ class NamesWhatIsDone(SeesWhatIsThere):
                 self.things[number:number + 1] = [(self.body, self.first), *map(Shape.of, self._pieces_of(rest, whole.colours, after.shape))]
                 return
 
+    def _leave_there_what_it_lay_against(self, number: int, went: Place, after: np.ndarray) -> None:
+        """A thing went, and what was read as one with it shows where it was still, and not where it would have gone with it: that is a thing
+        of its own. What lies under another as the stage begins is read as one with it until then."""
+        kind, at = self.things[number]
+        rows, columns = after.shape
+
+        def shows(place: Place, colour: int) -> bool:
+            return 0 <= place[0] < rows and 0 <= place[1] < columns and after[place] == colour
+
+        lay = kind.squares(at)
+        rest = {place: colour for place, colour in lay.items() if shows(place, colour) and not shows((place[0] + went[0], place[1] + went[1]), colour)}
+        gone = {place: colour for place, colour in lay.items() if place not in rest}
+        if not rest or not gone or not all(shows((down + went[0], across + went[1]), colour) for (down, across), colour in gone.items()):
+            return
+        left, parts = Shape.of(gone), [Shape.of(piece) for piece in self._pieces_of(rest, kind.colours, after.shape)]
+        self.things[number] = left
+        self.things += [part for part in parts if part not in self.things]
+        self.things_first = [one for thing in self.things_first for one in ([left, *parts] if thing == (kind, at) else [thing])]
+
     def _what_she_stood_on(self, at: Place, after: np.ndarray) -> None:
         """What shows where she was is the ground she goes about on, whatever most of the picture is. Where she leaves something
         else behind her than she goes into, what she goes into is. Where she was sent on before she knew herself, it is where she began."""

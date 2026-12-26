@@ -13,7 +13,7 @@ from core.agency.how_another_goes import BEATS
 from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing, square_of
 from core.agency.what_goes_by_itself_there import AHEAD, MeetsWhatGoes, _in_the_round
 from core.agency.what_is_there import STILL_KNOWN, Act, End
-from core.agency.what_lies_there_then import Floor
+from core.agency.what_lies_there_then import THING, Floor
 
 logger = logging.getLogger("Aura.AWorldThatWaits")
 
@@ -271,10 +271,17 @@ class ReckonsWithAnAct(MeetsWhatGoes):
             # What can be moved shows in the picture, and what it lies on does not.
             for place in self.things[number][0].squares(self.things[number][1]).keys() - others:
                 still[place] = self.still[place]
-        things = [(kind, at) for number, (kind, at) in enumerate(self.things) if number in numbers or others.isdisjoint(kind.squares(at))]
+        same = [number for number, (kind, at) in enumerate(self.things) if number in numbers or others.isdisjoint(kind.squares(at))]
+        things = [self.things[number] for number in same]
         kept = {place for kind, at in things for place in kind.squares(at)}
         things += [(kind, at) for kind, at in self._things_in(still) if not others.isdisjoint(squares := kind.squares(at).keys()) and kept.isdisjoint(squares)]
-        floor, looks = self._floor_with(still, things, [things.index(self.things[number]) for number in numbers])
+        floor, looks = self._floor_with(still, things, [same.index(number) for number in numbers])
+        # Each thing keeps the number it had: what she has taken by then is known by it.
+        called = np.array([*same, *range(len(self.things), len(self.things) + len(things) - len(same))], dtype=np.int32)
+        a_thing = floor.picture >= THING
+        floor.picture[a_thing] = THING + called[floor.picture[a_thing] - THING]
+        floor.kinds = {**{THING + number: kind for number, (kind, _at) in enumerate(self.things)},
+                       **{THING + int(number): kind for number, (kind, _at) in zip(called, things, strict=True)}}
         for place in others:
             # A post of which only the middle has gone is still the post, and looks otherwise.
             looks[place] = still[place]

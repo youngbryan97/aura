@@ -333,6 +333,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self.let_by.add((looked, self._looks_ahead(was, key, None, self.picture)))
         by_key = step if step is not None and went != step and self._has_gone_round(key, was, went, step) else went
         self.rules.steps[key][by_key] += 1
+        self.gone_by.setdefault(looked.colours, set()).add(key)
         # Where she was sent, she has been on what sent her. What she came out at may send her on once she comes onto it herself.
         sent = step is not None and by_key != step and not (
             self.rules.slick and goes(went, step) and self._under_her((was[0] + step[0], was[1] + step[1])) <= self.rules.slick)

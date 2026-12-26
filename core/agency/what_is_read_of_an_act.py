@@ -67,6 +67,8 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         if row:
             self.rules.in_a_row = True
             in_the_way = [*in_the_way, *row]
+        for number in along if not self.presses else ():
+            self._leave_there_what_it_lay_against(number, went, after)
         left = [self.things[number] for number in along]
         for number, to in self._went_before_her(went, before, after, along):
             kind, at = self.things[number]

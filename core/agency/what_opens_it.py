@@ -37,6 +37,8 @@ class Taken:
 
     got: Counter[Shape] = field(default_factory=Counter)
     left: Counter[Shape] = field(default_factory=Counter)
+    #: The colours she had then.
+    looking: frozenset[int] = frozenset()
 
     def for_opening(self, what: Shape, of: Iterable[Shape] | None = None) -> frozenset[Need]:
         """What of all that might open a thing is so, ``of`` the kinds that can be taken or only of those she has taken."""
@@ -47,7 +49,7 @@ class Taken:
 
     def and_so(self, kinds: Counter[Shape]) -> Taken:
         """The same with so many more of them taken."""
-        return Taken(self.got + kinds, Counter({kind: many - kinds[kind] for kind, many in self.left.items()}))
+        return Taken(self.got + kinds, Counter({kind: many - kinds[kind] for kind, many in self.left.items()}), self.looking)
 
 
 @dataclass
@@ -62,8 +64,14 @@ class _Met:
         what there was none of; or nothing."""
         return self._tells(kind, None) or self._tells(kind, of)
 
+    def _goes_by_her_colours(self) -> bool:
+        """Whether she was in other colours each time it let her in than each time it kept her out. That tells the two apart already, and
+        what else there was between them had nothing to do with it as far as is known."""
+        let_in, kept_out = {taken.looking for taken in self.let_in}, {taken.looking for taken in self.kept_out}
+        return let_in.isdisjoint(kept_out)
+
     def _tells(self, kind: Shape, of: Iterable[Shape] | None) -> frozenset[Need]:
-        if not self.let_in or not self.kept_out:
+        if not self.let_in or not self.kept_out or self._goes_by_her_colours():
             return frozenset()
         always = frozenset.intersection(*(taken.for_opening(kind, of) for taken in self.let_in))
         out = [taken.for_opening(kind, of) for taken in self.kept_out]

@@ -70,6 +70,26 @@ class GoesOnWithEnough(BringsAbout):
         self.foreseen, self.why = foreseen, why
         return act
 
+    def _begin_again_with_what_got_stuck(self) -> Act | None:
+        """Where nothing new is left to come to, and something that goes before her can no more be brought to where it could as the stage
+        began: the stage begun again. What was done with it is not done again."""
+        if self.body is None or self.held is not None or not any(kind in self.rules.pushed for kind, _at in self.things_first):
+            return None
+
+        def goes_to() -> int:
+            found = 0
+            for number, (kind, _at) in enumerate(self.things):
+                if kind in self.rules.pushed:
+                    world, now, _numbers = self._world(number)
+                    found += len(set(world.within_reach(now, self.keys)))
+            return found
+
+        from_here = goes_to()
+        act = self._again_as_this_came_to_nothing(lambda: goes_to() > from_here)
+        if act is not None:
+            self.why = "something that went before her can no more be brought where it could"
+        return act
+
     def _take_what_can_be_taken(self) -> Act | None:
         """Everything she takes, on the shortest round of it all that ends where the last stage did. Where there is not enough left for that,
         and there would be from the beginning, the stage is begun again."""
