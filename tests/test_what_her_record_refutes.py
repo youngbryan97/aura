@@ -598,6 +598,30 @@ def test_a_shared_verb_and_operand_do_not_settle_an_ambiguous_effect():
     assert what_her_record_refutes(claim, attempts, allow_inference=False) == []
 
 
+def test_coordinated_operands_each_need_their_own_effect_receipt(monkeypatch):
+    def no_reader():
+        pytest.fail("Explicit operands need no entailment model")
+
+    monkeypatch.setattr(refutes, "_reader", no_reader)
+    opened = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes",
+              "ok": True, "effect_observed": True, "input_dispatched": True}
+    failed = {**opened, "object_ref": "Calculator", "ok": False, "effect_observed": False}
+    sentence = "I opened Notes and Calculator."
+    finding, = what_her_record_refutes([sentence], [opened, failed])
+    assert finding.code == "failed_action_claim" and not finding.inference_used
+    assert [line.acted_on for line in finding.record] == ["Calculator"]
+    assert what_her_record_refutes([sentence], [opened, {**opened, "object_ref": "Calculator"}]) == []
+    assert what_her_record_refutes([
+        "I opened Notes or Calculator.", "I opened Notes and a different Calculator.",
+        "I opened Notes and no Calculator.", "I opened neither Notes nor Calculator.",
+    ], [opened, failed], allow_inference=False) == []
+    # The conjunction might belong to the name itself.
+    assert what_her_record_refutes(
+        [sentence, "I opened the Notes and Calculator."],
+        [opened, failed, {**opened, "object_ref": "Notes and Calculator"}], allow_inference=False,
+    ) == []
+
+
 def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
     from interface.routes import chat_desktop_objective
 

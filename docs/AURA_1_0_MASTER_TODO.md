@@ -901,7 +901,8 @@ identify candidates for a liveness review. Direct imports and other access
 paths can still use these services.
 
 F25 now checks completed first-person conjunctions when every predicate
-and operand matches a recorded attempt. A bound success requires an
+and operand matches a recorded attempt. A single predicate can apply
+to several explicit targets. A bound success requires an
 observed effect on the named operand. If the same words match distinct
 declared actions, the exact checker leaves the meaning unresolved. The
 source checker counts matching substantive passages as shared evidence even

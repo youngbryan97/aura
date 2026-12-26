@@ -607,21 +607,40 @@ def _the_bound_effect_it_claims(
         return None
     root = next(iter(parsed.sents)).root
     verbs = {claim.act for claim in claims}
-    if root not in verbs or any(token.dep_ == "conj" and (token not in verbs or token.head not in verbs)
-                                for token in parsed):
+    if root not in verbs:
         return None
+    conjuncts = {token for token in parsed if token.dep_ == "conj"}
     connectors = [token for token in parsed if token.dep_ == "cc"]
-    if len(claims) > 1 and (not connectors or any(token.lemma_ != "and" for token in connectors)):
+    if conjuncts and (not connectors or any(token.lemma_ != "and" for token in connectors)):
         return None
 
-    unsettled = []
+    unbound = conjuncts - {verb for verb in verbs if verb.head in verbs}
+    bindings = []
     for claim in claims:
         if (claim.denied or not is_past(claim) or claim.of is None or claim.to is None
                 or claim.of.morph.get("Person") != ["1"] or claim.of.morph.get("Number") != ["Sing"]
-                or any(token.dep_ == "prep" for token in (*claim.act.children, *claim.to.children))):
+                or any(token.dep_ == "prep" for token in claim.act.children)):
             return None
-        operand = " ".join(token.text.casefold() for token in named_in_full(claim.to))
-        matching = attempts.get((with_its_particle(claim.act), operand))
+        verb = with_its_particle(claim.act)
+        peers = [token for token in claim.to.children if token.dep_ == "conj" and token.pos_ in {"NOUN", "PROPN"}]
+        unbound.difference_update(peers)
+        if peers:
+            full_name = " ".join(token.lower_ for token in claim.to.subtree if token.dep_ != "det" and not token.is_punct)
+            if (verb, full_name) in attempts:
+                return None
+        for target in (claim.to, *peers):
+            if any(token.dep_ in {"prep", "appos", "preconj"}
+                   or (token.dep_ == "det" and token.lower_ not in {"a", "an", "the"})
+                   for token in target.children):
+                return None
+            operand = " ".join(token.text.casefold() for token in named_in_full(target))
+            bindings.append((verb, operand))
+    if unbound or len(bindings) > 8:
+        return None
+
+    unsettled = []
+    for binding in bindings:
+        matching = attempts.get(binding)
         if not matching or len({line.act for line in matching}) != 1:
             return None
         if all(line.outcome != "done" for line in matching):
