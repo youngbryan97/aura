@@ -315,6 +315,7 @@ _RUNTIME_GROUNDING_RESPONSE_PATHS = frozenset(
         "observed_local_calendar",
         "measured_present_condition",
         "observed_previous_reply",
+        "observed_shared_reference",
         "verified_named_work_record",
         "observed_named_work_gap",
         "verified_acts_on_record",

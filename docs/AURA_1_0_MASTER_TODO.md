@@ -519,6 +519,12 @@ builds above predate the changes.
   passage prevents extracting a partial definition. These readings
   provide possible meanings only and carry no permission to act.
   [Reference tests](../tests/test_borrowed_meaning.py)
+  Owner chat can answer a direct question about a unique chain using
+  the earlier speaker's turn IDs. A comparison stays a comparison.
+  The API test reopened the transcript and checked the delivered words,
+  their source turn and zero foreground generations. Disputed readings
+  and requests with a second task leave this path open.
+  [Chat tests](../tests/test_native_shared_reference.py)
 
 - At `2e5204f5c`, a direct question about the local calendar used one
   host clock reading. In the desktop route test, December 23 and

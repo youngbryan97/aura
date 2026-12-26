@@ -5325,6 +5325,10 @@ _VERIFIED_STATE_PROJECTION_AUTHORITIES: dict[str, tuple[str, str]] = {
         "transcript_reply_serialization",
         "admitted_conversation_reply",
     ),
+    "observed_shared_reference": (
+        "shared_reference_serialization",
+        "scoped_user_statements",
+    ),
     "verified_integer_arithmetic": (
         "exact_computation_serialization",
         "complete_numeric_expression",

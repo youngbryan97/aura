@@ -2533,6 +2533,45 @@ async def _read_previous_transcript_reply(message: str) -> _NativeChatAnswer | N
     return None
 
 
+async def _read_shared_reference(message: str) -> _NativeChatAnswer | None:
+    from core.conversation.our_shared_past import current_shared_past_scope, explicit_shared_reference
+    from core.conversation.supporting_evidence import record_supporting_reply_evidence
+    from core.conversation.turn_evidence_custody import CompleteRuntimeAnswer, record_complete_runtime_answer
+    from core.verify.turn_receipt import record_response_path
+    from interface.routes.chat_inquiry_clarification import _active_owner
+
+    scope = current_shared_past_scope()
+    if scope is None or not _active_owner(message, max_chars=240):
+        return None
+    try:
+        entries = await asyncio.to_thread(explicit_shared_reference, scope, message, before=time.time())
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.shared_reference", exc, action="continued without a transcript reference")
+        return None
+    if not entries or len(entries) != 1 or entries[0]["status"] != "candidate":
+        return None
+    links = entries[0]["links"]
+    lines = []
+    for link in links:
+        name, meaning = link["name"], link["meaning"]
+        if link["relation"] == "analogy":
+            lines.append(f"You compared “{name}” with “{meaning}”.")
+        elif link["relation"] == "inside joke":
+            lines.append(f"You said “{name}” was our inside joke for “{meaning}”.")
+        else:
+            lines.append(f"You used “{name}” to mean “{meaning}”.")
+    answer = _NativeChatAnswer(" ".join(lines), "observed_shared_reference", transcript_quote=True)
+    roots = tuple(dict.fromkeys(f"user-turn:{link['turn']}" for link in links))
+    if not record_supporting_reply_evidence(
+        message, producer="conversation transcript", source="the speaker's earlier statements",
+        observed=answer.text, scope="The same authenticated conversation before this turn.", evidence_roots=roots,
+    ):
+        return None
+    record_complete_runtime_answer(CompleteRuntimeAnswer(message, answer.text, answer.status, "observed"))
+    record_response_path(answer.status, model_generation=False)
+    return answer
+
+
 async def _run_chat_preflight(
     body: Any,
     request: Any,
@@ -2624,6 +2663,8 @@ async def _run_chat_preflight(
                                                            floor_only=_state_native_owner, floor_input=floor_input)
             if native_answer is None and not _state_native_owner:
                 native_answer = await _read_previous_transcript_reply(_original_user_message)
+            if native_answer is None and not (_state_native_owner or body.pasted):
+                native_answer = await _read_shared_reference(_original_user_message)
             if native_answer is not None:
                 _finish_timing("native_answer")
                 _timing_ms["total"] = _timing_ms["native_answer"]

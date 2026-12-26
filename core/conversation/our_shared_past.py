@@ -26,13 +26,16 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.conversation.transcript_recall import PriorStatement
 from core.conversation.transcript_scope import desktop_transcript_host
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.runtime.sqlite_search import SQLiteReadBudgetExceeded
+
+if TYPE_CHECKING:
+    from core.conversation.persistence import ConversationPersistence
 
 logger = logging.getLogger("Aura.Conversation.OurSharedPast")
 
@@ -104,6 +107,31 @@ def may_read_local_watch_history() -> bool:
     return scope is None or scope.includes_local_watch_history
 
 
+def explicit_shared_reference(
+    scope: SharedPastScope, cue: str, *, before: float, store: ConversationPersistence | None = None,
+) -> tuple[dict, ...] | None:
+    """Read only the speaker's own named correspondences in this conversation."""
+    from core.conversation.borrowed_meaning import recall_explicit_reference
+
+    if not scope.session_id or not scope.principal_id or not scope.principal_surface:
+        return ()
+    before = min(before, scope.admitted_at)
+    limit = 40
+
+    def read_mentions(label: str) -> list[PriorStatement]:
+        from core.conversation.persistence import get_persistence
+
+        source = store if store is not None else get_persistence()
+        return source.prior_statements(scope.session_id, before=before, limit=limit, mentions=label,
+                                       principal_id=scope.principal_id, principal_surface=scope.principal_surface)
+
+    try:
+        return recall_explicit_reference(cue, read_mentions, before=before, limit=limit)
+    except (SQLiteReadBudgetExceeded, sqlite3.Error, OSError, RuntimeError) as exc:
+        record_degradation("our_shared_past.reference_read", exc, action="left the earlier reference unresolved")
+        return ()
+
+
 def _what_they_said(
     scope: SharedPastScope, now: float, cue: str,
 ) -> tuple[list[str], list[str], str, tuple[dict, ...]]:
@@ -152,21 +180,9 @@ def _what_they_said(
         quote = json.dumps(content[:MOST_OF_A_TURN] + ("…" if len(content) > MOST_OF_A_TURN else ""), ensure_ascii=False)
         return f"[{at_utc} · turn {turn.turn_id}] {quote}" if cite else f"[{at_utc}] {quote}"
 
-    from core.conversation.borrowed_meaning import borrowed_readings, recall_explicit_reference
+    from core.conversation.borrowed_meaning import borrowed_readings
 
-    # A shared desktop may span earlier sessions. Private vocabulary belongs
-    # to this conversation alone. Never parse snippets from the search index.
-    limit = 40
-
-    def read_mentions(label: str) -> list[PriorStatement]:
-        return store.prior_statements(scope.session_id, before=now, limit=limit, mentions=label,
-                                      principal_id=scope.principal_id, principal_surface=scope.principal_surface)
-
-    try:
-        links = recall_explicit_reference(cue, read_mentions, before=now, limit=limit)
-    except (SQLiteReadBudgetExceeded, sqlite3.Error, OSError, RuntimeError) as exc:
-        record_degradation("our_shared_past.reference_read", exc, action="left the earlier reference unresolved")
-        links = ()
+    links = explicit_shared_reference(scope, cue, before=now, store=store)
     if links is None:
         links = borrowed_readings(
             cue, [row for row in recent if row.session_id == scope.session_id and row.created_at >= now - SAID_WITHIN_S],
