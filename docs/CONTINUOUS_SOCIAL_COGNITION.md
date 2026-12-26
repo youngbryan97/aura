@@ -235,6 +235,13 @@ before the end of the transmitted audio leaves delivery incomplete. If the
 playback deadline expires, the voice lane releases the floor and retains
 only the complete clauses covered by the current rendering reports.
 
+A voice turn carries the interruption and corrections it received when
+it began. A completed reply consumes only those records. An interruption
+that arrives while the reply forms remains available to the next turn.
+A cancelled or empty reply leaves that context available too. The
+[voice tests](../tests/test_voice_duplex.py) check these cases on both
+whole and streamed replies. Live playback verification remains open.
+
 The [shared-activity controls](../tests/test_being_with_somebody_is_not_doing_a_task_for_them.py)
 distinguish a local screen capture from a jointly visible reference. A delayed
 capture cannot replace a newer view, and a scene change during composition

@@ -94,6 +94,11 @@ class SpokenRecord:
         return intended
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _PendingCorrection:
+    text: str
+
+
 async def _default_responder(
     transcript: str,
     *,
@@ -193,10 +198,10 @@ class MindBridge:
         self._activity_task: asyncio.Task[None] | None = None
         self._activity_callback: Callable[[str], None] | None = None
         self._activity_stop = asyncio.Event()
-        self._turn_active = False
+        self._active_turns = 0
         self._pending_interruption: SpokenRecord | None = None
         self._history: list[SpokenRecord] = []
-        self._pending_corrections: list[str] = []
+        self._pending_corrections: list[_PendingCorrection] = []
         self._responder_streams = _responder_accepts_reply_stream(self._responder)
 
     # ── cognition ────────────────────────────────────────────────────────
@@ -207,8 +212,9 @@ class MindBridge:
         if not transcript:
             return None
 
+        interruption, corrections = self._pending_interruption, tuple(self._pending_corrections)
         effective = self._compose_effective_message(transcript, delivery_context)
-        self._turn_active = True
+        self._active_turns += 1
         started = time.perf_counter()
         try:
             reply = await self._responder(
@@ -232,13 +238,12 @@ class MindBridge:
             )
             return None
         finally:
-            self._turn_active = False
-            self._pending_interruption = None
+            self._active_turns -= 1
             logger.info(
                 "voice turn cognition: %.0f ms", (time.perf_counter() - started) * 1000.0
             )
 
-        return (reply or "").strip() or None
+        return self._settle_context(reply, interruption, corrections)
 
     async def respond_streaming(
         self, transcript: str, *, delivery_context: str = ""
@@ -262,9 +267,9 @@ class MindBridge:
 
         from core.conversation.reply_stream import ReplyStreamChannel
 
+        interruption, corrections = self._pending_interruption, tuple(self._pending_corrections)
         effective = self._compose_effective_message(transcript, delivery_context)
         channel = ReplyStreamChannel()
-        self._turn_active = True
         started = time.perf_counter()
 
         # A responder that cannot stream is not an error — it simply produces
@@ -281,6 +286,7 @@ class MindBridge:
         entered = asyncio.Event()
 
         async def _run() -> str | None:
+            self._active_turns += 1
             entered.set()
             try:
                 reply = await self._responder(
@@ -310,13 +316,12 @@ class MindBridge:
                 # The channel must close on every path, or a consumer that is
                 # iterating it waits for a producer that has already gone.
                 channel.close()
-                self._turn_active = False
-                self._pending_interruption = None
+                self._active_turns -= 1
                 logger.info(
                     "voice turn cognition: %.0f ms",
                     (time.perf_counter() - started) * 1000.0,
                 )
-            return (reply or "").strip() or None
+            return self._settle_context(reply, interruption, corrections)
 
         task = get_task_tracker().create_task(
             _run(), name=f"VoiceMindBridge.turn:{self._session_id}"
@@ -441,11 +446,9 @@ class MindBridge:
 
         # Anything she owes the listener from a previous turn — a reply that
         # her own governance revised after part of it was already heard. It is
-        # handed over once and cleared, so she corrects the record and moves
-        # on rather than apologising every turn thereafter.
+        # cleared only when the turn carrying it produces a reply.
         if self._pending_corrections:
-            parts.extend(self._pending_corrections)
-            self._pending_corrections = []
+            parts.extend(correction.text for correction in self._pending_corrections)
 
         pending = self._pending_interruption
         if pending is not None and (
@@ -462,6 +465,20 @@ class MindBridge:
 
         parts.append(transcript)
         return "\n\n".join(parts)
+
+    def _settle_context(
+        self, reply: str | None, interruption: SpokenRecord | None,
+        corrections: tuple[_PendingCorrection, ...],
+    ) -> str | None:
+        reply = (reply or "").strip()
+        if not reply:
+            return None
+        if self._pending_interruption is interruption:
+            self._pending_interruption = None
+        self._pending_corrections = [
+            pending for pending in self._pending_corrections if pending not in corrections
+        ]
+        return reply
 
     # ── spoken-truth accounting ──────────────────────────────────────────
 
@@ -495,7 +512,7 @@ class MindBridge:
         """
         text = str(context or "").strip()
         if text:
-            self._pending_corrections.append(text[:1200])
+            self._pending_corrections.append(_PendingCorrection(text[:1200]))
             del self._pending_corrections[:-3]
 
     # ── telemetry: what is she actually doing right now ──────────────────
@@ -564,7 +581,7 @@ class MindBridge:
                         if isinstance(item, tuple) and len(item) >= 3
                         else item
                     )
-                    if not isinstance(payload, dict) or not self._turn_active:
+                    if not isinstance(payload, dict) or not self._active_turns:
                         continue
                     if payload.get("type") != "activity":
                         continue

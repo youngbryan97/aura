@@ -168,6 +168,62 @@ def test_interruption_hands_the_unheard_tail_to_the_next_turn():
     assert effective.endswith("wait, what?")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_older_voice_completion_preserves_a_newer_interruption(streaming):
+    entered, release = asyncio.Event(), asyncio.Event()
+    heard = []
+
+    async def responder(message, *, effective_message, **_):
+        heard.append(effective_message)
+        if len(heard) == 1:
+            entered.set()
+            await release.wait()
+        return "A complete reply."
+
+    bridge = MindBridge(session_id="voice-order", responder=responder)
+    bridge.record_spoken(SpokenRecord(intended="First. Older remainder.", spoken="First.", interrupted=True))
+    bridge.note_correction("A correction the next reply needs.")
+    if streaming:
+        turn = await bridge.respond_streaming("Wait a moment.")
+        reply = turn.task
+    else:
+        reply = asyncio.create_task(bridge.respond("Wait a moment."))
+    await asyncio.wait_for(entered.wait(), 2)
+    bridge.record_spoken(SpokenRecord(intended="Second. Newer remainder.", spoken="Second.", interrupted=True))
+    bridge.note_correction("A correction the next reply needs.")
+    release.set()
+    assert await asyncio.wait_for(reply, 2) == "A complete reply."
+    await bridge.respond("What did you get out?")
+    await bridge.respond("Okay.")
+    assert "Older remainder." in heard[0]
+    assert "Older remainder." not in heard[1] and "Newer remainder." in heard[1]
+    assert heard[1].count("A correction the next reply needs.") == 1
+    assert "Unconfirmed remainder" not in heard[2] and "A correction" not in heard[2]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_voice_stream_leaves_its_delivery_context_available():
+    entered = asyncio.Event()
+    heard = []
+
+    async def responder(message, *, effective_message, **_):
+        heard.append(effective_message)
+        if len(heard) == 1:
+            entered.set()
+            await asyncio.Event().wait()
+        return "A complete reply."
+
+    bridge = MindBridge(session_id="voice-replacement", responder=responder)
+    bridge.record_spoken(SpokenRecord(intended="Before. Unheard words.", spoken="Before.", interrupted=True))
+    bridge.note_correction("The playback record needs a correction.")
+    turn = await bridge.respond_streaming("Hold on.")
+    await asyncio.wait_for(entered.wait(), 2)
+    await turn.abandon()
+    assert await bridge.respond("Go ahead.") == "A complete reply."
+    assert "Unheard words." in heard[1] and "The playback record needs a correction." in heard[1]
+
+
 def test_uninterrupted_turn_adds_no_interruption_note():
     bridge = MindBridge(session_id="t")
     bridge.record_spoken(SpokenRecord(intended="All of it.", spoken="All of it.", interrupted=False))
