@@ -311,6 +311,10 @@ def what_broke(payload: dict[str, Any]) -> str:
     sure = str(payload.get("response_confidence") or "").strip().lower()
     if sure in NO_ANSWER_OF_HERS:
         return f"no answer of hers: {payload.get('status') or sure}"
+    if payload.get("delivery_state") == "failed":
+        # On 25 December 2026 her app took a story for work on the desktop, was refused it, and sent that. This check did not ask for it,
+        # and the question counted as answered until the next day.
+        return f"her app's own record says the reply failed: {payload.get('status')}"
     if payload.get("status") in ENDED_WITH_THE_REQUEST_OPEN:
         return f"her app ended the turn with the request open: {payload['status']}"
     if isinstance(approval := payload.get("approval"), dict) and approval.get("required"):

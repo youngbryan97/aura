@@ -54,12 +54,14 @@ def test_an_answer_stands_whatever_it_says(payload: dict[str, object]) -> None:
     {"status": "bound_operation_group_observed", "response_confidence": "observed", "approval": {"required": True}},
     # The same day: something to be written was taken for work on the screen, and for a program to be built later.
     {"status": "approval_required", "response_confidence": "observed"}, {"status": "work_admitted", "response_confidence": "observed"},
+    # LIVE 25 December 2026: a story was taken for work on the desktop, and what was sent was that it had been refused.
+    {"status": "desktop_objective_failed", "delivery_state": "failed"},
 ])
 def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> None:
     assert arm.what_broke({**ANSWERED, **change})
 
 
-@pytest.mark.parametrize("sent", [{}, {"response": ""}, {"response_confidence": "fallback"}])
+@pytest.mark.parametrize("sent", [{}, {"response": ""}, {"response_confidence": "fallback"}, {"response": "", "delivery_state": "failed"}])
 def test_a_request_that_spent_every_token_is_wrong_and_did_not_break(sent: dict[str, object]) -> None:
     spent = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 31163, "generation_max_tokens": 31163}}
     assert arm.what_broke({**ANSWERED, "live_turn_contract": spent, **sent}) == ""
