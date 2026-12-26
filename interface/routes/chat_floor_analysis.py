@@ -425,6 +425,7 @@ def _continued_trials(
         possible_trial_transfer,
         read_transition_account,
         trial_reply,
+        with_trial_reply,
     )
     from core.cognition.worked_apart import settle_transition_account
     from core.conversation.rolling_dialogue import MAX_PAIRS
@@ -478,7 +479,7 @@ def _continued_trials(
         added = trial_reply(reply, gap) or learned_trial_reply(reply, gap, combined, wording_source=wording_source)
         if added is None:
             return None
-        combined += " " + added
+        combined = with_trial_reply(combined, added)
     result = (read_native_request(combined) if wording_source is None
               else transferred_trial_notation(combined, wording_source))
     if not result or json.loads(result)["backend"] != "finite transition account":

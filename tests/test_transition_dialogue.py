@@ -188,6 +188,8 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
         'At “inside” the trial ended.',
         'At “inside” I could only “confirm”. At “all set” the trial ended.',
     ).replace('reaching “inside”', 'reaching “all set”')
+    observations, question_start, tail = unfinished.partition("Can I guarantee")
+    unfinished = question_start + tail + "\n" + observations.strip().removesuffix(".").replace(". ", "\n")
     reply = await ask(unfinished, session)
     assert reply["status"] == "native_problem_unresolved", reply
     assert "'confirm' at 'inside'" in reply["response"]

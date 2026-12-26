@@ -91,9 +91,16 @@ def possible_trial_shorthand(text: str) -> bool:
 
 def possible_trial_transfer(text: str) -> bool:
     """Look for a whole trial question with a local paired translation."""
-    if len(text) > 4096 or " (" not in text or ")." not in text or "?" not in text:
+    if len(text) > 4096 or " (" not in text or ")" not in text or "?" not in text:
         return False
-    return any(_QUESTION.fullmatch(sentence) for sentence in _sentences(text.strip()))
+    sentences = _sentences(text.strip(), layout=True)
+    return any(_QUESTION.fullmatch(sentence) for sentence in sentences)
+
+
+def with_trial_reply(account: str, reply: str) -> str:
+    """Keep the end of an unpunctuated note when attaching a new observation."""
+    separator = " " if account.rstrip().endswith((".", "?", "!")) else "\n"
+    return account + separator + reply
 
 
 def trial_question(gap: dict[str, Any] | None) -> str:
@@ -179,7 +186,7 @@ def learned_trial_reply(
     sentence = phrase + "."
     if possible_trial_reply(sentence):
         return None
-    replay = _decode_account(original_account + " " + sentence, earlier=earlier)
+    replay = _decode_account(with_trial_reply(original_account, sentence), earlier=earlier)
     if (replay is None or replay[2] != wording
             or replay[0].observations != [*decoded[0].observations, event]):
         return None
@@ -206,18 +213,32 @@ def _label(quoted: str) -> str:
     raise ValueError("a state or control needs an exact name")
 
 
-def _sentences(text: str) -> tuple[str, ...]:
+def _sentences(text: str, *, layout: bool = False) -> tuple[str, ...]:
     """Punctuation inside actual labels stays part of the label."""
-    protected = quotation_spans(text)
+    protected = quotation_spans(text, include_unclosed=True)
     cursor = 0
     sentences = []
-    for stop in re.finditer(r"[.?!]", text):
+    pattern = r"[.?!;]|\r\n|[\n\r]" if layout else r"[.?!]"
+    for stop in re.finditer(pattern, text):
         if any(start <= stop.start() < end for start, end in protected):
             continue
-        sentences.append(text[cursor:stop.end()].strip())
+        mark = stop[0]
+        if mark not in ".?!":
+            row = text[cursor:stop.start()].strip()
+            if mark != ";" and _TRIAL_LOG.fullmatch(row):
+                # Leave a heading on its own line attached to the first record.
+                continue
+            if row:
+                sentences.append(row + ".")
+            elif mark == ";":
+                return ()
+        else:
+            sentences.append(text[cursor:stop.end()].strip())
         cursor = stop.end()
-    if text[cursor:].strip():
-        return ()
+    if tail := text[cursor:].strip():
+        if not layout:
+            return ()
+        sentences.append(tail + ".")
     return tuple(sentences)
 
 
@@ -429,7 +450,16 @@ def _decode_account(
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
-    sentences = _sentences(text.strip())
+    text = text.strip()
+    messages = _read_account_sentences(_sentences(text), earlier)
+    if messages is None and any(mark in text for mark in (";", "\n", "\r")):
+        messages = _read_account_sentences(_sentences(text, layout=True), earlier)
+    return messages
+
+
+def _read_account_sentences(
+    sentences: tuple[str, ...], earlier: TrialReading | None,
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     if not 3 <= len(sentences) <= 48:
         return None
     questions = [(index, match) for index, sentence in enumerate(sentences)

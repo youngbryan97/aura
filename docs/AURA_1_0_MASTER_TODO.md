@@ -174,6 +174,12 @@ own state and control. The third record still checks the proposed
 reading. Listed outcomes that have no trial remain gaps in the policy.
 [Outcome constraints](../tests/test_trial_outcome_wording.py)
 
+A trial account can use separate lines or semicolons between complete
+entries. Quoted names keep their punctuation. The proof keeps the
+original notes, and a follow-up preserves the boundary after an
+unpunctuated last line.
+[Notebook layout checks](../tests/test_trial_note_layout.py)
+
 The trial reader can group an unquoted name of several words in a
 record or a reply when an independent inventory gives the exact name.
 It preserves the same boundaries while checking paired or reordered
