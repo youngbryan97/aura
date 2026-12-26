@@ -18,6 +18,7 @@ from core.agency.how_a_picture_is_taken_apart import (
 )
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Rules, Shape
 from core.agency.what_answers_as_one import lies_in
+from core.agency.what_counts_her_steps import WhatCountsHerSteps
 from core.agency.what_lies_there_then import Floor, Held
 from core.agency.what_she_knows_of_her_goings import KnowsWhatHerGoingsDo
 from core.agency.what_she_knows_of_presses import KnowsWhatPressesDo
@@ -142,6 +143,9 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: By what colour went to what: the strips that did, first and last row, first and last column, in order.
     counted: dict[tuple[int, int], list[tuple[int, int, int, int]]] = field(default_factory=lambda: defaultdict(list))
     went_back: Counter[Any] = field(default_factory=Counter)
+    #: The strips that changed at her last act, and what goes by her steps alone.
+    strips: dict[tuple[int, int], tuple[int, int, int, int]] = field(default_factory=dict)
+    her_steps: WhatCountsHerSteps = field(default_factory=WhatCountsHerSteps)
     #: The picture as it was drawn before her last act and after it, with nothing in it read as one or left out.
     drawn_before: np.ndarray | None = None
     drawn_now: np.ndarray | None = None
@@ -224,6 +228,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     seen_going: set[tuple[Shape, Place]] = field(default_factory=set)
     #: Which look her last act came of, and those that stages have ended by, the last first.
     by: str = ""
+    #: What she was going for as a thing that goes about crossed her way.
+    still_for: str = ""
     ended_by: list[str] = field(default_factory=list)
     #: The things she has pressed on to see what they are joined by, each by its outline and where it lay.
     asked_of: set[tuple[frozenset[Place], Place]] = field(default_factory=set)
@@ -381,6 +387,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.sending.begin()
         self.with_her.begin()
         self.changed_elsewhere.begin()
+        self.her_steps.begin()
         self.clock.counts = self.counts
         self.clock.begin(picture, self._her_doing(), stage == was_stage)
         if stage != was_stage:

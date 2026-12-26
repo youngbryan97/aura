@@ -86,6 +86,10 @@ class ChangedElsewhere:
                 self.news.append(piece)
         return pieces
 
+    def only_counts(self, counts: np.ndarray) -> None:
+        """What has turned out only to count was never news."""
+        self.news = [piece for piece in self.news if not all(counts[place] for place in piece)]
+
     def been_at(self, squares: Iterable[Place]) -> None:
         """She has gone there, or tried to."""
         squares = set(squares)

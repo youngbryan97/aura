@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import Place
+from core.agency.what_is_shown_at_another_size import board_about, shown_elsewhere
 from core.agency.what_is_to_look_alike import ByTheirLooks
 from core.agency.what_presses_turn import Turning
 from core.perception.a_picture_that_waits import Patch, patches, the_place
@@ -33,8 +34,10 @@ OFTEN, MOST_PIECES = 3, 144
 
 Box = tuple[int, int, int, int]
 
-#: The ways one part may show how the other is to be: as it is, as in a glass beside it or under it, and turned half round.
-TURNS: tuple[Callable[[np.ndarray], np.ndarray], ...] = (np.asarray, np.fliplr, np.flipud, lambda part: part[::-1, ::-1])
+#: The ways one part may show how the other is to be: as it is, as in a glass beside it or under it, turned half round, a quarter round to either side,
+#: and that in a glass. By the last four a part that is wider than it is high comes to be higher than it is wide.
+TURNS: tuple[Callable[[np.ndarray], np.ndarray], ...] = (
+    np.asarray, np.fliplr, np.flipud, lambda part: part[::-1, ::-1], np.rot90, lambda part: np.rot90(part, 3), np.transpose, lambda part: part[::-1, ::-1].T)
 
 
 def parts_cut_alike(picture: np.ndarray) -> list[list[Box]]:
@@ -186,6 +189,8 @@ class Copying:
     """What she knows of what presses put down and take up in one world."""
 
     onward: dict[int, int] = field(default_factory=dict)
+    #: The looks that a press has changed in this stage.
+    seen_here: set[int] = field(default_factory=set)
     #: Where presses have changed something, where they have changed nothing, and how a piece is cut.
     answered: list[Place] = field(default_factory=list)
     silent: list[Place] = field(default_factory=list)
@@ -210,6 +215,7 @@ class Copying:
     def begin(self) -> None:
         self.at = None
         self.made.clear()
+        self.seen_here.clear()
         self.stamp.begin()
         self.looks.begin()
         self.answered.clear()
@@ -235,7 +241,7 @@ class Copying:
             self.holds = False
             return
         changed = [patch for patch in patches(np.where(differ, 1, 0)) if patch.colour == 1]
-        if len(changed) != 1 or (self.cut is not None and changed[0].shape != self.cut) or self.onward.setdefault(int(was[0]), int(now[0])) != int(now[0]):
+        if len(changed) != 1 or (self.cut is not None and changed[0].shape != self.cut) or not self._goes_on(int(was[0]), int(now[0])):
             self.holds = False
             return
         rows, columns = changed[0].mask.shape
@@ -245,13 +251,20 @@ class Copying:
         self.cut = changed[0].shape
         self.answered.append(at)
 
+    def _goes_on(self, was: int, now: int) -> bool:
+        """Whether one look goes on to the other, as far as this stage has shown. A round that was shorter in the stages before is forgotten."""
+        if self.onward.get(was, now) != now and was not in self.seen_here:
+            self.onward = {one: then for one, then in self.onward.items() if one in self.seen_here}
+        self.seen_here.add(was)
+        return self.onward.setdefault(was, now) == now
+
     def next(self, picture: np.ndarray, on: Place | None = None) -> tuple[list[Place], str] | None:
         """The presses that make the part that answers like the one that does not. ``on`` is where she is, if it is by a key there
         that she presses: that answers, whatever stage it is, once she knows what the key does."""
         answers = self.answered if on is None or not self.onward else [*self.answered, on]
         if self.holds and answers and (found := self._piece_by_piece(picture, answers)) is not None:
             return found
-        return self._look_by_look(picture) or self._by_stamps(picture)
+        return self._look_by_look(picture) or self._by_stamps(picture) or self._at_another_size(picture, answers)
 
     def _look_by_look(self, picture: np.ndarray) -> tuple[list[Place], str] | None:
         """The same where what a press puts down or changes is a figure of several colours."""
@@ -294,7 +307,7 @@ class Copying:
             for shown, own in pairs:
                 theirs, mine = TURNS[turn](picture[shown[0]:shown[2], shown[1]:shown[3]]), picture[own[0]:own[2], own[1]:own[3]]
                 tried = theirs.tobytes() + bytes(repr((own, turn)), "ascii")
-                presses = self._presses(theirs, mine)
+                presses = self._presses(theirs, mine) if theirs.shape == mine.shape else None
                 if presses == []:
                     self.made.add(tried)
                 if not presses or tried in self.made or self.tries.get(tried, 0) >= OFTEN:
@@ -302,6 +315,31 @@ class Copying:
                 self.tries[tried] = self.tries.get(tried, 0) + 1
                 self.at = turn
                 return [(own[0] + down, own[1] + across) for down, across in presses], f"{len(presses)} presses to make one part like another"
+        return None
+
+    def _at_another_size(self, picture: np.ndarray, answers: list[Place]) -> tuple[list[Place], str] | None:
+        """The same where what shows how the pieces are to be is drawn smaller or larger than they are."""
+        if not self.holds or self.cut is None or not answers:
+            return None
+        looks = set(self.onward) | set(self.onward.values())
+        if (board := board_about(picture, answers[-1], (self.cut[0], self.cut[1]), looks)) is None:
+            return None
+        for turn in self.turns:
+            for shown in shown_elsewhere(picture, board, looks):
+                if (wanted := TURNS[turn](shown)).shape != board.colours.shape:
+                    continue
+                tried = wanted.tobytes() + bytes(repr((board.box, turn, "size")), "ascii")
+                often = [(at, self._times(int(now), int(wanted[at]))) for at, now in np.ndenumerate(board.colours)]
+                if any(times is None for _at, times in often):
+                    continue
+                presses = [board.place(*at) for at, times in often for _time in range(times or 0)]
+                if not presses:
+                    self.made.add(tried)
+                if not presses or tried in self.made or self.tries.get(tried, 0) >= OFTEN:
+                    continue
+                self.tries[tried] = self.tries.get(tried, 0) + 1
+                self.at = turn
+                return presses, f"{len(presses)} presses to make the pieces as they are shown at another size"
         return None
 
     @staticmethod
@@ -312,20 +350,25 @@ class Copying:
                 if any(_in(own, at) for at in answers):
                     yield from ((shown, own) for shown in boxes if shown != own and not any(_in(shown, at) for at in answers))
 
+    def _times(self, was: int, wanted: int) -> int | None:
+        """How many presses take one look to the other. What the last look goes on to has not been seen: the first again, as likely as anything."""
+        first = next((one for one in self.onward if one not in self.onward.values()), None)
+        times, colour = 0, was
+        while colour != wanted:
+            then = self.onward.get(colour, first if colour in self.onward.values() and colour not in self.stays else None)
+            if then is None or times > len(self.onward):
+                return None
+            colour, times = then, times + 1
+        return times
+
     def _presses(self, theirs: np.ndarray, mine: np.ndarray) -> list[Place] | None:
         """How often to press where, for each piece that is otherwise there. None where a look is not one that presses bring."""
         presses: list[Place] = []
         differ = theirs != mine
-        # What the last look goes on to has not been seen: the first again, as likely as anything.
-        first = next((one for one in self.onward if one not in self.onward.values()), None)
         for was in np.unique(mine[differ]).tolist():
             for wanted in np.unique(theirs[differ & (mine == was)]).tolist():
-                times, colour = 0, was
-                while colour != wanted:
-                    then = self.onward.get(colour, first if colour in self.onward.values() and colour not in self.stays else None)
-                    if then is None or times > len(self.onward):
-                        return None
-                    colour, times = then, times + 1
+                if (times := self._times(was, wanted)) is None:
+                    return None
                 for patch in patches(np.where(differ & (mine == was) & (theirs == wanted), 1, 0)):
                     if patch.colour != 1:
                         continue

@@ -30,7 +30,11 @@ Turned = Callable[[float, float, int, int], tuple[float, float]]
 #: In the order of ``TURNS`` in core/agency/what_is_to_be_copied.py.
 MIDDLES: tuple[Turned, ...] = (
     lambda down, across, _tall, _wide: (down, across), lambda down, across, _tall, wide: (down, wide - 1 - across),
-    lambda down, across, tall, _wide: (tall - 1 - down, across), lambda down, across, tall, wide: (tall - 1 - down, wide - 1 - across))
+    lambda down, across, tall, _wide: (tall - 1 - down, across), lambda down, across, tall, wide: (tall - 1 - down, wide - 1 - across),
+    lambda down, across, _tall, wide: (wide - 1 - across, down), lambda down, across, tall, _wide: (across, tall - 1 - down),
+    lambda down, across, _tall, _wide: (across, down), lambda down, across, tall, wide: (wide - 1 - across, tall - 1 - down))
+#: So many of them leave a part as high and as wide as it was, whatever that is.
+AS_WIDE = 4
 
 
 def _look(picture: np.ndarray) -> Look:
@@ -85,6 +89,8 @@ class ByTheirLooks:
     def presses(self, picture: np.ndarray, shown: Box, own: Box, turn: int) -> list[Place] | None:
         """Where to press for the one part to look as the other does, each place as often as it takes. None where that is not known."""
         theirs, mine = (picture[box[0]:box[2], box[1]:box[3]] for box in (shown, own))
+        if turn >= AS_WIDE and theirs.shape[::-1] != mine.shape:
+            return None
         ground = int(np.bincount(mine.ravel()).argmax())
         looks: set[Look | None] = {*self.onward, *self.onward.values()}
         bare = next((look for look in looks if look is not None and (_drawn(look) == ground).all()), None)

@@ -103,8 +103,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if act.key != "restart":
             counted = self.counts.copy()
             self._what_counts(act, change, before)
-            if (self.counts & ~counted).any():
-                self._known_without_what_counts()
+            self._these_only_count(self.counts & ~counted)
         if act.at is None and (over or self._sent_back(before, picture)):
             kept = self._was_kept_where_she_was(act.key, picture)
             for what in self._coming_onto(act.key) if self.body is not None and not self.rules.by_look.holds else ():
@@ -158,7 +157,8 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self._how_others_went(stood, was, self.at, act.key)
         self._what_it_did_to_what_she_is_on(act, (body, was), before, picture)
         if act.at is None and self.body is not None and self._goes_from_place_to_place():
-            self.does_there.saw(act.key, self.rules.step(act.key) is None, was, self.at, self._her_size(), before, picture, self.ground, self.counts)
+            if self.does_there.saw(act.key, self.rules.step(act.key) is None, was, self.at, self._her_size(), before, picture, self.ground, self.counts):
+                self.plan.clear()
             if was != self.at:
                 self.does_beside.went(picture, self.at, self._her_size())
             elif self.rules.step(act.key) is None:

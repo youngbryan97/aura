@@ -1,7 +1,7 @@
 """What a key that takes her nowhere does, by how she looks as she presses it and by what she is standing on.
 
 Such a key takes a thing up, sets it down, sows, waters, opens. What comes of it hangs on two things: what she has about her, which
-shows on her, and what is under her. Both are read as they look. What it made of the two is kept, and so is how things were as it
+shows on her or in a place kept for it, and what is under her. Both are read as they look. What it made of the two is kept, and so is how things were as it
 ended a stage. From that she knows how to come to where it ends: what has to be fetched first, and what it has to be used on before.
 What it made of the place under her shows only once she has gone from there.
 
@@ -17,13 +17,16 @@ from itertools import count
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import Place
+from core.agency.what_she_has_shows_elsewhere import ShownElsewhere
 
-__all__ = ["MOST", "DoesThere", "Look", "look_at", "way_lengths"]
+__all__ = ["COMING", "MOST", "DoesThere", "Look", "look_at", "way_lengths"]
 
 Look = tuple[tuple[int, int], bytes]
 How = tuple[str, Look, Look]
 #: So many ways things may stand she looks through, at the most.
 MOST = 1500
+#: The key that stands for none: only her coming onto what lies there.
+COMING = ""
 
 
 def look_at(picture: np.ndarray, at: Place, size: tuple[int, int]) -> Look:
@@ -52,9 +55,13 @@ class DoesThere:
     unsure: bool = False
     #: What was done where she stands, the place not having been seen since.
     waits: tuple[How, Place] | None = None
+    #: Where what she has shows, if not on her, and where she came onto the last thing that may have gone there.
+    elsewhere: ShownElsewhere = field(default_factory=ShownElsewhere)
+    took_at: Place | None = None
 
     def begin(self, picture: np.ndarray | None = None, at: Place | None = None, size: tuple[int, int] = (0, 0), ground: int = 0) -> None:
-        self.under, self.unsure, self.waits = None, False, None
+        self.under, self.unsure, self.waits, self.took_at = None, False, None, None
+        self.elsewhere.begin()
         if picture is not None:
             self.under = picture.copy()
             if at is not None:
@@ -64,19 +71,40 @@ class DoesThere:
         """How she looks, and what she stands on, where both are known."""
         if self.under is None or self.unsure:
             return None
-        return look_at(picture, at, size), look_at(self.under, at, size)
+        return self._hers(picture, at, size), look_at(self.under, at, size)
+
+    def _hers(self, picture: np.ndarray, at: Place, size: tuple[int, int]) -> Look:
+        """How she looks, with what shows elsewhere of what she has."""
+        shape, squares = look_at(picture, at, size)
+        return shape, squares + self.elsewhere.has(picture)
+
+    def _lay(self, at: Place, size: tuple[int, int], ground: int) -> None:
+        """What lay there is hers now."""
+        if self.under is not None:
+            self.under[max(at[0], 0):at[0] + size[0], max(at[1], 0):at[1] + size[1]] = ground
 
     def saw(self, key: str, stays: bool, was: Place, now: Place, size: tuple[int, int], before: np.ndarray, after: np.ndarray, ground: int,
-            counts: np.ndarray) -> None:
-        """An act of hers. ``stays`` says that the key is one that takes her nowhere."""
+            counts: np.ndarray) -> bool:
+        """An act of hers. ``stays`` says that the key is one that takes her nowhere. Whether she has something by it now that she did not reckon with."""
         if self.under is None or self.under.shape != after.shape:
             self.begin(before, was, size, ground)
         assert self.under is not None
+        knew = len(self.did)
+        away = (before != after) & ~counts
+        for at in (was, now):
+            away[max(at[0], 0):at[0] + size[0], max(at[1], 0):at[1] + size[1]] = False
+        elsewhere = {(int(down), int(across)) for down, across in np.argwhere(away)}
+        if was == now and stays and self.elsewhere.used(elsewhere, before, after):
+            # What was read of her before said nothing of what she had.
+            self.did.clear()
+            self.seen.clear()
+            if self.took_at == was:
+                self._lay(was, size, ground)
         if was == now and stays and (looks := self.here(before, was, size)) is not None:
-            how, mine = (key, *looks), look_at(after, was, size)
+            how, mine = (key, *looks), self._hers(after, was, size)
             anything = bool(((before != after) & ~counts).any())
             if _in_one_colour(looks[1]) == ground:
-                (self.does if anything and key not in self.idle else self.idle).add(key)
+                (self.does if anything and (key not in self.idle or self.elsewhere.has(before)) else self.idle).add(key)
             elif anything and key in self.idle:
                 self.does.add(key)
             if how in self.seen and self.did[how][0] == mine:
@@ -89,11 +117,30 @@ class DoesThere:
         hidden = self.under[max(now[0], 0):now[0] + size[0], max(now[1], 0):now[1] + size[1]].copy()
         self.under = after.copy()
         self.under[max(now[0], 0):now[0] + size[0], max(now[1], 0):now[1] + size[1]] = hidden
+        takes = was != now and _in_one_colour(there := look_at(self.under, now, size)) != ground and self._takes_it(there, elsewhere, (was, now), before, after, ground)
         if was != now:
             if self.waits is not None and self.waits[1] == was and not (abs(now[0] - was[0]) < size[0] and abs(now[1] - was[1]) < size[1]):
-                self.did[self.waits[0]] = self.did[self.waits[0]][0], look_at(after, was, size)
+                # What she has about her she has on bare ground too. What showed on her only there was the place.
+                bare = _in_one_colour(look_at(self.under, now, size)) == ground
+                self.did[self.waits[0]] = self._hers(after, now, size) if bare else self.did[self.waits[0]][0], look_at(after, was, size)
                 self.seen.add(self.waits[0])
             self.waits, self.unsure = None, False
+            if takes:
+                self._lay(now, size, ground)
+        return takes and len(self.did) > knew
+
+    def _takes_it(self, there: Look, elsewhere: set[Place], went: tuple[Place, Place], before: np.ndarray, after: np.ndarray, ground: int) -> bool:
+        """Whether she has what she has come onto, as it shows elsewhere."""
+        self.took_at = went[1]
+        if not self.elsewhere.came_onto(elsewhere, before, after):
+            return False
+        had, has = self.elsewhere.has(before), self.elsewhere.has(after)
+        if had == has:
+            return False
+        shape, squares = look_at(before, went[0], there[0])
+        bare = look_at(np.full(there[0], ground), (0, 0), there[0])
+        self.did[COMING, (shape, squares + had), there] = (shape, squares + has), bare
+        return True
 
     def ends(self, key: str, before: np.ndarray, at: Place, size: tuple[int, int], ground: int) -> None:
         """The stage has ended by such a key. On bare ground that says nothing of the place."""
@@ -122,7 +169,7 @@ class DoesThere:
         met: set[tuple[Place, Look, tuple[tuple[Place, Look], ...]]] = set()
         # How far she has gone, where she is, how she looks, what is otherwise by then, the first thing she did, and whether that is all.
         ahead: list[tuple[int, int, Place, Look, tuple[tuple[Place, Look], ...], tuple[Place, str] | None, bool]] = [
-            (0, next(turn), at, look_at(picture, at, size), (), None, False)]
+            (0, next(turn), at, self._hers(picture, at, size), (), None, False)]
         while ahead and len(met) < MOST:
             gone, _turn, here, mine, changed, first, all_done = heappop(ahead)
             if all_done:
@@ -132,6 +179,11 @@ class DoesThere:
             met.add((here, mine, changed))
             for place, look in {**spots, **dict(changed)}.items():
                 if (away := far(here).get(place)) is None:
+                    continue
+                if place != here and (onto := (COMING, mine, look)) in self.did:
+                    # Coming there is enough for it to be hers.
+                    to, left = self.did[onto]
+                    heappush(ahead, (gone + away, next(turn), place, to, tuple(sorted({**dict(changed), place: left}.items())), first or (place, COMING), False))
                     continue
                 for key in keys:
                     how, step = (key, mine, look), first or (place, key)

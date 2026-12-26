@@ -20,6 +20,7 @@ import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import Place
 from core.agency.what_is_to_be_copied import TURNS, Box, Copying
+from core.agency.what_is_to_look_alike import AS_WIDE
 from core.perception.a_picture_that_waits import Patch, patches
 
 __all__ = ["Writing"]
@@ -146,7 +147,8 @@ class Writing:
             return None
         for shown, own in dict.fromkeys([*Copying.pairs(read, wrote), *Copying.pairs(picture, wrote), *self._ruled_alike(picture)]):
             mine = picture[own[0]:own[2], own[1]:own[3]]
-            for turn, turned in enumerate(TURNS):
+            # What is written is written upright. A quarter round it would say something else.
+            for turn, turned in enumerate(TURNS[:AS_WIDE]):
                 theirs = turned(picture[shown[0]:shown[2], shown[1]:shown[3]])
                 goal = theirs.tobytes() + repr((own, turn)).encode()
                 if (theirs == mine).all():

@@ -74,6 +74,14 @@ class NamesWhatIsDone(SeesWhatIsThere):
                 self.tried[state] = {self.as_kept(act, shown): to for act, to in self.tried.get(state, {}).items()}
                 self.open[state] = self._what_can_be_done(shown)
 
+    def _these_only_count(self, squares: np.ndarray) -> None:
+        """What has turned out only to count tells no two states apart, and that it changed was never news."""
+        if not squares.any():
+            return
+        self.counts |= squares
+        self._known_without_what_counts()
+        self.changed_elsewhere.only_counts(self.counts)
+
     def _known_without_what_counts(self) -> None:
         """The states she knows, told apart by nothing that has turned out only to count."""
         def as_now(state: bytes) -> bytes:

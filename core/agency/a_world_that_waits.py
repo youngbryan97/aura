@@ -99,6 +99,10 @@ class WorldThatWaits(BringsAbout):
         if self.chosen and self._put_it_where_it_fits not in first:
             # Of several that can be hers each is likely to have a place of its own: what the last stage ended on, if this one can go there.
             first += [look for look in (self._go_where_the_last_ended, self._put_it_where_it_fits) if look not in first]
+        if self.still_for:
+            # A thing that goes about has crossed her way. There may be another way to what she was going for.
+            first = [look for look in looks if look.__name__ == self.still_for] + first
+            self.still_for = ""
         again = False
         for look in (self._try_it_on_what_she_is_on, self._go_on, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._put_them_together, self._make_way, self._be_rid_of_what_undoes_it, *first, *(look for look in looks if look not in first)):
             act = self._looked(look)

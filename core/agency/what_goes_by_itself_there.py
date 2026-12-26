@@ -258,9 +258,11 @@ class MeetsWhatGoes(StandsThere):
         return frozenset(met | self._into(self.body, self.at, step) - {self.ground, EDGE})
 
     def _drop_a_way(self) -> None:
-        """Another thing is not where she reckoned with it: a way she was going is dropped. Presses do not hang on that."""
+        """Another thing is not where she reckoned with it: a way she was going is dropped. Presses do not hang on that. What she was going
+        there for has not changed by it."""
         if any(at is not None for _act, at in self.plan):
             self.plan.clear()
+            self.still_for = self.by
 
     def _what_there_is(self) -> None:
         """The kinds of thing there are now, how many of each, and how many she has taken: what lies under her is hers if such are taken."""

@@ -153,7 +153,7 @@ class BringsAbout(BringsThingsThere):
             for turn in self.copying.turns:
                 for shown, own in self.copying.pairs(self.picture, [middle]):
                     part = TURNS[turn](self.picture[shown[0]:shown[2], shown[1]:shown[3]])
-                    if (part.tobytes(), own, turn) in self.painting.made:
+                    if part.shape != (own[2] - own[0], own[3] - own[1]) or (part.tobytes(), own, turn) in self.painting.made:
                         continue
                     beside = self._where_her_steps_take_her(world, now.at)
                     asked, lies = {}, {}

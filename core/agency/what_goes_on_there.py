@@ -199,9 +199,10 @@ class GoesOnThere(ReckonsWithAnAct):
             rows, columns = {down for down, _ in places}, {across for _, across in places}
             if max(len(rows), len(columns)) <= most and len(places) == len(rows) * len(columns) and not self._is_by_her(rows, columns, act):
                 strips[way] = min(rows), max(rows), min(columns), max(columns)
+        self.strips = strips
         for (was, now), strip in strips.items():
-            # What has gone back is no count.
-            if self.counted.pop((now, was), None):
+            # What has gone back is no count, but for what is known to count her steps.
+            if self.counted.pop((now, was), None) and not self.her_steps.filled_again(was, now):
                 self.went_back[now, was] += 1
                 lines = np.zeros(before.shape, bool)
                 lines[strip[0]:strip[1] + 1] = lines[:, strip[2]:strip[3] + 1] = True

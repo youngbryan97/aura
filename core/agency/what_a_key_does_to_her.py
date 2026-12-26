@@ -67,6 +67,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         ways = [act.key] if act.key in does else [INTO] if was == self.at else [LAID, LIFTED, *hers_first] if self.brought else hers_first
         how = next((way for way in ways if way in does and (does[way][1] or way == act.key)), None)
         self.swings.saw(pieces, before, picture, None if how is None else (how, does[how][0]), () if how is None else does[how][1])
+        if to and was != self.at and self.held is None and not self.brought and all(way in does and not does[way][1] for way in (ONTO, OFF)):
+            self._these_only_count(self.her_steps.at_a_bare_step(self.strips, picture) & ~self.counts)
 
     def _keep_the_way(self, act: Act, before: np.ndarray, picture: np.ndarray, over: bool) -> None:
         """Which state led to which by the act. Where the stage was lost nothing is left to do."""

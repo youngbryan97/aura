@@ -419,8 +419,10 @@ class WorldSeenInParts:
 
     def _go_through_it_again(self) -> None:
         """Everything that has come to her, taken in once more as parts of a larger place."""
+        known = self.world.her_steps.ways
         self.world, self.seen = self._a_world(tuple(self.ways.named(key) for key in self.keys)), None
         self.world.counts = np.zeros((0, 0), bool) if self.in_parts else self.counts.copy()
+        self.world.her_steps.ways |= known
         self.world.not_hers = self.ways.by_themselves()
         self.world.rules.by_look.sign_at = self.hangs.at
         for (act, picture, stage, over), meant, turned in zip(self.came, self.meant, self.turned, strict=True):

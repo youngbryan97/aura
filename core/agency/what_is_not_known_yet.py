@@ -19,6 +19,7 @@ from core.agency.what_goes_on_there import a_bar_at_the_edge
 from core.agency.what_is_new_to_her import TriesWhatIsNew
 from core.agency.what_is_there import A_CELL, A_PART, A_THING, Act
 from core.agency.what_presses_send import SMALLEST
+from core.agency.what_she_does_there import COMING
 from core.perception.a_picture_that_waits import Patch, patches
 
 __all__ = ["FindsOut"]
@@ -174,7 +175,7 @@ class FindsOut(TriesWhatIsNew):
         if place == self.at:
             return Act(key)
         way = world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: then.at == place)
-        return self._take([*way, (key, way[-1][1])], why) if way else None
+        return self._take([*way, (key, way[-1][1])] if key != COMING else way, why) if way else None
 
     def _do_there_what_ended_the_last(self) -> Act | None:
         """Fetch what it takes, and use it where it ended the last stage."""
