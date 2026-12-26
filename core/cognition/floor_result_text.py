@@ -85,7 +85,15 @@ def floor_result_text(
         value = receipt["value"]
         count_proved = receipt["unique_components"]
         proof_label = "component policy" if count_proved == 1 else "component policies"
-        scope = f"I proved {count_proved} distinct {proof_label} and composed the independent additive payoffs."
+        if request.problem.shared_prefix:
+            branches = receipt["branches_proved"]
+            endings = "continuation" if branches == 1 else "continuations"
+            scope = f"I checked {branches} possible shared {endings}, adding the component payoffs in each case."
+            if receipt["next_action"] is not None:
+                name, choice = receipt["next_action"]
+                scope += f" An optimal shared choice is {name} = {choice}."
+        else:
+            scope = f"I proved {count_proved} distinct {proof_label} and composed the independent additive payoffs."
         if value is None:
             summary = f"{scope} The exact value is retained as a sum of products in the receipt."
         else:

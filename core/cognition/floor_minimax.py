@@ -1,21 +1,44 @@
 """Typed minimax proofs and additive composition of independent components."""
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.factored_floor_game import FloorDecision, prove_floor_turn, solve_factored_floor_game
+from core.cognition.factored_floor_game import (
+    FloorDecision,
+    _ordered,
+    prove_floor_turn,
+    solve_factored_floor_game,
+)
 from core.cognition.floor_domain_discovery import discover_decision_choices
 from core.cognition.floor_problem import (
-    FloorCompoundGameProblem, _MAX_BITS, _choices, _digest, _domain, _population, seal_floor_result,
+    _MAX_BITS,
+    FloorCompoundGameProblem,
+    _choices,
+    _Compiler,
+    _digest,
+    _domain,
+    _population,
+    seal_floor_result,
 )
 from core.cognition.floor_symmetry import proved_payoff_symmetries
 from core.cognition.integer_possibilities import choices_size
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, _Meter
 
 if TYPE_CHECKING:
-    from core.cognition.floor_problem import FloorGameGroup, FloorGameProblem, FloorProblemRequest, _Compiler
+    from core.cognition.floor_problem import FloorGameGroup, FloorGameProblem, FloorProblemRequest
+    from core.cognition.integer_possibilities import IntegerChoices
+
+
+def omit_empty_shared_prefixes(product: dict[str, Any]) -> None:
+    """Keep v1 digests for independent products, including nested copies."""
+    if not product["shared_prefix"]:
+        del product["shared_prefix"]
+    for group in product["groups"]:
+        if group["game"]["kind"] == "compound_minimax":
+            omit_empty_shared_prefixes(group["game"])
 
 
 def minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _Compiler,
@@ -60,7 +83,7 @@ def minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _
         name, choice = next_action
         if name in payoff.scope:
             domains = {move.name: frozenset({value})
-                       for move, value in zip(moves, problem.observed_prefix)}
+                       for move, value in zip(moves, problem.observed_prefix, strict=False)}
             domains[name] = moves[-1].choices
             proof = _Meter(max(0, request.fuel - work - solved.work), integer_bits=_MAX_BITS)
             _, reflections = proved_payoff_symmetries(payoff, domains, (name,), meter=proof)
@@ -136,6 +159,16 @@ def _transport_component(
 
 def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGameProblem,
                       compiler: _Compiler, *, allow_renaming: bool = True) -> dict[str, Any]:
+    """Reduce the common decisions first in play order, last in proof order."""
+    if problem.shared_prefix:
+        return _shared_minimax(request, problem, allow_renaming)
+    return _independent_product(request, problem, compiler, allow_renaming, ())
+
+
+def _independent_product(
+    request: FloorProblemRequest, problem: FloorCompoundGameProblem, compiler: _Compiler,
+    allow_renaming: bool, opening: tuple[int, ...],
+) -> dict[str, Any]:
     """Prove independent repeated games by contracting each distinct local policy once.
 
     Independence is part of the admitted construction: each copy has its
@@ -174,27 +207,32 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
             meter.step()
             copies = meter.check_value(parent_copies * group.copies)
             if isinstance(group.game, FloorCompoundGameProblem):
+                if group.game.shared_prefix:
+                    raise ValueError("Only the outermost product can declare shared decisions.")
                 append_children(group.game, path, copies)
                 continue
-            key = _component_key(group.game, allow_renaming=allow_renaming)
+            game = group.game
+            if opening:
+                game = game.model_copy(update={"observed_prefix": list(opening)})
+            key = _component_key(game, allow_renaming=allow_renaming)
             transport = None
             if key in checked:
                 source_game, source_proof, budget = checked[key]
-                proof, transport = _transport_component(request, group.game, source_game, source_proof, budget)
+                proof, transport = _transport_component(request, game, source_game, source_proof, budget)
                 if transport is not None:
-                    meter.step(len(group.game.decisions))
+                    meter.step(len(game.decisions))
                 reused += 1
             else:
                 budget = request.fuel - meter.used
                 if budget <= 0:
                     raise OutOfFuel("the compound computation exhausted its proof budget")
-                component = request.model_copy(update={"problem": group.game, "fuel": budget})
-                local = minimax(component, group.game, compiler, include_population_factors=True)
+                component = request.model_copy(update={"problem": game, "fuel": budget})
+                local = minimax(component, game, compiler, include_population_factors=True)
                 meter.step(local["work"])
                 proof = seal_floor_result(component, local)
                 if proof["status"] != "proved" or proof["proof_scope"] != "full_policy":
                     return unresolved("A local component still lacks a complete policy proof.", proof)
-                checked[key] = (group.game, proof, budget)
+                checked[key] = (game, proof, budget)
             meter.step(len(proof["population_factors"]) + 1)
             for factor in proof["population_factors"]:
                 factors[int(factor["base"])] += copies * factor["exponent"]
@@ -209,6 +247,17 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
     except (FloorResourceLimit, OutOfFuel) as exc:
         return unresolved(str(exc))
 
+    value = sum(int(term["copies"]) * int(term["value"]) for term in value_terms)
+    return {
+        "status": "proved", "proof_scope": "independent_additive_product",
+        "value": value if value.bit_length() <= _MAX_BITS else None,
+        "value_terms": value_terms, "groups": groups, "unique_components": len(checked),
+        "component_proofs_reused": reused, "work": meter.used,
+        **_product_population(factors),
+    }
+
+
+def _product_population(factors: Counter[int]) -> dict[str, Any]:
     # Exact factorization is already a population proof. Materialize only
     # when the bit bound guarantees the ordinary receipt can carry it.
     lower = 1 + sum(exponent * (base.bit_length() - 1) for base, exponent in factors.items())
@@ -221,15 +270,119 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
         for base, exponent in factors.items():
             population *= base ** exponent
         bits = population.bit_length()
-    value = sum(int(term["copies"]) * int(term["value"]) for term in value_terms)
     return {
-        "status": "proved", "proof_scope": "independent_additive_product",
-        "value": value if value.bit_length() <= _MAX_BITS else None,
-        "value_terms": value_terms, "groups": groups, "unique_components": len(checked),
-        "component_proofs_reused": reused, "work": meter.used,
         "possible_sequences": _population(population) if population is not None else None,
         "possible_sequences_bits": str(bits) if bits is not None else None,
         "possible_sequences_bit_bounds": [str(lower), str(upper)],
         "possible_sequences_factors": [{"base": str(base), "exponent": str(exponent)}
                                        for base, exponent in sorted(factors.items())],
+    }
+
+
+def _shared_axes(
+    problem: FloorCompoundGameProblem, meter: _Meter, space: int,
+) -> tuple[list[tuple[str, IntegerChoices]], tuple[int, ...]]:
+    """Require a single, explicit, legal prefix for every local continuation."""
+    width = len(problem.shared_prefix)
+    if len(set(problem.shared_prefix)) != width:
+        raise ValueError("Shared decision names must be distinct.")
+    pending = list(problem.groups)
+    axes: list[tuple[str, IntegerChoices]] = []
+    observed: tuple[int, ...] = ()
+    while pending:
+        meter.step()
+        game = pending.pop().game
+        if isinstance(game, FloorCompoundGameProblem):
+            if game.shared_prefix:
+                raise ValueError("Only the outermost product can declare shared decisions.")
+            pending.extend(game.groups)
+            continue
+        if len(game.decisions) < width or len(game.observed_prefix) > width:
+            raise ValueError("Each component must cover the shared decisions and observe only their prefix.")
+        current = []
+        for move in game.decisions[:width]:
+            meter.step()
+            if move.choices is None or move.where is not None:
+                raise ValueError("Shared decisions require explicit, unfiltered choices.")
+            current.append((move.objective, _choices(move.choices)))
+        if not axes:
+            axes = current
+            observed = tuple(game.observed_prefix)
+        elif current != axes or tuple(game.observed_prefix) != observed:
+            raise ValueError("Shared decisions must agree on domains, objectives and observations.")
+    leaves = 1
+    for index, (_, domain) in enumerate(axes):
+        if index < len(observed):
+            if observed[index] not in domain:
+                raise ValueError("A shared observation is outside its decision domain.")
+        else:
+            leaves *= choices_size(domain)
+            if leaves > space:
+                raise FloorResourceLimit("The shared decisions exceed the branch budget.")
+    return axes, observed
+
+
+def _shared_minimax(
+    request: FloorProblemRequest, problem: FloorCompoundGameProblem, allow_renaming: bool,
+) -> dict[str, Any]:
+    """Sum the conditional values before eliminating each common choice.
+
+    One exact continuation suffices per local copy type once every shared
+    choice is fixed. The ordered digest covers losing branches as well as
+    the selected line. Replay recomputes every branch from the request.
+    """
+    meter = _Meter(request.fuel, integer_bits=_MAX_BITS)
+    evidence = hashlib.sha256()
+    branch_count = unique = reused = 0
+
+    def reduce_prefix(prefix: tuple[int, ...]) -> tuple[int, tuple[int, ...], dict[str, Any]]:
+        nonlocal branch_count, unique, reused
+        meter.step()
+        if len(prefix) < len(axes):
+            objective, choices = axes[len(prefix)]
+            select = max if objective == "max" else min
+            branches = (reduce_prefix((*prefix, choice)) for choice in _ordered(choices))
+            return select(branches, key=lambda branch: branch[0])
+
+        remaining = request.fuel - meter.used
+        if remaining <= 0:
+            raise OutOfFuel("The shared decisions exhausted the proof budget.")
+        # The syntax limit applies to the supplied product once. Each replay
+        # of that syntax consumes the remaining common computation budget.
+        branch = request.model_copy(update={"fuel": remaining})
+        proof = _independent_product(branch, problem, _Compiler(), allow_renaming, prefix)
+        meter.step(proof["work"])
+        if proof["status"] != "proved":
+            raise FloorResourceLimit(proof["reason"])
+        evidence.update(bytes.fromhex(_digest([prefix, proof])))
+        branch_count += 1
+        unique += proof["unique_components"]
+        reused += proof["component_proofs_reused"]
+        # Products beyond the numeric display limit still compare exactly.
+        value = sum(int(term["copies"]) * int(term["value"]) for term in proof["value_terms"])
+        return value, prefix, proof
+
+    try:
+        axes, observed = _shared_axes(problem, meter, request.space)
+        _, selected, proof = reduce_prefix(observed)
+    except (FloorResourceLimit, OutOfFuel) as exc:
+        return {"status": "unresolved", "reason": str(exc), "work": meter.used,
+                "branches_proved": branch_count}
+
+    # Local domains do not depend on earlier values. Count the common
+    # prefix once for the entire product, regardless of copy multiplicity.
+    factors = Counter({int(item["base"]): int(item["exponent"])
+                       for item in proof["possible_sequences_factors"]})
+    for _, choices in axes[len(observed):]:
+        size = choices_size(choices)
+        if size > 1:
+            factors[size] += 1
+    index = len(observed)
+    return {
+        **proof, **_product_population(factors),
+        "proof_scope": "shared_prefix_product", "work": meter.used,
+        "observed_prefix": list(observed), "optimal_prefix": list(selected),
+        "next_action": (problem.shared_prefix[index], selected[index]) if index < len(axes) else None,
+        "branches_proved": branch_count, "branches_sha256": evidence.hexdigest(),
+        "unique_components": unique, "component_proofs_reused": reused,
     }

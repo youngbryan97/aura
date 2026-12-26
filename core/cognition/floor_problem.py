@@ -113,9 +113,10 @@ class FloorGameGroup(_Request):
 
 
 class FloorCompoundGameProblem(_Request):
-    """A sum of independent games, with disjoint local state per copy."""
+    """Each leaf shares the named leading decisions, then continues independently."""
     kind: Literal["compound_minimax"]
     groups: list[FloorGameGroup] = Field(min_length=1, max_length=48)
+    shared_prefix: list[_Name] = Field(default_factory=list, max_length=48)
 
 
 FloorGameGroup.model_rebuild()
@@ -1787,6 +1788,10 @@ def _digest(value: Any) -> str:
 
 def _request_digest(request: FloorProblemRequest) -> str:
     body = request.model_dump(mode="json", by_alias=True)
+    if isinstance(request.problem, FloorCompoundGameProblem):
+        from core.cognition.floor_minimax import omit_empty_shared_prefixes
+
+        omit_empty_shared_prefixes(body["problem"])
     if isinstance(request.problem, FloorRegimeProblem):
         if request.problem.ranking is None:
             body["problem"].pop("ranking", None)
@@ -1797,12 +1802,9 @@ def _request_digest(request: FloorProblemRequest) -> str:
             if body["problem"][key] is None:
                 body["problem"].pop(key)
     if isinstance(request.problem, FloorObservationProblem):
-        if not request.problem.readings:
-            body["problem"].pop("readings", None)
-        if request.problem.generator is None:
-            body["problem"].pop("generator", None)
-        if not request.problem.additional_generators:
-            body["problem"].pop("additional_generators", None)
+        for key in ("readings", "generator", "additional_generators"):
+            if body["problem"][key] in (None, []):
+                body["problem"].pop(key)
     if isinstance(request.problem, FloorSymmetryProblem):
         if not request.problem.additional_generators:
             body["problem"].pop("additional_generators", None)
@@ -1952,15 +1954,13 @@ def solve_floor_problem(
     allow_compound_renaming: bool = True,
 ) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
+    from core.cognition.floor_minimax import compound_minimax, minimax
+
     compiler = _Compiler()
     problem = request.problem
     if isinstance(problem, FloorGameProblem):
-        from core.cognition.floor_minimax import minimax
-
         answer = minimax(request, problem, compiler)
     elif isinstance(problem, FloorCompoundGameProblem):
-        from core.cognition.floor_minimax import compound_minimax
-
         answer = compound_minimax(request, problem, compiler, allow_renaming=allow_compound_renaming)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem, compiler)

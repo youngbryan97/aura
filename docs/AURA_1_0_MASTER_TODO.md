@@ -346,10 +346,26 @@ receipts that solved the components separately.
 The [compound tests](../tests/test_compound_floor_transport.py) compare
 the transported receipt with a separate solve, check that it takes
 less metered work and reject a changed action even after resealing.
-Changing an objective forces a separate proof. The reuse is within
-a compound request. Cross-request retention and interacting
-components remain open. The Ubuntu replay workflow runs these proof
-checks without starting the app.
+Changing an objective forces a separate proof. The Ubuntu replay
+workflow runs these proof checks without starting the app.
+
+### December 26 shared decisions across components
+
+A compound request can name a `shared_prefix`. Each name binds the
+corresponding leading choice of every copy by position. The leaves
+must agree on the objectives, explicit domains and any observations
+of those choices. For each possible shared history, Aura fixes it,
+proves the remaining local policies and adds their weighted payoffs.
+She then resolves the shared choices from last to first.
+The receipt identifies the optimal line and commits to every branch
+for replay. An undefined branch leaves the whole question open.
+
+The [compound tests](../tests/test_compound_floor_transport.py)
+compare two shared decisions and four local choices with exhaustive
+enumeration. A separate case gives a value of four when the copies
+must agree and six when each chooses independently. Each shared choice
+counts once, even in nested groups with many copies. Arbitrary later
+interactions and durable reuse across requests remain open.
 
 ### December 24 questions with several outcomes
 
