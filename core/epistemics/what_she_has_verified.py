@@ -534,18 +534,14 @@ class VerifiedFacts:
                 self._facts[key_of(fact.claim)] = fact
 
     def _as_text(self) -> str:
-        """The store as it is written, read while the lock is held."""
+        """Read one coherent generation when the path writer owns the next write."""
+        with self._lock:
+            # Attestations are immutable. Only the containers can change
+            # while the writer ranks the sources and encodes this snapshot.
+            snapshot = [replace(f, attestations=list(f.attestations)) for f in self._facts.values()]
         rows = [{"claim": f.claim, "status": f.status, "attestations": [asdict(a) for a in f.attestations]}
-                for f in self._facts.values()]
+                for f in snapshot]
         return json.dumps(rows, indent=1, ensure_ascii=False)
-
-    def _save(self, text: str) -> None:
-        """The store written, after the lock is let go: LIVE 10 November 2026 its fsync ran while the lock was held,
-        and lockdep tainted her runtime for it. The newest body for the file wins, in the order of the saves, and
-        on a thread running an event loop it is written off that loop (core/runtime/atomic_writer.py)."""
-        from core.runtime.atomic_writer import atomic_write_text_behind
-
-        atomic_write_text_behind(self.path, text)
 
     def attest(self, claim: str, url: str, verdict: str, quote: str = "", *, source_digest: str = "",
                canonical_url: str = "", related_urls: tuple[str, ...] = ()) -> Fact | None:
@@ -567,6 +563,13 @@ class VerifiedFacts:
             self._record(claim, (reading,))
         return reading
 
+    def _save(self) -> None:
+        # Saves can arrive in reverse order after unlocking. The path's
+        # serial writer must read current state, never an earlier body.
+        from core.runtime.atomic_writer import atomic_write_text_behind
+
+        atomic_write_text_behind(self.path, self._as_text)
+
     def _record(self, claim: str, readings: tuple[Attestation, ...]) -> Fact:
         with self._lock:
             key = key_of(claim)
@@ -575,8 +578,7 @@ class VerifiedFacts:
             for reading in readings:
                 _keep_once(fact, replace(reading, claim_identity=identity))
             self._disputes_day = None
-            text = self._as_text()
-        self._save(text)
+        self._save()
         return fact
 
     def get(self, claim: str) -> Fact | None:
@@ -706,11 +708,17 @@ def _bearing_by_meaning(text: str, claims: list[str], features: Callable[[list[s
 
 
 _STORE: VerifiedFacts | None = None
+_STORE_LOCK = checked_lock("what_she_has_verified.store")
 
 
 def her_verified_facts() -> VerifiedFacts:
     """The one store for this process."""
     global _STORE
     if _STORE is None:
-        _STORE = VerifiedFacts()
+        # Open off the lock. A slower load must not displace a store
+        # already in use by another caller.
+        candidate = VerifiedFacts()
+        with _STORE_LOCK:
+            if _STORE is None:
+                _STORE = candidate
     return _STORE

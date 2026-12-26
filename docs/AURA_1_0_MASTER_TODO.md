@@ -12304,6 +12304,13 @@ needs her 27B free (her app down, or her app's own influence trials).
     [Fact checks](../tests/test_what_she_has_verified.py) ·
     [Definition checks](../tests/test_what_a_thing_is_as_sources_agree.py) ·
     [Passage checks](../tests/test_independent_passage_answers.py)
+    Within the running process, simultaneous first callers share one fact
+    store. A delayed save used to erase a second source on reload. The file
+    writer now reads the current facts in write order and assesses its
+    private copy outside the store lock. Tests reverse the submission
+    order and defer two updates until the event loop yields. Separate
+    processes writing one file are outside this check.
+    [Concurrent fact checks](../tests/test_checked_fact_publication_order.py)
     Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
     interrupted turn or a different answer supplies no passages to that follow-up.
     Prepared recall is bound to the authenticated conversation and the exact delivered reply revision. When a
