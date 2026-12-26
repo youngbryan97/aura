@@ -8669,16 +8669,10 @@ class InferenceGate(_KnowsWhatTheCortexNeeds, _GateInitializationMixin, _Thinkin
                 from core.container import ServiceContainer
                 phi_core = ServiceContainer.get("phi_core", default=None)
                 phi_val = _finite(getattr(phi_core, "measured_phi", None), None)
-                phi_is_measured = phi_val is not None
-                if not phi_is_measured and hasattr(phi_core, "get_live_phi"):
-                    # The legacy display API also returns zero before sampling.
-                    proxy = _finite(phi_core.get_live_phi(include_surrogate=True), None)
-                    if proxy is not None and proxy > 0:
-                        phi_val = proxy
                 if phi_val is not None:
                     context["background_budget_signal"] = {
                         "value": round(float(phi_val), 4),
-                        "kind": "phi_measured" if phi_is_measured else "phi_surrogate",
+                        "kind": "phi_measured",
                         "scales": "background_token_budget",
                     }
                 else:

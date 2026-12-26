@@ -882,6 +882,11 @@ and unchanged values on a later sample. A refused or unchanged stimulus
 does not count as a write. The forecast measures prediction error.
 Benefit from persistent writes remains unqualified.
 
+Phi affects sampling and the optional inference budget only while the
+selected result has samples and is within three computation intervals.
+An earlier value remains available as historical telemetry.
+[Substrate reading checks](../tests/test_substrate_reading_reports_its_coverage.py)
+
 Developmental reports pair each outcome with the forecast issued to that
 attempt. A later attempt with the same name keeps its own forecast. The
 direct conversation report includes the mean squared probability error

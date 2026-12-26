@@ -114,6 +114,7 @@ MIN_HISTORY_FOR_TPM = 50
 
 # How often to recompute φs (seconds) — expensive even at this scale
 PHI_COMPUTE_INTERVAL_S = 15.0
+PHI_CONTROL_FRESHNESS_S = 3 * PHI_COMPUTE_INTERVAL_S
 
 # Laplace smoothing to handle unvisited states in the empirical TPM
 LAPLACE_ALPHA = 0.01
@@ -2679,15 +2680,19 @@ class PhiCore:
 
     @property
     def measured_phi(self) -> float | None:
-        """Read the last selected result without running a surrogate or inventing a sample."""
+        """Read a recent selected measurement for runtime control."""
         result = self._last_result
-        return None if result is None else result.phi_s
+        if (result is None or result.tpm_n_samples <= 0
+                or not 0 <= time.time() - result.computed_at <= PHI_CONTROL_FRESHNESS_S
+                or not math.isfinite(result.phi_s) or result.phi_s < 0.0):
+            return None
+        return result.phi_s
 
     @property
     def current_phi(self) -> float:
         """Numeric display value, including the legacy zero before the first sample."""
-        measured = self.measured_phi
-        return 0.0 if measured is None else measured
+        result = self._last_result
+        return 0.0 if result is None else result.phi_s
 
     @property
     def is_complex(self) -> bool:

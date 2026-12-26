@@ -120,6 +120,26 @@ def test_selected_phi_moves_sampling_and_an_observed_zero_is_not_a_missing_sampl
     assert "phi" in lb._read_substrate_detailed().defaulted
 
 
+def test_expired_phi_remains_readable_as_telemetry_without_steering(monkeypatch):
+    from dataclasses import replace
+    from time import time
+
+    from core.consciousness.phi_core import PHI_CONTROL_FRESHNESS_S, PhiCore, PhiResult
+    from core.container import ServiceContainer
+
+    engine = PhiCore()
+    monkeypatch.setattr(ServiceContainer, "get",
+                        classmethod(lambda cls, name, default=None: engine if name == "phi_core" else default))
+    measured = PhiResult(0.6, [0], [1], 0.6, [0.6], 64)
+    for invalid in (replace(measured, computed_at=time() - PHI_CONTROL_FRESHNESS_S - 1),
+                    replace(measured, computed_at=time() + 60),
+                    replace(measured, tpm_n_samples=0)):
+        engine._last_result = invalid
+        assert "phi" in lb._read_substrate_detailed().defaulted
+        assert lb.compute_inference_params().top_p == pytest.approx(0.95)
+        assert engine.current_phi == 0.6
+
+
 def test_each_field_requires_its_own_finite_reading(monkeypatch):
     from types import SimpleNamespace
 
