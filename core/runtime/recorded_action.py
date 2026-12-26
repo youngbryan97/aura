@@ -13,11 +13,32 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.runtime.tool_result_contracts import (
+    observed_adapter_return,
     observed_input_dispatch,
     tool_execution_outcome,
     tool_receipt_is_unconfirmed,
     tool_result_is_deferred,
 )
+
+
+def observed_tool_feedback(result: object, *, effect_scope: str) -> bool | None:
+    """Grade only a measured terminal return, requiring verification for effects."""
+    from core.runtime.skill_contract import SkillStatus
+
+    returned = observed_adapter_return(result)
+    if returned is None or not isinstance(result, dict):
+        return None
+    if observed_input_dispatch(result) is False:
+        return None
+    outcome = recorded_action(result, returned).succeeded
+    verdict = result.get("expectation_verdict")
+    if verdict is not None and (not isinstance(verdict, dict) or verdict.get("passed") is not True):
+        return None
+    if outcome is not True or effect_scope in {"status", "read_only", "pure_compute"}:
+        return outcome
+    if result.get("effect_verified") is True or (verdict and result.get("status") == SkillStatus.SUCCESS_VERIFIED):
+        return True
+    return None
 
 
 @dataclass(frozen=True, slots=True)

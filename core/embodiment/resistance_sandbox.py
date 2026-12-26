@@ -33,14 +33,20 @@ import inspect
 import json
 import logging
 import time
+import uuid
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.state_ownership import state_root
+
+if TYPE_CHECKING:
+    from core.consciousness.agency_comparator import EfferenceCopy
 
 logger = logging.getLogger("Embodiment.ResistanceSandbox")
 
@@ -100,6 +106,14 @@ def _safe_text(value: object, *, default: str = "", max_chars: int = MAX_TARGET_
     return text.replace("\x00", "")[:max_chars].strip()
 
 
+def _outcome_label(value: object) -> str:
+    """Never equate two outcomes by truncating them to the same prefix."""
+    if value is None:
+        return ""
+    label = str(value).strip()
+    return label if len(label) <= 1000 and "\x00" not in label else ""
+
+
 def _clamp_float(value: object, default: float, low: float = 0.0, high: float = 1.0) -> float:
     try:
         parsed = float(value)
@@ -125,10 +139,18 @@ class SandboxAction:
     target: str
     predicted_outcome: str
     actual_outcome: str
-    prediction_correct: bool
+    prediction_correct: bool | None
     error_magnitude: float
     timestamp: float
     irreversible: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxPrediction:
+    action_type: str
+    target: str
+    expected: str
+    efference: EfferenceCopy | None
 
 
 @dataclass
@@ -228,6 +250,33 @@ class ResistanceSandbox:
             raise PermissionError("sandbox target escapes managed directory")
         return path
 
+    @contextmanager
+    def predict(self, action_type: str, target: str, expected: str) -> Iterator[SandboxPrediction]:
+        """Register before dispatch and release even on cancellation or missing evidence."""
+        action_type = _safe_text(action_type, max_chars=64)
+        target = _safe_text(target)
+        expected = _outcome_label(expected)
+        copy = None
+        try:
+            from core.consciousness.agency_comparator import get_agency_comparator
+
+            comparator = get_agency_comparator()
+            copy = comparator.emit_efference(
+                layer="sandbox", action_goal=f"{action_type}:{target}",
+                predicted_state={"prediction_success": 1.0, "error_magnitude": 0.0},
+                action_source="resistance_sandbox", action_id=uuid.uuid4().hex,
+            )
+        except _SANDBOX_ERRORS as exc:
+            _record_sandbox_degradation(exc, action="continued without agency attribution", severity="warning")
+        try:
+            yield SandboxPrediction(action_type, target, expected, copy)
+        finally:
+            if copy is not None:
+                try:
+                    comparator.retire_prediction(action_goal=copy.action_goal, layer=copy.layer, action_id=copy.action_id)
+                except _SANDBOX_ERRORS as exc:
+                    _record_sandbox_degradation(exc, action="could not retire sandbox prediction", severity="warning")
+
     def execute_with_prediction(
         self,
         action_type: str,
@@ -250,15 +299,11 @@ class ResistanceSandbox:
             predicted_outcome: what Aura expects to happen
             action_fn: optional callable that performs the actual action
         """
-        self._total_actions += 1
-        actual_outcome = ""
-        prediction_correct = False
-        error_magnitude = 0.0
-        action_type = _safe_text(action_type, max_chars=64)
-        target = _safe_text(target)
-        predicted_outcome = _safe_text(predicted_outcome, max_chars=1000)
-        irreversible = action_type in ("delete", "modify")
+        with self.predict(action_type, target, predicted_outcome) as prediction:
+            return self._execute(prediction, action_fn)
 
+    def _execute(self, prediction: SandboxPrediction, action_fn: Any) -> SandboxAction:
+        action_type, target = prediction.action_type, prediction.target
         try:
             if action_fn is not None:
                 result = action_fn()
@@ -267,14 +312,12 @@ class ResistanceSandbox:
                     if callable(close):
                         close()
                     raise TypeError("async sandbox action_fn is unsupported by sync execute_with_prediction")
-                actual_outcome = str(result) if result else "success"
+                if isinstance(result, bool):
+                    actual_outcome = "success" if result else "failure"
+                else:
+                    actual_outcome = _outcome_label(result)
             else:
                 actual_outcome = self._execute_default_action(action_type, target)
-
-            # Compare prediction to actual
-            prediction_correct = self._outcomes_match(predicted_outcome, actual_outcome)
-            error_magnitude = 0.0 if prediction_correct else self._compute_error(predicted_outcome, actual_outcome)
-
         except PermissionError:
             actual_outcome = "permission_denied"
             error_magnitude = 0.8  # High error — world pushed back hard
@@ -293,6 +336,19 @@ class ResistanceSandbox:
             )
             actual_outcome = f"unexpected:{type(exc).__name__}"
             error_magnitude = 0.9
+        else:
+            return self.observe(prediction, actual_outcome)
+        return self.observe(prediction, actual_outcome, error=error_magnitude)
+
+    def observe(self, prediction: SandboxPrediction, actual_outcome: str, *, error: float | None = None) -> SandboxAction:
+        """Compare with the forecast that owns this dispatch. Missing evidence earns no score."""
+        action_type, target, predicted_outcome = prediction.action_type, prediction.target, prediction.expected
+        if not actual_outcome or not predicted_outcome:
+            return SandboxAction(action_type, target, predicted_outcome, actual_outcome, None, 0.0, time.time())
+        prediction_correct = error is None and self._outcomes_match(predicted_outcome, actual_outcome)
+        error_magnitude = error if error is not None else float(not prediction_correct)
+        irreversible = (action_type, actual_outcome) in {("delete", "deleted"), ("modify", "modified")}
+        self._total_actions += 1
 
         action = SandboxAction(
             action_type=action_type,
@@ -331,7 +387,8 @@ class ResistanceSandbox:
         self._neurochemical_feedback(prediction_correct, error_magnitude)
 
         # Feed into agency comparator
-        self._agency_feedback(action)
+        if prediction.efference is not None:
+            self._agency_feedback(action, prediction.efference)
 
         # Feed into temporal finitude (irreversible actions)
         if irreversible:
@@ -368,23 +425,7 @@ class ResistanceSandbox:
     @staticmethod
     def _outcomes_match(predicted: str, actual: str) -> bool:
         """Check if the predicted outcome matches the actual outcome."""
-        pred_lower = predicted.lower().strip()
-        actual_lower = actual.lower().strip()
-        if pred_lower == actual_lower:
-            return True
-        if pred_lower in actual_lower or actual_lower in pred_lower:
-            return True
-        return False
-
-    @staticmethod
-    def _compute_error(predicted: str, actual: str) -> float:
-        """Compute prediction error magnitude (0-1)."""
-        # Simple: if they don't match at all, moderate error
-        # If one contains an error keyword, high error
-        actual_lower = actual.lower()
-        if any(w in actual_lower for w in ("error", "denied", "unexpected", "not_found")):
-            return 0.7
-        return 0.4
+        return bool(predicted.strip()) and predicted.strip().casefold() == actual.strip().casefold()
 
     def _neurochemical_feedback(self, success: bool, error_magnitude: float):
         """Feed sandbox outcome directly into neurochemical system.
@@ -414,17 +455,11 @@ class ResistanceSandbox:
             )
             logger.debug("Sandbox neurochemical feedback failed: %s", exc)
 
-    def _agency_feedback(self, action: SandboxAction):
+    def _agency_feedback(self, action: SandboxAction, efference: EfferenceCopy):
         """Feed sandbox action into agency comparator for authorship tracking."""
         try:
             from core.consciousness.agency_comparator import get_agency_comparator
             comp = get_agency_comparator()
-            efference = comp.emit_efference(
-                layer="sandbox",
-                predicted_state={"prediction_success": 1.0, "error_magnitude": 0.0},
-                action_goal=f"{action.action_type}:{action.target}",
-                action_source="resistance_sandbox",
-            )
             comp.compare_and_attribute(
                 efference=efference,
                 actual_state={

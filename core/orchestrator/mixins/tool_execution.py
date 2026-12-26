@@ -8,6 +8,7 @@ import asyncio
 import functools
 import logging
 import time
+from contextlib import nullcontext
 from typing import Any
 
 from core.collective.delegator import swarm_debate_failure_reason
@@ -27,7 +28,9 @@ from core.executive.standing_authority import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.executors import off_the_loop
+from core.runtime.recorded_action import observed_tool_feedback, recorded_action
 from core.runtime.task_ownership import drain_owned_awaitable
+from core.runtime.tool_result_contracts import tool_result_is_deferred
 from core.verify.work_ledger import record_work
 
 logger = logging.getLogger(__name__)
@@ -231,7 +234,7 @@ class ToolExecutionMixin:
             callable(governance_owner) and governance_owner(tool_name)
         )
 
-        def _record_coding_tool_event(result: Any, *, success: bool, error: str = "") -> None:
+        def _record_coding_tool_event(result: Any, *, success: bool, error: str = "", verified: bool = False) -> None:
             nonlocal _standing_authority_closed
             if (
                 _standing_authority is not None
@@ -257,7 +260,7 @@ class ToolExecutionMixin:
             # passes through, with the success verdict already decided —
             # means a turn's account of its own work cannot drift from what
             # the tool path actually did.
-            record_work(tool_name, ok=success, detail=_origin)
+            record_work(tool_name, ok=success and verified, detail=_origin)
             try:
                 from core.runtime.coding_session_memory import get_coding_session_memory
 
@@ -762,7 +765,7 @@ class ToolExecutionMixin:
 
             _finalize_debate_result = functools.partial(
                 _finalize_debate_result_with,
-                record=_record_coding_tool_event,
+                record=functools.partial(_record_coding_tool_event, verified=True),
                 finish=_finish_constitutional_tool_execution,
             )
 
@@ -906,37 +909,38 @@ class ToolExecutionMixin:
                 "orchestrator": self,
             }
 
-            # 2.5 Resistance Sandbox — emit prediction before execution
-            _sandbox = None
-            _sandbox_predicted = "success"
+            # Register one forecast per invocation, including overlapping calls
+            # to the same tool. An admission without a result retires it ungraded.
+            forecast = nullcontext(None)
             try:
                 from core.embodiment.resistance_sandbox import get_resistance_sandbox
 
-                _sandbox = get_resistance_sandbox()
-                _sandbox_predicted = (
-                    "success"
-                    if tool_name not in ("browser", "shell", "file_write")
-                    else "success_with_side_effects"
-                )
-            # not a failure: no sandbox to grade the tool run, and the caller checks for None.
-            except (ImportError, AttributeError, RuntimeError):
-                _sandbox = None
+                sandbox = await off_the_loop(get_resistance_sandbox)
+                forecast = sandbox.predict("tool_exec", tool_name, "success")
+            except _TOOL_EXECUTION_RECOVERABLE_ERRORS as exc:
+                _record_tool_degradation(exc, action="continued without tool prediction feedback")
 
-            # 3. Literal Execution (Async)
-            if _tool_handle is not None:
-                from core.governance_context import governed_scope
+            with forecast as prediction:
+                if _tool_handle is not None:
+                    from core.governance_context import governed_scope
 
-                async with governed_scope(_tool_handle.decision):
+                    async with governed_scope(_tool_handle.decision):
+                        result = await router.execute(tool_name, args, context)
+                else:
                     result = await router.execute(tool_name, args, context)
-            else:
-                result = await router.execute(tool_name, args, context)
-            if not isinstance(result, dict):
-                result = {"ok": True, "output": result}
+                elapsed_ms = (time.time() - _start) * 1000
+                feedback = observed_tool_feedback(result, effect_scope=effect_scope)
+                if prediction is not None and feedback is not None:
+                    try:
+                        await off_the_loop(sandbox.observe, prediction, "success" if feedback else "failure")
+                    except _TOOL_EXECUTION_RECOVERABLE_ERRORS as exc:
+                        _record_tool_degradation(exc, action="returned tool result after prediction feedback failed")
 
-            success = bool(result.get("ok", False))
-            deferred = str(result.get("status", "") or "").lower() == "deferred"
-            elapsed_ms = (time.time() - _start) * 1000
-            if deferred:
+            if not isinstance(result, dict):
+                result = {"ok": result is not None and result is not False, "output": result}
+
+            success = recorded_action(result, result.get("ok")).succeeded is True
+            if tool_result_is_deferred(result):
                 logger.info(
                     "Tool %s execution deferred: %s",
                     tool_name,
@@ -955,38 +959,13 @@ class ToolExecutionMixin:
                 return result
             logger.info("Tool %s execution completed: %s", tool_name, success)
 
-            # 3.5 Resistance Sandbox — compare prediction to actual outcome
-            if _sandbox is not None:
-                try:
-                    _actual_outcome = (
-                        "success"
-                        if success
-                        else f"failure:{str(result.get('error', 'unknown'))[:80]}"
-                    )
-                    # The sandbox saves its state on every prediction it
-                    # scores; off the loop, awaited (LIVE 2026-09-19, named
-                    # by the loop report from execute_tool).
-                    await off_the_loop(
-                        _sandbox.execute_with_prediction,
-                        action_type="tool_exec",
-                        target=tool_name,
-                        predicted_outcome=_sandbox_predicted,
-                        action_fn=lambda: _actual_outcome,
-                    )
-                except _TOOL_EXECUTION_RECOVERABLE_ERRORS as _sbx_err:
-                    _record_tool_degradation(
-                        _sbx_err,
-                        action="returned tool result after resistance-sandbox feedback failed",
-                    )
-                    logger.debug("Resistance sandbox feedback failed: %s", _sbx_err)
-
             # 5. Tool Learning
-            if hasattr(self, "tool_learner") and self.tool_learner:
+            if feedback is not None and hasattr(self, "tool_learner") and self.tool_learner:
                 try:
                     category = self.tool_learner.classify_task(
                         str(args.get("query", args.get("path", "")))
                     )
-                    await off_the_loop(self.tool_learner.record_usage, tool_name, category, success, elapsed_ms)
+                    await off_the_loop(self.tool_learner.record_usage, tool_name, category, feedback, elapsed_ms)
                 except _TOOL_EXECUTION_RECOVERABLE_ERRORS as _e:
                     _record_tool_degradation(
                         _e,
@@ -995,14 +974,14 @@ class ToolExecutionMixin:
                     logger.debug("Tool learning record failed: %s", _e)
 
             # 6. Episodic Recording (Now via Facade)
-            if hasattr(self, "memory") and self.memory:
+            if feedback is not None and hasattr(self, "memory") and self.memory:
                 try:
                     await self.memory.commit_interaction(
                         context=str(args)[:500],
                         action=f"execute_tool({tool_name})",
                         outcome=str(result)[:500],
-                        success=success,
-                        importance=0.3 if success else 0.7,
+                        success=feedback,
+                        importance=0.3 if feedback else 0.7,
                     )
                 except _TOOL_EXECUTION_RECOVERABLE_ERRORS as _e:
                     _record_tool_degradation(
@@ -1015,9 +994,10 @@ class ToolExecutionMixin:
             try:
                 from core.world_model.acg import acg
 
-                acg.record_outcome(
-                    action=tool_name, context=str(context)[:500], outcome=result, success=success
-                )
+                if feedback is not None:
+                    acg.record_outcome(
+                        action=tool_name, context=str(context)[:500], outcome=result, success=feedback
+                    )
             except _TOOL_EXECUTION_RECOVERABLE_ERRORS as _e:
                 _record_tool_degradation(
                     _e,
@@ -1028,9 +1008,9 @@ class ToolExecutionMixin:
             # WIRE-01: Affect State Update
             # Redundant local import removed
             affect_mgr = ServiceContainer.get("affect_engine", default=None)
-            if affect_mgr and hasattr(affect_mgr, "apply_stimulus"):
-                stimulus = "error" if not success else "intrigue"
-                intensity = 15.0 if not success else 5.0
+            if feedback is not None and affect_mgr and hasattr(affect_mgr, "apply_stimulus"):
+                stimulus = "intrigue" if feedback else "error"
+                intensity = 5.0 if feedback else 15.0
                 self._fire_and_forget(
                     affect_mgr.apply_stimulus(stimulus, intensity),
                     name="orchestrator.affect_engine.apply_stimulus",
@@ -1040,15 +1020,15 @@ class ToolExecutionMixin:
             # user revoked Aura's autonomy.  Conflating the two created a
             # cascading failure: transient tool errors lowered EDI to Advisory,
             # which then blocked harmless read-only recovery/search actions.
-            if edi and hasattr(edi, "record_execution_outcome"):
+            if feedback is not None and edi and hasattr(edi, "record_execution_outcome"):
                 edi.record_execution_outcome(
                     tool_name,
-                    success=success,
+                    success=feedback,
                     error=str(result.get("error", "") or ""),
                 )
 
             await _finish_constitutional_tool_execution(result, success=success)
-            _record_coding_tool_event(result, success=success, error=str(result.get("error", "")))
+            _record_coding_tool_event(result, success=success, error=str(result.get("error", "")), verified=feedback is True)
             return result
 
         except _TOOL_EXECUTION_RECOVERABLE_ERRORS as e:
