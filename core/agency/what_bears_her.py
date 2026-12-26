@@ -16,7 +16,7 @@ from itertools import product
 from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
-    from core.agency.how_a_waiting_world_goes import Floor
+    from core.agency.what_lies_there_then import Floor
 
 __all__ = ["Bearing", "WhatBearsHer"]
 

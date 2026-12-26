@@ -7,9 +7,9 @@ from math import lcm
 
 import numpy as np
 
-from core.agency.how_a_waiting_world_goes import THING, Floor
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Shape, Standing
 from core.agency.what_is_there import Act
+from core.agency.what_lies_there_then import THING, Floor
 from core.agency.what_opens_it import Taken
 from core.agency.what_stands_there import StandsThere
 from core.perception.a_picture_that_waits import Change

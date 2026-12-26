@@ -13,7 +13,6 @@ from collections import Counter
 
 import numpy as np
 
-from core.agency.how_a_waiting_world_goes import Floor
 from core.agency.the_rules_of_a_waiting_world import (
     WAYS,
     Place,
@@ -24,6 +23,7 @@ from core.agency.the_rules_of_a_waiting_world import (
 )
 from core.agency.what_a_key_does_to_her import LearnsWhatAKeyDoes
 from core.agency.what_is_there import A_PART, STILL_KNOWN, Act
+from core.agency.what_lies_there_then import Floor
 from core.perception.a_picture_that_waits import Change, what_changed
 
 logger = logging.getLogger("Aura.AWorldThatWaits")

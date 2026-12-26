@@ -8,11 +8,12 @@ from itertools import zip_longest
 
 import numpy as np
 
-from core.agency.how_a_waiting_world_goes import Floor, World
+from core.agency.how_a_waiting_world_goes import World
 from core.agency.how_another_goes import BEATS
 from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing, square_of
 from core.agency.what_goes_by_itself_there import AHEAD, MeetsWhatGoes, _in_the_round
 from core.agency.what_is_there import STILL_KNOWN, Act, End
+from core.agency.what_lies_there_then import Floor
 
 logger = logging.getLogger("Aura.AWorldThatWaits")
 

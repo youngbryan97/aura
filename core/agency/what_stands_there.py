@@ -15,9 +15,9 @@ from typing import Any
 
 import numpy as np
 
-from core.agency.how_a_waiting_world_goes import Held
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Shape, Standing
 from core.agency.what_is_there import A_THING, LARGEST, Act, SeesWhatIsThere
+from core.agency.what_lies_there_then import Held
 from core.perception.a_picture_that_waits import NEARLY_ALL, Change, Patch, patches
 
 logger = logging.getLogger("Aura.AWorldThatWaits")

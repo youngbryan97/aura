@@ -8,9 +8,10 @@ from collections.abc import Iterable
 import numpy as np
 
 from core.agency.a_key_does_what_a_press_does import in_the_middle, without_her
+from core.agency.how_a_picture_is_taken_apart import laid_out_in
 from core.agency.the_rules_of_a_waiting_world import Place, Shape
 from core.agency.what_became_of_things import HALF, SeesWhatBecameOfThings
-from core.agency.what_is_there import A_CELL, A_THING, LARGEST, STILL_KNOWN, Act, laid_out_in
+from core.agency.what_is_there import A_CELL, A_THING, LARGEST, STILL_KNOWN, Act
 from core.agency.what_is_to_match import Control
 from core.agency.what_presses_send import SMALLEST
 from core.perception.a_picture_that_waits import Change, Patch
