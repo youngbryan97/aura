@@ -722,8 +722,9 @@ def _observe_authenticated_chat_turn(
     return principal
 
 
-async def _observe_http_humor_reaction(principal: str, session_key: str, message: str) -> None:
+async def _observe_http_humor_reaction(principal: str, session_key: str, body: Any) -> None:
     """Read feedback only for the admitted person's current conversation."""
+    message = str(getattr(body, "message", "") or "")
     if not principal or not message or len(message.encode("utf-8", errors="replace")) > MAX_CHAT_MESSAGE_BYTES:
         return
     observed_at = time.time()
@@ -731,7 +732,9 @@ async def _observe_http_humor_reaction(principal: str, session_key: str, message
     def observe() -> None:
         humor = optional_service("humor_engine")
         if humor is not None and hasattr(humor, "record_reaction"):
-            humor.record_reaction(principal, message, observed_at, session_id=session_key)
+            from interface.routes.chat_carrying_out import typed_by_them
+
+            humor.record_reaction(principal, typed_by_them(body), observed_at, session_id=session_key)
 
     try:
         await asyncio.to_thread(observe)
@@ -1200,7 +1203,7 @@ def _paired_chat_response_boundary(handler: Callable[..., Any]) -> Callable[...,
                 observed_principal = _observe_authenticated_chat_turn(request, body)
                 if observed_principal:
                     await _observe_http_humor_reaction(
-                        observed_principal, _chat_turn_session_key(request, body), str(getattr(body, "message", "") or ""),
+                        observed_principal, _chat_turn_session_key(request, body), body,
                     )
                 with (
                     relational_principal_scope(observed_principal or exact_principal),

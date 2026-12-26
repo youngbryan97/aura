@@ -669,7 +669,8 @@ def _clarification_text(ask: Ask) -> str:
 
 def typed_by_them(body: Any) -> str:
     """Project the speaker's own text using the reported paste spans and blockquotes."""
-    message, pasted = str(body.message or ""), body.pasted or ()
+    message = str(body.message or "")
+    pasted = getattr(body, "pasted", None) or ()
     if any(not 0 <= start < end <= len(message) for start, end in pasted):
         return ""
     typed = list(message)

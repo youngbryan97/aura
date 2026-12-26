@@ -420,7 +420,15 @@ async def test_paired_chat_boundary_holds_exact_principal_for_full_concurrent_tu
 
 
 @pytest.mark.asyncio
-async def test_http_humor_uses_delivered_receipt_and_the_same_session_on_reaction(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("message", "pasted", "scored"), [
+    ("lol", None, 1),
+    ("Notes from the meeting: lol", [(24, 27)], 0),
+    ("lol\nNotes: not funny", [(4, 20)], 1),
+    ("> lol\nPlease summarize this", None, 0),
+])
+async def test_http_humor_uses_delivered_receipt_and_the_same_session_on_reaction(
+    tmp_path, monkeypatch, message, pasted, scored,
+):
     from core.conversational.humor_engine import HumorEngine
 
     authority = _authority(tmp_path)
@@ -441,12 +449,14 @@ async def test_http_humor_uses_delivered_receipt_and_the_same_session_on_reactio
         await response.background()
         assert engine.get_status()["pending_feedback_windows"] == 1
         monkeypatch.setattr(_chat_delivery.time, "time", lambda: 101.0)
-        await _chat_delivery._observe_http_humor_reaction("bryan", "b", "lol")
+        body = SimpleNamespace(message=message, pasted=pasted)
+        await _chat_delivery._observe_http_humor_reaction("bryan", "b", body)
         assert engine.get_profile("bryan").scored_attempts == 0
-        await _chat_delivery._observe_http_humor_reaction("bryan", "a", "lol")
-        assert engine.get_profile("bryan").scored_attempts == 1
+        await _chat_delivery._observe_http_humor_reaction("bryan", "a", body)
+        assert engine.get_profile("bryan").scored_attempts == scored
+        assert engine.get_profile("bryan").total_landed == scored
         await response.background()
         assert engine.get_status()["pending_feedback_windows"] == 0
-        assert engine.get_profile("bryan").scored_attempts == 1
+        assert engine.get_profile("bryan").scored_attempts == scored
     finally:
         reset_receipt_store()

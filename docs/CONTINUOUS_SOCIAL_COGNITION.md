@@ -307,3 +307,9 @@ the conversation database with a new desktop session and exercise
 participant, surface, and host boundaries. They also exercise the desktop
 and fallback history readers. The effect on live replies remains to be
 measured.
+
+Desktop chat reads humor feedback from the participant's own words. Paste
+spans and quoted lines supplied as material stay outside the feedback
+reading. A message containing only supplied material closes the previous
+feedback window without giving it a score.
+[Social delivery checks](../tests/test_chat_social_authority.py)
