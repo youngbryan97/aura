@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from core.agency.task_result_bindings import output_digest, registered_result_port
-from core.cognition.documented_composition import _identity, verified_scalar
+from core.agency.calculation_values import calculation_port
+from core.agency.task_result_bindings import output_digest
+from core.cognition.documented_composition import _identity, verified_calculation
 from core.cognition.invoking_herself import _validated_skill_arguments, result_form_of
 from core.cognition.procedure import _same_constant
 from core.runtime.chat_delivery_journal import canonical_request_hash
@@ -36,22 +38,22 @@ def check_calculation(plan: TaskPlan, step: TaskStep, registration: Any, argumen
         {key: arguments[key] for key in step.args}, step.args,
     ):
         raise ValueError("The calculation did not receive its admitted arguments.")
-    checked, _ = _validated_skill_arguments(registration, given=arguments, inquiry="")
+    checked, _ = _validated_skill_arguments(registration, given=deepcopy(arguments), inquiry="")
     if checked is None or not _same_constant(arguments, checked):
         raise ValueError("The observed values do not satisfy the receiving calculation.")
     _identity(step.tool, registration, checked, step.asked)
 
 
 def _observation(plan: TaskPlan, step: TaskStep, registration: Any, result: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
-    """Make the display and follower read from exactly the same constrained scalar."""
+    """Make the display and follower read from exactly the same constrained value."""
     output = step.calculation_output
-    value = verified_scalar(registration, output, result)
+    value = verified_calculation(registration, output, result)
     model = result_form_of(registration)
     if model is None:
         raise ValueError("The result declaration is missing.")
-    fields = {key: result[key] for key in model.model_fields if key in result}
+    fields = deepcopy({key: result[key] for key in model.model_fields if key in result})
     fields.update(ok=True, effect_verified=True)
-    ports = {output: registered_result_port(registration, output).identity()}
+    ports = {output: calculation_port(registration, output).identity()}
     observed = output_digest(plan.plan_id, step.step_id, step.tool, step.attempts, arguments=step.args,
                              inputs=step.result_bindings, parents=step.observed_input_digests,
                              outputs={output: value}, ports=ports)

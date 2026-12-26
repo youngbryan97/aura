@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
+from core.agency.calculation_values import calculation_input, calculation_port, checked_value
 from core.agency.task_result_bindings import (
     ObservedFileText,
     ResultBinding,
@@ -106,6 +107,15 @@ class _TaskObservations:
 
         def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
             source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
+            if owner.calculation_output:
+                if (source is None or source is owner or source.calculation_output != binding.output
+                        or binding.put_in or source.tool in registry or owner.tool in registry
+                        or source.tool in self.NON_EXECUTING_TOOLS):
+                    raise ValueError("A calculation needs a direct result of an admitted earlier calculation.")
+                port = calculation_port(registration_for(source), binding.output)
+                if calculation_input(registration_for(owner), field) != port.annotation:
+                    raise ValueError("The calculations no longer agree on the type of this result.")
+                return source, port
             producer = registry.get(source.tool) if source is not None else None
             port = (port_among(getattr(producer, "result_ports", {}), binding.output) if producer is not None or source is None
                     else registered_result_port(registration_for(source), binding.output))
@@ -156,7 +166,10 @@ class _TaskObservations:
             ):
                 continue
             check_output(source, port, field, binding.output)
-            resolved[field] = binding.said_with(port.restore(source.observed_outputs[binding.output]))
+            observed = source.observed_outputs[binding.output]
+            if step.calculation_output:
+                observed = checked_value(port.annotation, observed)
+            resolved[field] = binding.said_with(port.restore(observed))
             if input_digests is not None:
                 input_digests[field] = source.observed_output_digest
         return resolved
@@ -301,10 +314,13 @@ class _TaskObservations:
 
             catalog = discoverable_skills()
             registration = catalog.get(step.tool)
-        ports = {
-            key: port for key in uses
-            if (port := registered_result_port(registration, key) if declared is None else port_among(declared, key)) is not None
-        }
+        if step.calculation_output:
+            ports = {step.calculation_output: calculation_port(registration, step.calculation_output)}
+        else:
+            ports = {
+                key: port for key in uses
+                if (port := registered_result_port(registration, key) if declared is None else port_among(declared, key)) is not None
+            }
         values, contracts = {}, {}
         first_failure = None
         for key in sorted(uses):

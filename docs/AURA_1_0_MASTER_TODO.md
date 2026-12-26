@@ -263,6 +263,24 @@ changing the order of actions leaves their effects unchanged.
 [Alignment and replay](../tests/test_passage_order.py) ·
 [Chat history and retention](../tests/test_passage_procedure_chat.py)
 
+### December 26 calculation results across a restart
+
+A user can name a previous calculation as the input to a later one.
+The link accepts a scalar or up to 64 homogeneous integers, finite
+floats or Booleans within a 1,024-byte budget. Both tools must declare a
+pure computation. A first call can resolve the class in a discovered
+catalog entry and check its advertised schemas before dispatch.
+
+The [chat checks](../tests/test_documented_composition.py) and
+[restart checks](../tests/test_task_documented_computation.py) use
+test registrations. Two later steps take the same ordered list
+after reopening under the original owner. A changed element, order,
+recorded observation or output contract stops both steps.
+[Type and validation checks](../tests/test_calculation_series.py)
+also cover a validator that sorts its input in place. These checks
+exercise the routes and task engine in isolation. Signed verification
+remains open.
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

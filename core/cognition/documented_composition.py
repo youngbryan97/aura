@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import Any
 
-from core.agency.task_result_bindings import registered_result_input, registered_result_port
+from core.agency.calculation_values import calculation_input, calculation_port, calculation_type, checked_value
 from core.cognition.described_operation import _NEXT, _intent, registered_description_contract
 from core.cognition.explicit_role_addresses import noun_phrase_role
-from core.cognition.invoking_herself import _validated_skill_arguments, result_form_of
+from core.cognition.invoking_herself import _the_class, _validated_skill_arguments, result_form_of
 from core.cognition.operation_requests import (
     OperationClauses,
     OperationReading,
@@ -28,7 +28,6 @@ _REFERENCE = re.compile(
     r"\s+(?:using|with|and)\s+(?:the\s+(?P<prior>[\w-]+)\s+result|result\s+(?P<number>[1-9]\d?))\s+as\s+", re.I,
 )
 _META = {"ok", "success", "status", "effect_verified", "verification", "message"}
-_SCALARS = (int, bool, float)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -42,14 +41,25 @@ class LinkedReading(OperationReading):
 
 
 def _identity(name: str, registration: Any, arguments: dict[str, Any], words: str) -> str:
-    if registered_description_contract(registration, name) is None:
+    description = registered_description_contract(registration, name)
+    if description is None:
         raise ValueError("The documented role mapping is unavailable.")
     contract = registered_operation_contract(name, registration, arguments, words)
     if contract.effect_scope != "pure_compute":
         raise ValueError("Only pure computations may be linked.")
-    declared = getattr(registration, "skill_class", None) or getattr(registration, "instance", None)
-    if (getattr(declared, "effect_scope", None) != contract.effect_scope
-            or getattr(declared, "result_model", None) is not result_form_of(registration)):
+    # Discovery retains a module and class before the first governed call.
+    # Require the actual implementation and the validated catalog to agree
+    # both before and after the engine instantiates it.
+    declared = (getattr(registration, "skill_class", None) or getattr(registration, "instance", None)
+                or _the_class(registration))
+    result = result_form_of(registration)
+    published = getattr(registration, "output_model", None)
+    if (getattr(declared, "name", None) != name or getattr(declared, "effect_scope", None) != contract.effect_scope
+            or result is None or getattr(declared, "result_model", None) is not result
+            or (getattr(registration, "schema_override", None) is not None
+                and registration.schema_override != description[0].model_json_schema())
+            or (published is not None and (not callable(getattr(published, "model_json_schema", None))
+                                           or published.model_json_schema() != result.model_json_schema()))):
         raise ValueError("The implementation and published contract disagree.")
     return canonical_request_hash([contract.digest, getattr(registration, "description", ""),
                                    getattr(declared, "description", "")])
@@ -151,13 +161,14 @@ def linked_computations(
                 return None
             output, = outputs
             field = fields.model_fields[output]
-            if field.annotation not in _SCALARS or not field.is_required() or field.alias or field.validation_alias:
+            calculation_type(field.annotation)
+            if not field.is_required() or field.alias or field.validation_alias:
                 return None
             inputs = []
             for role, source in links.items():
                 prior = steps[source]
-                port = registered_result_port(prior.registration, prior.output)
-                if registered_result_input(registration, roles[role]) is not port.annotation:
+                port = calculation_port(prior.registration, prior.output)
+                if calculation_input(registration, roles[role]) != port.annotation:
                     return None
                 inputs.append((roles[role], source, prior.output))
             dependencies = tuple(sorted(set(clauses.dependencies(i)) | set(links.values())))
@@ -186,10 +197,10 @@ def resolve_computation(
         if not 0 <= ordinal < len(prior):
             raise ValueError("A required operation was not observed.")
         values = prior[ordinal]
-        if values is None or output not in values or type(values[output]) is not registered_result_input(step.registration, key):
-            raise ValueError("A required scalar result was unavailable.")
-        given[key] = values[output]
-    checked, _ = _validated_skill_arguments(step.registration, given=given, inquiry="")
+        if values is None or output not in values:
+            raise ValueError("A required calculation result was unavailable.")
+        given[key] = checked_value(calculation_input(step.registration, key), values[output])
+    checked, _ = _validated_skill_arguments(step.registration, given=deepcopy(given), inquiry="")
     if checked is None or not _same_constant(checked, given):
         raise ValueError("The next computation cannot accept those exact values.")
     return replace(step, arguments=checked, resolved_identity=_identity(step.name, step.registration, checked, part))
@@ -203,26 +214,26 @@ def check_invocation(step: LinkedReading, part: str) -> None:
         raise ValueError("The proposed invocation no longer matches its registration.")
 
 
-def verified_scalar(registration: Any, output: str, result: Mapping[str, Any]) -> Any:
+def verified_calculation(registration: Any, output: str, result: Mapping[str, Any]) -> Any:
     """Check the result against the producer's actual field and model constraints."""
     if (not isinstance(result, Mapping) or result.get("ok") is not True or result.get("effect_verified") is not True
             or result.get("truncated") or result.get("simulated") or result.get("success", True) is not True
             or tool_execution_outcome(result) != "ok"):
         raise ValueError("The calculation was not verified.")
-    port = registered_result_port(registration, output)
+    port = calculation_port(registration, output)
     model = result_form_of(registration)
-    if model is None or port.annotation not in _SCALARS:
+    if model is None:
         raise ValueError("The output declaration changed.")
     value = port.capture(result, max_bytes=1024)
-    checked = model.model_validate({k: result[k] for k in model.model_fields if k in result}, strict=True)
-    if (not _same_constant(getattr(checked, output), value) or isinstance(value, float) and not math.isfinite(value)):
+    checked = model.model_validate(deepcopy({k: result[k] for k in model.model_fields if k in result}), strict=True)
+    if not _same_constant(getattr(checked, output), value):
         raise ValueError("The returned value failed the declared constraints.")
     return value
 
 
 def capture_computation(step: LinkedReading, result: Mapping[str, Any]) -> tuple[Any, str]:
     """Take a typed observation directly from the governed execution."""
-    value = verified_scalar(step.registration, step.output, result)
-    port = registered_result_port(step.registration, step.output)
+    value = verified_calculation(step.registration, step.output, result)
+    port = calculation_port(step.registration, step.output)
     evidence = canonical_request_hash([step.identity, step.arguments, step.inputs, port.identity(), value])
     return value, evidence

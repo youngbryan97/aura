@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan
-from tests.test_documented_composition import JOIN, PAIR, Index, Tally, catalog
+from tests.test_documented_composition import JOIN, PAIR, Adjusted, Index, Tally, Total, catalog
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -121,12 +121,15 @@ async def test_missing_source_cannot_become_an_independent_task(runner):
 
 
 @pytest.mark.asyncio
-async def test_reopen_durable_observation_under_the_same_owner_and_resume_only_the_tail(runner, tmp_path):
+@pytest.mark.parametrize("series", [False, True])
+async def test_reopen_durable_observation_under_the_same_owner_and_resume_only_the_tail(runner, tmp_path, series):
     import asyncio
 
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 
-    engine, planned, calls, _, _ = runner
+    engine, planned, calls, _, tools = runner
+    if series:
+        tools.update(catalog(Adjusted, Total))
     del engine._persist_plan_state
     with bind_shared_past_scope(SharedPastScope("line-3", "operator", "owner")):
         plan = await planned()
@@ -146,5 +149,29 @@ async def test_reopen_durable_observation_under_the_same_owner_and_resume_only_t
         candidate, = reopened._recovery_candidates(request)
         assert candidate.status == "interrupted"
         result = await reopened.execute_goal(JOIN, context=request)
-    assert result.succeeded and result.plan_id == plan.plan_id and "1452" in result.summary, result
+    assert result.succeeded and result.plan_id == plan.plan_id and ("1323" if series else "1452") in result.summary, result
     assert [name for name, _ in calls] == [Index.name, Tally.name, Tally.name]
+    if series:
+        assert [args["p"] for _, args in calls[1:]] == [[22, 1, -2], [22, 1, -2]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["order", "element", "port", "copy"])
+async def test_saved_series_must_replay_before_either_consumer(runner, fault):
+    engine, planned, calls, _, tools = runner
+    tools.update(catalog(Adjusted, Total))
+    plan = await planned()
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    assert plan.steps[0].verified
+    recovered = restored(plan)
+    first = recovered.steps[0]
+    if fault == "order":
+        first.observed_outputs["value"].reverse()
+    elif fault == "element":
+        first.observed_outputs["value"][1] = True
+    elif fault == "port":
+        first.observed_output_ports["value"] = "changed"
+    else:
+        first.raw_result["observation"]["value"].reverse()
+    await engine._execute_plan(recovered, None)
+    assert len(calls) == 1 and recovered.status == "failed"
