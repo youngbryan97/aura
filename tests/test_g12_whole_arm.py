@@ -61,6 +61,19 @@ def test_a_reply_that_is_no_answer_of_hers_broke(change: dict[str, object]) -> N
     assert arm.what_broke({**ANSWERED, **change})
 
 
+def test_a_record_of_hers_sent_in_place_of_her_reply_broke_and_one_sent_beside_it_did_not() -> None:
+    from hashlib import sha256
+
+    hers, listed = "First, the odd one is the brick.\n\nThe answer is: C", "2 jobs waiting to run, and nothing else queued:\n- one"
+    record = {"delivery_payload_mutation_reason": "recorded_answer_replacement", "pre_mutation_response_sha256": sha256(hers.encode()).hexdigest()}
+    # LIVE 24 December 2026: a puzzle was read as a question about her queue, and the list of it was all that was sent.
+    assert arm.what_broke({**ANSWERED, "response": listed, "live_turn_contract": record})
+    for beside in (f"{listed}\n\n{hers}", f"{hers}\n\n{listed}", hers):
+        assert arm.what_broke({**ANSWERED, "response": beside, "live_turn_contract": record}) == ""
+    # Another change to the text says nothing of a record sent instead.
+    assert arm.what_broke({**ANSWERED, "response": listed, "live_turn_contract": {**record, "delivery_payload_mutation_reason": "terminal_answer_correction"}}) == ""
+
+
 @pytest.mark.parametrize("sent", [{}, {"response": ""}, {"response_confidence": "fallback"}, {"response": "", "delivery_state": "failed"}])
 def test_a_request_that_spent_every_token_is_wrong_and_did_not_break(sent: dict[str, object]) -> None:
     spent = {"receipt": {"generation_stop_reason": "max_tokens", "generated_tokens": 31163, "generation_max_tokens": 31163}}

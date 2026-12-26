@@ -294,6 +294,13 @@ def _spent_her_allowance(said: Any) -> bool:
     return isinstance(said, list) and any(_spent_her_allowance(value) for value in said)
 
 
+def _still_holds(sent: str, checksum: Any) -> bool:
+    """Whether the text with this checksum stands whole at the start or at the end of what was sent."""
+    breaks = [found.span() for found in re.finditer(r"\s*\n\s*", sent)]
+    pieces = [sent, sent.strip(), *(sent[after:].strip() for _, after in breaks), *(sent[:before].strip() for before, _ in breaks)]
+    return any(hashlib.sha256(piece.encode("utf-8")).hexdigest() == checksum for piece in pieces)
+
+
 def what_broke(payload: dict[str, Any]) -> str:
     """What kept an answer of hers from being given, read from the reply's own record; empty where an answer was given.
 
@@ -315,6 +322,11 @@ def what_broke(payload: dict[str, Any]) -> str:
         # On 25 December 2026 her app took a story for work on the desktop, was refused it, and sent that. This check did not ask for it,
         # and the question counted as answered until the next day.
         return f"her app's own record says the reply failed: {payload.get('status')}"
+    if (isinstance(record, dict) and record.get("delivery_payload_mutation_reason") == "recorded_answer_replacement"
+            and not _still_holds(str(payload["response"]), record.get("pre_mutation_response_sha256"))):
+        # On 24 December 2026 "your task" in a puzzle was read as a question about her jobs, and the list of them went out in place of
+        # her answer. Where a record was put before or after her words, her reply arrived.
+        return "her app sent a record of its own in place of her reply"
     if payload.get("status") in ENDED_WITH_THE_REQUEST_OPEN:
         return f"her app ended the turn with the request open: {payload['status']}"
     if isinstance(approval := payload.get("approval"), dict) and approval.get("required"):
