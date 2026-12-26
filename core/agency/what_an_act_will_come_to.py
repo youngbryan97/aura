@@ -266,7 +266,9 @@ class ReckonsWithAnAct(MeetsWhatGoes):
 
     def _floor_swung(self, then: tuple[int, ...], now: tuple[int, ...], numbers: list[int]) -> tuple[Floor, np.ndarray]:
         """The same as it would be with pieces that her acts swing elsewhere looking otherwise."""
-        if (known := self.swung_to.get((then, now, *numbers))) is not None:
+        # Thinking of the stage begun again, or of a thing brought elsewhere, she has other things lying about than now.
+        stands = then, now, tuple(numbers), tuple(self.things), self.still.tobytes()
+        if (known := self.swung_to.get(stands)) is not None:
             return known
         still = self.swings.drawn(self._but_for_her(), then, now)
         others = {place for piece, one, two in zip(self.swings.pieces, then, now, strict=True) if one != two for place in piece}
@@ -288,5 +290,5 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         for place in others:
             # A post of which only the middle has gone is still the post, and looks otherwise.
             looks[place] = still[place]
-        self.swung_to[then, now, *numbers] = floor, looks
-        return self.swung_to[then, now, *numbers]
+        self.swung_to[stands] = floor, looks
+        return floor, looks

@@ -458,3 +458,16 @@ def test_her_own_figure_is_no_light_that_goes_with_her():
     steps = [(0, 4)]
     assert the_dark(before, after, steps) == 0
     assert the_dark(before, after, steps, before == 9) is None
+
+
+def test_a_floor_drawn_for_what_lies_about_now_is_not_taken_for_another(monkeypatch):
+    """Thinking of the stage begun again, she was handed the floor as it lies now, on which what she was to take had no name."""
+    world, seen = _begun(A_GATE_AND_A_PLATE)
+    her = _goes(world, seen, "right")
+    monkeypatch.setattr(type(her.swings), "drawn", lambda _self, picture, *_a: picture)
+    shows = her.swings.now(her._but_for_her())
+    now = her._floor_swung(shows, shows, [])[0]
+    assert len(now.kinds) == len(her.things) > 1
+    assert her._floor_swung(shows, shows, [])[0] is now
+    her.things = her.things[:-1]
+    assert len(her._floor_swung(shows, shows, [])[0].kinds) == len(her.things)
