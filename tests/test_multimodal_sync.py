@@ -228,6 +228,35 @@ def test_two_projections_only_corroborate_when_their_acquisitions_differ(shared_
         assert key in frame.directives.memory_candidates
 
 
+def test_disagreeing_projections_cannot_supply_corroboration_from_the_same_capture():
+    now_ns = 45 * SECOND_NS
+    policy = FusionPolicy(conflict_resolution_margin=0.0)
+    sync = MultimodalSynchronizer(policy, monotonic_clock=lambda: now_ns)
+    key = "panel.ready"
+    for event in (
+        _event("image", Modality.VISION, now_ns=now_ns, confidence=0.95,
+               claims=(PerceptualClaim(key, True, 1.0),), acquisition_id="first"),
+        _event("reading", Modality.TEXT, now_ns=now_ns, confidence=0.3,
+               claims=(PerceptualClaim(key, False, 1.0),), acquisition_id="first"),
+    ):
+        assert sync.ingest(event).accepted
+    frame = sync.fuse("conflict", anchor_monotonic_ns=now_ns)
+    assert frame.belief(key).status == "contested"
+    assert set(frame.belief(key).supporting_event_ids) == {"image", "reading"}
+    assert key not in frame.directives.memory_candidates
+    assert not frame.supports_acquisition(Modality.VISION, key, "first")
+
+    assert sync.ingest(_event(
+        "confirm", Modality.SPATIAL, now_ns=now_ns, confidence=0.85,
+        claims=(PerceptualClaim(key, True, 1.0),), acquisition_id="independent",
+    )).accepted
+    confirmed = sync.fuse("corroborated", anchor_monotonic_ns=now_ns)
+    assert confirmed.belief(key).status == "resolved"
+    assert confirmed.belief(key).supporting_event_ids == ("confirm",)
+    assert confirmed.supports_acquisition(Modality.SPATIAL, key, "independent")
+    assert not confirmed.supports_acquisition(Modality.VISION, key, "first")
+
+
 def test_queue_is_bounded_and_duplicate_future_and_expired_events_are_rejected() -> None:
     now_ns = 100 * SECOND_NS
     policy = FusionPolicy(queue_limit=4, retained_event_age_s=10.0)

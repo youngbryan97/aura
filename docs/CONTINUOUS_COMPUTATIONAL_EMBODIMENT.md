@@ -779,6 +779,11 @@ establishing energy or voice activity, and an energy reading carries no
 voice-activity value unless the source measured it. Explicit zero and
 false readings survive.
 
+Disagreeing projections of the same capture leave their claim open.
+An independent capture can resolve it. Only the independent evidence
+then supports downstream action or retention.
+[Fusion checks](../tests/test_multimodal_sync.py)
+
 Public-history acquisition now reports actual resets, control reads,
 and accepted, rejected, and unconfirmed attempts separately from its
 transition budget. A replay that detects state drift records the calls

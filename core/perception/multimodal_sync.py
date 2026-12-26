@@ -604,26 +604,33 @@ class MultimodalSynchronizer:
         contradictions: list[Contradiction] = []
         for key in sorted(claims_by_key):
             evidence = claims_by_key[key]
-            by_value: dict[tuple[str, str], list[tuple[PerceptualEvent, PerceptualClaim]]] = {}
+            by_value: dict[tuple[str, str], list[tuple[str, tuple[str, str], float]]] = {}
             values: dict[tuple[str, str], ClaimValue] = {}
+            by_origin: dict[tuple[str, str], set[tuple[str, str]]] = {}
             for event, claim in evidence:
                 value_key = (type(claim.value).__name__, repr(claim.value))
-                by_value.setdefault(value_key, []).append((event, claim))
+                origin = (("acquisition", event.acquisition_id) if event.acquisition_id is not None
+                          else ("source", event.source))
+                support = _clamp01(event.effective_confidence(wall_time) * claim.confidence)
+                by_value.setdefault(value_key, []).append((event.event_id, origin, support))
+                if support > 0.0:
+                    by_origin.setdefault(origin, set()).add(value_key)
                 values[value_key] = claim.value
+            inconsistent = {origin for origin, seen in by_origin.items() if len(seen) > 1}
 
             scored: list[tuple[ClaimValue, float, tuple[str, ...]]] = []
             for value_key, items in by_value.items():
                 # Text and spatial projections can be two outputs from one
                 # capture. Another projection is not another measurement.
                 strength: dict[tuple[str, str], float] = {}
-                for event, claim in items:
-                    origin = (("acquisition", event.acquisition_id) if event.acquisition_id is not None
-                              else ("source", event.source))
-                    support = _clamp01(event.effective_confidence(wall_time) * claim.confidence)
+                event_ids: dict[str, None] = {}
+                for event_id, origin, support in items:
+                    if origin in inconsistent or support <= 0.0:
+                        continue
                     strength[origin] = max(strength.get(origin, 0.0), support)
+                    event_ids[event_id] = None
                 non_support = math.prod(1.0 - weight for weight in strength.values())
-                event_ids = tuple(dict.fromkeys(event.event_id for event, _ in items))
-                scored.append((values[value_key], _clamp01(1.0 - non_support), event_ids))
+                scored.append((values[value_key], _clamp01(1.0 - non_support), tuple(event_ids)))
             scored.sort(key=lambda item: (-item[1], type(item[0]).__name__, repr(item[0])))
             winner_value, winner_score, winner_ids = scored[0]
             alternatives = tuple((value, round(score, 6)) for value, score, _ in scored[:8])
@@ -642,7 +649,7 @@ class MultimodalSynchronizer:
 
             runner_up = scored[1][1]
             margin = winner_score - runner_up
-            resolved = margin >= self.policy.conflict_resolution_margin
+            resolved = margin > 0.0 and margin >= self.policy.conflict_resolution_margin
             contradiction = Contradiction(
                 key=key,
                 alternatives=alternatives,
