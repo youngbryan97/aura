@@ -67,15 +67,48 @@ def _told_not_to(verb: Any) -> bool:
     was asked for too, with its own "don't"; and one joined to a verb that was denied was an order."""
     if any(c.dep_ == "neg" for c in verb.children):
         return True
+    before = _goes_on_from(verb)
+    return before is not None and _told_not_to(before)
+
+
+def _goes_on_from(verb: Any) -> Any | None:
+    """The verb whose doer and helper this one shares: "close" goes on from "open" in "he could open it and close it". None where it has a
+    doer or a helper of its own, or only a comma or a "but" before it."""
     if verb.dep_ != "conj" or _subject(verb) is not None or any(c.dep_ in ("aux", "auxpass") for c in verb.children):
-        return False
+        return None
     if _joined_by(verb) not in ("and", "or", "nor"):
-        return False
+        return None
     # A verb in a list can be read as a name, as "rename" is there. What that goes on from is what this does.
     at = verb.head
     while at.pos_ not in ("VERB", "AUX") and at.head.i != at.i and at.dep_ not in _HANGING:
         at = at.head
-    return _told_not_to(at)
+    return at
+
+
+def _puts_to_her(verb: Any, *, include_denied: bool = False) -> bool:
+    """Whether this act is put to her, on its own or by what it goes on from.
+
+    A bare verb after "and" looks like an order: "leave the key" in "he could open the shed and leave the key". It has the
+    doer and the helper of the verb before it, so it is asked where that one is, or something that one hangs from. Until
+    26 December 2026 the second half of every such sentence in a story was an order."""
+    before = _goes_on_from(verb)
+    if before is None or verb.tag_ != "VB" or before.tag_ != "VB":
+        head = verb
+        while head.dep_ == "conj" and head.head is not head:
+            head = head.head
+        return _asks_her(verb, include_denied=include_denied) or (
+            verb is not head and _subject(verb) is None and _asks_her(head, include_denied=include_denied))
+    while True:
+        if before.dep_ == "conj":
+            return _puts_to_her(before, include_denied=include_denied)
+        # "Close the window and lock the door, it's raining": the order stands first and the rest hangs it under itself.
+        if (before.dep_ == "ROOT" or before.left_edge.i == before.sent.start) and _asks_her(before, include_denied=include_denied):
+            return True
+        if before.dep_ == "ROOT":
+            return False
+        if _requested_complement(before.head) is before:
+            return True
+        before = before.head
 
 
 def _requested_complement(verb: Any) -> Any | None:
@@ -167,12 +200,9 @@ def the_parts_that_ask_her(text: str) -> list[str] | None:
                 continue
             if not source.allows(verb.idx, verb.idx + len(verb.text)):
                 continue
-            head = verb
-            while head.dep_ == "conj" and head.head is not head:
-                head = head.head
             # A verb conjoined to one that asks her ("open Notes and write") is asked too, unless it has a subject of
             # its own.
-            if _asks_her(verb) or (verb is not head and _subject(verb) is None and _asks_her(head)):
+            if _puts_to_her(verb):
                 asked.append(_clause_text(verb))
     return asked
 
@@ -196,11 +226,7 @@ def _acts_in(doc: Any, *, denied: bool = False, imagined: bool = False) -> Itera
             continue
         if verb.dep_ not in ("ROOT", "conj") or (not denied and _told_not_to(verb)):
             continue
-        head = verb
-        while head.dep_ == "conj" and head.head is not head:
-            head = head.head
-        if not (_asks_her(verb, include_denied=denied)
-                or (verb is not head and _subject(verb) is None and _asks_her(head, include_denied=denied))):
+        if not _puts_to_her(verb, include_denied=denied):
             continue
         # "I want you to water it": the act is the one that is wanted, unless that is the one denied.
         wanted = _requested_complement(verb)

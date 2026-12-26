@@ -96,3 +96,28 @@ def test_a_person_in_a_puzzle_is_no_question_about_her(said, about_her) -> None:
     from interface.routes.chat_self_reply import _is_self_claim_boundary_question
 
     assert _is_self_claim_boundary_question(said) is about_her
+
+
+@pytest.mark.parametrize("told", [
+    "He could open the shed and leave the key.", "Nina had to fetch the ladder and climb the tree.", "She helped me move the desk and sweep the floor.",
+    "My sister wanted to visit the farm and feed the goats.", "I saw him open the shed and close the gate.", "He wanted to wash, dry and fold the sheets.",
+    "The man who could open the shed and leave the key was gone.", "She told me to water the fern and feed the cat.",
+    '"Is the ferry late?\u201d\n\nHe shrugged.\n\n"Take the bridge," she said. "Close the gate."\n\nThey left.',
+])
+def test_the_second_half_of_what_somebody_did_is_no_order(told) -> None:
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_parts_that_ask_her
+
+    assert the_acts_asked_of_her(told) == [] == the_parts_that_ask_her(told)
+
+
+@pytest.mark.parametrize(("said", "last"), [
+    ("Open the shed and close the gate.", "Close the gate"), ("Can you open the shed and close the gate?", "Close the gate"),
+    ("I want you to open the shed and close the gate.", "Close the gate"), ("Please try to open the shed and close the gate.", "Close the gate"),
+    ("Remember to water the fern and feed the cat.", "Feed the cat"), ("I need to leave now, so close the gate.", "So close the gate"),
+    ("It's raining, close the window and fetch the washing.", "Fetch the washing"), ("I have to go out, water the fern.", "Water the fern"),
+    ("Close the window and lock the door, it's raining.", "Lock the door"), ("I need you to call Ana and send her the address.", "Send her the address"),
+])
+def test_the_second_half_of_an_order_is_still_one(said, last) -> None:
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+
+    assert the_acts_asked_of_her(said)[-1] == last
