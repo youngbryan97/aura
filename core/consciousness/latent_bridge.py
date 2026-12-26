@@ -41,6 +41,7 @@ substrate and a running event loop both exist.
 """
 
 import logging
+import math
 import threading
 from collections import deque
 from collections.abc import Sequence
@@ -229,7 +230,10 @@ class LatentReadoutHook:
         pending: dict[int, float] = {}
         for values in settled:
             for (key, sv), readout_raw in zip(self._steering_vectors.items(), values.tolist(), strict=False):
-                readout_smooth = READOUT_EMA_ALPHA * float(readout_raw) + (1.0 - READOUT_EMA_ALPHA) * self._readout_ema.get(key, 0.0)
+                value = float(readout_raw)
+                if not math.isfinite(value):
+                    continue
+                readout_smooth = READOUT_EMA_ALPHA * value + (1.0 - READOUT_EMA_ALPHA) * self._readout_ema.get(key, 0.0)
                 self._readout_ema[key] = readout_smooth
                 if abs(readout_smooth) > MIN_READOUT_MAGNITUDE:
                     pending[sv.substrate_idx] = pending.get(sv.substrate_idx, 0.0) + readout_smooth * self._feedback_weight

@@ -100,6 +100,70 @@ class TestTheTransport:
         assert drain(None, None) == ({}, [0.0] * SLOTS)
         assert publish_count(None) == 0
 
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+    def test_nonfinite_projections_cannot_saturate_or_disable_a_dimension(self, channel, bad):
+        _, start = drain(channel, None)
+        assert not publish_deltas(channel, {0: bad})
+        assert publish_count(channel) == 0
+        assert publish_deltas(channel, {0: bad, 1: 0.1})
+        assert publish_deltas(channel, {0: -0.1})
+        assert drain(channel, start)[0] == pytest.approx({0: -0.1, 1: 0.1})
+
+    def test_a_bad_later_slot_does_not_publish_half_a_vector(self, channel):
+        _, start = drain(channel, None)
+        assert not publish_deltas(channel, {0: 0.3, 1: object()})
+        assert publish_count(channel) == 0 and drain(channel, start) == ({}, start)
+
+    def test_a_partial_publication_cannot_reach_a_forecast_or_a_stimulus(self, channel):
+        from concurrent.futures import ThreadPoolExecutor
+
+        assert publish_deltas(channel, {0: 0.12, 1: -0.12})
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with channel.get_lock():
+                _, missed = worker.submit(drain, channel, None).result(timeout=1)
+            delta, baseline = drain(channel, missed)
+            assert not delta and baseline[:2] == pytest.approx([0.12, -0.12])
+            with channel.get_lock():
+                # Hold the producer between the two slot writes.
+                channel.get_obj()[1] += 0.25
+                assert worker.submit(drain, channel, baseline).result(timeout=1) == ({}, baseline)
+                assert not worker.submit(publish_deltas, channel, {0: 1.0}).result(timeout=1)
+                channel.get_obj()[2] -= 0.25
+            delta, _ = drain(channel, baseline)
+            assert delta == pytest.approx({0: 0.25, 1: -0.25})
+
+    def test_the_next_pass_recovers_after_a_bad_readout(self):
+        from types import SimpleNamespace
+
+        from core.consciousness.latent_bridge import LatentReadoutHook
+
+        hook = LatentReadoutHook(None, 0, {"test": SimpleNamespace(substrate_idx=0)})
+        for i, value in enumerate((float("nan"), float("inf"), 0.9)):
+            hook._taken.append((i, SimpleNamespace(tolist=lambda value=value: [value])))
+            hook._settle(through=i)
+        assert 0 < hook.get_current_readouts()["test"] <= 0.9
+        assert hook.pop_pending_injection()[0] > 0
+
+    def test_one_publisher_in_a_spawned_process_transfers_one_vector(self, channel):
+        from core.consciousness.latent_readout_channel import CHANNEL_LENGTH
+
+        assert len(channel) == CHANNEL_LENGTH
+        _, previous = drain(channel, None)
+        child = mp.get_context("spawn").Process(target=publish_deltas, args=(channel, {0: 0.2, 3: -0.3}))
+        child.start()
+        try:
+            child.join(timeout=10)
+            assert child.exitcode == 0
+            assert publish_count(channel) == 1
+            result, snapshot = drain(channel, previous)
+            assert result == pytest.approx({0: 0.2, 3: -0.3})
+            assert drain(channel, snapshot)[0] == {}
+        finally:
+            if child.is_alive():
+                child.terminate()
+                child.join(timeout=3)
+            child.close()
+
 
 def _executable_source(cls) -> str:
     """The class's code with every docstring removed.
