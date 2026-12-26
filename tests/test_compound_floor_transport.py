@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from core.cognition.floor_problem import FloorProblemRequest, solve_floor_problem
 from core.cognition.floor_source import floor_problem_from_message
-from core.cognition.the_floor_she_stands_on import TIMES, V, build, written_down
+from core.cognition.the_floor_she_stands_on import BELOW, N, SAME, TIMES, V, build, written_down
 
 
 def test_compound_transports_only_a_complete_positional_proof():
@@ -72,3 +72,44 @@ def test_compound_transports_only_a_complete_positional_proof():
     another = solve_floor_problem(FloorProblemRequest.model_validate(spec))
     assert another["unique_components"] == 2 and another["component_proofs_reused"] == 0
     assert another["value"] == 4
+
+
+def test_compound_transport_requires_the_same_observation_and_domain_predicate():
+    game = {
+        "kind": "minimax", "observed_prefix": [2],
+        "decisions": [
+            {"variable": "load", "objective": "max", "choices": [1, 2, 3]},
+            {"variable": "rate", "objective": "min", "choices": [1, 2, 3],
+             "where": written_down(build(BELOW(V("rate"), N(3)), ("rate",)))},
+        ],
+        "payoff": written_down(build(TIMES(V("load"), V("rate")), ("load", "rate"))),
+    }
+    renamed = deepcopy(game)
+    renamed["decisions"][0]["variable"], renamed["decisions"][1]["variable"] = "batch", "loss"
+    spec = {
+        "schema": "aura.floor_problem.v1", "fuel": 2000, "space": 64,
+        "problem": {"kind": "compound_minimax", "groups": [
+            {"name": "first", "copies": 1, "game": game},
+            {"name": "second", "copies": 1, "game": renamed},
+        ]},
+    }
+
+    def solve():
+        receipt = solve_floor_problem(FloorProblemRequest.model_validate(spec))
+        assert receipt["status"] == "proved"
+        return receipt
+
+    same = solve()
+    assert same["value"] == 4 and same["possible_sequences"] == "4"
+    assert same["component_proofs_reused"] == 1
+    assert same["groups"][1]["optimal_next_action"] == ("loss", 1)
+
+    renamed["observed_prefix"] = [1]
+    different_prefix = solve()
+    assert different_prefix["value"] == 3 and different_prefix["component_proofs_reused"] == 0
+
+    renamed["observed_prefix"] = [2]
+    renamed["decisions"][1]["where"] = written_down(build(SAME(V("loss"), N(2)), ("loss",)))
+    different_domain = solve()
+    assert different_domain["value"] == 6 and different_domain["component_proofs_reused"] == 0
+    assert different_domain["groups"][1]["optimal_next_action"] == ("loss", 2)
