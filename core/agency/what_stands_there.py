@@ -224,10 +224,31 @@ class NamesWhatIsDone(SeesWhatIsThere):
         """Every square her thing has covered since the stage began."""
         return {place for at in self.been for place in self.hers.squares(at)}
 
+    def _what_was_under_her(self, after: np.ndarray) -> None:
+        """What she came out at when something sent her on lay under her, and seemed to have gone from there to where she had been."""
+        others = [(kind, at) for kind, at in self.things if kind != self.body]
+        taken = {place for kind, at in others for place in kind.squares(at)}
+        for kind in {kind for kind, _at in others}:
+            self.things += [(kind, at) for at in kind.told_apart(after) if taken.isdisjoint(kind.squares(at))]
+
+    def _leave_there_what_stayed(self, after: np.ndarray) -> None:
+        """What was read as one with her where she began, and has stayed there, is a thing of its own. A pile that is moved by presses
+        is known by the whole of it."""
+        if self.body is None or self.first is None or self.presses:
+            return
+        hers = self.body.squares(self.first)
+        for number, (whole, where) in enumerate(self.things):
+            lay = whole.squares(where)
+            rest = {place: colour for place, colour in lay.items() if place not in hers}
+            if rest and hers.items() <= lay.items() and all(
+                    place[0] < after.shape[0] and place[1] < after.shape[1] and after[place] == colour for place, colour in rest.items()):
+                self.things[number:number + 1] = [(self.body, self.first), *map(Shape.of, self._pieces_of(rest, whole.colours, after.shape))]
+                return
+
     def _what_she_stood_on(self, at: Place, after: np.ndarray) -> None:
         """What shows where she was is the ground she goes about on, whatever most of the picture is. Where she leaves something
-        else behind her than she goes into, what she goes into is."""
-        was, now = self.hers.squares(at).keys(), self.hers.squares(self.at).keys()
+        else behind her than she goes into, what she goes into is. Where she was sent on before she knew herself, it is where she began."""
+        was, now = self.hers.squares(at if self.first is None else self.first).keys(), self.hers.squares(self.at).keys()
         left = Counter(int(after[place]) for place in was - now)
         into = Counter(int(self.picture[place]) for place in now - was if place[0] < after.shape[0] and place[1] < after.shape[1])
         if len(left) == 1 and len(into) == 1 and left.keys() != into.keys() and next(iter(into)) not in self.rules.let_in:
@@ -237,9 +258,14 @@ class NamesWhatIsDone(SeesWhatIsThere):
             # A floor may have specks in it, and there may be two of them.
             if colour != self.ground and not self.rules.let_in[self.ground]:
                 self.floor = self.ground = colour
+                # Where something had gone from, the other colour was taken to lie.
+                self.still = self.picture.copy()
                 self.things = self._things_in(self.picture)
+                if self.first not in (None, at):
+                    self._what_was_under_her(after)
             self.walks_on = colour
-        self.things_first = [(kind, where) for kind, where in self.things if where != at]
+        self._leave_there_what_stayed(after)
+        self.things_first = [(kind, where) for kind, where in self.things if where != at or self._came_out_from_under_her(kind, where, after)]
 
     def _goes_from_place_to_place(self) -> bool:
         """Whether every step takes her clear of where she was, so that the floor is made of places side by side."""

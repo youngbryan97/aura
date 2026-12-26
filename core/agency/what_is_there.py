@@ -92,6 +92,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     floor: int | None = None
     #: The ground she has gone about on, as it was last.
     walks_on: int | None = None
+    #: The colours that showed when a stage was last begun.
+    shown_before: set[int] = field(default_factory=set)
     stage: int = 0
     acts: int = 0
     #: Her own thing: how it is drawn, and where it is. The way it was last sent, and what it holds.
@@ -197,8 +199,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     let_by: set[tuple[Shape, bytes]] = field(default_factory=set)
     #: The board the stage is laid out as, if it is one.
     board: Board | None = None
-    #: What did not go before her, as she looked then, though there was room behind it.
-    stayed_put: set[tuple[Shape, Shape]] = field(default_factory=set)
+    #: What did not go before her, as she looked then, though there was room behind it, and by which keys.
+    stayed_put: dict[tuple[Shape, Shape], set[str]] = field(default_factory=lambda: defaultdict(set))
     #: What she has done, and how things stood, since the stage was last begun.
     this_time: set[tuple[bytes, Act]] = field(default_factory=set)
     #: How often she has set out from a state to do the same acts, on this stage.
@@ -246,6 +248,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     met: set[tuple[Shape, Place]] = field(default_factory=set)
     #: The things that go about by themselves, each where it was when last seen to go, so that she knows which way it is going.
     seen_going: set[tuple[Shape, Place]] = field(default_factory=set)
+    #: Where each of them that undoes her is to be after the act that is being done.
+    due: dict[tuple[Shape, Place], frozenset[Place]] = field(default_factory=dict)
     #: By what step each of them that has gone came where it is: two that look alike may go two ways. And by what step each has set out, at the
     #: first act of a try at this stage.
     came_by: dict[tuple[Shape, Place], Place] = field(default_factory=dict)
@@ -269,6 +273,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     chosen: set[Shape] = field(default_factory=set)
     #: What went another way than the key is named for: by the key, the thing and the step.
     went_by_itself: list[tuple[str, Shape, Place]] = field(default_factory=list)
+    #: What has once been put somewhere far off by an act: a hole it came to may have led there.
+    was_put: set[Shape] = field(default_factory=set)
     #: The kinds, by their colours and how many squares, that are known not to answer to her keys.
     not_hers: set[Hashable] = field(default_factory=set)
     #: From where which key took her nowhere in this stage, with how what is there looked.
@@ -335,9 +341,12 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         if self.rules.kept_out[self.ground] or any(kept_out[self.ground] for kept_out, *_rest in self.as_she_looked.values()) and not self.rules.let_in[self.ground]:
             # There may be more wall than floor. What has kept her out, however she looked then, is no ground, and what has let her in most is.
             self.ground = next((colour for colour in (self.walks_on, *(one for one, _often in self.rules.let_in.most_common())) if self._is_there(colour, picture)), self.ground)
-        elif self.walks_on not in (None, self.ground) and not self.rules.let_in[self.ground] and self.walks_on in self._stands_in(picture):
-            # Most of the picture may lie outside the place she is in, or be the walls of it.
+        elif self.walks_on not in (None, self.ground) and not self.rules.let_in[self.ground] and (
+                self.walks_on in self._stands_in(picture) or stage != self.stage_seen and self.ground in self.shown_before and self._is_there(int(self.walks_on or 0), picture)):
+            # Most of the picture may lie outside the place she is in, or be the walls of it. She may begin with walls all round her, of a
+            # colour that was there on the stage before, where she went about on another.
             self.ground = int(self.walks_on or 0)
+        self.shown_before = {int(colour) for colour in np.unique(picture)}
         self.plan.clear()
         self.been = set()
         self.been_as.clear()
@@ -640,12 +649,19 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
                 return [{place: colour for place, colour in squares.items() if (place[side] < best) == before} for before in (True, False)]
         return []
 
-    def _without_her_own(self, at: Place | None = None) -> None:
-        """Her own thing is not one of the things on the ground, and what it stood on is taken for ground."""
+    def _came_out_from_under_her(self, kind: Shape, at: Place, after: np.ndarray) -> bool:
+        """Whether it shows there now, and did not before the act, for what lay over it."""
+        return kind != self.body and kind.shows(after, at) >= STILL_KNOWN > kind.shows(self.picture, at)
+
+    def _without_her_own(self, at: Place | None = None, left: np.ndarray | None = None) -> None:
+        """Her own thing is not one of the things on the ground, and what it stood on is taken for ground. What she lay over, and shows there
+        in the picture as she has ``left`` it, is no part of her."""
         if self.body is None:
             return
-        hers = self.body.squares(self.at if at is None else at)
-        self.things = [(shape, at) for shape, at in self.things if not hers.keys() & shape.squares(at).keys()]
+        hers = set(self.body.squares(self.at if at is None else at))
+        lies = [one for one in self.things if left is not None and self._came_out_from_under_her(*one, left)]
+        hers -= {place for kind, where in lies for place in kind.squares(where)}
+        self.things = [(shape, at) for shape, at in self.things if (shape, at) in lies or not hers & shape.squares(at).keys()]
         for place in hers:
             self.still[place] = self.ground
 

@@ -192,10 +192,14 @@ class MeetsWhatGoes(StandsThere):
             frames.append(frozenset(kind.squares(at)) | let_go)
         return [*frames, frozenset()], len(frames)
 
-    def _to_go_on(self) -> set[tuple[Shape, Place]]:
-        """Of what goes about by itself and undoes her, what is to be somewhere else after the next act."""
-        return {(kind, at) for kind, at in self.things if kind in self.rules.alive and kind in self.rules.deadly and (kind, at) in self.seen_going
-                and self.rules.ways[kind].way is None and self._comes_next(kind, at).isdisjoint(kind.squares(at))}
+    def _is_due(self) -> dict[tuple[Shape, Place], frozenset[Place]]:
+        """Of what goes about by itself and undoes her, by a step that she has seen, the squares it is to be on after the next act."""
+        return {(kind, at): self._comes_next(kind, at) for kind, at in self.things if kind in self.rules.alive and kind in self.rules.deadly
+                and ((kind, at) in self.seen_going or (kind, at) in self.sets_out) and self.rules.ways[kind].way is None}
+
+    def _to_go_on(self, due: dict[tuple[Shape, Place], frozenset[Place]]) -> set[tuple[Shape, Place]]:
+        """Of what is ``due`` somewhere, what is to be off the place where it is."""
+        return {(kind, at) for (kind, at), there in due.items() if (kind, at) in self.seen_going and there.isdisjoint(kind.squares(at))}
 
     def _how_others_went(self, before: list[tuple[Shape, Place]], was: Place, went: Place, key: str) -> None:
         """What each thing that goes about by itself did at an act that took her from one place to another, held against the ways
@@ -271,12 +275,17 @@ class MeetsWhatGoes(StandsThere):
                 return frozenset()
             look, to = self.rules.by_look.looks[known[1]], (self.at[0] + known[0][0], self.at[1] + known[0][1])
             return frozenset({self.things[number][0] for number in self._on_the_way(look, to, (0, 0))} | self._lies_under(look, to) - {self.ground, EDGE})
-        if (way := self.rules.slides.get(key)) is not None:
-            # On, as far as nothing she knows of stops her, and onto what is there that she does not know to.
+        way = self.rules.slides.get(key)
+        if way is None and (first := self._under_her((self.at[0] + step[0], self.at[1] + step[1]))) and first <= self.rules.slick:
+            # By this key she has not slid yet, and what she comes onto carries on whoever is on it.
+            way = step
+        if way is not None:
+            # On, as far as nothing she knows of stops her, and onto what is there that she does not know to. What she slides over she does not come to.
             at = self.at
             while not self._stops(at, way):
                 at = at[0] + way[0], at[1] + way[1]
-                if (onto := {self.things[number][0] for number in self._on_the_way(self.body, at, (0, 0))} | self._lies_under(self.body, at) - {self.ground}):
+                onto = {self.things[number][0] for number in self._on_the_way(self.body, at, (0, 0))} | self._lies_under(self.body, at) - {self.ground}
+                if onto := onto - self.rules.slick:
                     return frozenset(onto)
                 if not self._under_her(at) <= self.rules.slick:
                     break

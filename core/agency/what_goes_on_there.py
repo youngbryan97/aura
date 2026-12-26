@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing, goes
+from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Shape, Standing, goes
 from core.agency.what_an_act_will_come_to import ReckonsWithAnAct
 from core.agency.what_goes_by_itself_there import AHEAD
 from core.agency.what_is_there import STILL_KNOWN, TO_AND_FRO, Act
@@ -337,10 +337,29 @@ class GoesOnThere(ReckonsWithAnAct):
         self.sets_out_on = list(way)
         return self._go_on()
 
+    def _part_what_lay_there_first(self) -> None:
+        """What she can take along was read as one with what it lay against as the stage began, while she did not know that it goes. Known
+        now, it is a thing of its own there too."""
+        goes = {kind for kind in (*self.rules.pushed, *self.rules.carried)}
+        for number in range(len(self.things_first)):
+            whole, at = self.things_first[number]
+            lies = whole.squares(at)
+            there = np.full(self.still_first.shape, EDGE)
+            for place, colour in lies.items():
+                if 0 <= place[0] < there.shape[0] and 0 <= place[1] < there.shape[1]:
+                    there[place] = colour
+            for kind in sorted((kind for kind in goes if len(kind.drawn) < len(whole.drawn) and kind.colours <= whole.colours), key=lambda kind: -len(kind.drawn)):
+                for where in kind.told_apart(there):
+                    own = kind.squares(where)
+                    rest = {place: colour for place, colour in lies.items() if place not in own}
+                    self.things_first[number:number + 1] = [(kind, where), *map(Shape.of, self._pieces_of(rest, whole.colours, there.shape))]
+                    return self._part_what_lay_there_first()
+
     def _again_if(self, could: Callable[[], bool]) -> Act | None:
         """The stage begun again, if what cannot be done from here could be done from its beginning."""
         if self.first is None or self.state(self.picture) == self.began or not self.things_first or self.begun_again >= TRIED_AT:
             return None
+        self._part_what_lay_there_first()
         now = self.things, self.at, self.held, self.facing, self.still, self.given_up, self.walked
         try:
             self.things, self.at, self.held, self.facing = list(self.things_first), self.first, None, ""

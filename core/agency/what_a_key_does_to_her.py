@@ -10,11 +10,22 @@ from core.agency.the_rules_of_a_waiting_world import EDGE, WAYS, Place, Shape, g
 from core.agency.what_an_act_swings import INTO, LAID, LIFTED, OFF, ONTO
 from core.agency.what_is_read_of_an_act import ReadsWhatAnActDid
 from core.agency.what_is_there import LARGEST, STILL_KNOWN, Act
-from core.perception.a_picture_that_waits import NEARLY_ALL, Change, whole_things
+from core.perception.a_picture_that_waits import NEARLY_ALL, Change, Together, whole_things
 
 logger = logging.getLogger("Aura.AWorldThatWaits")
 
 __all__ = ["LearnsWhatAKeyDoes"]
+
+
+def _stayed_behind(whole: dict[Place, int], went: Together, after: np.ndarray) -> bool:
+    """Whether all that did not go with the part that went shows where it was, and not where it would have gone with it."""
+    rest = {place: colour for place, colour in whole.items() if place not in went.drawn}
+
+    def shows(by: Place) -> bool:
+        return all(0 <= down + by[0] < after.shape[0] and 0 <= across + by[1] < after.shape[1] and after[down + by[0], across + by[1]] == colour
+                   for (down, across), colour in rest.items())
+
+    return bool(rest) and shows((0, 0)) and not shows(went.by)
 
 
 class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
@@ -151,9 +162,12 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         return True
 
     def _another_is_hers(self, key: str, before: np.ndarray, after: np.ndarray, change: Change) -> bool:
-        """Whether the key took another thing a step its way and left the one she took for hers: that one is hers now."""
+        """Whether the key took another thing a step its way and left the one she took for hers: that one is hers now. Where something
+        lay before hers, that is why it stayed, and the other may well go about by itself."""
         step = self.rules.step(key)
         if step is None or not self.hers.shows(after, self.at) >= STILL_KNOWN:
+            return False
+        if self._into(self.hers, self.at, step) - {self.ground} or self._on_the_way(self.hers, self.at, step):
             return False
         # What goes about by itself goes her way too at times.
         by_themselves = {place for kind, at in self.things if kind in self.rules.alive for place in kind.squares(at)}
@@ -207,6 +221,27 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             logger.info("only %d squares are hers, and %d went with them", len(part), len(rest))
             return
 
+    def _part_her_from_what_she_lay_against(self, after: np.ndarray) -> None:
+        """She was read as one with what she lay against as the stage began, and something sent her elsewhere before she knew which thing
+        is hers. She began there, and the rest is a thing of its own. Where she can press things, one may be elsewhere for a press."""
+        if self.body is None or self.presses:
+            return
+        for number, (whole, where) in enumerate(self.things):
+            if len(self.body.drawn) >= len(whole.drawn) or any(whole.shows(picture, where) >= STILL_KNOWN for picture in (self.picture, after)):
+                continue
+            there = np.full(after.shape, EDGE)
+            lay = {place: colour for place, colour in whole.squares(where).items() if 0 <= place[0] < after.shape[0] and 0 <= place[1] < after.shape[1]}
+            for place, colour in lay.items():
+                there[place] = colour
+            if len(began := self.body.found(there)) != 1:
+                continue
+            rest = {place: colour for place, colour in lay.items() if place not in self.body.squares(began[0])}
+            pieces = [one for one in map(Shape.of, self._pieces_of(rest, whole.colours, after.shape)) if one[0].shows(after, one[1]) >= STILL_KNOWN]
+            self.things[number:number + 1] = [one for one in pieces if one not in self.things]
+            self.first = began[0]
+            self._what_was_under_her(after)
+            return
+
     def _something_answers(self, key: str, before: np.ndarray, after: np.ndarray, change: Change) -> None:
         for thing in sorted(change.went, key=lambda one: -len(one.drawn)):
             squares = thing.drawn
@@ -215,7 +250,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             kind, at = next(((kind, at) for kind, at in self.things if len(squares) < len(kind.drawn) <= LARGEST * before.size
                              and squares.keys() <= kind.squares(at).keys()
                              and kind.shows(after, at) < STILL_KNOWN
-                             and kind.shows(after, (at[0] + thing.by[0], at[1] + thing.by[1])) >= NEARLY_ALL), Shape.of(squares))
+                             and kind.shows(after, (at[0] + thing.by[0], at[1] + thing.by[1])) >= NEARLY_ALL
+                             and not _stayed_behind(kind.squares(at), thing, after)), Shape.of(squares))
             by = thing.by
             if (whole := self._went_and_turned(squares, by, after)) is not None:
                 number, kind, by = whole
@@ -233,9 +269,10 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             self.at, self.facing = (at[0] + by[0], at[1] + by[1]), key
             self.rules.steps[key][by] += 1
             self.first, self.first_look = at, kind
+            self._part_her_from_what_she_lay_against(after)
             self._what_she_stood_on(at, after)
             self._how_it_slides(key, by)
-            self._without_her_own(at)
+            self._without_her_own(at, after)
             logger.info("a thing of %d squares answers to %s: %s", len(kind.drawn), key, by)
             return
 

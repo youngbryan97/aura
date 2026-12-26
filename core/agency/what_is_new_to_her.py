@@ -108,14 +108,34 @@ class TriesWhatIsNew(LearnsFromHerActs):
                 return self._take(way, "what kept her out before she had what she has now")
         return None
 
+    def _may_let_her_through(self, kind: Shape, key: str) -> bool:
+        """Whether what kept her out may do otherwise by that key. What stayed where it was with room behind it does not go before her, and may
+        still let her through the other way; from the sides too, where she has met what lets her in by one key and not by another."""
+        did = self.stayed_put.get((self.hers, kind), set())
+        return not did or bool(self.rules.gates) and key not in did
+
+    def _from_the_other_way(self, kind: Shape, key: str) -> bool:
+        """Whether it lay there as the stage began, and has kept her out by the one key alone that goes the other way."""
+        down, across = self.rules.step(key) or (0, 0)
+        return any(one == kind for one, _at in self.things_first) and (
+            self.stayed_put.get((self.hers, kind), set()) == {other for other in self.keys if self.rules.step(other) == (-down, -across)} != set())
+
     def _try_it_from_another_side(self) -> Act | None:
-        """Against a thing no larger than a place that kept her out while something stood behind it: with room there it may go."""
+        """Against a thing no larger than a place that kept her out while something stood behind it, or that lets her in by some keys and not
+        by others: with room there it may go, or let her through."""
+        return self._go_against_it(self._may_let_her_through)
+
+    def _try_it_the_other_way(self) -> Act | None:
+        """Against what she has come to from one side only, from the side over against it. It may let her through that way."""
+        return self._go_against_it(self._from_the_other_way)
+
+    def _go_against_it(self, by: Callable[[Shape, str], bool]) -> Act | None:
         if self.body is None or self.held is not None:
             return None
         most = max(self.hers.tall, self.hers.wide, self.rules.stride)
         keys = {key: step for key in self.keys if (step := self.rules.step(key))}
         room = {(number, key) for number, (kind, at) in enumerate(self.things) for key, step in keys.items()
-                if kind in self.rules.solid and kind not in self.rules.pushed and (self.hers, kind) not in self.stayed_put
+                if kind in self.rules.solid and kind not in self.rules.pushed and by(kind, key)
                 and max(kind.tall, kind.wide) <= most and self._has_room_behind(kind, at, step)}
         if not room:
             return None
@@ -132,7 +152,9 @@ class TriesWhatIsNew(LearnsFromHerActs):
 
     def _bring_what_comes_with_her(self) -> Act | None:
         """What goes with her once she is on it: with one, to where it belongs, and with none, onto the next that is not there yet."""
-        kinds, kind = self.with_her.kinds, self.with_her.now
+        # What fills the row of what she has to go on with is used up as she takes it, and does not come along.
+        fills = self.running_down.fills
+        kinds, kind = {one for one in self.with_her.kinds if one not in fills}, None if self.with_her.now in fills else self.with_her.now
         if self.body is None or not kinds:
             return None
         home = {place for one, at in self.things if any(one in places for places in self.with_her.places.values()) for place in one.squares(at)}
@@ -381,7 +403,12 @@ class TriesWhatIsNew(LearnsFromHerActs):
             hers = self.hers.squares((was.at[0] + step[0], was.at[1] + step[1])).keys()
             return any(not piece.isdisjoint(hers) and (number is None or was.shows[number:number + 1] == now.shows[number:number + 1]) for piece, number in spots)
 
-        return self._take(world.way_there(now, self._keys_that_go(), into), "what an act of hers changed")
+        if (way := world.way_there(now, self._keys_that_go(), into)) is None and self._may_pass_one():
+            # The one way there may be through one that goes about.
+            self.rules.passes_them = True
+            world, now, _numbers = self._world()
+            return self._past_it(world.way_there(now, self._keys_that_go(), into))
+        return self._take(way, "what an act of hers changed")
 
     def _do_what_swung_something(self) -> Act | None:
         """To a thing of a kind that has swung something elsewhere, in this stage or another, and has not been tried where it is now.

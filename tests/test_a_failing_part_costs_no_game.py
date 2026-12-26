@@ -60,15 +60,15 @@ def test_a_look_that_fails_is_passed_over(monkeypatch: pytest.MonkeyPatch, fault
 
 
 def test_an_act_that_cannot_be_read_is_looked_at_afresh(monkeypatch: pytest.MonkeyPatch, faults: list[str]) -> None:
-    reads, calls = player.BringsAbout.acted, []
+    reads, calls = player.GoesOnWithEnough.acted, []
 
-    def now_and_then(her: player.BringsAbout, act: player.Act, picture: np.ndarray, stage: int, over: bool = False) -> object:
+    def now_and_then(her: player.GoesOnWithEnough, act: player.Act, picture: np.ndarray, stage: int, over: bool = False) -> object:
         calls.append(act.key)
         if len(calls) == 5:
             raise ValueError("an act that cannot be read")
         return reads(her, act, picture, stage, over)
 
-    monkeypatch.setattr(player.BringsAbout, "acted", now_and_then)
+    monkeypatch.setattr(player.GoesOnWithEnough, "acted", now_and_then)
     won, _acts = _plays("push", faults)
     assert won
     assert faults == ["an act that cannot be read"]

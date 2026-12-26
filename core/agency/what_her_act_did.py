@@ -149,7 +149,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self.key_goes = step
         self.went_from = [self.things[number] for number in self._on_the_way(body, was, step)] if body is not None and step else []
         moved = {place for number in self.movable() for place in self.things[number][0].squares(self.things[number][1])} | self._where_others_may_be()
-        to_go = self._to_go_on()
+        # Before the picture is taken in: where one has come to, it would seem to stand in its own way.
+        self.due = self._is_due()
+        to_go = self._to_go_on(self.due)
         if act.at is None:
             faced = self._thing_faced() if self.held is None and self.rules.step(act.key) is None else None
             used_at = None if faced is None else self.things[faced]
@@ -201,6 +203,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self._did_not_end()
         if self.running_down.filled and self.body is not None:
             self.running_down.was_filled_by(Counter(self.took) - took or [kind for kind, at in self.things if self.hers.meets(self.at, kind, at)])
+        self.running_down.was_kept_up_by(Counter(self.took) - took)
         return change
 
     def _where_it_may_end(self) -> None:
@@ -281,11 +284,22 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                 self.rules.entered.add(one[0])
                 return
 
+    def _note_what_goes_by_itself(self, key: str, change: Change) -> None:
+        """What went another way than the key is named for goes by itself. Farther than it is large, and only once, it was put there."""
+        for thing in change.went:
+            if goes(thing.by, WAYS[key]):
+                continue
+            kind = Shape.of(thing.drawn)[0]
+            if max(map(abs, thing.by)) > max(kind.tall, kind.wide) and kind not in self.was_put:
+                self.was_put.add(kind)
+                continue
+            self.went_by_itself.append((key, kind, thing.by))
+
     def _what_the_key_did(self, key: str, before: np.ndarray, after: np.ndarray, change: Change) -> None:
         if self._goes_by_her_look(key, before, after):
             return
         if key in WAYS:
-            self.went_by_itself += [(key, Shape.of(thing.drawn)[0], thing.by) for thing in change.went if not goes(thing.by, WAYS[key])]
+            self._note_what_goes_by_itself(key, change)
         if self._handed_on(key, before, after):
             return
         if self.body is None or self._another_is_hers(key, before, after, change):
@@ -320,11 +334,17 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         by_key = step if step is not None and went != step and self._has_gone_round(key, was, went, step) else went
         self.rules.steps[key][by_key] += 1
         # Where she was sent, she has been on what sent her. What she came out at may send her on once she comes onto it herself.
-        sent = step is not None and by_key != step and not (self.rules.slick and goes(went, step))
+        sent = step is not None and by_key != step and not (
+            self.rules.slick and goes(went, step) and self._under_her((was[0] + step[0], was[1] + step[1])) <= self.rules.slick)
         if sent and step is not None:
             self._keep_where_it_leads(looked, was, step, after)
             self._part_what_sent_her((was[0] + step[0], was[1] + step[1]))
             self._sent_to_another_like_it((was[0] + step[0], was[1] + step[1]))
+        through = sent and step is not None and self.leads_to.get((was[0] + step[0], was[1] + step[1])) == self.at
+        if through:
+            # That was the hole's doing. The key takes her no other way than before, and over nothing that lies between.
+            self.rules.steps[key][by_key] -= 1
+            self.rules.steps[key] += Counter()
         self.been |= {self.things[number][1] for number in self._on_the_way(looked, was, step if sent and step is not None else went)}
         if not sent:
             self.been.add(self.at)
@@ -342,7 +362,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                 passed = passed[0] + way[0], passed[1] + way[1]
                 self.came_onto[passed, key] = how_it_looks(shown, looked, passed, self.counts)
                 self.rules.deadly -= self._under_her(passed)
-        if self.rules.bears.way is None:
+        if self.rules.bears.way is None and not through:
             self._how_it_slides(key, by_key)
         if key in self.rules.slides and self._under_her(self.at) <= self.rules.slick:
             self._stayed(key, self.body, self.at, self.rules.slides[key], change)

@@ -31,12 +31,15 @@ class GoesOnWithEnough(BringsAbout):
         has done what she has chosen. She turns off to it where it lies nearest to her way, of the places from which she has enough to come to
         it, and enough after it to end what she has begun."""
         left, full = self.running_down.left(self.picture, self.counts), self.running_down.would_be(self.picture, self.counts)
-        spots = self._where_it_is_filled()
-        if self.has_enough or act.key == "restart" or left is None or full is None or not spots or self.body is None:
+        if self.has_enough or act.key == "restart" or left is None or full is None or self.body is None:
             self.has_enough = False
             return act
         world, now, _numbers = self._world()
         goes = self.sets_out_on if self.sets_out_on and Act(self.sets_out_on[0][0]) == act and len(self.sets_out_on) == len(self.plan) + 1 else [(act.key, now)]
+        # Where she cannot come to what she goes for with what is left, and nothing is known to fill it, what she has never been on may.
+        spots = self._where_it_is_filled() or (self._where_nothing_is_known_of() if len(goes) > left else set())
+        if not spots:
+            return act
         if (look in LAST and len(goes) <= left) or any(not spots.isdisjoint(self._hers_then(then)) for _key, then in goes):
             return act
         keys = self._keys_that_go()
@@ -124,6 +127,11 @@ class GoesOnWithEnough(BringsAbout):
 
     def _where_it_is_filled(self) -> set[Place]:
         return {place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)}
+
+    def _where_nothing_is_known_of(self) -> set[Place]:
+        rules = self.rules
+        known = rules.entered | rules.solid | rules.pushed | rules.alive | rules.deadly | {what for onto in self.ended_on for what in onto} | self.ends_while_shut
+        return {place for kind, at in self.things if kind not in known and not self._is_of_the_walls(kind) for place in kind.squares(at)}
 
     def _take_what_gives_her_more(self) -> Act | None:
         """What fills the row, once nothing else is left to do: a stage may be for having taken all there is."""

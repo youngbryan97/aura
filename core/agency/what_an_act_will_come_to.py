@@ -149,11 +149,16 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         where she is herself."""
         if kind not in self.rules.deadly:
             return False
-        return self.rules.ways[kind].way is not None or (((kind, its) in self.seen_going or (kind, its) in self.sets_out) and self._comes_next(kind, its) >= kind.squares(to).keys())
+        return self.rules.ways[kind].way is not None or self.due.get((kind, its), frozenset()) >= kind.squares(to).keys()
 
     def _comes_next(self, kind: Shape, its: Place) -> frozenset[Place]:
         frames, first = self._its_way(kind, its)
         return frames[_in_the_round(1, len(frames), first)]
+
+    def _is_told_by_the_clock(self) -> bool:
+        """Whether what harms her by the clock is a thing that goes about, so that she can no more change places with it than with any other."""
+        goes_about = {colour for kind, _at in self.things if kind in self.rules.alive and kind in self.rules.deadly for colour in kind.colours}
+        return bool(self.clock.harms) and self.clock.harms <= goes_about
 
     def _world(self, only: int | None = None, into: frozenset[int] = frozenset(), led: frozenset[int] = frozenset()) -> tuple[World, Standing, list[int]]:
         """The stage in her head. With ``only``, the one thing in it that is to be moved: the rest stay where they are. ``led`` are
@@ -194,7 +199,7 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                       tuple(self.things[number][0] for number in others),
                       frozenset(what for kind in {*floor.kinds.values(), *map(square_of, self.rules.kept_out)} for need in self.rules.opening.opened_by(kind)
                                 for what in (need.kind, kind)),
-                      are_things=by_the_clock is None, look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
+                      are_things=by_the_clock is None or self._is_told_by_the_clock(), look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
                       has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers),
                       spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)))
         held = numbers.index(self.held) if self.held in numbers else None

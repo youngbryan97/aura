@@ -24,9 +24,13 @@ class RowThatRunsDown:
     #: How many squares have gone, and in how many acts.
     gone: int = 0
     acts: int = 0
+    #: In how many of them some went.
+    drops: int = 0
     #: The most that has been there on this stage, and whether the last act has filled it.
     most: int = 0
     filled: bool = False
+    #: Whether it stayed as it was at the last act, after less was there at every act before.
+    kept: bool = False
     #: What fills it.
     fills: set[Hashable] = field(default_factory=set)
     #: Whether it has once run out and nothing came of it.
@@ -42,7 +46,7 @@ class RowThatRunsDown:
 
     def saw(self, before: np.ndarray, after: np.ndarray, counts: np.ndarray) -> None:
         """One act that did not lose the stage."""
-        self.filled = False
+        self.filled = self.kept = False
         if counts.shape != before.shape or not counts.any():
             return
         if self.way is None:
@@ -55,7 +59,8 @@ class RowThatRunsDown:
         self.most = max(self.most, was, now)
         self.filled = now > was
         if not self.filled and was:
-            self.gone, self.acts = self.gone + was - now, self.acts + 1
+            self.kept = now == was and self.drops == self.acts > 0
+            self.gone, self.acts, self.drops = self.gone + was - now, self.acts + 1, self.drops + (now < was)
             self.harmless = self.harmless or not now
 
     def left(self, picture: np.ndarray, counts: np.ndarray) -> int | None:
@@ -74,3 +79,9 @@ class RowThatRunsDown:
 
     def was_filled_by(self, what: Iterable[Hashable]) -> None:
         self.fills |= set(what)
+
+    def was_kept_up_by(self, taken: Iterable[Hashable]) -> None:
+        """What she took as it stayed as it was, which it had never done: that filled it, and it had been all but full."""
+        if self.kept and (these := set(taken)):
+            self.fills |= these
+            self.acts -= 1

@@ -294,6 +294,10 @@ class SeesWhatBecameOfThings(GoesByHerLook):
         """A key that took her thing nowhere: something kept it out, or the key does something else."""
         if step is not None:
             self.facing = key
+            if self.leads_to.get(was) == (to := (was[0] + step[0], was[1] + step[1])) or self.leads_to.get(to) == was:
+                # What sent her on from the one place put her down at the other, so nothing keeps her out of it: it has sent her back.
+                self.leads_to[to] = was
+                return
             if (way := self.rules.bears.way) is not None and (step == (0, 0) or way.against(step)):
                 # She rests on what is under her, or is up against what is over her.
                 step = way.by if step == (0, 0) else (-way.by[0], -way.by[1])
@@ -343,7 +347,9 @@ class SeesWhatBecameOfThings(GoesByHerLook):
             if len(stood) + len(met) == 1 or not self.rules.solid & met and not any(self.rules.kept_out[colour] for colour in stood):
                 self.rules.solid |= met
                 self.rules.entered -= met
-                self.stayed_put.update((looked, kind) for kind, at in on_the_way if self._has_room_behind(kind, at, step))
+                for kind, at in on_the_way:
+                    if self._has_room_behind(kind, at, step):
+                        self.stayed_put[looked, kind].add(key)
                 there = looked.squares((was[0] + step[0], was[1] + step[1])).keys()
                 for kind, at in on_the_way:
                     self.rules.opening.kept_her_out(kind, self.rules.taken_now)
