@@ -1133,6 +1133,8 @@ class _SetsTheTurnUp:
             output_contract_is_user_facing
             and output_contract_payload is not None
             and output_contract.hard_token_ceiling is not None
+            # A reply cut at the ceiling needed more than it: held to it again, each piece it goes on in is as short.
+            and not context.get("user_surface_continuation_partial")
         ):
             planned_tokens = max_tokens
             max_tokens = max(
@@ -1156,6 +1158,11 @@ class _SetsTheTurnUp:
                     output_contract.semantic_token_cap,
                     output_contract.hard_token_ceiling,
                 )
+
+        elif output_contract_is_user_facing and output_contract_payload is not None:
+            # No ceiling holds here, and what writes the reply is still told what was asked for.
+            context["requested_output_contract"] = dict(output_contract_payload)
+            morpho_kwargs["requested_output_contract"] = dict(output_contract_payload)
 
         # No policy floor may expand a caller-admitted ceiling, and none may
         # expand a viability ceiling either. Keep both as the final

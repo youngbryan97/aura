@@ -858,6 +858,10 @@ def test_output_contract_caps_exact_sentence_and_large_word_requests():
     assert sentence.hard_token_ceiling == 48
     assert unrestricted_sentence.explicit_brevity is False
     assert unrestricted_sentence.hard_token_ceiling == 96
+    # Several say how many, and not how long: some have to be worked out first and need the room for it.
+    several = requested_output_contract("Answer in three sentences and include every relevant constraint.")
+    assert several.sentence_count == 3 and several.semantic_token_cap == 192
+    assert several.hard_token_ceiling is None and several.needs_validation
     assert words.word_min == words.word_max == 50
     assert words.hard_token_ceiling == 166
     assert exact.kind == "exact_reply"

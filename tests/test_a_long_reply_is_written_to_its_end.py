@@ -166,3 +166,31 @@ async def test_words_that_were_joined_on_bring_their_record(monkeypatch):
     engine = _Writes([whole, "The timetable says the last bus leaves at ten, and the coat to take is the"] + ["The timetable says"] * 4, ["eos"] + ["max_tokens"] * 5)
     _reply, trace = await _asked(monkeypatch, engine, "Describe the walk past the mill. What does the timetable say about the last bus?")
     assert trace["live_mind_surface_control_receipt"]["generation_stop_reason"] == "max_tokens"
+
+
+def _room_given(request, **context):
+    """What the worker is handed for a request her gate has 4,000 tokens for."""
+    from core.brain.inference_gate_turn_setup import _SetsTheTurnUp
+    from core.conversation.response_reliability import requested_output_contract
+
+    contract, handed = requested_output_contract(request), {}
+    _, room = _SetsTheTurnUp._generate_with_metadata_sink_turn_executes_something(
+        {"brief": "", **context}, None, 4000, handed, contract, True, contract.as_dict() if contract.constrained else None, None)
+    return room, handed
+
+
+def test_a_number_of_sentences_does_not_say_how_much_room_they_take():
+    """LIVE 24 and 25 December 2026: three sentences that had to be worked out were held to 288 tokens, and never ended."""
+    room, handed = _room_given("Describe the harbour in three sentences of equal length.")
+    assert room == 4000 and not handed.get("hard_output_token_ceiling")
+    assert handed["requested_output_contract"]["sentence_count"] == 3
+    room, handed = _room_given("Describe the harbour in three short sentences.")
+    assert room == handed["hard_output_token_ceiling"] == 144
+
+
+def test_a_reply_cut_at_a_ceiling_does_not_go_on_under_it():
+    room, handed = _room_given("Describe the harbour in 40 words.")
+    assert room == handed["hard_output_token_ceiling"] < 4000
+    room, handed = _room_given("Describe the harbour in 40 words.", user_surface_continuation_partial="The harbour is wide and")
+    assert room == 4000 and not handed.get("hard_output_token_ceiling")
+    assert handed["requested_output_contract"]["word_max"] == 40

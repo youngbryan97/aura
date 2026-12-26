@@ -2307,7 +2307,8 @@ class RequestedOutputContract:
 
     @property
     def constrained(self) -> bool:
-        return self.hard_token_ceiling is not None
+        """Whether the reply can be held against what was asked: a length it keeps to, or a number of sentences."""
+        return self.hard_token_ceiling is not None or self.sentence_count is not None
 
     @property
     def needs_validation(self) -> bool:

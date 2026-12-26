@@ -513,9 +513,12 @@ def requested_output_contract(user_message: Any) -> RequestedOutputContract:
         kinds.append("word_count")
     if sentence_count is not None:
         semantic_per_sentence = 32 if compact_style else 64
-        hard_per_sentence = 48 if compact_style else 96
         semantic_candidates.append(max(24, semantic_per_sentence * sentence_count))
-        hard_candidates.append(max(32, hard_per_sentence * sentence_count))
+        # "Three sentences" says how many, and some have to be worked out first: held to 288 tokens, two of six such replies
+        # were cut on 24 and 25 December 2026, and one went on in 34 cut pieces and never ended. One sentence keeps its ceiling
+        # until it has been timed without one.
+        if compact_style or sentence_count == 1:
+            hard_candidates.append(max(32, (48 if compact_style else 96) * sentence_count))
         kinds.append("sentence_count")
     if explicit_brevity and not semantic_candidates:
         # "Keep it short" names no quantity, so it sets a planning target
