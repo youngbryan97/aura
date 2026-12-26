@@ -4,7 +4,7 @@ from dataclasses import replace
 from time import monotonic, time
 from types import SimpleNamespace
 
-from core.affect.phenomenal_integration import PhenomenalIntegrator, _measured_body_pressures
+from core.affect.phenomenal_integration import PhenomenalIntegrator, _published_body_readings
 from core.being.runtime import BeingRuntime
 from core.runtime import service_registry
 from core.state.aura_state import AuraState
@@ -53,16 +53,16 @@ def test_real_zero_survives_but_missing_and_old_measurements_are_excluded(monkey
     runtime = BeingRuntime()
     register(monkeypatch, runtime)
     sample(runtime, cpu=0, memory=96, memory_seen=False)
-    assert _measured_body_pressures() == {"compute_pressure": 0.0}
+    assert _published_body_readings() == {"compute_pressure": 0.0}
     sample(runtime, cpu=96, memory=70, stamp=time() - 600)
-    assert _measured_body_pressures() == {"compute_pressure": 0.0}
+    assert _published_body_readings() == {"compute_pressure": 0.0}
     expired = BeingRuntime()
     register(monkeypatch, expired)
     sample(expired, cpu=96, memory=70, stamp=time() - 600)
-    assert _measured_body_pressures() == {}
+    assert _published_body_readings() == {}
     frame = sample(runtime)
     register(monkeypatch, SimpleNamespace(last_now=replace(frame, monotonic_time=monotonic() - 600)))
-    assert _measured_body_pressures() == {}
+    assert _published_body_readings() == {}
 
 
 def test_unavailable_runtime_preserves_the_neutral_pressure_inputs(monkeypatch):
@@ -78,7 +78,7 @@ def test_idle_heartbeat_can_use_a_body_measurement_without_a_conversation_sample
     raw = make_state(cpu=15, memory=90)
     repository = SimpleNamespace(cached_current=lambda: raw)
     register(monkeypatch, None, repository)
-    assert _measured_body_pressures() == {"compute_pressure": 0.15, "memory_pressure": 0.9}
+    assert _published_body_readings() == {"compute_pressure": 0.15, "memory_pressure": 0.9, "continuity": 1.0}
 
 
 def test_newer_measurements_replace_only_the_channels_they_observed(monkeypatch):
@@ -88,7 +88,7 @@ def test_newer_measurements_replace_only_the_channels_they_observed(monkeypatch)
     raw = make_state(cpu=14, memory_seen=False, stamp=stamp + 1)
     repository = SimpleNamespace(cached_current=lambda: raw)
     register(monkeypatch, runtime, repository)
-    assert _measured_body_pressures() == {"compute_pressure": 0.14, "memory_pressure": 0.65}
+    assert _published_body_readings() == {"compute_pressure": 0.14, "memory_pressure": 0.65, "continuity": 1.0}
 
 
 def test_one_failed_source_does_not_erase_another_source(monkeypatch):
@@ -99,7 +99,7 @@ def test_one_failed_source_does_not_erase_another_source(monkeypatch):
         raise RuntimeError("cached state unavailable")
 
     register(monkeypatch, runtime, SimpleNamespace(cached_current=failed_read))
-    assert _measured_body_pressures() == {"compute_pressure": 0.76, "memory_pressure": 0.59}
+    assert _published_body_readings() == {"compute_pressure": 0.76, "memory_pressure": 0.59}
 
 
 def test_measured_load_changes_the_heartbeat_result_without_language_generation(monkeypatch):

@@ -58,12 +58,14 @@ _PHENOMENAL_RECOVERABLE_ERRORS = (
 )
 
 
-def _measured_body_pressures() -> dict[str, float]:
-    """Read the measurements already published by the running body."""
+def _published_body_readings() -> dict[str, float]:
+    """Read identity stability and the two host pressures from the published snapshots."""
     from core.runtime.body_pressure_readings import published_host_pressures
     from core.runtime.service_registry import get_runtime_service
 
     samples: list[dict[str, tuple[float, float | None]]] = []
+    readings: dict[str, float] = {}
+    latest = None
     try:
         repository = get_runtime_service("state_repository", default=None)
         latest = repository.cached_current() if repository is not None else None
@@ -82,6 +84,11 @@ def _measured_body_pressures() -> dict[str, float]:
         logger.debug("Failed to read body pressure from the runtime: %s", exc)
 
     wall_now = time.time()
+    stamp = getattr(latest, "updated_at", None)
+    stability = getattr(getattr(latest, "identity", None), "stability", None)
+    if (type(stamp) in (float, int) and 0 <= wall_now - stamp <= _HEARTBEAT_FRESHNESS_S
+            and type(stability) in (float, int) and 0 <= stability <= 1):
+        readings["continuity"] = float(stability)
     measured: dict[str, tuple[float, float]] = {}
     for samples_by_pressure in samples:
         for channel, pressure in (("compute_pressure", "cpu_pressure"), ("memory_pressure", "memory_pressure")):
@@ -90,7 +97,8 @@ def _measured_body_pressures() -> dict[str, float]:
                     and 0 <= wall_now - stamp <= _HEARTBEAT_FRESHNESS_S
                     and stamp > measured.get(channel, (0.0, 0.0))[0]):
                 measured[channel] = stamp, value
-    return {channel: value for channel, (_, value) in measured.items()}
+    readings.update({channel: value for channel, (_, value) in measured.items()})
+    return readings
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,37 +485,17 @@ class PhenomenalIntegrator:
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect energy observation: %s", exc)
 
-            # Continuity: Self-model identity coherence
+            # Compare actual outcomes to predictions already made by the action loop.
             try:
-                self_model = orchestrator.self_model if hasattr(orchestrator, 'self_model') else None
-                if self_model and hasattr(self_model, 'identity_coherence'):
-                    observations["continuity"] = self_model.identity_coherence()
-            except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect continuity observation: %s", exc)
+                from core.consciousness.agency_comparator import peek_agency_comparator
 
-            # Agency: Sense of control from planner
-            try:
-                planner = orchestrator.planner if hasattr(orchestrator, 'planner') else None
-                if planner and hasattr(planner, 'actionability'):
-                    observations["agency"] = planner.actionability()
+                comparator = peek_agency_comparator()
+                if comparator is not None:
+                    score = comparator.agency_reading(max_age_s=_HEARTBEAT_FRESHNESS_S)
+                    if type(score) in (float, int) and 0 <= score <= 1:
+                        observations["agency"] = float(score)
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect agency observation: %s", exc)
-
-            # Safety: Governance/safety constraints
-            try:
-                governance = orchestrator.governance if hasattr(orchestrator, 'governance') else None
-                if governance and hasattr(governance, 'safety_score'):
-                    observations["safety"] = governance.safety_score()
-            except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect safety observation: %s", exc)
-
-            # Social contact: Recent trust/interaction signals
-            try:
-                social = orchestrator.social_engine if hasattr(orchestrator, 'social_engine') else None
-                if social and hasattr(social, 'recent_trust_signal'):
-                    observations["social_contact"] = social.recent_trust_signal()
-            except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect social observation: %s", exc)
 
             # The sensory boot path publishes the running pump. Its frame
             # already accounts for missing or contradictory observations.
@@ -526,7 +514,7 @@ class PhenomenalIntegrator:
             # The body already samples both pressures and records acquisition
             # time. Consume that shared observation without sampling again.
             try:
-                observations.update(_measured_body_pressures())
+                observations.update(_published_body_readings())
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to read measured body pressure: %s", exc)
 
@@ -536,15 +524,14 @@ class PhenomenalIntegrator:
             # which had silently pinned error_pressure at its default — the body could
             # not feel damage at all.
             try:
-                from core.affect.nociception import get_nociception_engine
+                from core.affect.nociception import DamageChannel, get_nociception_engine
                 noci = get_nociception_engine()
                 observations["error_pressure"] = noci.nociceptive_pressure()
-                # Damage also erodes felt safety: blend the governance safety_score with
-                # tissue integrity so a wounded system feels less safe even if governance
-                # is nominally green.
-                observations["safety"] = min(
-                    observations["safety"], noci.tissue_integrity()
-                )
+                # A governance breach can be severe even when the other
+                # channels are quiet. This input confers no permissions.
+                observations["safety"] = min(observations["safety"], 1.0 - observations["error_pressure"])
+                breach = noci.channel_pressure(DamageChannel.GOVERNANCE_BREACH)
+                observations["safety"] = min(observations["safety"], 1.0 - breach)
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect error_pressure observation: %s", exc)
 

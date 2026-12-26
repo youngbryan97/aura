@@ -297,18 +297,12 @@ class AgencyComparator:
         traces = list(self._traces)
         return traces[-limit:]
 
-    def agency_reading(self) -> float | None:
+    def agency_reading(self, *, max_age_s: float | None = None) -> float | None:
         """The agency score when there is something to read, else None: no trace yet, or every trace decayed.
 
         ``get_agency_score`` answers 0.5 in both cases, which a reader cannot tell from a measured even split.
         """
-        if not self._traces:
-            return None
-        now = time.time()
-        if all(trace.agency_confidence * math.exp(-(now - trace.timestamp) / 300.0) < 1e-10
-               for trace in list(self._traces)[-20:]):
-            return None
-        return self.get_agency_score()
+        return self._weighted_agency(max_age_s)
 
     def get_agency_score(self) -> float:
         """
@@ -318,9 +312,10 @@ class AgencyComparator:
         across recent traces. Higher = more self-authored action.
         Returns 0.5 (neutral) if no traces exist.
         """
-        if not self._traces:
-            return 0.5
+        measured = self._weighted_agency(None)
+        return 0.5 if measured is None else measured
 
+    def _weighted_agency(self, max_age_s: float | None) -> float | None:
         # Use the last 20 traces, weighted by confidence and recency
         recent = list(self._traces)[-20:]
         now = time.time()
@@ -330,13 +325,16 @@ class AgencyComparator:
         for trace in recent:
             # Recency weight: exponential decay over 5 minutes
             age = now - trace.timestamp
+            if (not math.isfinite(age) or age < 0 or (max_age_s is not None and age > max_age_s)
+                    or not 0 < trace.agency_confidence <= 1 or not 0 <= trace.self_caused_fraction <= 1):
+                continue
             recency_weight = math.exp(-age / 300.0)
             w = trace.agency_confidence * recency_weight
             weighted_sum += trace.self_caused_fraction * w
             weight_total += w
 
         if weight_total < 1e-10:
-            return 0.5
+            return None
 
         return round(min(1.0, max(0.0, weighted_sum / weight_total)), 4)
 

@@ -369,14 +369,13 @@ def vector_from_aura_now(
     body_pressure = float(getattr(now.body, "total_pressure", 0.0) or 0.0)
     distress = float(getattr(now.affect, "distress", 0.0) or 0.0)
     free_energy = float(getattr(now.prediction, "free_energy", 0.0) or 0.0)
-    controllability = float(getattr(now.prediction, "controllability", 0.5) or 0.5)
     workspace_ignition = float(getattr(now.workspace, "ignition_strength", 0.0) or 0.0)
     ownership_observed = getattr(now.ownership, "attribution", "unobserved") != "unobserved"
     ownership = float(getattr(now.ownership, "agency_confidence", 0.5))
     memory_conflict = float(getattr(now.memory_context, "memory_conflict", 0.0) or 0.0)
     continuity_risk = float(getattr(now.self_model, "continuity_risk", 0.0) or 0.0)
-    identity_stability = float(getattr(now.self_model, "identity_stability", 1.0) or 1.0)
-    will_confidence = float(getattr(now.will, "confidence", 0.7) or 0.7)
+    identity_stability, _ = _clip(getattr(now.self_model, "identity_stability", 1.0))
+    will_confidence, _ = _clip(getattr(now.will, "confidence", 0.7))
     refusal_pressure = float(getattr(now.will, "refusal_pressure", 0.0) or 0.0)
 
     welfare_score = float(runtime_field(welfare_outputs, "welfare_score", 0.5))

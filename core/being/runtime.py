@@ -1226,7 +1226,7 @@ class BeingRuntime:
         return SelfState(
             identity_name=str(getattr(identity, "name", "Aura Luna") or "Aura Luna"),
             continuity_hash=continuity_hash,
-            identity_stability=float(getattr(identity, "stability", 1.0) or 1.0),
+            identity_stability=float(validated_unit(getattr(identity, "stability", 1.0), name="identity_stability")),
             commitments=tuple(item for item in commitments if item),
             continuity_risk=continuity_risk,
         )

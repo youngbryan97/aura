@@ -218,6 +218,12 @@ class NociceptionEngine:
             self._pressure_trace.append((now, p))
             return p
 
+    def channel_pressure(self, channel: DamageChannel, *, now: Optional[float] = None) -> float:
+        """Read one decayed channel without adding a second sample to the trend."""
+        when = time.time() if now is None else now
+        with self._lock:
+            return self._decayed(channel, when)
+
     def tissue_integrity(self, *, now: Optional[float] = None) -> float:
         """1 - damage: how intact the system is. Feeds the body's safety channel."""
         return _clamp(1.0 - self.nociceptive_pressure(now=now))

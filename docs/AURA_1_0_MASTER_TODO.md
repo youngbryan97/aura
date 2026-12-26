@@ -535,6 +535,16 @@ signals cannot change that instance concurrently. The heartbeat still
 publishes its own time-stamped reading for downstream consumers.
 [Shared engine checks](../tests/test_shared_phenomenal_engine.py)
 
+### December 26 heartbeat control observations
+
+The heartbeat compares recent predictions with observed action outcomes
+and reads identity stability from the published state. A fresh zero
+survives sampling and raises continuity pressure. A governance incident
+limits the safety reading as its recorded effect decays. That reading
+cannot authorize actions. The [heartbeat checks](../tests/test_heartbeat_observed_control.py)
+exercise the running engine in isolation. The change still needs a
+signed observation under ordinary activity.
+
 ### December 23 signed chat checks
 
 The [later restart check](evidence/SIGNED_DIALOGUE_RESTART_2026-12-23.json)
