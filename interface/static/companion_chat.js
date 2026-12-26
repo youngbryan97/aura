@@ -17,6 +17,8 @@
   const thinkingLabel = document.getElementById("thinking-label");
   const historyStatus = document.getElementById("history-status");
   const expand = document.getElementById("expand");
+  const replyBar = document.getElementById("reply-bar");
+  const replyQuestion = document.getElementById("reply-question");
 
   // A request wait is bounded so a broken socket cannot pin the surface. The
   // admitted TURN is not deadline-bounded: its durable status is followed
@@ -28,6 +30,7 @@
   let restoring = true;
   let lastProgressSequence = 0;
   const exchangeReplies = new Map();
+  let answering = null;
 
   function idempotencyKey() {
     const id = window.crypto?.randomUUID?.()
@@ -127,12 +130,18 @@
   }
 
   async function postChat(item) {
+    if ("bindingReplyTo" in item && !validReplyKey(item.bindingReplyTo)) {
+      throw Object.assign(new Error("The saved answer lost its question."), { fatal: true });
+    }
     const { response, payload } = await jsonFetch(
       "/api/chat",
       {
         method: "POST",
         headers: chatHeaders(item.key),
-        body: JSON.stringify({ message: item.message }),
+        body: JSON.stringify({
+          message: item.message,
+          ...(item.bindingReplyTo ? { binding_reply_to: item.bindingReplyTo } : {}),
+        }),
       },
       REQUEST_TIMEOUT_MS,
     );
@@ -262,15 +271,59 @@
     return typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : "";
   }
 
-  function showReply(payload, emptyNotice) {
+  function validReplyKey(key) {
+    return typeof key === "string" && /^[A-Za-z0-9._:-]{1,240}$/.test(key);
+  }
+
+  function selectQuestion(question) {
+    answering?.button.setAttribute("aria-pressed", "false");
+    answering = question;
+    answering?.button.setAttribute("aria-pressed", "true");
+    replyQuestion.textContent = question?.text || "";
+    replyBar.hidden = !question;
+  }
+
+  document.getElementById("cancel-reply").addEventListener("click", () => {
+    selectQuestion(null);
+    input.focus();
+  });
+
+  function offerAnswer(node, key) {
+    if (!validReplyKey(key) || node.querySelector(".answer-question")) return;
+    const button = document.createElement("button");
+    const text = node.textContent;
+    button.type = "button";
+    button.className = "answer-question";
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = "Answer question";
+    button.addEventListener("click", event => {
+      if (!event.isTrusted || restoring || inFlight || !button.isConnected) return;
+      if (answering?.button === button) selectQuestion(null);
+      else if (!input.value.trim()) selectQuestion({ key, text, button });
+      input.focus();
+    });
+    node.appendChild(button);
+    if (node === log.lastElementChild) log.scrollTop = log.scrollHeight;
+  }
+
+  function showReply(payload, emptyNotice, key) {
     const data = replyEnvelope(payload);
     const exchange = occurrenceId(data.history_exchange_id);
     const previous = exchangeReplies.get(exchange);
-    if (previous?.terminal) return;
     const reply = replyText(payload);
-    const node = bubble(reply || noticeText(payload) || emptyNotice, reply ? "her" : "err", data.data?.generated_images);
+    const notice = !reply && noticeText(payload);
+    const continuation = data.binding_continuation;
+    const pending = notice && data.said_by === "runtime" && data.awaiting_input === true
+      && continuation && typeof continuation === "object" && !Array.isArray(continuation)
+      && data.idempotency_key === key;
+    if (previous?.terminal) {
+      if (pending && previous.notice === notice) offerAnswer(previous.node, key);
+      return;
+    }
+    const node = bubble(reply || notice || emptyNotice, reply ? "her" : "err", data.data?.generated_images);
+    if (pending) offerAnswer(node, key);
     previous?.node.replaceWith(node);
-    if (exchange) exchangeReplies.set(exchange, { node, terminal: true });
+    if (exchange) exchangeReplies.set(exchange, { node, terminal: true, notice });
   }
 
   /*
@@ -339,13 +392,17 @@
     busy(true);
 
     const item = { message: text, key: idempotencyKey(), queuedAt: Date.now() };
+    if (answering) {
+      item.bindingReplyTo = answering.key;
+      selectQuestion(null);
+    }
     storePending(item);
     try {
       const data = await sendDurably(item);
       // An empty reply is reported as one. Rendering nothing would leave the
       // window looking like the message was never sent, and the person would
       // send it again.
-      showReply(data, "Aura completed the turn without a deliverable reply.");
+      showReply(data, "Aura completed the turn without a deliverable reply.", item.key);
       clearPending(item.key);
     } catch (error) {
       // The failure is shown in the transcript rather than swallowed: a
@@ -360,6 +417,7 @@
   send.addEventListener("click", submit);
 
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
     // Enter sends, Shift+Enter is a newline. This window is for one thing
     // said quickly; a send button you must aim at defeats that.
     if (event.key === "Enter" && !event.shiftKey) {
@@ -367,6 +425,11 @@
       submit();
     }
     if (event.key === "Escape") {
+      if (answering) {
+        event.preventDefault();
+        selectQuestion(null);
+        return;
+      }
       window.webkit?.messageHandlers?.auraCompanion?.postMessage({ action: "close" });
     }
   });
@@ -425,14 +488,16 @@
     for (const entry of recent) {
       if (!entry || typeof entry !== "object") continue;
       if (typeof entry.user === "string" && entry.user.trim()) bubble(entry.user, "me");
-      let node = null;
+      let node = null, notice = "";
       if (typeof entry.aura === "string" && entry.aura.trim()) {
         node = bubble(entry.aura, "her", entry.metadata?.generated_images);
-      } else if (entry.unanswered && typeof entry.notice === "string" && entry.notice.trim()) {
+      } else if (entry.unanswered === true && typeof entry.notice === "string" && entry.notice.trim()) {
+        notice = entry.notice.trim();
         node = bubble(entry.notice, "err");
+        if (entry.binding_reply_to) offerAnswer(node, entry.binding_reply_to);
       }
       const exchange = occurrenceId(entry.id);
-      if (exchange && node) exchangeReplies.set(exchange, { node, terminal: entry.status === "complete" });
+      if (exchange && node) exchangeReplies.set(exchange, { node, terminal: entry.status === "complete", notice });
       for (const [index, item] of (Array.isArray(entry.said_after) ? entry.said_after : []).entries()) {
         const words = String(item && typeof item === "object" ? item.words || "" : item || "").trim();
         if (words) {
@@ -481,7 +546,7 @@
       if (pending?.message && pending?.key) {
         busy(true);
         const recovered = await sendDurably(pending, { resume: true });
-        showReply(recovered, "Aura completed the recovered turn without a deliverable reply.");
+        showReply(recovered, "Aura completed the recovered turn without a deliverable reply.", pending.key);
         clearPending(pending.key);
       }
     } catch (error) {

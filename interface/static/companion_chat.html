@@ -90,6 +90,21 @@ html, body {
 .msg.me { align-self: flex-end; background: var(--mine); }
 .msg.her { align-self: flex-start; background: var(--hers); }
 .msg.err { align-self: flex-start; background: rgba(255,120,90,0.14); color: #ffd0c2; }
+.answer-question, #cancel-reply {
+  display: block; border: 1px solid var(--edge); border-radius: 7px;
+  color: var(--text); background: var(--mine); padding: 5px 9px;
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.answer-question { margin-top: 6px; }
+.answer-question[aria-pressed="true"], .answer-question:hover, #cancel-reply:hover {
+  background: rgba(126,96,214,0.6);
+}
+#reply-bar:not([hidden]) {
+  display: flex; align-items: center; gap: 8px; flex: 0 0 auto;
+  margin: 0 10px 5px; padding-left: 8px; border-left: 2px solid #b49bff;
+  font-size: 12px;
+}
+#reply-question { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* This is execution evidence, not a countdown or invented chain-of-thought. */
 #thinking {
@@ -154,8 +169,12 @@ html, body {
     <span class="dots" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span>
     <span id="thinking-label">Working on your request.</span>
   </div>
+  <div id="reply-bar" hidden>
+    <span id="reply-question" role="status"></span>
+    <button type="button" id="cancel-reply">Cancel reply</button>
+  </div>
   <div id="composer">
-    <textarea id="input" rows="1" placeholder="" aria-label="Message Aura"></textarea>
+    <textarea id="input" rows="1" placeholder="" aria-label="Message Aura" aria-describedby="reply-question"></textarea>
     <button id="send" aria-label="Send">↑</button>
   </div>
 </div>
