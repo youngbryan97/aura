@@ -243,7 +243,7 @@ class BringsOneThing(FindsOut):
             way = world.way(now, self.keys, lambda _was, then, _key, sure: sure and then.held is None and self._within(end.brought, then.things[0], there)
                             and (*self.brought_there, (end.brought, then.things[0])) not in self.came_to_nothing, left=KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms))
             if way:
-                if (first := self._see_first_what_it_would_shut_off(world, way[-1][1])) is not None:
+                if (first := self._see_first_what_it_would_shut_off(world, way[-1][1], end.brought)) is not None:
                     return first
                 self.going_for = end
                 if self.brought_there[-1:] != [brought := (end.brought, way[-1][1].things[0])]:
@@ -254,10 +254,11 @@ class BringsOneThing(FindsOut):
             self.given_up.add(end)
         return act
 
-    def _see_first_what_it_would_shut_off(self, world: World, then: Standing) -> Act | None:
+    def _see_first_what_it_would_shut_off(self, world: World, then: Standing, brought: Shape) -> Act | None:
         """Onto what she has only likened to what keeps her out, where she can come to it now, and not without shoving anything once things
-        lie as they would ``then``: a box brought to where it belongs may stand in the only way there."""
-        likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been}
+        lie as they would ``then``: a box brought to where it belongs may stand in the only way there. What it is ``brought`` to is where it
+        belongs, and that says enough of what that is for."""
+        likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been and not self._within(brought, then.things[0], [(kind, at)])}
         if self.body is None or not likened:
             return None
         known, keys = self.rules.to_be_seen, self._keys_that_go()

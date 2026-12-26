@@ -105,9 +105,12 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         down, across = zip(*squares, strict=True)
         return max(down) - min(down) < self.hers.tall and max(across) - min(across) < self.hers.wide
 
-    def _keep_the_way(self, act: Act, before: np.ndarray, picture: np.ndarray, over: bool) -> None:
-        """Which state led to which by the act. Where the stage was lost nothing is left to do."""
-        was, now = self.state(before), self.state(picture)
+    def _keep_the_way(self, act: Act, before: np.ndarray, picture: np.ndarray, over: bool, done: Act) -> None:
+        """Which state led to which by the act. Where the stage was lost nothing is left to do. What was ``done`` counts as tried under its
+        own name too: a press on a key that is drawn would otherwise be left to do there for ever."""
+        was = self.state(before) if self.body is not None else self.under_one_look.came_to(
+            self._look(before), done, self._look(picture), self.tried, self.open, lambda look: self._what_can_be_done(self._picture_of(look)))
+        now = self.state(picture)
         if was not in self.open:
             self.open[was] = self._what_can_be_done(before)
         if act.at is not None and (was != now or over):
@@ -118,7 +121,14 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             (self.buttons_at.discard if over or ((before != picture) & ~self.counts)[about].any() else self.buttons_at.add)(act.at)
         elif act.at is not None and act not in self.tried[was]:
             self.silent_at[act.at] += 1
-        for one in {act, self.as_kept(act, before)}:
+        if done.at is not None:
+            bare = bool(before[done.at] == self.ground)
+            if bare or done.at in self.pressed_once:
+                self.in_vain[not bare] = self.in_vain[not bare] + 1 if now in {was, *self.tried[was].values()} else 0
+            self.comes_next.pressed(was, now, done.at, before, self.ground, now not in self.open and not over, done not in self.tried[was])
+            if not bare:
+                self.pressed_once.update(zip(*(line.tolist() for line in self._pressed_on(before, done.at).places), strict=True))
+        for one in {act, done, self.as_kept(act, before)}:
             self.tried[was][one] = now
             self.this_time.add((was, one))
             self.lost[was, one] = self.lost[was, one] + 1 if over else 0
@@ -127,7 +137,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         if over:
             self.open[now] = []
         elif now not in self.open:
-            self.open[now] = self._what_can_be_done(picture)
+            # What the last one points at is as likely as a key, and of the rest the nearest to it comes first.
+            acts = [(0 if one.at is not None and self.comes_next.is_pointed_at(now, one.at) else rank, one) for rank, one in self._what_can_be_done(picture)]
+            self.open[now] = sorted(acts, key=lambda one: (one[0], self.comes_next.how_far_off(now, one[1].at)))
 
     def _as_they_were_before_they_came_out(self, picture: np.ndarray) -> None:
         """Begun again, what had become something else is what it was."""
@@ -241,6 +253,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
                 began = self.first[0] - self.at[0], self.first[1] - self.at[1]
                 self.first = at[0] + began[0], at[1] + began[1]
                 self.things_first = [*self.things_first, (other, (there[0] + began[0], there[1] + began[1]))]
+            # Where she has been was kept by the corner of the two together, which may be the other's corner and not hers.
+            self.been = {(one[0] + at[0] - self.at[0], one[1] + at[1] - self.at[1]) for one in self.been}
             self.body, self.at, self.first_look = hers, at, hers
             self.things.append((other, there))
             if aside is None:

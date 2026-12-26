@@ -68,6 +68,8 @@ class InHand:
     became: dict[tuple[int, Look], int] = field(default_factory=dict)
     stayed: set[tuple[int, Look]] = field(default_factory=set)
     went: set[tuple[int, Look]] = field(default_factory=set)
+    #: What was only let go of by such a press in this stage: it stayed where it lay, and as it was.
+    let_go: set[tuple[int, Look]] = field(default_factory=set)
 
     def begin(self) -> None:
         self.held, self.sign = None, {}
@@ -83,6 +85,7 @@ class InHand:
         """A stage has ended by this press. With one in hand that is where it goes."""
         if at is not None and self.held is not None and self.known and not self._is_on_it(at):
             self.went.add((self.held.colour, _look(before, self._at(before, at))))
+        self.let_go.clear()
         self.begin()
 
     def _is_on_it(self, at: Place) -> bool:
@@ -140,8 +143,7 @@ class InHand:
         colours, many = np.unique(plain, return_counts=True)
         now, look = int(colours[many.argmax()]), _look(before, piece)
         if now == held.colour:
-            if not off:
-                self.stayed.add((held.colour, look))
+            (self.let_go if off else self.stayed).add((held.colour, look))
         elif now == ground:
             self.went.add((held.colour, look))
         else:
@@ -199,7 +201,7 @@ class InHand:
         places = [(one, look, want) for one, look in there if (want := self._wants(look))]
         # One that looks as it is to look, and lies there, is home.
         found = [(len(way) + 1, one is not self.held, one, [*way, place], "one in hand, and where it goes") for one, colour in pieces for now, way in self._ways(colour, changers, False)
-                 for place, _look_of_it, want in places if now in want]
+                 for place, look, want in places if now in want and (now, look) not in self.let_go]
         if not found:
             found = [(len(way) + 1, one is not self.held, one, [*way, piece], "one in hand, and what has not been tried with it") for one, colour in pieces
                      for now, way in self._ways(colour, changers, True) for piece, look in changers if (now, look) not in self.became and (now, look) not in self.stayed]

@@ -234,6 +234,10 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     lost_at: dict[Place, Counter[tuple[Any, ...]]] = field(default_factory=dict)
     #: How many ways of standing a press there has left as they were in this stage, and where one has not.
     silent_at: Counter[Place] = field(default_factory=Counter)
+    #: The squares of what has been pressed in this stage, wherever on it that was.
+    pressed_once: set[Place] = field(default_factory=set)
+    #: How often a press on bare ground (False), and one on another square of what had been pressed (True), last came to nothing new.
+    in_vain: Counter[bool] = field(default_factory=Counter)
     answered_at: set[Place] = field(default_factory=set)
     #: Where a press has changed something further off and nothing there or round about: what is pressed there is a button.
     buttons_at: set[Place] = field(default_factory=set)
@@ -462,6 +466,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
             self.came_to_nothing.clear()
             self.came_about.clear()
         self.lately.clear()
+        self.under_one_look.begin(self._look(picture))
         self.began = self.state(picture)
         self.open.setdefault(self.began, self._what_can_be_done(picture))
         self.plan.extend((act, None) for act in self.begins_with if stage == self.stage)
@@ -692,8 +697,15 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
             self.still[place] = self.ground
 
     def state(self, picture: np.ndarray) -> bytes:
-        """The picture without what only counts."""
+        """The picture without what only counts, and with what came before it where that look alone does not say how things stand."""
+        return self.under_one_look.name(self._look(picture))
+
+    def _look(self, picture: np.ndarray) -> bytes:
         return bytes(np.where(self.counts, EDGE, picture).tobytes())
+
+    def _picture_of(self, state: bytes) -> np.ndarray:
+        """What is seen in a state."""
+        return np.frombuffer(state[:self.picture.nbytes], self.picture.dtype).reshape(self.picture.shape)
 
     def _is_as_she_began(self, picture: np.ndarray, stage: int) -> bool:
         """Whether she looks as she did when a stage began: where she was then, if it is the same stage, and anywhere if it is another

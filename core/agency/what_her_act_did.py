@@ -43,7 +43,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
     def acted(self, act: Act, picture: np.ndarray, stage: int, over: bool = False) -> Change:
         """What came of an act: the picture after it, and the stage it is at."""
         before, self.acts = self.picture, self.acts + 1
-        act = self.by_name(act, before)
+        done, act = act, self.by_name(act, before)
         self._what_there_is()
         if stage != self.stage:
             logger.info("a stage ended after %s, going for %s", act, self.why)
@@ -64,6 +64,10 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             self.open.clear()
             self.lost_at.clear()
             self.silent_at.clear()
+            self.pressed_once.clear()
+            self.comes_next.begin()
+            self.under_one_look.forget()
+            self.in_vain.clear()
             self.writing.begin()
             self.answered_at.clear()
             self.buttons_at.clear()
@@ -138,7 +142,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             lost, drawn = self.lost_at.setdefault(act.at, Counter()), self._pressed_on(before, act.at).kind
             lost[drawn] = lost[drawn] + 1 if over else 0
         # To run out of what she goes on with says nothing of the act it came at.
-        self._keep_the_way(act, before, picture, over and not ran_out)
+        self._keep_the_way(act, before, picture, over and not ran_out, done)
         if act.at is None and act.key != "restart" and not over:
             self.growing.saw(act.key, before, picture, self.counts)
         if over:

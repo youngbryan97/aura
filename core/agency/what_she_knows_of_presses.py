@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from core.agency.several_under_one_look import SeveralUnderOneLook
 from core.agency.what_a_press_carries_round import CarryingRound
 from core.agency.what_a_press_clears import Clearing
 from core.agency.what_a_press_leaps_to import Leaping
 from core.agency.what_a_press_sends import Sending
 from core.agency.what_a_press_writes import Writing
+from core.agency.what_comes_after_what import ComesNext
 from core.agency.what_each_place_is_to_show import EachPlace
 from core.agency.what_fills_a_hollow import Filling
 from core.agency.what_goes_round_at_a_press import GoingRound
@@ -43,6 +45,8 @@ class KnowsWhatPressesDo:
     leaping: Leaping = field(default_factory=Leaping)
     differing: Differing = field(default_factory=Differing)
     each_place: EachPlace = field(default_factory=EachPlace)
+    comes_next: ComesNext = field(default_factory=ComesNext)
+    under_one_look: SeveralUnderOneLook = field(default_factory=SeveralUnderOneLook)
     joining: Joining = field(default_factory=Joining)
     clearing: Clearing = field(default_factory=Clearing)
     shown: Shown = field(default_factory=Shown)

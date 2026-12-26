@@ -383,7 +383,7 @@ class FindsOut(TriesWhatIsNew):
     def _press_what_is_new(self) -> Act | None:
         if not self.presses:
             return None
-        done = self.tried.get(self.state(self.picture), {})
+        done = self.tried.get(state := self.state(self.picture), {})
         here = {at for patch in patches(self.picture) if self.as_kept(Act("press", at := patch.middle), self.picture) in done} if self.where_pressed else {
             act.at for act in done}
         only = self.parts.those(self.picture, self.ground, A_THING * self.picture.size)
@@ -415,7 +415,7 @@ class FindsOut(TriesWhatIsNew):
             self.why = "beside a thing she has not pressed beside"
             return Act("press", beside)
         # Where a press has done something before one where it has not, and there the one that has been silent the least.
-        for patch in sorted(choices, key=lambda one: 0 if one.middle in self.answered_at else self.silent_at[one.middle]):
+        for patch in sorted(choices, key=lambda one: (0 if one.middle in self.answered_at else self.silent_at[one.middle], self.comes_next.how_far_off(state, one.middle))):
             if patch.kind in self.buttons.values():
                 continue
             if self._answers(patch) and patch.middle not in here:

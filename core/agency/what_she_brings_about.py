@@ -142,6 +142,26 @@ class BringsAbout(BringsThingsThere):
         """Press the few places in which two parts of the picture are not alike."""
         return self._press_all(self.differing.next) if self.presses and self.body is None else None
 
+    def _press_where_it_points(self) -> Act | None:
+        """What the last one that was pressed points at, where such a mark has pointed right before: here, or by the acts that led to where one
+        did and that has not been gone by."""
+        if not self.presses or self.taken is not None or not self.comes_next.marks_point:
+            return None
+        pointed = {state: act for state in self.comes_next.led_here if (act := self._pointed_at(state)) is not None}
+        here = self.state(self.picture)
+        if not pointed or (way := (here, []) if here in pointed else self._way_to(set(pointed), here)) is None:
+            return None
+        state, acts = way
+        self.why = "what the last one points at"
+        self.plan.extend((act, None) for act in [*acts, pointed[state]])
+        return self._go_on()
+
+    def _pointed_at(self, state: bytes) -> Act | None:
+        """What was pointed at there and has not been pressed from there."""
+        done = {act.at for act in self.tried.get(state, {})}
+        there = [act for rank, act in self.open.get(state, []) if rank == 0 and act.at is not None]
+        return there[0] if there and done.isdisjoint(act.at for act in there) else None
+
     def _set_each_place(self) -> Act | None:
         """Turn each of the places that a press turns to what it is to show."""
         if not self.presses or self.body is not None or self.taken is not None:

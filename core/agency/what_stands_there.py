@@ -27,8 +27,10 @@ __all__ = ["StandsThere", "NamesWhatIsDone"]
 #: The most of her own size that a speck of the floor is, and the fewest of them there are.
 SPECK = 0.125
 SPECKS = 3
-#: How likely a step is that she knows will take her nowhere: less than a press on a bare place, the least likely of the others.
-KNOWN = 5
+#: How likely a step is that she knows will take her nowhere: less than anything else, however often nothing has come of that.
+KNOWN = 1_000_000
+#: How likely a press is on a place that nothing speaks for.
+ANYWHERE = 4
 #: Marks a square of the floor that something she has taken away since was on.
 A_THING_LAY_THERE = -1
 
@@ -68,7 +70,7 @@ class NamesWhatIsDone(SeesWhatIsThere):
     def _known_by_what_is_pressed(self) -> None:
         """What is open and what was tried in every state she knows, now that presses she took for several are one."""
         for state in list(self.open):
-            shown = np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape)
+            shown = self._picture_of(state)
             wholes = self.as_one.those(shown, self.ground)
             if wholes and self.open[state]:
                 self.tried[state] = {self.as_kept(act, shown): to for act, to in self.tried.get(state, {}).items()}
@@ -85,13 +87,14 @@ class NamesWhatIsDone(SeesWhatIsThere):
     def _known_without_what_counts(self) -> None:
         """The states she knows, told apart by nothing that has turned out only to count."""
         def as_now(state: bytes) -> bytes:
-            shown = np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape)
+            shown = self._picture_of(state)
             return bytes(np.where(self.counts, EDGE, shown).astype(self.picture.dtype).tobytes())
 
         tried: dict[bytes, dict[Act, bytes]] = defaultdict(dict)
         for state, acts in self.tried.items():
             tried[as_now(state)].update({act: as_now(to) for act, to in acts.items()})
         self.tried = tried
+        self.under_one_look.forget()
         self.open = {as_now(state): list(acts) for state, acts in self.open.items()}
         self.this_time = {(as_now(state), act) for state, act in self.this_time}
         self.lost = Counter({(as_now(state), act): often for (state, act), often in self.lost.items()})
@@ -176,8 +179,9 @@ class NamesWhatIsDone(SeesWhatIsThere):
 
     def _is_a_button(self, patch: Patch, at: Place, after: np.ndarray, change: Change) -> None:
         """A press on something that stays as it is, and sends another thing a step that is not its way to the press: what was
-        pressed is a key drawn on the page. All that send the same thing as far are."""
-        if len(change.went) != 1 or not (after[patch.places] == patch.colour).all() or patch.size > A_THING * after.size:
+        pressed is a key drawn on the page. All that send the same thing as far are. Where something else of that colour has come to lie over
+        it, it has not stayed as it is."""
+        if len(change.went) != 1 or not (after[patch.places] == patch.colour).all() or patch.size > A_THING * after.size or self._pressed_on(after, at).kind != patch.kind:
             return
         thing = change.went[0]
         if len(thing.drawn) > LARGEST * after.size or at in thing.drawn:
@@ -338,13 +342,20 @@ class StandsThere(NamesWhatIsDone):
 
     def _as_it_has_answered(self, state: bytes, rank: int, act: Act) -> int:
         """How likely an act is, the lower the likelier: a press where one has done something is, however things stood then, and one is the
-        less so the more often nothing came of it, or it has lost the stage."""
+        less so the more often nothing came of it, or it has lost the stage. One place of the open ground is as good as another: where nothing
+        came of a press on one, the next is the less likely too. And a thing that has been pressed is likely to do the same wherever on it one
+        presses."""
         if act.at is None:
             return rank
-        if act.at in self.lost_at and (lost := self._has_lost(np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape), act.at)):
+        if act.at in self.lost_at and (lost := self._has_lost(self._picture_of(state), act.at)):
             return min(1 + lost, KNOWN)
         # One of a kind that has answered elsewhere may only want something she has not got yet.
-        return min(rank, 1) if act.at in self.answered_at or rank <= 1 else rank + self.silent_at[act.at]
+        if act.at in self.answered_at or rank <= 1:
+            return min(rank, 1)
+        if rank < ANYWHERE:
+            return rank + self.silent_at[act.at]
+        bare = self._picture_of(state)[act.at] == self.ground
+        return rank + (self.in_vain[not bare] if bare or act.at in self.pressed_once else self.silent_at[act.at])
 
     def _has_lost(self, picture: np.ndarray, at: Place) -> int:
         """How often a press there has lost the stage with that place looking as it does in the picture."""
@@ -355,7 +366,7 @@ class StandsThere(NamesWhatIsDone):
         if self.body is None or state not in self.stood_in or not (step := self.rules.step(key)):
             return False
         at, looked = self.stood_in[state]
-        picture, to = np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape), (at[0] + step[0], at[1] + step[1])
+        picture, to = self._picture_of(state), (at[0] + step[0], at[1] + step[1])
         stays = self.rules.deadly - self.rules.alive
         return any(kind in stays and kind.shows(picture, where) >= 1.0 and looked.meets(to, kind, where) for kind, where in self.things)
 
@@ -363,7 +374,7 @@ class StandsThere(NamesWhatIsDone):
         if self.body is None or state not in self.stood_in or not self.rules.step(key) or key in self.rules.slides:
             return False
         at, looked = self.stood_in[state]
-        ahead = looked, self._looks_ahead(at, key, None, np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape))
+        ahead = looked, self._looks_ahead(at, key, None, self._picture_of(state))
         return ahead in self.kept_by and ahead not in self.let_by
 
     def _borne_to(self, at: Place, step: Place) -> Place:
@@ -394,7 +405,7 @@ class StandsThere(NamesWhatIsDone):
         if self.body is None or state not in self.stood_in or key in self.rules.slides or not (step := self.rules.step(key)):
             return False
         at, looked = self.stood_in[state]
-        picture = np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape)
+        picture = self._picture_of(state)
         ahead = looked, self._looks_ahead(at, key, None, picture)
         if ahead not in self.let_by or ahead in self.kept_by:
             return False
