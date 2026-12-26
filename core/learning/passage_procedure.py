@@ -27,11 +27,19 @@ def passage_key(question: str) -> str | None:
     return " ".join(_NUMBER.sub("#", text).casefold().split()) if _NUMBER.search(text) else None
 
 
-def _read(text: str, *, minimum: int = 4) -> PassageReading:
+def passage_index_form(form: str) -> str:
+    """Group candidate orders for retrieval. Reconstruction decides which orders are supported."""
+    *inputs, outcome = form.split(".")
+    if len(inputs) < 2:
+        return form
+    return ". ".join([*sorted(item.strip() for item in inputs), outcome.strip()])
+
+
+def _read(text: str, *, training_only: bool = False) -> PassageReading:
     if len(text) > 4096 or unasserted_observation(text):
         raise ValueError("The procedure needs a direct account of observations and a question.")
     return infer_passages(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1,
-                          min_observations=minimum)
+                          min_observations=2 if training_only else 4, training_only=training_only)
 
 
 def passage_examples(text: str, reading: PassageReading) -> dict[str, Any]:
@@ -56,10 +64,11 @@ def passage_examples(text: str, reading: PassageReading) -> dict[str, Any]:
     a, b = reading.spans[-1][reading.target_column]
     example = (text[reading.opening_end:start] + text[a:b] + text[end:stops[0] - 1] + "?").strip()
     train = text[:stops[boundary - 1]]
-    fitted = _read(train + " " + example, minimum=2)
+    fitted = _read(train + " " + example, training_only=True)
     if (fitted.input_columns != reading.input_columns or fitted.target_column != reading.target_column
             or fitted.sentences_per_case != width or fitted.outputs != reading.outputs[:boundary]
             or fitted.inputs != (*reading.inputs[:boundary], reading.inputs[0])
+            or fitted.sentence_orders[:-1] != reading.sentence_orders[:boundary]
             or passage_key(example) is None):
         raise ValueError("The training rows alone must establish all the variable and fixed positions.")
     rows = [{"inputs": list(values), "output": result}
@@ -83,7 +92,9 @@ def verify_passage(examples: dict[str, Any]) -> None:
 def passage_inputs(question: str, examples: dict[str, Any]) -> tuple[int, ...]:
     """Align the entire new case, including constants and the position of the hole."""
     verify_passage(examples)
-    if passage_key(question) != passage_key(examples["example"]):
+    form = passage_key(question)
+    expected = passage_key(examples["example"])
+    if not form or not expected or passage_index_form(form) != passage_index_form(expected):
         raise ValueError("The question has a different form from the kept passage.")
     source = examples["measurements"]
     original = _read(source + " " + examples["example"])
@@ -93,6 +104,7 @@ def passage_inputs(question: str, examples: dict[str, Any]) -> tuple[int, ...]:
     reading = _read(source + " " + speech.text.strip())
     if (reading.input_columns != original.input_columns or reading.target_column != original.target_column
             or reading.outputs != original.outputs or reading.inputs[:-1] != original.inputs[:-1]
-            or reading.sentences_per_case != original.sentences_per_case):
+            or reading.sentences_per_case != original.sentences_per_case
+            or reading.sentence_orders[:-1] != original.sentence_orders[:-1]):
         raise ValueError("The new case must preserve the setting, wording and requested position.")
     return reading.inputs[-1]

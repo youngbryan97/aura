@@ -10,7 +10,7 @@ from sqlite3 import Error as SqliteError
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.floor_policy_memory import FloorPolicyMemory
-from core.learning.passage_procedure import PASSAGE_SCHEMA, passage_inputs, passage_key
+from core.learning.passage_procedure import PASSAGE_SCHEMA, passage_index_form, passage_inputs, passage_key
 from core.learning.prose_observations import valid_label
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
@@ -161,7 +161,15 @@ def _matching_passages(owner: str, form: str, question: str) -> tuple[dict[str, 
             return False
         return True
 
-    return _memory().analogues("", _passage_index(owner, form), limit=2, compatible=compatible)
+    # Older recipes were indexed in the original sentence order. A
+    # second valid rule in either index still needs an explicit choice.
+    memory = _memory()
+    matches = []
+    for key in dict.fromkeys((form, passage_index_form(form))):
+        matches.extend(memory.analogues("", _passage_index(owner, key), limit=2, compatible=compatible))
+        if len(matches) >= 2:
+            break
+    return tuple(matches)
 
 
 async def _keep_checked_rule(owner: str, artifact: dict[str, Any]) -> bool:
@@ -169,7 +177,7 @@ async def _keep_checked_rule(owner: str, artifact: dict[str, Any]) -> bool:
     if examples["schema"] == PASSAGE_SCHEMA:
         if not (form := passage_key(examples["example"])):
             return False
-        structure = _passage_index(owner, form)
+        structure = _passage_index(owner, passage_index_form(form))
     else:
         structure = _result_key(owner, examples["outcome"])
     try:

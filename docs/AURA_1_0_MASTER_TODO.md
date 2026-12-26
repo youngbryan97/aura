@@ -244,6 +244,25 @@ the input unresolved.
 [Passage replay](../tests/test_passage_procedure.py) ·
 [Owner chat](../tests/test_passage_procedure_chat.py)
 
+### December 26 sentence order in measurement reports
+
+A report may give the same named inputs in different orders and end
+with the same outcome. Each sentence must assign one value. The names
+and units recur literally. For mixed orders, each order needs at least
+two training reports and a separate check. The question can use either
+checked order. The trace links each operand to its original characters
+and records the order of each report. A single exchange may contain all
+the reports, or each user turn can supply one complete report. A new
+question cannot fill a gap in an earlier report.
+
+The permutation test varies two orders of three inputs across 30
+ordered pairs and tries all six orders for the question. The reader
+recovered the operands in 60 cases and declined the 120 unseen orders.
+These are constructed tests of alignment. They do not show that
+changing the order of actions leaves their effects unchanged.
+[Alignment and replay](../tests/test_passage_order.py) ·
+[Chat history and retention](../tests/test_passage_procedure_chat.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

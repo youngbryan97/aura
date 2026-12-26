@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,7 +36,7 @@ from core.learning.prose_observations import (
     split_conditional,
     valid_label,
 )
-from core.learning.repeated_observations import PassageReading, infer_passages, passage_surface
+from core.learning.repeated_observations import PassageReading, assignment_note, infer_passages, passage_surface
 from core.learning.semantic_program_ir import (
     MAX_SEMANTIC_PROGRAM_INPUTS,
     SemanticValue,
@@ -280,8 +281,13 @@ def _structured_question(text: str) -> _Question:
             else:
                 return _aligned_question(passage)
         else:
-            fields = tuple(f"column {i + 1}" for i in passage.input_columns)
-            target = "missing quantity"
+            names = assignment_note(text[:passage.case_ends[0]])
+            if names and len(names) == len(passage.spans[0]):
+                fields = tuple(names[i] for i in passage.input_columns)
+                target = names[passage.target_column]
+            else:
+                fields = tuple(f"column {i + 1}" for i in passage.input_columns)
+                target = "missing quantity"
         return _aligned_question(passage, fields=fields, target=target, reference=reference)
 
     condition, label = named_question(question)
@@ -580,6 +586,9 @@ def _transfer(
 def _what_was_read(question: _Question, text: str) -> str:
     """How the request was understood, including any number the person took back."""
     reading = "I aligned the cases by their repeated wording. " if question.passage is not None else ""
+    if question.passage and question.passage.sentence_orders:
+        count = len(set(question.passage.sentence_orders))
+        reading = f"I matched the measurement names across {count} different sentence orders. "
     if question.pairs:
         reading = f"I read {len(question.observations)} input and result pairs, following the direction of each report. "
     if question.passage and question.passage.roles:
@@ -914,11 +923,11 @@ def is_observation_note(said: str) -> bool:
                 return False
             return True
         if not said.rstrip().endswith("."):
-            return False
+            return bool(assignment_note(said))
         try:
             observed_measurements(said, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1, min_rows=1)
         except ValueError:
-            return False
+            return bool(assignment_note(said))
     return True
 
 
@@ -932,13 +941,30 @@ def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, st
     """Read one new question over the measurements already supplied as whole notes."""
     from core.learning.object_forecast import read_object_forecast
 
-    if len(notes) < 2 or question.count("?") != 1 or observation_periods(question, allow_sequences=True):
+    from core.learning.active_procedure import _MAX_ROWS
+
+    if not 2 <= len(notes) < _MAX_ROWS or question.count("?") != 1 or len(question) + sum(map(len, notes)) > _TEXT_LIMIT:
         return None
-    if not all(is_observation_note(note) for note in notes):
+    separate = bool(observation_periods(question, allow_sequences=True))
+    valid_note = assignment_note if separate else is_observation_note
+    if not all(valid_note(note) for note in notes):
         return None
-    combined = " ".join((*(_closed_note(note) for note in notes), question.strip()))
+    reports = tuple(_closed_note(note) for note in notes)
+    combined = " ".join((*reports, question.strip()))
     if len(combined) > _TEXT_LIMIT:
         return None
+    if separate:
+        # Every exchange must end at a case boundary. A misplaced
+        # sentence or sample supplied inside the question cannot fill
+        # a gap in another turn, even if the joined words would parse.
+        try:
+            passage = _read_question(combined).passage
+        except ValueError:
+            return None
+        ends = tuple(stop - 1 for stop in accumulate(len(report) + 1 for report in reports))
+        if (not passage or passage.case_ends[:-1] != ends or passage.target_column != len(passage.spans[0]) - 1):
+            return None
+        return {"text": combined}
     if read_object_forecast(combined) is not None:
         return {"text": combined}
     if len(observation_periods(combined, allow_sequences=True)) < 4:
