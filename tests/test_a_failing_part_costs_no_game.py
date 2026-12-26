@@ -8,6 +8,7 @@ import pytest
 
 from core.agency import a_world_that_waits as player
 from core.agency.a_world_seen_in_parts import WorldSeenInParts
+from core.agency.a_world_that_waits import Act, WorldThatWaits
 from core.skills import playing_what_waits
 from tests.fixtures.worlds_that_wait import THING, WORLDS, Waits
 
@@ -103,3 +104,37 @@ def test_she_does_not_stop_while_there_is_time(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setitem(WORLDS, "twelfth", TwelfthTime)
     won, acts = _plays("twelfth", faults)
     assert won or acts >= ACTS
+
+
+def test_a_look_that_asks_for_a_key_she_does_not_have_is_passed_over(faults: list[str]) -> None:
+    her = WorldThatWaits(keys=("left",), presses=True)
+    her.tells = lambda fault, _where: faults.append(str(fault))
+    asked = [her._looked(lambda act=act: act) for act in (Act("press"), Act("press", (2, 3)), Act("left"), Act("restart"))]
+    assert asked == [None, Act("press", (2, 3)), Act("left"), Act("restart")]
+    assert faults == ["press is no key of hers"]
+
+
+def _hops(her_at: int, it_at: int) -> np.ndarray:
+    """A corridor with her in it, and a thing that hops on a place whenever anything is pressed."""
+    picture = np.zeros((12, 30), int)
+    picture[3], picture[8], picture[10, 28] = 5, 5, 6
+    picture[5:7, her_at:her_at + 2] = 2
+    picture[5:7, it_at:it_at + 2] = [[7, 4], [4, 7]]
+    return picture
+
+
+def test_what_goes_when_she_presses_is_not_asked_after_by_a_press_of_nothing(faults: list[str]) -> None:
+    """LIVE 26 December 2026: a thing had moved as she clicked. She went elsewhere to do the same again with a click that had no place,
+    the page took no such act, and the game was over for her after two of its forty-eight minutes."""
+    her, her_at, it_at = WorldThatWaits(keys=("left", "right"), presses=True), 2, 12
+    her.tells = lambda fault, _where: faults.append(str(fault))
+    her.see(_hops(her_at, it_at), 0)
+    for _act in range(30):
+        act = her.next()
+        assert act is not None and (act.at is not None or act.key in her.keys)
+        if act.at is not None:
+            it_at = 12 + (it_at - 10) % 14
+        else:
+            her_at = min(max(her_at + {"left": -2, "right": 2}[act.key], 0), 10)
+        her.acted(act, _hops(her_at, it_at), 0)
+    assert faults == []

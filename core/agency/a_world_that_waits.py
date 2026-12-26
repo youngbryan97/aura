@@ -55,9 +55,12 @@ class WorldThatWaits(GoesOnWithEnough):
             return Change()
 
     def _looked(self, look: Callable[[], Act | None]) -> Act | None:
-        """What one look has her do; nothing where it fails."""
+        """What one look has her do; nothing where it fails, or asks for what she cannot do."""
         try:
-            return look()
+            act = look()
+            if act is not None and act.at is None and act.key != "restart" and act.key not in self.keys:
+                raise ValueError(f"{act.key} is no key of hers")
+            return act
         except Exception as fault:  # noqa: BLE001 - told of, and she goes on with the other looks
             self.tells(fault, look.__name__)
             self.plan.clear()

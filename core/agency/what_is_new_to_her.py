@@ -392,7 +392,8 @@ class TriesWhatIsNew(LearnsFromHerActs):
             def lets(to: Place, kind: Shape = kind) -> bool:
                 return self._lets(kind, to)
 
-            for key in sorted(goes.keys):
+            # What went as she pressed something is no key to press again from elsewhere.
+            for key in sorted(goes.keys.intersection(self.keys)):
                 def may_go(_was: Standing, then: Standing, _key: str, _sure: bool, at: Place = at, seen: HowAnotherGoes = its_ways, key: str = key,
                            lets: Callable[[Place], bool] = lets, in_line: When = in_line) -> bool:
                     by = at[0] - then.at[0], at[1] - then.at[1]
