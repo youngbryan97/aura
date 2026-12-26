@@ -460,6 +460,14 @@ builds above predate the changes.
   reuse passed the exact partition and policy checks. The ordering
   estimate alone could not establish an outcome. [Reuse check](../tests/test_observed_task_learning.py)
 
+  A cheap source can agree on the immediate kinds of successors while
+  disagreeing on how those successors behave. The library now keeps
+  looking until a checked source covers the class or the search reaches
+  its bounds. A loop with an exit distinguished this from a lookalike
+  whose restart led to a permanent stall. The verifier recovered the
+  applicable class and produced the same policy as fresh computation.
+  [Source coverage checks](../tests/test_finite_outcome_memory.py)
+
 - A 128-world composition sweep matched the oracle in 5,632 state
   checks, including variants that changed one decision owner. The
   worker reused all 1,747 eligible classes in the original worlds

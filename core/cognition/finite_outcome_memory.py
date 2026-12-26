@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 _FAMILY = "aura.anonymous_outcome_classes.v1"
 _MAX_CLASSES = 128
 _MAX_COMPOSED_SOURCES = 8
+_MAX_SOURCE_CHECKS = 16
 
 
 def _decision_signatures(states: Mapping[str, FiniteStateObservation]) -> Counter[tuple]:
@@ -44,8 +45,8 @@ def _decision_signatures(states: Mapping[str, FiniteStateObservation]) -> Counte
 
 def _what_follows(
     states: Mapping[str, FiniteStateObservation], seen: dict[tuple, int], steps: int | None = None,
-) -> tuple[Counter[int], int]:
-    """Count decisions by all that can follow from them within some number of steps, whatever anything is called.
+) -> tuple[dict[str, int], int]:
+    """Describe each state by what can follow within the given number of steps.
 
     With no number given it looks as far as telling the decisions of this world apart takes. ``seen`` numbers what has been met, so two
     worlds read with the same one can be compared. Equal within those steps is necessary for two decisions to match, and the joint
@@ -63,28 +64,28 @@ def _what_follows(
         marks, looked = further, looked + 1
         if settled:
             break
-    return Counter(marks[name] for name, row in states.items() if row.transitions), looked
+    return marks, looked
 
 
 def _source_order(
-    wanted: Counter[int], options: list[tuple[FiniteOutcomeSource, set[int]]], usable: Callable[[FiniteOutcomeSource], bool],
-) -> list[FiniteOutcomeSource]:
-    """Take the source that knows most of what is still wanted for its size, until nothing kept knows any more of it.
-
-    Only the joint partition and policy verifier can establish that a
-    source class actually applies.
-    """
+    wanted: Counter[int], options: list[tuple[FiniteOutcomeSource, set[int]]],
+    check: Callable[[FiniteOutcomeSource, set[int]], set[int]],
+) -> None:
+    """Rank by potential coverage and retire each class only after a checked match."""
     pending = set(wanted)
-    options, chosen = list(options), []
-    while options and len(chosen) < _MAX_COMPOSED_SOURCES:
+    options = list(options)
+    contributed = 0
+    for _ in range(_MAX_SOURCE_CHECKS):
+        if not options or not pending or contributed >= _MAX_COMPOSED_SOURCES:
+            break
         source, known = options.pop(max(range(len(options)), key=lambda index: Fraction(
             sum(wanted[mark] for mark in options[index][1] & pending), len(options[index][0].world.states))))
         if not known & pending:
             break
-        if usable(source):
-            chosen.append(source)
-            pending -= known
-    return chosen
+        covered = check(source, pending)
+        if covered:
+            pending -= covered
+            contributed += 1
 
 
 def _anonymous_source(world: FiniteObservationWorld, proof: Mapping[str, Any]) -> FiniteOutcomeSource | None:
@@ -167,7 +168,8 @@ class FiniteOutcomeMemory:
         try:
             states = world.checked()
             seen: dict[tuple, int] = {}
-            wanted, steps = _what_follows(states, seen)
+            marks, steps = _what_follows(states, seen)
+            wanted = Counter(marks[name] for name, row in states.items() if row.transitions)
             if not wanted:
                 return {}
             options: list[tuple[FiniteOutcomeSource, set[int]]] = []
@@ -179,7 +181,9 @@ class FiniteOutcomeMemory:
                     source = FiniteOutcomeSource.model_validate(raw)
                     if len(source.world.states) > _MAX_CLASSES:
                         raise ValueError("invalid retained outcome source")
-                    known = wanted.keys() & _what_follows(source.world.checked(), seen, steps)[0].keys()
+                    source_states = source.world.checked()
+                    local, _ = _what_follows(source_states, seen, steps)
+                    known = wanted.keys() & {local[name] for name, row in source_states.items() if row.transitions}
                 except (TypeError, ValueError, RecursionError):
                     self.rejected += 1
                     return False
@@ -187,31 +191,34 @@ class FiniteOutcomeMemory:
                     options.append((source, known))
                 return bool(known)
 
-            def usable(source: FiniteOutcomeSource) -> bool:
+            checked: dict[int, Outcome] = {}
+            decisions: set[int] = set()
+
+            def check(source: FiniteOutcomeSource, pending: set[int]) -> set[int]:
                 try:
-                    held = recheck_finite_outcomes(source.world, source.receipt)
+                    matched = _outcome_source_boundaries(states, (source,))
                 except (TypeError, ValueError, RecursionError):
-                    held = False
-                self.rejected += not held
-                return held
+                    self.rejected += 1
+                    return set()
+                admitted = {
+                    name: matched.checked_outcomes[group]
+                    for name, group in matched.target_classes.items() if group in matched.checked_outcomes
+                }
+                new = {marks[name] for name in admitted if states[name].transitions} & pending
+                if not new:
+                    return set()
+                for name, value in admitted.items():
+                    group = partition[name]
+                    if checked.setdefault(group, value) != value:
+                        raise ValueError("retained outcomes conflict in a target class")
+                    if states[name].transitions:
+                        decisions.add(group)
+                return new
 
             for raw in self.store.candidates(self._family):
                 compatible(raw)
             self.store.analogues(self._family, self._family, limit=_MAX_RECIPES, compatible=compatible)
-            chosen = _source_order(wanted, options, usable)
-            if not chosen:
-                return {}
-            matched = _outcome_source_boundaries(states, chosen)
-            checked = {}
-            decisions = set()
-            for name, group in partition.items():
-                value = matched.checked_outcomes.get(matched.target_classes[name])
-                if value is None:
-                    continue
-                if checked.setdefault(group, value) != value:
-                    raise ValueError("retained outcomes conflict in a target class")
-                if world.states[name].transitions:
-                    decisions.add(group)
+            _source_order(wanted, options, check)
             self.reused_decisions = len(decisions)
             return checked if decisions else {}
         except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:

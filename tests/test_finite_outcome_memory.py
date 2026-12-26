@@ -94,6 +94,39 @@ def test_unverified_memory_and_open_trials_never_supply_evidence(tmp_path, monke
     assert learn_finite_trace(FiniteTraceSpec.model_validate(incomplete), memory=memory)["status"] != "proved"
 
 
+def test_a_cheap_source_that_only_matches_shallowly_does_not_hide_an_exact_source(tmp_path):
+    def state(**transitions):
+        return {"observation": "state", "transitions": transitions}
+
+    win = {"observation": "complete", "terminal": 1}
+    target = FiniteObservationWorld.model_validate({
+        "start": "begin",
+        "states": {"begin": state(retry="begin", finish="end"), "end": win},
+    })
+    # The decoy has exactly the same immediate owner and successor kinds.
+    # Its retry leads to a state that can only loop forever.
+    decoy = FiniteObservationWorld.model_validate({
+        "start": "preview",
+        "states": {"preview": state(retry="stall", finish="done"),
+                   "stall": state(wait="stall"), "done": win},
+    })
+    source = FiniteObservationWorld.model_validate({
+        "start": "exercise",
+        "states": {"exercise": state(back="exercise", finish="done"), "done": win,
+                   "lost": {"observation": "halted", "terminal": -1},
+                   "entry": {"observation": "stage", "owner": "against",
+                             "transitions": {"fail": "lost", "try": "exercise"}}},
+    })
+    memory = FiniteOutcomeMemory(tmp_path / "classes.db")
+    for solved in (source, decoy):
+        memory.keep(solved, abstract_finite_outcomes(solved))
+        assert memory.retained
+    expected = abstract_finite_outcomes(target)
+    actual = abstract_finite_outcomes(target, memory=memory)
+    assert actual == expected
+    assert memory.reused_decisions == 1
+
+
 @pytest.mark.asyncio
 async def test_separate_native_workers_recover_a_decision_without_a_supplied_source(tmp_path, monkeypatch):
     from core.cognition.native_problem import work_out_native_problem
