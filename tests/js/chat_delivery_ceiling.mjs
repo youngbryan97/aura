@@ -190,21 +190,56 @@ function check(label, condition) {
 {
   const companion = readFileSync(join(dirname(SRC), "companion_chat.js"), "utf8");
   const awaitDelivery = extract("  async function awaitDelivery(", "\n  }\n", companion);
+  const sendDurably = extract("  async function sendDurably(", "\n  }\n", companion);
+  const admission = ["replyEnvelope", "rememberAdmission", "uncertainDelivery"]
+    .map(name => extract(`  function ${name}(`, "\n  }\n", companion)).join("\n");
   const moduleSource = `
-    let posts = 0;
-    const deliveryStatus = async () => ({ response: { status: 404 }, payload: {} });
+    let statuses, calls;
+    const deliveryStatus = async (key) => {
+      calls.push(["GET", key]);
+      const [status, payload] = statuses.shift() ?? [404, {}];
+      return { response: { status, ok: status < 300 }, payload };
+    };
     const updateProgress = () => {};
-    const rememberAdmission = () => {};
-    const postChat = async () => { posts++; return { terminal: true, payload: {} }; };
+    const storePending = () => {};
+    const observeDeliveryProgress = async () => {};
+    const postChat = async (item) => {
+      calls.push(["POST", item.key]);
+      return { terminal: true, payload: { response: "sent" } };
+    };
     const window = { setTimeout(callback) { callback(); } };
     const DELIVERY_POLL_MS = 1000;
+    ${admission}
     ${awaitDelivery}
-    export { awaitDelivery, posts };
+    ${sendDurably}
+    export async function deliver(item, updates, resume) {
+      statuses = updates;
+      calls = [];
+      const outcome = await sendDurably(item, { resume });
+      return { outcome, calls };
+    }
   `;
   const companionController = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
-  const outcome = await companionController.awaitDelivery({ key: 'companion-id', turnId: 'admitted' });
-  check('the companion also refuses to repeat an acknowledged turn', outcome.delivery_state === 'ambiguous' &&
-    outcome.said_by === 'runtime' && companionController.posts === 0);
+  const key = "companion-id";
+  const turnId = "9".repeat(32);
+  const terminal = { turn_id: turnId, terminal: true, result: { response: "original" } };
+  const lost = await companionController.deliver({ key, turnId }, [], true);
+  check("companion startup refuses to repeat an acknowledged turn", lost.outcome.delivery_state === "ambiguous" &&
+    lost.outcome.said_by === "runtime" && lost.calls.length === 1 && lost.calls[0][0] === "GET");
+  const found = await companionController.deliver({ key }, [[202, {turn_id: turnId}], [200, terminal]], true);
+  check("companion startup reads an admitted turn when its first acknowledgement was lost",
+    found.outcome === terminal && found.calls.length === 2 && found.calls.every(([verb]) => verb === "GET"));
+  const shifted = await companionController.deliver({ key, turnId },
+    [[200, { ...terminal, turn_id: "1".repeat(32) }]], true);
+  check("companion startup withholds a result from a different turn",
+    shifted.outcome.delivery_state === "ambiguous" && shifted.outcome.result === undefined &&
+    shifted.calls.every(([verb]) => verb === "GET"));
+  const missing = await companionController.deliver({key}, [], true);
+  check("companion startup retries an unacknowledged request with its original key after missing reads",
+    missing.outcome.response === "sent" && missing.calls.map(([verb]) => verb).join(",") === "GET,GET,GET,POST" &&
+    missing.calls.every(([, used]) => used === key));
+  const fresh = await companionController.deliver({key}, [], false);
+  check("the companion still sends a new message immediately", fresh.calls.length === 1 && fresh.calls[0][0] === "POST");
 }
 
 {

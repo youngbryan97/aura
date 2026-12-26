@@ -67,9 +67,16 @@
 
   function rememberAdmission(item, payload) {
     const turnId = String(payload?.turn_id || replyEnvelope(payload).turn_id || "");
-    if (!/^[0-9a-f]{32}$/.test(turnId) || item.turnId) return;
-    item.turnId = turnId;
-    storePending(item);
+    if (item.turnId) return turnId === item.turnId;
+    if (/^[0-9a-f]{32}$/.test(turnId)) {
+      item.turnId = turnId;
+      storePending(item);
+    }
+    return true;
+  }
+
+  function uncertainDelivery(notice) {
+    return { delivery_state: "ambiguous", notice, said_by: "runtime" };
   }
 
   function clearPending(key) {
@@ -129,7 +136,9 @@
       },
       REQUEST_TIMEOUT_MS,
     );
-    rememberAdmission(item, payload);
+    if (response.ok && !rememberAdmission(item, payload)) {
+      return { terminal: true, payload: uncertainDelivery("The delivery record did not match the original turn.") };
+    }
     updateProgress(payload);
     if (response.ok && response.status !== 202) return { terminal: true, payload };
     if (response.status === 202) return { terminal: false, payload };
@@ -151,7 +160,7 @@
       try {
         const { payload } = await deliveryStatus(item.key);
         if (stop()) return;
-        rememberAdmission(item, payload);
+        if (!rememberAdmission(item, payload)) return;
         updateProgress(payload);
         const state = String(payload?.state || payload?.delivery_state || "").toLowerCase();
         if (
@@ -173,7 +182,9 @@
     while (true) {
       try {
         const { response, payload } = await deliveryStatus(item.key);
-        rememberAdmission(item, payload);
+        if (response.ok && !rememberAdmission(item, payload)) {
+          return uncertainDelivery("The delivery record did not match the original turn.");
+        }
         if (response.ok && (payload.terminal || payload.delivery_status === "terminal")) {
           return payload;
         }
@@ -185,11 +196,7 @@
         );
         if (response.status === 404) {
           if (item.turnId) {
-            return {
-              delivery_state: "ambiguous",
-              notice: "The runtime lost the record of this turn, so its outcome could not be confirmed.",
-              said_by: "runtime",
-            };
+            return uncertainDelivery("The runtime lost the record of this turn, so its outcome could not be confirmed.");
           }
           missingPolls += 1;
           // The initial POST may have died before admission. Reusing the exact
@@ -219,7 +226,8 @@
     }
   }
 
-  async function sendDurably(item) {
+  async function sendDurably(item, { resume = false } = {}) {
+    if (resume || item.turnId) return awaitDelivery(item);
     let observing = true;
     observeDeliveryProgress(item, () => !observing).catch(() => {});
     try {
@@ -464,7 +472,7 @@
       const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || "null");
       if (pending?.message && pending?.key) {
         busy(true);
-        const recovered = await sendDurably(pending);
+        const recovered = await sendDurably(pending, { resume: true });
         showReply(recovered, "Aura completed the recovered turn without a deliverable reply.");
         clearPending(pending.key);
       }

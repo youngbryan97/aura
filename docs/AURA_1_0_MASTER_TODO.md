@@ -53,6 +53,10 @@ restored exchange. It displays the reply and attachments once
 when the server supplies the same exchange ID. A reply still marked
 in progress is replaced in place. A separate exchange keeps its own
 reply even when the wording matches.
+On reopening, the companion reads the pending turn from the
+delivery journal first. Only an unacknowledged request may be
+resent after missing reads, with its original key. A result for
+a different turn cannot settle the saved request.
 [Image receipts](../tests/test_image_gen_routing_honesty.py) ·
 [Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py) ·
 [Companion recovery checks](../tests/js/chat_delivery_ceiling.mjs)
