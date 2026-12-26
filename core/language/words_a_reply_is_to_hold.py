@@ -80,8 +80,9 @@ def _only_shows(word: Any) -> bool:
 
 def _is_itself_the_word(noun: Any, document: Any) -> bool:
     """Whether what stands after "the word" is the word meant, though it is read as an act or as how something is done:
-    "the word founding less than twice", "the word unfortunately appears". In "the word appears twice" it is the act."""
-    if noun.tag_ != "NN" or noun.i + 1 >= len(document):
+    "the word founding less than twice", "the word unfortunately appears". In "the word appears twice" it is the act, and in
+    "a word starting with t" it is what the word does."""
+    if noun.tag_ != "NN" or noun.i + 1 >= len(document) or any(child.dep_ == "det" and child.lemma_ in ("a", "an") for child in noun.children):
         return False
     after = document[noun.i + 1]
     then = document[after.i + 1] if after.i + 1 < len(document) else None
@@ -92,12 +93,20 @@ def _is_itself_the_word(noun: Any, document: Any) -> bool:
     return after.pos_ == "ADV" and acted and after.lower_.endswith("ly") and degree_of(after.lower_[:-2]) is not None
 
 
+def _is_a_length(noun: Any, document: Any) -> bool:
+    """Whether "word" says how long a thing is and calls nothing a word: "one-word anagrams", "a six word title"."""
+    if not noun.i or noun.tag_ != "NN":
+        return False
+    before = document[noun.i - 1]
+    return (before.text in "-\u2010\u2011" and not before.whitespace_) or (before.pos_ == "NUM" and before.lower_ not in ("one", "1"))
+
+
 def _called_a_word(document: Any, *, put_in: bool = True) -> list[Any]:
     """The runs of words that follow "the word" or "the phrase" and are what it names; with ``put_in``, only under an act
     that puts words in a reply."""
     runs = []
     for noun in document:
-        if noun.pos_ != "NOUN" or not _names_words(noun):
+        if noun.pos_ != "NOUN" or not _names_words(noun) or _is_a_length(noun, document):
             continue
         end = noun.i + 1
         while end < len(document) and end - noun.i <= MOST_WORDS and document[end].pos_ in ("NOUN", "PROPN", "ADJ", "INTJ", "X"):

@@ -61,6 +61,13 @@ def test_another_alphabet_is_stopped_where_no_language_was_asked_for():
     ("Write a letter. Do not use the words 'sorry' or 'regret'.", ()),
     ("Tell me about rivers. Avoid using the word water.", ()),
     ("If I ever mention the word 'lantern' again, tell me the number.", ()),
+    # How long a thing is to be, and what a word is to do, call nothing a word.
+    ("Write about the harbour. Include at least six one-word anagrams, each of five letters or more.", ()),
+    ("Include a six word title.", ()),
+    ("Use multi-word idioms, and the word tide.", ("tide",)),
+    ("Include a word starting with the letter t.", ()),
+    ("Include the two words red cedar.", ("red cedar",)),
+    ("Use the word naming in your reply.", ("naming",)),
 ])
 def test_only_words_asked_for_as_words_have_to_be_said(request_, wanted):
     assert words_a_reply_is_to_hold(request_) == wanted

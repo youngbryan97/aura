@@ -100,6 +100,10 @@ def test_a_number_of_things_nobody_can_count_is_not_told_short(by_meaning):
     assert _minimum_quantity_is_covered(shape.question_segments[1], held) is None
     assert unanswered_question_parts(held, shape) == []
     assert unanswered_question_parts("Yeah, more than I expected.", shape) == [shape.question_segments[1]], "one that is not there is still missed"
+    from core.conversation.response_reliability import assess_user_facing_reply
+
+    refused = set(assess_user_facing_reply(COUNTED, held, generation_stop_reason="eos").reasons)
+    assert not refused & {"unanswered_question_part", "missing_requested_phrase"}, "nor for leaving out the name of the kind"
 
 
 @pytest.mark.parametrize(("asked", "said", "covered"), [
