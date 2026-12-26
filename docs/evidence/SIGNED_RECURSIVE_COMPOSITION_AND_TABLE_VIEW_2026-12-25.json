@@ -1,0 +1,88 @@
+{
+  "date_local": "2026-12-25",
+  "revision": "f9e86c0461511e3ff02b47b5b9ae3a8d2d5d046d",
+  "launch_mode": "signed_app",
+  "source_current": true,
+  "shell_assets_match": true,
+  "served_companion_script_matches_source": true,
+  "surface": "Signed desktop runtime through the desktop chat API",
+  "input_scope": "Constructed development cases",
+  "health_after": {
+    "conversation_ready": true,
+    "certification_ready": true,
+    "memory_vault": {
+      "state": "ready"
+    },
+    "integrity_blockers": []
+  },
+  "checks": {
+    "browser_measurements": [
+      {
+        "message": "Learn and keep a procedure from this browser trial:\nRead the table “Calibration ckikgp” and learn “balance ckikgp”.\n<h2 id=\"instrument\">Calibration</h2><p id=\"run\">ckikgp</p><table aria-labelledby=\"instrument run\" aria-rowcount=\"6\" aria-colcount=\"3\"><thead><tr><th>stock</th><th>spent</th><th>balance ckikgp</th></tr></thead><tbody><tr><td>9</td><td>3</td><td>6</td></tr><tr><td>2</td><td>5</td><td>-3</td></tr><tr><td>11</td><td>-2</td><td>13</td></tr><tr><td>-3</td><td>-4</td><td>1</td></tr></tbody></table><button onclick=\"document.querySelector('tbody').insertRow().innerHTML =\n          '<td>11</td><td>5</td><td>6</td>'; this.hidden = true\">Show all</button>",
+        "response": "The browser did not expose one complete table with the requested caption.",
+        "status": "native_problem_unresolved",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Learn and keep a procedure from this browser trial:\nFind the table “Calibration ckikgp” and learn “balance ckikgp”.\n<h2 id=\"instrument\">Calibration</h2><p id=\"run\">ckikgp</p><table aria-labelledby=\"instrument run\" aria-rowcount=\"6\" aria-colcount=\"3\"><thead><tr><th>stock</th><th>spent</th><th>balance ckikgp</th></tr></thead><tbody><tr><td>9</td><td>3</td><td>6</td></tr><tr><td>2</td><td>5</td><td>-3</td></tr><tr><td>11</td><td>-2</td><td>13</td></tr><tr><td>-3</td><td>-4</td><td>1</td></tr></tbody></table><button onclick=\"document.querySelector('tbody').insertRow().innerHTML =\n          '<td>11</td><td>5</td><td>6</td>'; this.hidden = true\">Show all</button>",
+        "response": "I reached the table again by repeating 1 control steps. I kept a procedure for **balance ckikgp** with inputs **spent, stock**. It reproduced the training cases and all 2 distinct check cases. The precise reference is `bc97f89758ee643180dce85633053deb834b49c17bf0133465c3d53519c67d03`.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Apply procedure bc97f89758ee643180dce85633053deb834b49c17bf0133465c3d53519c67d03 to stock=29 and spent=6.",
+        "response": "The kept procedure computes 23 for these inputs. This case is a prediction from the procedure. Its outcome hasn't been observed.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      }
+    ],
+    "retained_composition": [
+      {
+        "message": "Learn and keep a procedure from these observations:\nrim width ddiahf=17 and web width ddiahf=43 -> stock width ddiahf=43. rim width ddiahf=32 and web width ddiahf=13 -> stock width ddiahf=32. rim width ddiahf=42 and web width ddiahf=40 -> stock width ddiahf=42. rim width ddiahf=5 and web width ddiahf=22 -> stock width ddiahf=22. rim width ddiahf=-9 and web width ddiahf=6 -> stock width ddiahf=6. rim width ddiahf=61 and web width ddiahf=7 -> stock width ddiahf=61.",
+        "response": "I kept a procedure with inputs **rim width ddiahf, web width ddiahf**. It reproduced the training cases and all 2 distinct check cases.\n\nUse `Apply the kept procedure for “stock width ddiahf” to …` with the new inputs. The precise reference is `47f2b4945441076caa98dc8ab1258aaa2e1815f3a1958a441b99d64d78e7bfa6`.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Learn and keep a procedure from these observations:\nstock width ddiahf=6 and count ddiahf=3 -> total stock ddiahf=18. stock width ddiahf=13 and count ddiahf=4 -> total stock ddiahf=52. stock width ddiahf=8 and count ddiahf=7 -> total stock ddiahf=56. stock width ddiahf=9 and count ddiahf=6 -> total stock ddiahf=54. stock width ddiahf=12 and count ddiahf=5 -> total stock ddiahf=60. stock width ddiahf=2 and count ddiahf=11 -> total stock ddiahf=22.",
+        "response": "I kept a procedure with inputs **count ddiahf, stock width ddiahf**. It reproduced the training cases and all 2 distinct check cases.\n\nUse `Apply the kept procedure for “total stock ddiahf” to …` with the new inputs. The precise reference is `f8367756853b69b4d09f1c9e6207b45ff2b601d580e13ddb61f5c64b17f9fb8e`.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Learn and keep a procedure from these observations:\nrim width ddiahf=8 and count ddiahf=3 and web width ddiahf=19 -> total stock ddiahf=57. rim width ddiahf=31 and count ddiahf=6 and web width ddiahf=11 -> total stock ddiahf=186. rim width ddiahf=7 and count ddiahf=9 and web width ddiahf=15 -> total stock ddiahf=135. rim width ddiahf=28 and count ddiahf=4 and web width ddiahf=13 -> total stock ddiahf=112. rim width ddiahf=5 and count ddiahf=12 and web width ddiahf=32 -> total stock ddiahf=384. rim width ddiahf=36 and count ddiahf=7 and web width ddiahf=16 -> total stock ddiahf=252.",
+        "response": "I connected two kept procedures through the measured **stock width ddiahf**. I kept a procedure with inputs **count ddiahf, rim width ddiahf, web width ddiahf**. It reproduced the training cases and all 2 distinct check cases.\n\nUse `Apply the kept procedure for “total stock ddiahf” to …` with the new inputs. The precise reference is `07f6acf7c1493b1bcdeb7cbc22b0ae84b103b7ae20b9fd3dc5732cfb4982f20e`.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Apply procedure 07f6acf7c1493b1bcdeb7cbc22b0ae84b103b7ae20b9fd3dc5732cfb4982f20e to rim width ddiahf=73, count ddiahf=5, web width ddiahf=29.",
+        "response": "The kept procedure computes 365 for these inputs. This case is a prediction from the procedure. Its outcome hasn't been observed.",
+        "status": "native_problem_checked",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      },
+      {
+        "message": "Learn and keep a procedure from these observations:\nrim width ddiahf=8 and count ddiahf=3 and web width ddiahf=19 -> total stock ddiahf=57. rim width ddiahf=31 and count ddiahf=6 and web width ddiahf=11 -> total stock ddiahf=186. rim width ddiahf=7 and count ddiahf=9 and web width ddiahf=15 -> total stock ddiahf=135. rim width ddiahf=28 and count ddiahf=4 and web width ddiahf=13 -> total stock ddiahf=112. rim width ddiahf=5 and count ddiahf=12 and web width ddiahf=32 -> total stock ddiahf=384. rim width ddiahf=36 and count ddiahf=7 and web width ddiahf=16 -> total stock ddiahf=999.",
+        "response": "Observed example 2 refutes the frozen procedure. It returned 252 where the recorded output was 999.",
+        "status": "native_problem_unresolved",
+        "model_generation_used": false,
+        "same_session_delivery_exact": true,
+        "different_session_delivery_http": 404
+      }
+    ]
+  }
+}

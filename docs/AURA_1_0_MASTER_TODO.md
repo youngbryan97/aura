@@ -274,6 +274,14 @@ trial can follow a visible control to a complete view and reproduce
 that reading in an independent session.
 [ARIA table properties](https://www.w3.org/WAI/ARIA/apg/practices/grid-and-table-properties/)
 
+Signed build `f9e86c0461` verified the partial and complete reading,
+learned and applied the rule, and separately checked composition of
+two retained procedures. A contradictory check row kept the proposed
+composition open. All eight chat replies survived delivery readback
+in their own sessions. The vault reported ready, with no integrity
+blockers.
+[Signed verification](evidence/SIGNED_RECURSIVE_COMPOSITION_AND_TABLE_VIEW_2026-12-25.json)
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 For a registered pure computation, the description can identify each

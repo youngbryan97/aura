@@ -406,8 +406,11 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
     ref, checks = artifact["receipt_sha256"], len(artifact["check_receipts"])
     fields = ", ".join(artifact["examples"]["fields"])
     route = result["receipt"].get("discovery")
-    path = (f"I reached the table again by repeating {len(route['replay']['actions'])} control steps. "
-            if route else "")
+    path = ""
+    if route:
+        steps = len(route["replay"]["actions"])
+        unit = "control step" if steps == 1 else "control steps"
+        path = f"I reached the table again by repeating {steps} {unit}. "
     text = (f"{path}I kept a procedure for **{request.outcome}** with inputs **{fields}**. "
             f"It reproduced the training cases and all {checks} distinct check cases. "
             f"The precise reference is `{ref}`.")

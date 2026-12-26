@@ -26,8 +26,8 @@ def test_instruction_line_alone_selects_discovery_and_columns():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("altered", [False, True])
-@pytest.mark.parametrize("discover", [False, True])
-async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, discover):
+@pytest.mark.parametrize("steps", [0, 1, 2])
+async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, steps):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from core.skills.browser_workflow import BrowserWorkflowSkill
@@ -43,8 +43,11 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
     _registry(monkeypatch, _registration(BrowserWorkflowSkill, "sandboxed_compute"))
     source = json.dumps({"observation": "table", "document": DOCUMENT, "caption": CAPTION, "outcome": "remainder"})
-    if discover:
-        source = f'Find the table “{CAPTION}”, then learn “remainder”.\n{HIDDEN.strip()}'
+    if steps:
+        single = ('<button onclick="document.querySelector(\'main\').hidden=false">Show table</button>'
+                  f"<main hidden>{DOCUMENT}</main>")
+        document = single if steps == 1 else HIDDEN.strip()
+        source = f'Find the table “{CAPTION}”, then learn “remainder”.\n{document}'
 
     async def execute(name, arguments, **context):
         assert name == BrowserWorkflowSkill.name and arguments == {"trial": source}
@@ -77,8 +80,9 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
         assert not (tmp_path / "data" / "owner_observed_procedures.sqlite3").exists()
         return
     assert first["status"] == "native_problem_checked", first
-    if discover:
-        assert "repeating 2 control steps" in first["response"]
+    if steps:
+        unit = "control step" if steps == 1 else "control steps"
+        assert f"repeating {steps} {unit}." in first["response"]
     reference = re.search(r"\b[0-9a-f]{64}\b", first["response"]).group()
     application = f"Apply procedure {reference} to fill=17 and drain=4."
     reply = await ask(application)
