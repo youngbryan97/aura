@@ -193,6 +193,13 @@ READ_SURFACE = page_script(r"""nodes => {
     const controlName = e => referencedName(e) ?? normalized(e.getAttribute('aria-label') || (
         e.matches('input,select') ? Array.from(e.labels).map(labelText).join(' ') : e.innerText));
     const disabled = e => e.matches(':disabled') || !!e.closest('[aria-disabled="true"]');
+    const controlState = e => {
+        if (!e.matches('input')) return e.getAttribute('aria-pressed');
+        // Native checkboxes can paint a partial selection with either
+        // underlying checked bit. Keep the observed state distinct.
+        if (e.type === 'checkbox' && e.indeterminate) return 'mixed';
+        return e.checked;
+    };
     const rows = nodes.map(e => {
         if (e.matches('option')) {
             const select = e.closest('select');
@@ -205,8 +212,7 @@ READ_SURFACE = page_script(r"""nodes => {
                     e.selected, path, nodes.indexOf(select)];
         }
         if (!visible(e)) return null;
-        return [role(e), controlName(e), disabled(e),
-                e.matches('input') ? e.checked : e.getAttribute('aria-pressed'), context(e)];
+        return [role(e), controlName(e), disabled(e), controlState(e), context(e)];
     });
     return invalidReference ? fail('unresolved_control_label') : {fields, unconfirmedFields, rows};
 }""")

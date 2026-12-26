@@ -1079,6 +1079,12 @@ recoloured controls in four visits and checked the requested state on
 replay. A new visible boundary prevented transfer, and a changed effect
 refuted the proposed route. The checks used a resettable test page.
 
+Browser observations distinguish a partially checked native checkbox from
+either Boolean state. The same check is used during exploration and
+replay. A partial selection leaves a request for a checked or unchecked
+control open until a later observation establishes it.
+[Control trials](../tests/test_browser_observation_trials.py)
+
 These development tasks use a resettable trial page and a specified
 success condition. They leave arbitrary desktop control discovery,
 animated backgrounds and independent evaluation on unfamiliar software open.

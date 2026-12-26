@@ -146,6 +146,47 @@ def test_replaced_control_stops_before_the_click(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("expected", [False, True])
+def test_a_partially_set_checkbox_reaches_neither_boolean_state_until_acted_on(tmp_path, expected):
+    from core.cognition.surface_goal import ControlStateGoal
+
+    async def run():
+        state = "true" if expected else "false"
+        markup = (
+            '<label><input type="checkbox" id="packing" disabled>Pack all shelves</label>'
+            '<script>packing.checked = ' + state + '; packing.indeterminate = true;</script>'
+            '<button onclick="packing.indeterminate = false; this.disabled = true">Finish counting</button>'
+        )
+        goal = ControlStateGoal(kind="control_state", role="checkbox", name="Pack all shelves", state=expected)
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert receipt["status"] == "verified", receipt["reason"]
+            assert len(receipt["replay"]["actions"]) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("expected", [False, True])
+def test_a_partial_result_cannot_finish_a_boolean_control_goal(tmp_path, expected):
+    from core.cognition.surface_goal import ControlStateGoal
+
+    async def run():
+        opposite = "" if expected else "checked"
+        state = "true" if expected else "false"
+        markup = (
+            f'<label><input type="checkbox" id="packing" {opposite} disabled>Pack all shelves</label>'
+            '<button onclick="packing.checked = ' + state + '; packing.indeterminate = true; '
+            'this.disabled = true">Mark partial</button>'
+        )
+        goal = ControlStateGoal(kind="control_state", role="checkbox", name="Pack all shelves", state=expected)
+        async with _host(tmp_path, markup) as (fresh, load, _):
+            receipt = await run_browser_observation_trial(fresh, load, surface_goal=goal, history_depth=1)
+            assert receipt["status"] == "unresolved"
+            assert "route_retained" not in receipt
+
+    asyncio.run(run())
+
+
 def test_success_replays_even_when_some_choices_repeat_without_progress(tmp_path: Path) -> None:
     async def run() -> None:
         markup = """
