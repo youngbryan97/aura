@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import statistics
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 __all__ = [
@@ -95,14 +96,17 @@ class WhatSheExpected:
 
 
 _EXPECTED: list[WhatSheExpected] = []
+_EXPECTED_LOCK = Lock()
 
 
 def what_she_expected() -> tuple[WhatSheExpected, ...]:
-    return tuple(_EXPECTED)
+    with _EXPECTED_LOCK:
+        return tuple(_EXPECTED)
 
 
 def forget_what_she_expected() -> None:
-    _EXPECTED.clear()
+    with _EXPECTED_LOCK:
+        _EXPECTED.clear()
 
 
 def what_she_expects(name: str, *, costs_now: int) -> WhatSheExpected:
@@ -126,33 +130,34 @@ def what_she_expects(name: str, *, costs_now: int) -> WhatSheExpected:
         ),
         will_gain=int(mine.what_it_gains) if mine.gained else 0,
     )
-    _EXPECTED.append(made)
-    if len(_EXPECTED) > 256:
-        del _EXPECTED[:-256]
+    with _EXPECTED_LOCK:
+        _EXPECTED.append(made)
+        if len(_EXPECTED) > 256:
+            del _EXPECTED[:-256]
     return made
 
 
 def what_actually_happened(
-    name: str, *, cost: int | None, kept: bool, gained: int | None = None
+    expected: WhatSheExpected, *, cost: int | None, kept: bool, gained: int | None = None
 ) -> WhatSheExpected | None:
-    """Fill in the outcome beside the most recent unsettled prediction."""
-    for one in reversed(_EXPECTED):
-        if one.about == str(name) and not one.settled:
-            one.did_cost = int(cost) if cost is not None else None
-            one.did_gain = int(gained) if gained is not None else None
-            one.was_kept = bool(kept)
-            return one
-    return None
+    """Settle the prediction issued to this attempt once."""
+    actual_cost = int(cost) if cost is not None else None
+    actual_gain = int(gained) if gained is not None else None
+    with _EXPECTED_LOCK:
+        if expected.settled or not any(one is expected for one in _EXPECTED):
+            return None
+        expected.did_cost = actual_cost
+        expected.did_gain = actual_gain
+        expected.was_kept = bool(kept)
+        return expected
 
 
 def how_well_she_knows_herself() -> dict[str, Any]:
     """The gap between what she expected and what happened.
 
-    Three readings, all over settled predictions only. How far the cost
-    estimate was out, in the unit costs are in. Whether the keep estimate was
-    on the right side of a half. And the correlation between predicted and
-    actual gain, which is the one that says whether the model is a model or an
-    average.
+    Compare cost, keep probability and expected gain against settled
+    predictions. The keep report includes both threshold accuracy and the
+    mean squared error of the actual probabilities.
 
     Nothing here is used to decide anything. It exists so that a claim about
     her self-model can be checked, and so that a self-model getting worse is
@@ -197,6 +202,9 @@ def _calibration(forecasts: tuple[WhatSheExpected, ...]) -> dict[str, Any]:
         "keep decisions correctly forecast": right_side,
         "predicted keep fraction": round(statistics.fmean(one.will_be_kept for one in settled), 3),
         "observed keep fraction": round(statistics.fmean(bool(one.was_kept) for one in settled), 3),
+        "keep probability error": round(statistics.fmean(
+            (one.will_be_kept - bool(one.was_kept)) ** 2 for one in settled
+        ), 3),
         "keep on the right side": round(right_side / len(settled), 3),
         "gain tracks outcome": round(together, 3) if together is not None else None,
     }

@@ -858,6 +858,12 @@ and unchanged values on a later sample. A refused or unchanged stimulus
 does not count as a write. The forecast measures prediction error.
 Benefit from persistent writes remains unqualified.
 
+Developmental reports pair each outcome with the forecast issued to that
+attempt. A later attempt with the same name keeps its own forecast. The
+direct conversation report includes the mean squared probability error
+across settled forecasts.
+[Forecast report checks](../tests/test_her_self_context_where_it_bears.py)
+
 The revised service scan found 234 registrations and 106 names without a
 resolved literal lookup. It found dynamic lookups in 110 files. These counts
 identify candidates for a liveness review. Direct imports and other access

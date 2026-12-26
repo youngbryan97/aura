@@ -483,7 +483,7 @@ def _carry_it_out(
     forecast = None
     if not staged and not waiting:
         note_what_it_did(decided.action.name, kept=kept)
-        forecast = what_actually_happened(decided.action.name, cost=walked or None, kept=kept)
+        forecast = what_actually_happened(expected, cost=walked or None, kept=kept)
     note_an_episode(
         family,
         route=decided.action.name if kept else None,

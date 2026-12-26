@@ -420,6 +420,7 @@ def _describe_self_predictions() -> str:
         f"I correctly predicted whether the change would be kept in {correct:,} of {count:,} cases.",
         f"The mean forecast probability of keeping a change was {history['predicted keep fraction']:.1%}. "
         f"The observed fraction kept was {history['observed keep fraction']:.1%}.",
+        f"The mean squared probability error for those forecasts was {history['keep probability error']:.3f}.",
     ]
     if history["measured costs"]:
         lines.append(

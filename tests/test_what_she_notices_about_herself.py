@@ -264,9 +264,12 @@ def test_an_external_command_is_recorded_as_one():
 
 def test_a_prediction_is_fixed_before_the_outcome():
     said = what_she_expects("a new word", costs_now=400)
+    later = what_she_expects("a new word", costs_now=900)
     assert not said.settled
-    what_actually_happened("a new word", cost=420, kept=True, gained=300)
+    assert what_actually_happened(said, cost=420, kept=True, gained=300) is said
+    assert what_actually_happened(said, cost=900, kept=False) is None
     assert said.settled
+    assert not later.settled and said.did_cost == 420
     assert how_well_she_knows_herself()["predictions"] == 1
     assert how_well_she_knows_herself()["cost out by"] < 0.1
 

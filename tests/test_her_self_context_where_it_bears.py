@@ -65,13 +65,14 @@ async def test_owner_chat_reads_forecast_calibration_from_settled_outcomes(monke
 
     monkeypatch.setattr(work, "_RECORD", work.Record())
     monkeypatch.setattr(work, "_remember_what_she_had", lambda: None)
-    monkeypatch.setattr(prediction, "_EXPECTED", [
+    forecasts = [
         prediction.WhatSheExpected("review evidence", 10, 0.8, 1),
         prediction.WhatSheExpected("collect evidence", 20, 0.6, 1),
         prediction.WhatSheExpected("compare evidence", 50, 1.0, 1),
-    ])
-    prediction.what_actually_happened("review evidence", cost=12, kept=True)
-    prediction.what_actually_happened("collect evidence", cost=None, kept=False)
+    ]
+    monkeypatch.setattr(prediction, "_EXPECTED", forecasts)
+    prediction.what_actually_happened(forecasts[0], cost=12, kept=True)
+    prediction.what_actually_happened(forecasts[1], cost=None, kept=False)
     monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
     with (bind_shared_past_scope(SharedPastScope("session", "principal", "owner")),
           bind_turn_evidence_custody(session_id="session", turn_id="forecast"),
@@ -84,6 +85,7 @@ async def test_owner_chat_reads_forecast_calibration_from_settled_outcomes(monke
     assert payload["live_turn_contract"]["model_generation_used"] is False
     assert "1 of 2 cases" in payload["response"]
     assert "70.0%" in payload["response"] and "50.0%" in payload["response"]
+    assert "mean squared probability error for those forecasts was 0.200" in payload["response"]
     assert "20.0% of the estimated cost" in payload["response"]
 
 
