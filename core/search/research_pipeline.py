@@ -830,16 +830,16 @@ class ResearchSearchPipeline:
         if asyncio.get_running_loop().time() >= deadline:
             return [], [], True
         completed: dict[str, SearchPage] = {}
-        timed_out = False
+        interruption: BaseException | None = None
         within_budget = asyncio.timeout_at(deadline)
         try:
             async with within_budget:
                 found = await self._fetch_pages(hits, deep=False, current=False, completed=completed)
-        except TimeoutError:
-            if not within_budget.expired():
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if isinstance(exc, TimeoutError) and not within_budget.expired():
                 raise
-            found = list(completed.values())
-            timed_out = True
+            interruption = exc
+            found = [completed[hit.url] for hit in hits if hit.url in completed]
         retained = []
         for page in found:
             if page.url in candidates and page.url.rstrip("/") == page.resolved_url.rstrip("/"):
@@ -848,7 +848,16 @@ class ResearchSearchPipeline:
                 if own_date and not 0 <= (now - datetime.fromisoformat(own_date)).total_seconds() <= days * 86400:
                     continue
                 retained.append(replace(page, listed_on=source, publisher_date=own_date or publication.published_at.isoformat()))
-        return hits, retained, timed_out
+        if isinstance(interruption, asyncio.CancelledError):
+            if retained:
+                from core.search.gathered_sources import record_gathered
+
+                try:
+                    record_gathered(query, [*retained, *pages])
+                except (AttributeError, TypeError, ValueError):
+                    logger.warning("Could not retain interrupted publication reads", exc_info=True)
+            raise interruption
+        return hits, retained, isinstance(interruption, TimeoutError)
 
     async def _search_candidates(
         self, queries: Iterable[str], *, num_results: int, recent_days: int = 0, allow_cached: bool = True,

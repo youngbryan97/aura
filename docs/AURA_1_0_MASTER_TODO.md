@@ -925,6 +925,11 @@ providers and the collector binds a directly stated publication date
 to the identified article. The date and fallback controls passed
 offline. Live broad-news completion is open.
 
+A deadline during linked publisher reads preserves articles that
+finished and passed the publication and address checks. A redirected
+result supplies no article evidence in recovery.
+[Search deadline checks](../tests/test_gathered_sources_survive_a_deadline.py)
+
 The current search follow-up preserves the observed publisher date
 through durable answer provenance. A cited page without a publication
 date in the lookup window leaves the original search open. A scoped

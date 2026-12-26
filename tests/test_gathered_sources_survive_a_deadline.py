@@ -183,3 +183,54 @@ async def test_cancellation_keeps_completed_pages_before_the_batch_finishes(monk
         assert page["text"] == "A completed observation." and page["evidence_kind"] == "article_body"
         assert result["chunks"][0]["document_sha256"] == sha256(page["text"].encode()).hexdigest()
         assert result["chunks"][0]["fetched_at"] > 0
+
+
+@pytest.mark.asyncio
+async def test_cancellation_keeps_confirmed_publications_from_a_listed_batch(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from core.search.research_pipeline import ResearchSearchPipeline, SearchHit, SearchPage
+    from core.search.what_a_page_says_of_itself import DatedPublication
+    from interface.routes.chat_desktop_evidence import _recovered_search_result
+
+    pipeline = ResearchSearchPipeline()
+    root = "https://example.org/"
+    index = SearchHit("Field reports", root)
+    date = datetime.now(UTC) - timedelta(hours=4)
+    publications = (
+        DatedPublication("Recent field report", root + "field", date),
+        DatedPublication("Recent field notes", root + "notes", date),
+    )
+    opened = asyncio.Event()
+
+    async def candidates(*args, **kwargs):
+        return [index]
+
+    async def fetch(group, *, completed, **kwargs):
+        if group == [index]:
+            return [SearchPage(root, index.title, "The latest field reports.",
+                               resolved_url=root, publications=publications)]
+        assert {hit.url for hit in group} == {root + "field", root + "notes"}
+        completed[root + "field"] = SearchPage(root + "field", "Field report", "The sediment was measured at six sites.",
+                                             resolved_url=root + "field")
+        completed[root + "notes"] = SearchPage(root + "notes", "Notes", "Unrelated redirected material.",
+                                             resolved_url=root + "other")
+        opened.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(pipeline, "_search_candidates", candidates)
+    monkeypatch.setattr(pipeline, "_fetch_pages", fetch)
+    with gathering_sources():
+        task = asyncio.create_task(pipeline.search(
+            "field sediment", num_results=3, force_refresh=True, retain=False,
+            context={"recent_days": 7, "evidence_only": True, "read_result_pages": True},
+        ))
+        await asyncio.wait_for(opened.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        recovered = _recovered_search_result("field sediment", TimeoutError())
+        pages = recovered["chunks"]
+        assert [page["url"] for page in pages] == [root + "field", root]
+        assert pages[0]["publisher_date"] == date.isoformat() and pages[0]["listed_on"] == root
+        assert pages[0]["text"] == "The sediment was measured at six sites."
