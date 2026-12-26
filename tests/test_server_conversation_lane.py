@@ -20195,6 +20195,28 @@ async def test_desktop_chat_keeps_the_native_floor_receipt_without_a_model_call(
     assert contract["semantic_completion_satisfied"] is True
     assert contract["answer_delivery_proven"] is True
     assert contract["final_text_authorship"] == "native_floor_receipt"
+    assert contract["model_generation_used"] is False
+
+
+@pytest.mark.parametrize("trace, expected", [
+    ({}, None),
+    ({"model_generation_used": "false"}, None),
+    ({"foreground_model_generation_count": 0}, None),
+    ({"model_generation_used": False, "foreground_model_generation_count": 1}, True),
+    ({"model_generation_used": False, "foreground_model_generation_consumed": True}, True),
+    ({"model_generation_used": False, "foreground_model_generation_segment_count": 1}, True),
+    ({"model_generation_used": False, "foreground_model_generation_transaction_count": 1}, True),
+])
+def test_turn_generation_evidence_survives_the_final_reply_path(trace, expected):
+    from core.verify.turn_receipt import recording_turn, record_model_generation, record_response_path
+    from interface.routes.chat_turn_contract import _turn_used_generation
+
+    assert _turn_used_generation(trace) is expected
+    with recording_turn("generation-and-calculation", phases_available=()):
+        record_model_generation()
+        record_response_path("floor_proved", model_generation=False)
+        assert _turn_used_generation({"model_generation_used": False}) is True
+    assert _turn_used_generation({}) is None
 
 
 @pytest.mark.asyncio

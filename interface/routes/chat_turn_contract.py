@@ -720,6 +720,24 @@ def _turn_contract_payload_part_a(
     return single_owner_model_generation_proven
 
 
+def _turn_used_generation(trace: dict[str, Any]) -> bool | None:
+    """Report observed generation even if a later computation supplied the answer."""
+    from core.verify.turn_receipt import current_receipt
+
+    receipt = current_receipt()
+    if receipt is not None and receipt.model_generation:
+        return True
+    if (trace.get("foreground_model_generation_consumed") is True
+            or trace.get("protected_foreground_generation_proven") is True
+            or any(type(trace.get(key)) is int and trace[key] > 0 for key in (
+                "foreground_model_generation_count", "foreground_model_generation_segment_count",
+                "foreground_model_generation_transaction_count",
+            ))):
+        return True
+    stated = trace.get("model_generation_used")
+    return stated if type(stated) is bool else None
+
+
 def _build_live_turn_contract_payload(
     *,
     desktop_required: bool,
@@ -1105,11 +1123,12 @@ def _build_live_turn_contract_payload(
         and not response_authority_kind
     )
     confidence = str(response_confidence or "").strip().lower()
+    model_generation_used = _turn_used_generation(trace)
     qualified_recurrent_path_proven = bool(
         qualified_recurrent_response_path
         and trace.get("qualified_recurrent_path_proven") is True
         and trace.get("qualified_recurrent_succeeded") is True
-        and trace.get("model_generation_used") is False
+        and model_generation_used is False
         and live_mind_generation_required is False
         and isinstance(trace.get("qualified_recurrent_receipt"), dict)
         and bool(trace.get("qualified_recurrent_receipt"))
@@ -1327,6 +1346,7 @@ def _build_live_turn_contract_payload(
         "certification_complete": full_mind_path,
         "full_mind_missing_proofs": missing_proofs,
         "engine_think_invoked": engine_think_invoked,
+        "model_generation_used": model_generation_used,
         "foreground_model_generation_consumed": foreground_model_generation_consumed,
         "foreground_model_generation_count": foreground_model_generation_count,
         "foreground_model_generation_segment_count": foreground_model_generation_segment_count,

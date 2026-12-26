@@ -298,7 +298,13 @@ series once and passes each result to the next tool. The same test
 file checks a standalone calculation over three messages. The first
 two turns collect inputs. The third produces the checked value and
 the delivery journal returns it again without a second calculation.
-Signed verification remains open.
+Signed build `c4364ca55c` returned 47 both ways. It also replayed a
+trial after a clarification and applied a kept measurement rule in
+another session. The compound proof counted one reused component.
+Its public reply contract recorded zero foreground generations and
+omitted the separate model-use flag. The broad news request and its
+follow-up still returned no article.
+[Signed chat results and limits](evidence/SIGNED_TRIAL_TRANSFER_AND_SERIES_2026-12-26.json)
 
 ### December 26 references without an input label
 

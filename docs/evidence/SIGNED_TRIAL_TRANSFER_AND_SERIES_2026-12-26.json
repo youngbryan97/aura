@@ -1,0 +1,248 @@
+{
+  "local_date": "2026-12-26",
+  "scope": "Constructed cases over desktop chat HTTP on one Mac, with a signed launcher. No scored items. The tests inspect reply data. They do not verify native window rendering.",
+  "commit": "c4364ca55c2f37919ee1042a09dafc9664517592",
+  "launch_mode": "signed_app",
+  "shell_sha256": "406687776e895832313c047645bb2da8bc398097a19f65effa255bf46d64b318",
+  "codesign_deep_strict": true,
+  "matched_manifest": [
+    "commit_sha",
+    "workspace_state_sha256",
+    "shell_assets_sha256"
+  ],
+  "health_after": {
+    "vault": "ready",
+    "proof_blockers": [],
+    "conversation_ready": true,
+    "certification_ready": true,
+    "integrity_blockers": []
+  },
+  "delivery_check": "All 25 requests returned HTTP 200. For each key the same session returned the same response field and a different test session received HTTP 404. For the two runtime questions the response is empty. The client checked missing fields on the initial POST, not on readback.",
+  "cases": [
+    {
+      "case": "source",
+      "request_sha256": "e8264c378a39d0ea87d239e544d5327ed68bed98e3a05f148c1b2ff604416693",
+      "response_sha256": "3a07e6ec03b31ca136df5e03ded318f66f4779d0d1a4eb7dee686876ef3e8208",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "transfer",
+      "request_sha256": "671b4702ab04217d79ec8e6664e851d448157a2bba8249a7b7f1c6354bd9161d",
+      "response_sha256": "72031a76171f36d496e73178556be486376403641a9796398072ffc1613d2311",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "source-again",
+      "request_sha256": "e8264c378a39d0ea87d239e544d5327ed68bed98e3a05f148c1b2ff604416693",
+      "response_sha256": "3a07e6ec03b31ca136df5e03ded318f66f4779d0d1a4eb7dee686876ef3e8208",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "incomplete",
+      "request_sha256": "c1a454079c81f28cf19443c963aeeeeaea1ceb6c218388f8b68bd83c9fc141e2",
+      "response_sha256": "d298e73ea70eab19f4242aa0428f002ddadada30ac0f32cc29a30dfbb27f0419",
+      "route": "native_problem_unresolved",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "complete-by-shorthand",
+      "request_sha256": "a7d05808be96678d6ae2b9bc61e607fe1fe52d8b880f5813f9be672e5bbd32eb",
+      "response_sha256": "5b329d619d78f98d2962630abfb8137aad03d347f4e00b7d1a42fa08fdd0e4cb",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "ambiguous",
+      "request_sha256": "a6ac45f09909e8b1ed27ce15d5ee212e93599c53f0561e03842f82761e122b3d",
+      "response_sha256": "5523d4c44425d70fb325dcee62c4516b33f15636e36615ca292eabbf17dc817d",
+      "route": "native_problem_unresolved",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "explain-entry",
+      "request_sha256": "04892cc805fda4fe2876b61708a6d1f7fc663f63c7b850591200d547448287f0",
+      "response_sha256": "d848bc63ce5b9171750b4423ecdf6d1ddc7ceb154a8ffe04da6aca6e44b5a452",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "transfer-after-explanation",
+      "request_sha256": "e53c7ebeeea98d632c375ebaf9db5dc12d6eb78d22c3f1e3594207121798a4f7",
+      "response_sha256": "d298e73ea70eab19f4242aa0428f002ddadada30ac0f32cc29a30dfbb27f0419",
+      "route": "native_problem_unresolved",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "complete-transfer",
+      "request_sha256": "7a1703a3893b5ce2a596e9dcf90bd0f279b22b0da2c0bc780c2102dbd847613d",
+      "response_sha256": "5b329d619d78f98d2962630abfb8137aad03d347f4e00b7d1a42fa08fdd0e4cb",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "continuous",
+      "request_sha256": "f6b508f4b37710537b2d15bceb3d178cc5b9bb52524f07596d452adb7b67373a",
+      "response_sha256": "778438643ec4d0729c049bf5fede1bc7bdeba05b4619b6b8b10bf33fc9962542",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "reordered",
+      "request_sha256": "0704e8004bf15242e488a7e06a05375e45db35d8c1c6e87910d929159c1dbe96",
+      "response_sha256": "14729e8eb75d7302189cb06821720cdf6ac25ae52106f72fecece7d025bff942",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "keep",
+      "request_sha256": "d552f07f89f9c3e3be391df74c89dfd13a0182a949e955048af6d98ef18dfb0f",
+      "response_sha256": "c4e6be07c2778294c27cdbb1962ed90e8f1a1fa2cf2b747d7e6de80e5957915e",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "reapply",
+      "request_sha256": "78ed3c17921c8b6dd80d2a6c89284255c90a54fef57df93ea15f09e91abab7bd",
+      "response_sha256": "af7b678509a1577264b748a369c9b72b1ddab60db26df5c3df73bd41535f8794",
+      "route": "native_problem_checked",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "compose",
+      "request_sha256": "efc33612b6e59bbf7aef344436b22fcdb38c83a3b2da8102ea3c66d31ec0818b",
+      "response_sha256": "d328f5eed33b81a5dacb1a5106335b0a99a283024bf992a6cb4a84c11b966d78",
+      "route": "bound_operation_group_observed",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "request",
+      "request_sha256": "bdf64dda109741adda82a4664b5c8f7c227072446baefbeb62154596f043cc78",
+      "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "route": "operation_arguments_open",
+      "model_generation_used": null,
+      "semantic_completion_satisfied": null,
+      "missing": [
+        "readings",
+        "weights"
+      ]
+    },
+    {
+      "case": "give-readings",
+      "request_sha256": "16e4c669db27fe46873eaa127b6638faa0d3ac19437cd59c4b6ef71e77724181",
+      "response_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "route": "operation_arguments_open",
+      "model_generation_used": null,
+      "semantic_completion_satisfied": null,
+      "missing": [
+        "weights"
+      ]
+    },
+    {
+      "case": "give-weights",
+      "request_sha256": "03471bd964c07d26948fc1051bce8e3efddf59203ab1319bb72ed04cc8fd07db",
+      "response_sha256": "31489056e0916d59fe3add79e63f095af3ffb81604691f21cad442a85c7be617",
+      "route": "bound_operation_observed",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "renamed-product",
+      "request_sha256": "cf05d11138cb4bbe2bed02b315dfddfeb20022167a1f4e242427b16a089c7011",
+      "response_sha256": "8b522340536463a5784ffaa6da9fc1a1db1729ecdb1c001845f676400b262193",
+      "route": "floor_proved",
+      "model_generation_used": null,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "workshop",
+      "request_sha256": "f8da132230686377d9993881015de607c76ed2b066d39c9e484623a4295a0e71",
+      "response_sha256": "8b7fd12f6b4f142b366d5458ccbb4e7d292de5bc964f3ff8970cf5778723b91b",
+      "route": "checked_composite_calculation",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "scale",
+      "request_sha256": "d174454ad47f6fad2c19d09c769ab1e5479cfa8d369651e40962122afb6466d5",
+      "response_sha256": "0a243778725d692502091ba8985311394f2ff447b5397f57fb40cce338c8cee6",
+      "route": "checked_scale_diagram",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "orbit",
+      "request_sha256": "b2e6929913eaca5fa750d764159d3d6baf51323156a8cc6e1b5d8e1b3c2ba71d",
+      "response_sha256": "f8263c447d56db3401884878f29adc7f954f9061b765cf2d0d80cf5f6d7db694",
+      "route": "checked_scale_diagram",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": true
+    },
+    {
+      "case": "news",
+      "request_sha256": "3d0b5ff208d322137e9b49d769172cec9e3705f70fb91354bdafdace7b08933c",
+      "response_sha256": "8f56ac30e61ffb725a77dd818282372eb4756fa3fb385af9925ec1b46a581491",
+      "route": "supporting_evidence_delivered",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "news-followup",
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "response_sha256": "31cdc5dd47e14c55b93490acd48ae952c817e7b0489c46f86e45adb8525112b1",
+      "route": "supporting_evidence_delivered",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "publisher-search",
+      "request_sha256": "ce3ae5d7c8b0d1d265d64f98158a7e2645ee7f77b66d63d845dd78d0d18d0948",
+      "response_sha256": "2e93744f8e8503189fe379291ece42da4aa906fc3206277008c06ef0c357d6be",
+      "route": "bound_inquiry_partial",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    },
+    {
+      "case": "publisher-followup",
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "response_sha256": "2e93744f8e8503189fe379291ece42da4aa906fc3206277008c06ef0c357d6be",
+      "route": "bound_inquiry_delivery_replayed",
+      "model_generation_used": false,
+      "semantic_completion_satisfied": false
+    }
+  ],
+  "checks": {
+    "trials": "The first ten turns include one request to translate a record, two missing observations and their replies. A new vocabulary used the earlier order after local confirmation. These examples use one wording per transfer.",
+    "learning": "A rule fitted to reports with two sentence orders predicted 3. After an explicit request to keep it, a different session under the same owner got 7. The new outcome was not observed.",
+    "calculation": "**1. Consecutive differences**\n\n[5, -4, 9]\n\n**2. Cumulative totals**\n\n[5, 1, 10]\n\n**3. Weighted sum**\n\n47",
+    "clarification": "The final answer was 47 after readings and weights were provided separately with explicit reply keys.",
+    "floor": {
+      "value": 10,
+      "unique_components": 1,
+      "reused": 1,
+      "complete_sequences": 7776,
+      "authority": "native_floor_receipt",
+      "foreground_generation_count": 0,
+      "limitation": "The client expected model_generation_used. This build omitted that field on the Floor path. The recorded contract and arithmetic were checked separately."
+    },
+    "workshop": "With 2 of the original 4 left, the total would be 12 to 20 metres. The total isn't guaranteed to be at least 15 metres. If each item measures 6 metres, any choice leaves 12 metres.\n\nPack the 2 remaining rolls so each can be taken out separately. Label each with its measured amount in metres. Choose packaging to fit the actual rolls.\n\nThis assumes the remaining items stay available within their stated ranges.",
+    "diagrams": "Two inline equal-scale plot specifications with radii 6371 and 1737.4. The second placed the second centre at 384400 and reported 108 Moon diameters between surfaces.",
+    "news": "The broad question and follow-up dispatched the same search. Neither delivered an article. A direct request found zero publisher-dated entries within seven days. Its follow-up repeated the same partial answer. No successful current news result was verified."
+  }
+}
