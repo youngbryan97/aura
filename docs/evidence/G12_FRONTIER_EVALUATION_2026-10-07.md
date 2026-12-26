@@ -604,8 +604,8 @@ at `e387d3919`, seven of the first 42 had broken a second time by 20:33, for the
 | 1, IFBench, both times | the question asks for a stretch of its own words to be copied. Her copy was refused because no word in it was new, and then because it ended in the middle of a sentence | the check knows an order to copy, and a copy ends where it was told to |
 
 There are seven mends: these six, and one to a check that read "one-word names" as a call for the word "names" and would have cost two of the three
-replies another round. The last of them is the commit "fix(chat): how many sentences does not say how much room they take". It is called the last mend
-below, and the record of each answer gives the hash of the commit it was given at. The other 58 broken questions had begun to be asked again at
+replies another round. The last of them is `36e401e3f`, "fix(chat): how many sentences does not say how much room they take". It is called the last
+mend below, and the record of each answer gives the hash of the commit it was given at. The other 58 broken questions had begun to be asked again at
 `e387d3919` by then, and they stay there. The one of MMLU-Pro is asked again at the last mend, together with any that breaks a second time, after her
 model alone has been asked IFBench and BBEH Mini. Where a question breaks there too, what broke it is mended and written here before it is asked again.
 
