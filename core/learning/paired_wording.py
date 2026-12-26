@@ -74,7 +74,10 @@ class LearnedWording:
         values = {}
         for index, role, expected in self.bindings:
             kind, label = _reading(parts[index])
-            if kind != expected:
+            if expected == "inventory":
+                if label not in self.names:
+                    raise ValueError("The record has an unknown name.")
+            elif kind != expected:
                 raise ValueError("The representation of one slot changed.")
             values[role] = label
         return values

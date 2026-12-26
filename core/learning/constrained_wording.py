@@ -3,9 +3,37 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from itertools import permutations
 
 from core.learning.paired_wording import LearnedWording, _parts, _reading
+
+
+_Table = tuple[tuple[str, ...], frozenset[tuple[str, ...]]]
+
+
+def _fits(event: dict[str, str], tables: tuple[_Table, ...]) -> bool:
+    return all(tuple(event[key] for key in keys) in rows for keys, rows in tables)
+
+
+@dataclass(frozen=True)
+class RecordWordings:
+    """Read each new record with exactly one previously checked field order."""
+
+    forms: tuple[LearnedWording, ...]
+    tables: tuple[_Table, ...]
+
+    def read(self, phrase: str) -> dict[str, str]:
+        matches = []
+        for form in self.forms:
+            try:
+                row = form.read(phrase)
+            except ValueError:
+                continue
+            matches.append(row)
+        if len(matches) != 1 or not _fits(matches[0], self.tables):
+            raise ValueError("The record needs one established wording and a legal combination of labels.")
+        return matches[0]
 
 
 def infer_record_fields(
@@ -13,7 +41,19 @@ def infer_record_fields(
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
     records: Sequence[str],
 ) -> LearnedWording:
-    """Infer a single field order from the first two records, then try to falsify it.
+    """Require one wording throughout a homogeneous batch."""
+    forms = infer_record_wordings(domains, relations, records).forms
+    if len(forms) != 1:
+        raise ValueError("The records use different wording.")
+    return forms[0]
+
+
+def infer_record_wordings(
+    domains: Mapping[str, Collection[str]],
+    relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
+    records: Sequence[str],
+) -> RecordWordings:
+    """Infer each field order from its first two records, then try to falsify it.
 
     Each name occupies an unambiguous or quoted span, each role occurs once, and
     everything else must repeat verbatim. The constraints originate outside
@@ -35,50 +75,60 @@ def infer_record_fields(
             raise ValueError("The constraints must relate known fields and values.")
         tables[keys] = frozenset(rows)
 
-    def fits(event: dict[str, str]) -> bool:
-        return (all(value in fields[role] for role, value in event.items())
-                and all(tuple(event[key] for key in keys) in rows for keys, rows in tables.items()))
+    domains_as_tables = tuple(((role,), frozenset((v,) for v in values)) for role, values in fields.items())
+    constraints = domains_as_tables + tuple(tables.items())
 
-    def split(phrase: str) -> tuple[tuple[str | None, ...], tuple[tuple[int, str], ...], tuple[str, ...]]:
+    def split(phrase: str) -> tuple[tuple[str | None, ...], tuple[str, ...]]:
         words: list[str | None] = []
-        slots = []
         values = []
-        for index, token in enumerate(_parts(phrase, known)):
+        for token in _parts(phrase, known):
             if token[0] in {'"', '“'} or token in known:
-                kind, value = _reading(token)
+                _, value = _reading(token)
                 if value not in known:
                     raise ValueError("The record has an unknown name.")
-                slots.append((index, kind))
                 values.append(value)
                 words.append(None)
             else:
                 words.append(token)
-        if len(slots) != len(fields):
+        if len(values) != len(fields):
             raise ValueError("The record must name each field exactly once.")
-        return tuple(words), tuple(slots), tuple(values)
+        return tuple(words), tuple(values)
 
-    literals, slots, first = split(records[0])
-    frame, shape, second = split(records[1])
-    if frame != literals or shape != slots or first == second:
-        raise ValueError("Expected two distinct records with the same wording.")
-    # At most 6! orders. Never discard an alternative because it gives
-    # an inconvenient answer to the eventual question.
-    order = None
-    for candidate in permutations(fields):
-        if all(fits(dict(zip(candidate, row, strict=True))) for row in (first, second)):
-            if order is not None:
-                raise ValueError("More than one field order satisfies the constraints.")
-            order = candidate
-    if order is None:
-        raise ValueError("No order satisfies the constraints.")
-    wording = LearnedWording(literals, tuple(
-        (index, role, kind) for (index, kind), role in zip(slots, order, strict=True)
-    ), known)
-    wording.require_asserted()
-    for index, phrase in enumerate(records[2:], start=2):
-        event = wording.read(phrase)
-        if index == 2 and tuple(event[role] for role in order) in (first, second):
-            raise ValueError("The check must be a separate record.")
-        if not fits(event):
-            raise ValueError("A later record contradicts the inferred order.")
-    return wording
+    # Partition by the literal surface alone. No labels, position in the log,
+    # outcome or fit to a proposed order can decide group membership.
+    groups = {}
+    for phrase in records:
+        literals, values = split(phrase)
+        groups.setdefault(literals, []).append(values)
+    forms = []
+    earlier = set()
+    for literals, rows in groups.items():
+        if len(rows) < 3 or len(set(rows[:3])) != 3:
+            raise ValueError("Each wording needs two distinct records and a separate check.")
+        # At most 6! orders. No other group can resolve a tie.
+        order = None
+        for candidate in permutations(fields):
+            if all(_fits(dict(zip(candidate, row, strict=True)), constraints) for row in rows[:2]):
+                if order is not None:
+                    raise ValueError("More than one field order satisfies the constraints.")
+                order = candidate
+        if order is None:
+            raise ValueError("No order satisfies the constraints.")
+        # With independently named values, quotes mark a boundary only.
+        # Paired induction without inventories still preserves the notation.
+        slots = (index for index, word in enumerate(literals) if word is None)
+        wording = LearnedWording(literals, tuple(
+            (index, role, "inventory") for index, role in zip(slots, order, strict=True)
+        ), known)
+        wording.require_asserted()
+        events = set()
+        for values in rows:
+            event = dict(zip(order, values, strict=True))
+            if not _fits(event, constraints):
+                raise ValueError("A later record contradicts the inferred order.")
+            events.add(tuple(event[role] for role in fields))
+        if events & earlier:
+            raise ValueError("Restating the same event cannot support another wording.")
+        earlier.update(events)
+        forms.append(wording)
+    return RecordWordings(tuple(forms), constraints)

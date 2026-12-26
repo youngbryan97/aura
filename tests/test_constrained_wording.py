@@ -1,6 +1,6 @@
 """Induction without translations. The request supplies no field order."""
 
-from itertools import permutations, product
+from itertools import combinations, permutations, product
 
 import pytest
 
@@ -172,3 +172,85 @@ def test_enumerate_all_512_joint_constraints_against_an_independent_oracle():
             actual = None
         assert actual == expected
     assert accepted == 112
+
+
+MIXED = (
+    'At “in tray” I could only “cut” or “discard”. At “cut sheet” I could only “mark”. '
+    'At “lined” I could only “fold”. At “packet” I could only “tie” or “undo”. '
+    'At “tagged” I could only “put away”. At “out tray” the trial ended. At “bin” the trial ended. '
+    'My trial notes: “cut sheet” off in tray w/ cut. mark @ “cut sheet” got lined. '
+    'packet off lined w/ fold. discard @ in tray got bin. '
+    'tagged off packet w/ tie. undo @ packet got lined. '
+    'Can I guarantee reaching “out tray” from “in tray”?'
+)
+
+
+@pytest.mark.parametrize("answer", ["out tray off tagged w/ put away.", "put away @ tagged got out tray."])
+def test_independently_checked_wordings_can_complete_the_same_policy(answer):
+    spec, why = decode_account(MIXED)
+    assert "2 recurring wordings" in why and "after, before, action / action, before, after" in why
+    assert [row.action for row in spec.observations] == ["cut", "mark", "fold", "discard", "tie", "undo"]
+    gap = settle_transition_account({"text": MIXED})[3]["next_observation"]
+    assert learned_trial_reply(answer, gap, MIXED) == answer
+    assert learned_trial_reply("tagged goes out tray by put away.", gap, MIXED) is None
+    source = {"text": MIXED + " " + answer}
+    result = settle_transition_account(source)
+    assert result[3]["status"] == "proved" and "guarantees reaching" in result[1]
+    assert passes_required_replay("finite transition account", source, result)
+    assert not passes_required_replay("finite transition account", {"text": MIXED}, result)
+
+
+@pytest.mark.parametrize("replacement", [
+    "", "tie @ packet got tagged.", "mark @ “cut sheet” got lined.",
+    "undo @ in tray got lined.", "undo @ packet maybe got lined.", "undo @ packet got unknown.",
+])
+def test_missing_recycled_or_inconsistent_check_blocks_the_whole_mixed_log(replacement):
+    assert decode_account(MIXED.replace("undo @ packet got lined.", replacement)) is None
+
+
+def test_a_second_wording_cannot_lend_the_first_its_field_order():
+    from core.learning.constrained_wording import infer_record_wordings
+
+    # The final line of the first form would break its tie. It cannot be
+    # used to select the order, even if the other form uses that order.
+    roles = {"source": {"a", "b", "c", "d", "e", "f"}, "sink": {"b", "c", "g", "h", "i", "j"}}
+    with pytest.raises(ValueError, match="More than one"):
+        infer_record_wordings(roles, {}, ["a + g", "b : c", "d + h", "c : b", "e + i", "f : j"])
+
+
+def test_a_shorter_control_name_inside_a_state_still_requires_boundaries():
+    ambiguous = MIXED.replace("“cut sheet” off", "cut sheet off").replace("@ “cut sheet”", "@ cut sheet")
+    assert decode_account(ambiguous) is None
+    assert decode_account(ambiguous.replace("cut sheet", "loose sheet")) is not None
+
+
+def test_every_interleaving_and_pair_of_field_orders_against_the_source_events():
+    stages = ["dry room", "scale", "lamp stand", "clamp", "filling bench", "heat box", "exit"]
+    operations = ["weigh", "read value", "lock", "release lever", "fill", "seal"]
+    events = list(zip(stages[:-1], operations, stages[1:], strict=True))
+    intro = "".join(f'At “{s}” I could only “{a}”. ' for s, a, _ in events)
+    intro += 'At “exit” the trial ended. My trial notes: '
+    question = ' Can I guarantee reaching “exit” from “dry room”?'
+    for one, two in product(permutations(range(3)), repeat=2):
+        for first_group in combinations(range(6), 3):
+            rows = []
+            for index, event in enumerate(events):
+                pattern, order = ("oil: {} << {} with {}.", one) if index in first_group else ("{} dubbed {} // {}.", two)
+                rows.append(pattern.format(*(event[i] for i in order)))
+            spec, _ = decode_account(intro + " ".join(rows) + question)
+            assert [(r.before, r.action, r.after) for r in spec.observations] == events
+            # The final record is always a check, whichever group it belongs to.
+            rows[-1] = rows[-1].replace("seal", "weigh")
+            assert decode_account(intro + " ".join(rows) + question) is None
+
+
+def test_a_previously_checked_reader_still_requires_legal_field_combinations():
+    from core.learning.constrained_wording import infer_record_wordings
+
+    fields = {"from": {"Oak", "Ash", "Elm"}, "to": {"Roof", "Pier", "Gate"}}
+    pairs = {("from", "to"): {("Oak", "Roof"), ("Ash", "Pier"), ("Elm", "Gate")}}
+    reader = infer_record_wordings(fields, pairs, ["Oak to Roof", "Ash to Pier", "Elm to Gate"])
+    assert reader.read("Ash to Pier") == {"from": "Ash", "to": "Pier"}
+    for phrase in ("Ash to Roof", "Roof to Ash", "Elm to Lake"):
+        with pytest.raises(ValueError):
+            reader.read(phrase)

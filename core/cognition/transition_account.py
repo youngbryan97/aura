@@ -17,7 +17,10 @@ from core.cognition.finite_trace_model import (
 from core.language.typography import quotation_spans
 
 if TYPE_CHECKING:
+    from core.learning.constrained_wording import RecordWordings
     from core.learning.paired_wording import LearnedWording
+
+    TrialReading = LearnedWording | RecordWordings
 
 _QUOTE = r'(?:"[^"\r\n]{1,96}"|“[^”\r\n]{1,96}”)'
 _SEPARATOR = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
@@ -207,8 +210,8 @@ def _sentences(text: str) -> tuple[str, ...]:
 
 def _logged_wording(
     inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
-) -> LearnedWording:
-    from core.learning.constrained_wording import infer_record_fields
+) -> RecordWordings:
+    from core.learning.constrained_wording import infer_record_wordings
 
     choices: dict[str, set[str]] = {}
     for inventory in inventories:
@@ -216,7 +219,7 @@ def _logged_wording(
         if state in stopped or len(actions) != len(inventory.actions) or choices.setdefault(state, actions) != actions:
             raise ValueError("The control inventories disagree.")
     legal = {(place, action) for place, actions in choices.items() for action in actions}
-    return infer_record_fields(
+    return infer_record_wordings(
         {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped},
         {("before", "action"): legal}, records,
     )
@@ -224,7 +227,7 @@ def _logged_wording(
 
 def _read_trials(
     sentences: tuple[str, ...], *, start: str, goal: str,
-) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     from core.learning.paired_wording import learn_wording
 
     names = set()
@@ -282,9 +285,18 @@ def _read_trials(
             if examples or start not in stopped | {item.state for item in inventories}:
                 return None
             wording = _logged_wording(inventories, stopped, unknown)
-            explanation = ("I assumed each log entry describes one trial in the same order. "
-                           "Only one order fits the available controls in the first two entries. "
-                           "I checked that order against the remaining entries. ")
+            orders = [", ".join(role for _, role, _ in form.bindings) for form in wording.forms]
+            if len(orders) == 1:
+                explanation = (f"The fields give {orders[0]}, in that order. "
+                               "I assumed each log entry describes one trial in the same order. "
+                               "Only one order fits the available controls in the first two entries. "
+                               "I checked that order against the remaining entries. ")
+            else:
+                listed = " / ".join(orders)
+                explanation = (f"I found {len(orders)} recurring wordings. In order of first appearance, "
+                               f"their fields are {listed}. I assumed one trial per entry. "
+                               "For each wording only one order fits the available controls in its "
+                               "first two entries. I checked it against the remaining entries. ")
         elif examples:
             inventory_names = stopped | {item.state for item in inventories} | {
                 action for item in inventories for action in item.actions
@@ -314,9 +326,9 @@ def _read_trials(
             if trial.before not in names or trial.after not in names or trial.action not in controls:
                 return None
             observed.append(trial)
-        order = ", ".join(role for _, role, _ in wording.bindings)
-        subject = "fields" if log else "changing words"
-        explanation = f"The {subject} give {order}, in that order. " + explanation
+        if not log:
+            order = ", ".join(role for _, role, _ in wording.bindings)
+            explanation = f"The changing words give {order}, in that order. " + explanation
     if not observed:
         return None
     # Being asked to reach a label cannot supply an observation of a
@@ -343,7 +355,7 @@ def decode_account(text: str) -> tuple[FiniteTraceSpec, str] | None:
     return (parsed[0], parsed[1]) if parsed else None
 
 
-def _decode_account(text: str) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
+def _decode_account(text: str) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
     sentences = _sentences(text.strip())

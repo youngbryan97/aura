@@ -143,6 +143,16 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert 'An optimal first action is "arm".' in result["response"]
     assert seen == [1, 2, 1, 1, 2, 1]
 
+    from tests.test_constrained_wording import MIXED
+
+    session = uuid4().hex
+    pending = await ask(MIXED, session)
+    assert pending["status"] == "native_problem_unresolved" and "'put away' at 'tagged'" in pending["response"]
+    result = await ask("put away @ tagged got out tray.", session)
+    assert result["status"] == "native_problem_checked" and "2 recurring wordings" in result["response"]
+    assert 'An optimal first action is "cut".' in result["response"]
+    assert seen == [1, 2, 1, 1, 2, 1, 1]
+
 
 @pytest.mark.parametrize("kind", ["observe", "observe_outcome"])
 def test_learned_trial_reply_uses_the_requested_source_and_action(kind):

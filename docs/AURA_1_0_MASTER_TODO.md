@@ -163,7 +163,17 @@ record or a reply when an independent inventory gives the exact name.
 It preserves the same boundaries while checking paired or reordered
 records. Overlapping names need explicit quotes. A state mentioned
 only in a question cannot supply a missing label for an observation.
-The reader still requires a stable wording between the labels.
+For a trial log with complete inventories, several recurring wordings
+can occur in the same account. Aura groups entries by the words and
+punctuation between their labels. Each group must establish its own
+field order from two entries and pass a distinct third check. Restating
+the same event across groups, a tie, or an unrecognised line leaves
+the question open. A reply can use either checked form. The comparison
+on 720 constructed logs covered all interleavings of two three-entry
+forms and all field orders. The previous reader declined every log.
+The new reader recovered the six source events in each case and
+rejected all 720 logs with a disallowed final control. These cases
+vary structure within a single constructed task.
 [Paired records](../tests/test_paired_wording.py) ·
 [Separate accounts](../tests/test_parallel_wording.py)
 
