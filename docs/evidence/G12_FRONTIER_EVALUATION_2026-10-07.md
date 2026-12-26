@@ -352,6 +352,8 @@ same copy of the grader (`1c40f0c`). It gave the same marks four times out of fo
 3. The whole of her, on the questions she was asked before.
 4. Her model alone, on the rest of BBEH Mini.
 
+The last section of this page changes 3 and 4, before any score was worked out.
+
 No score is worked out until 1 and 2 have both ended. The numbers above were settled before the first question was asked. If some of
 3 or 4 is still open when the scores are published, it is asked later, and this page will say what it was.
 
@@ -586,3 +588,48 @@ been answered. It also says how many questions were asked again and how often. H
 
 The runner no longer lets the host cool between two questions. It did so before three questions of BBEH, and that cost more time than it won.
 Since 04:33 on 25 December it asks one after another. The wait she is told still follows how fast she has been writing.
+
+### What broke in MMLU-Pro and a second time, and the commit for what breaks from here on
+
+*Written on 25 December, before any score of this run was worked out.* MMLU-Pro ended with 1 broken reply of 60. Of the questions asked again
+at `e387d3919`, seven of the first 42 had broken a second time by 20:33, for the reasons in the other lines.
+
+| replies | what broke it | mend |
+|---|---|---|
+| 1 | the reply said "proceeding", an everyday word in a question of law. `PROCEEDING` is also a name in her own code, and a check that keeps such names out of her replies read them without regard to upper and lower case. The whole answer was thrown away | the check knows a name only in the case it is written in |
+| 3, IFBench, the second time | she had ended the reply herself. The question asked for at least so many of a thing, which a check could not count, and it called that part missing. She was asked for it three or four more times, each time what she wrote was set aside because the reply already answers the part, and the reply went out with the record of the last of these, which had been cut off | the check says that it cannot tell, what is set aside is not asked for again, and the reply keeps its own record |
+| 1, IFBench, both times | the question asks for a yes or a no, and a phrase with a comma stands before it, as in "In winter, is the bridge closed?". A check read it for no such question and refused her one-word answer as too short, twice, and a sentence of a smaller model went out in its place | the check reads the question for what it is |
+| 1, IFBench, the second time | she shut herself down while she was answering. The Mac had put its clock forward by 0.07 seconds that afternoon, and the library she asks when a process began then gave a time one whole second later for every process. She took her own process for one that had ended | she reads the time that the system wrote down when the process began |
+| 1, IFBench, both times | three sentences were asked for, and she was held to 288 tokens for them. They had to be worked out first, so the reply was cut. It went on in pieces of the same 288 tokens, 34 of them on 25 December, and never ended | more than one sentence sets no limit on her room, and a reply that was cut at a limit does not go on under it |
+| 1, IFBench, both times | the question asks for a stretch of its own words to be copied. Her copy was refused because no word in it was new, and then because it ended in the middle of a sentence | the check knows an order to copy, and a copy ends where it was told to |
+
+There are seven mends: these six, and one to a check that read "one-word names" as a call for the word "names" and would have cost two of the three
+replies another round. The last of them is the commit "fix(chat): how many sentences does not say how much room they take". It is called the last mend
+below, and the record of each answer gives the hash of the commit it was given at. The other 58 broken questions had begun to be asked again at
+`e387d3919` by then, and they stay there. The one of MMLU-Pro is asked again at the last mend, together with any that breaks a second time, after her
+model alone has been asked IFBench and BBEH Mini. Where a question breaks there too, what broke it is mended and written here before it is asked again.
+
+### What is added where the time allows, and what waits
+
+*Written on 25 December, before any score of this run was worked out.* The report has a date, 27 December. What is left of the time
+goes to questions she has never been asked. The order from here on is:
+
+1. The 58 questions that had broken before MMLU-Pro are asked again, as said above.
+2. Her model alone, on IFBench and on the 115 questions of BBEH Mini that the whole of her was asked.
+3. Her model alone, on the same 40 questions of MuSR, 60 of MMLU-Pro and 300 of SimpleQA that the whole of her was asked. It is asked as it is
+   asked BBEH Mini: the question as its only message, private reasoning on, one greedy decode, no tools.
+4. MMLU-Pro from its 61st question to its 120th and MuSR from its 41st to its 80th, in the order that drew the first ones. The whole of her answers them at
+   the last mend, and her model alone answers the same ones.
+5. The whole of her, on the 24 planning puzzles and the 200 questions of SimpleQA that she was asked before.
+6. GPQA Diamond, which is new here: the first 100 of its 198 questions in an order drawn the same way, for the whole of her at the last mend and then for her model
+   alone, and then the other 98. The wording, the order of the options and the reading of the answer are those of OpenAI's simple-evals (its option
+   order for one pass, `random.Random(0)`). A second reading that also takes a letter in bold is given beside it, as for MuSR and MMLU-Pro. The file's SHA-256 is
+   `41d1213cd7a4998605a26c2798500652572007161b3a92817ba46b35befcd305`. Its authors ask that the questions are kept off the open web, so they
+   are not in the published answers.
+
+The clock ends this, never a score. No question is begun after 14:00 PST on 27 December, and nothing is marked before the last one is answered. A set
+that was begun counts with every question asked of it, and the report says how many that is. Where a set grew, the score of its first 60 or 40
+questions is given too.
+
+Three things wait until after the report: the 40 questions of MuSR, 139 of MMLU-Pro and 26 of MATH-500 and BBEH Mini that she was asked before, the
+rest of BBEH Mini for her model alone, and a second asking on a newer version.
