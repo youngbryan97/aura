@@ -39,6 +39,49 @@ def test_exact_assertion_reaches_a_question_bound_answer_from_independent_passag
     assert all(row.excerpt == CLAIM + "." and row.read_on == TODAY for row in answer.readings)
 
 
+def test_reopened_passage_verdict_requires_its_original_deciding_observations(monkeypatch):
+    from dataclasses import asdict, replace
+    import json
+    from types import SimpleNamespace
+
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    primary, reference = independent_readings()
+    reference = replace(reference, related_urls=("https://britannica.com/old-address",))
+    answer = checked_passage_answer(CLAIM, (primary, reference))
+    assert answer is not None
+    restored = AnswerEvidence.of(json.loads(json.dumps(asdict(answer))))
+    assert restored.matches(CLAIM)
+    first, second = restored.readings
+    for edited in (
+        replace(restored, answer="The investigation is complete."),
+        replace(restored, valid_on=""),
+        replace(restored, claim_value="refuted"),
+        replace(restored, candidate="aluminium"),
+        replace(restored, readings=(first,)),
+        replace(restored, readings=(first, first)),
+        replace(restored, readings=(replace(first, digest="e" * 64), second)),
+        replace(restored, readings=(first, replace(second, address="https://www.loc.gov/copper"))),
+        replace(restored, readings=(replace(first, excerpt="Copper melted."), second)),
+        replace(restored, readings=(replace(first, artifact=None), second)),
+        replace(restored, readings=(replace(first, artifact=None), replace(second, artifact=None))),
+        replace(restored, readings=(replace(first, artifact={**first.artifact, "identity": "bad"}), second)),
+        replace(restored, readings=(replace(first, address=None), second)),
+    ):
+        assert not edited.matches(CLAIM)
+
+    # A later observation links the two old addresses to a single publication.
+    bridge = verified.Attestation(
+        "https://example.org/archive", verified.INCONCLUSIVE, "", TODAY,
+        verified.source_text_digest("Earlier editions"), canonical_url=PRIMARY,
+        related_urls=("https://britannica.com/old-address",),
+    )
+    fact = verified.Fact(CLAIM, [bridge])
+    monkeypatch.setattr(verified, "her_verified_facts", lambda: SimpleNamespace(get=lambda _: fact))
+    assert checked_passage_answer(CLAIM, (primary, reference)) is None
+    assert not restored.matches(CLAIM)
+
+
 @pytest.mark.parametrize("label", [
     "Whether copper conducts electricity", "Does copper conduct electricity?", "Copper conductivity",
     "If copper conducts electricity", "Copper might conduct electricity", "It conducts electricity",

@@ -186,22 +186,30 @@ def definitions_in(text: str, head: Any, words: Sequence[Any], qualifier: Sequen
     return [(said.noun, sentence) for said, sentence in said_of_it(text, head, words, qualifier) if said.verb == "be"]
 
 
-def _says_the_qualifier(text: str, qualifier: Sequence[Any]) -> bool:
+def _sense_words(text: str, qualifier: Sequence[Any]) -> tuple[str, ...] | None:
+    """Keep the actual words that qualify this name, even from outside the deciding sentence."""
     if not qualifier:
-        return True
+        return ()
     from core.language.english_grammar import parse
 
     page = parse(" ".join(str(text or "")[:_READ].split()))
     if page is None:
-        return False
-    said = set().union(*(_keys(t) for t in page)) if len(page) else set()
-    return all(_keys(word) & said for word in qualifier)
+        return None
+    words = [(_keys(token), token.text) for token in page]
+    evidence = []
+    for term in qualifier:
+        keys = _keys(term)
+        witness = next((text for forms, text in words if forms & keys), None)
+        if witness is None:
+            return None
+        evidence.append(witness)
+    return tuple(evidence)
 
 
 def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
     """What two independent sources both say of the thing a bare name asks about: what it is, and failing that what it
     does or what is done with it. None where the question is not a bare name, or no two say one thing."""
-    from core.epistemics.checked_answer import AnswerEvidence, Reading, publication_text
+    from core.epistemics.checked_answer import AnswerEvidence, _publication_reading, publication_text
     from core.epistemics.what_she_has_verified import (
         INCONCLUSIVE,
         SUPPORTED,
@@ -215,31 +223,37 @@ def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> Ans
         return None
     head, words, qualifier = thing
     today = time.strftime("%Y-%m-%d")
-    pages: list[tuple[SourceReading, list[tuple[Said, str]]]] = []
+    pages: list[tuple[SourceReading, list[tuple[Said, str]], tuple[str, ...]]] = []
     for reading in readings:
         if (material := publication_text(reading, today)) is None:
             continue
         # A stale or off-topic document can connect two copies, even
         # though it cannot establish an answer to this question.
         applicable = reading.scope == "timeless" or reading.read_at == today
-        found = (said_of_it(material, head, words, qualifier)
-                 if applicable and _says_the_qualifier(material, qualifier) else [])
-        pages.append((reading, found))
+        found = []
+        sense = _sense_words(material, qualifier) if applicable else None
+        if sense is not None:
+            found = said_of_it(material, head, words, qualifier)
+        pages.append((reading, found, sense or ()))
     first: dict[Said, int] = {}
-    for _reading, found in pages:
+    for _reading, found, _sense in pages:
         for position, (said, _sentence) in enumerate(found):
             first[said] = min(position, first.get(said, position))
 
-    def bearing_out(claim: Said) -> list[tuple[SourceReading, str]]:
-        return [(reading, next((sentence for said, sentence in found if said.bears_out(claim)), "")) for reading, found in pages]
+    def bearing_out(claim: Said) -> list[tuple[SourceReading, str, tuple[str, ...]]]:
+        return [(reading, next((sentence for said, sentence in found if said.bears_out(claim)), ""), sense)
+                for reading, found, sense in pages]
 
     # What it is comes before what it does. Of those, what the most sources bear out, and then what is said soonest.
-    ranked = sorted(first, key=lambda claim: (claim.verb != "be", -sum(bool(q) for _, q in bearing_out(claim)), first[claim]))
+    ranked = sorted(first, key=lambda claim: (claim.verb != "be", -sum(bool(q) for _, q, _ in bearing_out(claim)), first[claim]))
     settled: list[tuple[Said, AnswerEvidence]] = []
     for claim in ranked:
         observed, timeless = [], []
-        for reading, quote in bearing_out(claim):
+        witnesses = {}
+        for reading, quote, sense in bearing_out(claim):
             row = Attestation.from_publication(reading, SUPPORTED if quote else INCONCLUSIVE, quote)
+            if quote:
+                witnesses[row] = sense
             observed.append(row)
             timeless.append(row if reading.scope == "timeless" else replace(row, verdict=INCONCLUSIVE))
         assessment = _assess(observed)
@@ -248,7 +262,8 @@ def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> Ans
         lasting = _assess(timeless)
         valid_on = "" if lasting.status == VERIFIED else today
         basis = lasting.basis if lasting.status == VERIFIED else assessment.basis
-        evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in basis)
+        evidence = tuple(_publication_reading(question, row, timeless=row in timeless, sense_words=witnesses[row])
+                         for row in basis)
         said = claim.noun if claim.verb == "be" else " ".join(part for part in (claim.verb, claim.link, claim.noun) if part)
         settled.append((claim, AnswerEvidence(question, evidence[0].excerpt, evidence, valid_on, candidate=said)))
     # Every source that says it is a bird bears out that it is a vertebrate, and one more may say only that. The most

@@ -13,12 +13,13 @@ from core.epistemics.what_she_has_verified import _ARITHMETIC_SOURCE
 
 if TYPE_CHECKING:
     from core.cognition.floor_execution import FloorAnswer
-    from core.epistemics.what_she_has_verified import SourceReading
+    from core.epistemics.what_she_has_verified import Attestation, SourceReading
 
 _FLOOR_ADDRESS = "program:floor/"
 _CALCULATION_ADDRESS = "program:exact-rational-calculation"
 _SPECIALIST_ADDRESS = "program:registered-specialist/"
 _RETAINED_FACT_SCHEMA = "aura.retained_fact_reading.v1"
+_PUBLICATION_SCHEMA = "aura.publication_claim.v1"
 _PASSAGE_LIMIT = 9_000
 
 
@@ -145,7 +146,8 @@ class AnswerEvidence:
         )
 
     def matches(self, question: str) -> bool:
-        if (self.question != question or not self.answer.strip() or not self.readings
+        if (self.question != question or not isinstance(self.answer, str) or not self.answer.strip() or not self.readings
+                or any(not isinstance(row.address, str) or not isinstance(row.read_on, str) for row in self.readings)
                 or self.valid_on and self.valid_on != time.strftime("%Y-%m-%d")):
             return False
         if any(reading.address.startswith(_FLOOR_ADDRESS) for reading in self.readings):
@@ -166,7 +168,40 @@ class AnswerEvidence:
             return self == _answer_from_retained_fact(question) and all(
                 reading.supports(question) for reading in self.readings
             )
+        if any(reading.artifact is not None for reading in self.readings):
+            return self == self._recheck_publications()
+        # Older dated web verdicts lack the origin links required to
+        # replay independence. A fresh inquiry can recover their witnesses.
+        if any(row.read_on and row.address.lower().startswith(("http:", "https:")) for row in self.readings):
+            return False
         return all(reading.supports(question) for reading in self.readings)
+
+    def _recheck_publications(self) -> AnswerEvidence | None:
+        """Reassess the deciding quotes, including any later disputes or common origins."""
+        from core.epistemics.what_she_has_verified import SourceReading
+
+        if len(self.readings) != 2 or self.claim_value not in ("holds", "refuted", None):
+            return None
+        basis = []
+        for row in self.readings:
+            note = row.artifact
+            if not isinstance(note, dict) or note.get("schema") != _PUBLICATION_SCHEMA:
+                return None
+            related = note.get("related_urls")
+            canonical = note.get("canonical_url")
+            sense = note.get("sense_words")
+            if (not isinstance(related, list) or not all(isinstance(url, str) for url in related)
+                    or not isinstance(sense, list) or not all(isinstance(word, str) and word.split() == [word] for word in sense)
+                    or not isinstance(canonical, str) or not isinstance(row.excerpt, str)
+                    or not row.excerpt.strip() or note.get("scope") not in ("timeless", "read_day")):
+                return None
+            # Isolated tokens support the sense of a name. They cannot
+            # become part of the sentence attributed to its publisher.
+            excerpt = "\n".join((row.excerpt, *sense))
+            basis.append(SourceReading(
+                excerpt, row.address, row.digest, canonical, row.read_on, tuple(related), note["scope"],
+            ))
+        return checked_passage_answer(self.question, basis)
 
     def _project_floor_answer(self) -> AnswerEvidence | None:
         if len(self.readings) == 1 and (answer := self.readings[0]._floor_answer(self.question)) is not None:
@@ -177,7 +212,8 @@ class AnswerEvidence:
     def of(kept: dict[str, Any]) -> AnswerEvidence:
         evidence = AnswerEvidence(kept["question"], kept["answer"], tuple(Reading(**r) for r in kept["readings"]),
                                   kept.get("valid_on", ""), kept.get("candidate", ""), kept.get("claim_value"))
-        if len(evidence.readings) == 1 and evidence.readings[0].address.startswith(_FLOOR_ADDRESS):
+        if (len(evidence.readings) == 1 and isinstance(evidence.readings[0].address, str)
+                and evidence.readings[0].address.startswith(_FLOOR_ADDRESS)):
             return evidence._project_floor_answer() or evidence
         return evidence
 
@@ -485,6 +521,24 @@ def publication_text(reading: SourceReading, today: str) -> str | None:
     return reading.excerpt if isinstance(reading.excerpt, str) else None
 
 
+def _publication_reading(question: str, row: Attestation, *, timeless: bool, sense_words: tuple[str, ...] = ()) -> Reading:
+    """Bind each deciding excerpt to its admitted document without copying the page into chat history."""
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    note = {
+        "schema": _PUBLICATION_SCHEMA,
+        "scope": "timeless" if timeless else "read_day",
+        "canonical_url": row.canonical_url,
+        "related_urls": list(row.related_urls),
+        "sense_words": list(sense_words),
+    }
+    identity = canonical_request_hash({
+        **note, "question": question, "address": row.url, "read_on": row.read_at,
+        "document": row.source_digest, "excerpt": row.quote,
+    })
+    return Reading(row.url, row.source_digest, row.quote, row.read_at, {**note, "identity": identity})
+
+
 def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
     """Check a literal proposition against independent, applicable publications.
 
@@ -542,7 +596,7 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
         assessment, valid_on = lasting, ""
     else:
         valid_on = today
-    evidence = tuple(Reading(row.url, row.source_digest, row.quote, row.read_at) for row in assessment.basis)
+    evidence = tuple(_publication_reading(question, row, timeless=row in timeless) for row in assessment.basis)
     value = "holds" if assessment.status == VERIFIED else "refuted"
     action = "support" if value == "holds" else "refute"
     return AnswerEvidence(

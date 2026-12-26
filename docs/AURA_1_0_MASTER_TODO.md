@@ -12374,6 +12374,11 @@ needs her 27B free (her app down, or her app's own influence trials).
     replay. A later credible contradiction leaves the original record
     available and removes its authority to settle the claim.
     [Retained answer replay](../tests/test_retained_fact_answer_receipt.py)
+    Saved publication answers also replay the two deciding quotations,
+    observation dates and source links. A qualified name keeps the
+    identifying words separate from the sentence quoted. A later link
+    between sources can invalidate a saved claim. Replay relies on the
+    original collection record for the contents of the full documents.
     Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
     interrupted turn or a different answer supplies no passages to that follow-up.
     Prepared recall is bound to the authenticated conversation and the exact delivered reply revision. When a

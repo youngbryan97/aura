@@ -162,6 +162,35 @@ def test_a_page_about_another_sense_is_not_read_for_a_qualified_name():
     )) is not None
 
 
+def test_a_saved_definition_keeps_the_sense_witness_separate_from_the_quotation():
+    from dataclasses import asdict, replace
+    import json
+
+    from core.epistemics.checked_answer import AnswerEvidence
+
+    sync = "Sync is a command that writes buffered data to disk."
+    name = "Sync (Unix)"
+    answer = what_they_say_of_it(name, (
+        reading(sync + " It is part of Unix.", REFERENCE),
+        reading(sync + " Every Unix system has it.", OTHER_REFERENCE),
+    ))
+    assert answer is not None
+    saved = AnswerEvidence.of(json.loads(json.dumps(asdict(answer))))
+    assert saved.matches(name)
+    assert saved.answer == sync
+    first, second = saved.readings
+    assert first.excerpt == sync and first.artifact["sense_words"] == ["Unix"]
+    for edited in (
+        replace(saved, answer="It synchronizes cloud backups."),
+        replace(saved, question="Sync (Cloud)"),
+        replace(saved, candidate="service"),
+        replace(saved, readings=(first, first)),
+        replace(saved, readings=(replace(first, artifact={**first.artifact, "sense_words": []}), second)),
+        replace(saved, readings=(replace(first, artifact=None), replace(second, artifact=None))),
+    ):
+        assert not edited.matches(edited.question)
+
+
 def test_a_page_that_names_a_kind_bears_out_one_that_names_what_it_is_a_kind_of():
     """MEASURED 20 December 2026: Wikipedia and Britannica each said what an octopus is, one in each spelling, and an
     inquiry of hers into the octopus ended with nothing."""
