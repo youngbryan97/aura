@@ -626,15 +626,15 @@ _RAW_LANE_TELEMETRY_RE = re.compile(
     r"\bLane:\s*\w+.*Kernel lock held:|\bSoul:\s*\d+%.*Glow:|\bTape:\s*\d+",
     re.IGNORECASE | re.DOTALL,
 )
+# Names out of her own code, in the case they are written in, as the worker's copy has them (mlx_worker_surface_markers). Read without the
+# case, the first of them is an everyday word: on 25 December 2026 a whole answer to a question of law was thrown away for "proceeding".
 _BACKEND_SYMBOLIC_SURFACE_RE = re.compile(
     r"\b(?:PROCEEDING|TOOL_ACTION|CONVERGE_UNION|CONFORMED_METHODS|"
     r"TACTICAL_ORGANIZE|UI_SHUTDOWN_OR_DURATIVE_TIMEOUT|"
-    r"Conversation_REPLY|Self-reference|"
+    r"Conversation_REPLY|"
     r"MySelfEpsilon|CanonicalStabilityAnchor|currentInferenceProblem|"
     r"fieldOfPlay|INTRUSTION_DETECTED|INTRUSION_DETECTED|"
-    r"ExistenceHash|existence hash|field coherence|system authority|"
-    r"memory scar|precognitive texture)\b",
-    re.IGNORECASE,
+    r"ExistenceHash)\b"
 )
 _FORMAT_META_ARTIFACT_RE = re.compile(
     r"\b(?:that'?s one paragraph as requested|this is one paragraph as requested|"

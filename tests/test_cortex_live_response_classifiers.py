@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import re
+
+import pytest
+
 from core.brain.reasoning_strategies import ReasoningStrategies
 from core.conversation.response_reliability import (
     assess_model_text_integrity,
@@ -51,6 +55,30 @@ def test_backend_symbolic_surface_leak_is_rejected_for_user_facing_chat():
     assert "backend_symbolic_surface_leak" in integrity.reasons
     assert chat.retryable is True
     assert "backend_symbolic_surface_leak" in chat.reasons
+
+
+@pytest.mark.parametrize("reply", (
+    "The hearing is a civil proceeding, so the lower standard of proof applies. The answer is (C).",
+    "The reaction is first order, proceeding through a carbocation, so the rate depends on the substrate alone.",
+    "The sentence is a case of self-reference: it speaks about its own truth.",
+    "No system authority can grant that; only the owner of the file can.",
+))
+def test_an_everyday_word_is_no_name_out_of_her_code(reply):
+    for asked in ("Which standard applies, and why?", "Explain it in a sentence or two."):
+        assert "backend_symbolic_surface_leak" not in assess_model_text_integrity(reply, prompt=asked, user_facing=True).reasons
+        assert "backend_symbolic_surface_leak" not in assess_user_facing_reply(asked, reply).reasons
+
+
+def test_the_chat_and_the_worker_know_the_same_names_out_of_her_code():
+    from core.brain.llm import mlx_worker_surface_markers
+    from core.conversation import response_reliability
+
+    worker, chat = mlx_worker_surface_markers._BACKEND_SYMBOLIC_SURFACE_MARKERS, response_reliability._BACKEND_SYMBOLIC_SURFACE_RE
+    names = re.findall(r"[A-Za-z_]{6,}", worker.pattern)
+    assert len(names) > 10
+    for name in names:
+        assert chat.search(f"It says {name} here.") and worker.search(f"It says {name} here.")
+        assert not chat.search(f"It says {name.lower()} here.") and not worker.search(f"It says {name.lower()} here.")
 
 
 def test_unrequested_pop_culture_and_cjk_drift_are_rejected():
