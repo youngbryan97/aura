@@ -143,7 +143,9 @@ class Refuted:
         return " ".join(line.said() for line in self.record)
 
 
-def _effect_status(receipt: Mapping[str, Any]) -> Literal["done", "failed", "unconfirmed"]:
+def _effect_status(
+    receipt: Mapping[str, Any], *, requires_observation: bool = False,
+) -> Literal["done", "failed", "unconfirmed"]:
     from core.runtime.tool_result_contracts import tool_execution_outcome, tool_receipt_is_unconfirmed
 
     if tool_receipt_is_unconfirmed(receipt):
@@ -152,7 +154,15 @@ def _effect_status(receipt: Mapping[str, Any]) -> Literal["done", "failed", "unc
         return "failed"
     outcome = tool_execution_outcome(receipt)
     if outcome == "ok":
-        return "unconfirmed" if receipt.get("effect_observed") is False else "done"
+        if receipt.get("effect_observed") is False:
+            return "unconfirmed"
+        if requires_observation:
+            from core.epistemics.turn_effects import receipt_verifies_effect
+
+            observed = receipt.get("effect_observed") is True or receipt.get("effect_verified") is True
+            if not observed or not receipt_verifies_effect(receipt):
+                return "unconfirmed"
+        return "done"
     if outcome.startswith("unknown"):
         return "unconfirmed"
     return "failed"
@@ -179,7 +189,8 @@ def lines_of_the_turn(receipts: Iterable[Mapping[str, Any]], *, not_called: Iter
                          if part)
         came_to = " ".join(str(receipt.get("observed_content") or receipt.get("evidence") or "").split())
         act = " ".join(str(act_of(action or tool) or "").split()) if act_of is not None else ""
-        line = RecordLine(named, _effect_status(receipt), came_to[:_CAME_TO_CHARS], does(tool),
+        outcome = _effect_status(receipt, requires_observation=bool(act and acted_on))
+        line = RecordLine(named, outcome, came_to[:_CAME_TO_CHARS], does(tool),
                           act=act, acted_on=acted_on if act else "")
         if line not in lines:
             lines.append(line)
@@ -611,7 +622,7 @@ def _the_bound_effect_it_claims(
             return None
         operand = " ".join(token.text.casefold() for token in named_in_full(claim.to))
         matching = attempts.get((with_its_particle(claim.act), operand))
-        if not matching:
+        if not matching or len({line.act for line in matching}) != 1:
             return None
         if all(line.outcome != "done" for line in matching):
             unsettled.extend(line for line in matching if line not in unsettled)

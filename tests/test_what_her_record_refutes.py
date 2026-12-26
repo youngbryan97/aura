@@ -570,6 +570,34 @@ def test_coordinated_completed_claims_use_each_named_attempt_without_inference(m
     ], [opened, closed], allow_inference=False) == []
 
 
+@pytest.mark.parametrize("success", [
+    {"ok": True},
+    {"ok": True, "effect_observed": True, "result": {"simulated": True}},
+    {"ok": True, "effect_verified": True, "result": {"input_dispatched": False}},
+])
+def test_bound_effect_needs_an_independent_observation_for_the_named_operand(success):
+    attempt = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes"}
+    result, = what_her_record_refutes(
+        ["I opened Notes."], [{**attempt, "ok": False}, {**attempt, **success}], allow_inference=False,
+    )
+    assert result.code == "unconfirmed_action_claim"
+    assert [line.outcome for line in result.record] == ["failed", "unconfirmed"]
+    assert what_her_record_refutes(
+        ["I opened Notes."], [{**attempt, "ok": True, "effect_observed": True}], allow_inference=False,
+    ) == []
+
+
+def test_a_shared_verb_and_operand_do_not_settle_an_ambiguous_effect():
+    attempts = [
+        {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False},
+        {"tool": "desktop_task", "action": "open_url", "object_ref": "Notes", "ok": False},
+    ]
+    claim = ["I opened Notes."]
+    for attempt in attempts:
+        assert what_her_record_refutes(claim, [attempt], allow_inference=False)
+    assert what_her_record_refutes(claim, attempts, allow_inference=False) == []
+
+
 def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
     from interface.routes import chat_desktop_objective
 

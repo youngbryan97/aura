@@ -858,8 +858,11 @@ identify candidates for a liveness review. Direct imports and other access
 paths can still use these services.
 
 F25 now checks completed first-person conjunctions when every predicate
-and operand matches a recorded attempt. The source checker counts matching
-substantive passages as shared evidence even on distinct URLs. The published
+and operand matches a recorded attempt. A bound success requires an
+observed effect on the named operand. If the same words match distinct
+declared actions, the exact checker leaves the meaning unresolved. The
+source checker counts matching substantive passages as shared evidence even
+on distinct URLs. The published
 v15 binder replay on `2c1cf8c16` recorded 32 exact stages, 10 typed open
 stages, and zero wrong dispatches or model generations. The running resident
 evaluation prevented a signed desktop replay of these checkpoints.
