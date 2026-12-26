@@ -160,7 +160,8 @@ async def test_repair_keeps_the_proved_prefix_without_dispatching_it_again():
 
 
 @pytest.mark.asyncio
-async def test_repair_cannot_replay_an_effect_under_a_new_step_with_the_same_name():
+@pytest.mark.parametrize("rewrite_receipt", [False, True])
+async def test_repair_cannot_replay_an_effect_under_a_new_step_with_the_same_name(rewrite_receipt):
     effects = []
 
     async def send():
@@ -171,12 +172,19 @@ async def test_repair_cannot_replay_an_effect_under_a_new_step_with_the_same_nam
     stalled = Step("read the status", _noop, verify="unreadable", max_retries=0)
     engine = _engine(_Verifier({"sent": [True], "unreadable": [False]}), max_replans=1)
 
-    outcome = await engine.pursue("send and track", [first, stalled], replan=lambda _: [copy])
+    def replan(receipt):
+        if rewrite_receipt:
+            receipt.steps[0].action_completed = False
+            receipt.steps.clear()
+        return [copy, stalled]
+
+    outcome = await engine.pursue("send and track", [first, stalled], replan=replan)
 
     assert effects == ["sent"]
     assert outcome.deferred and not outcome.completed and not outcome.verified
     assert outcome.attempts == 1
     assert "completed actions" in outcome.reason
+    assert outcome.receipts[0].steps[0].action_completed
 
 
 @pytest.mark.asyncio
@@ -244,3 +252,31 @@ async def test_parallel_refusal_cannot_trigger_an_alternative_route(verdict):
     )
     assert not outcome.completed and outcome.reason == "blocked by governance"
     assert outcome.receipts[0].refused_count == 1
+
+
+@pytest.mark.asyncio
+async def test_parallel_deadline_after_an_action_does_not_replan_an_unknown_effect():
+    import asyncio
+
+    effects = []
+
+    async def measure_then_wait():
+        effects.append("sample recorded")
+        await asyncio.Event().wait()
+
+    engine = GoalPursuitEngine(parallel=ParallelExecutor(
+        may_run=lambda _task: True,
+        per_task_timeout_s=0.1,
+        executor_factory=lambda: FluidExecutor(verifier=_Verifier(), sleep=lambda _s: _an()),
+    ))
+    outcome = await engine.pursue(
+        "observe both samples",
+        [ParallelTask("first", [Step("measure", measure_then_wait)]),
+         ParallelTask("second", [Step("measure", _noop)])],
+        parallel=True,
+        replan=lambda _receipt: pytest.fail("A task whose effect is unknown must not be retried"),
+    )
+    assert effects == ["sample recorded"]
+    assert outcome.deferred and not outcome.completed
+    assert outcome.reason == "the previous action needs reconciliation"
+    assert outcome.receipts[0].completed_count == 1

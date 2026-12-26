@@ -282,6 +282,16 @@ in their own sessions. The vault reported ready, with no integrity
 blockers.
 [Signed verification](evidence/SIGNED_RECURSIVE_COMPOSITION_AND_TABLE_VIEW_2026-12-25.json)
 
+Signed build `c5eb046982` reopened three deliveries from that run
+and applied the retained rule to fresh inputs. It answered the
+developmental forecast question directly and reported an empty
+settled sample. The vault remained ready. MindTick advanced from
+55 to 63 across three samples. The operational export returned
+zero closed background transformations, and the last kernel
+disposition reported no current objective. Health reported a
+surrogate Phi value during the sample.
+[Restart evidence](evidence/SIGNED_RESTART_PROCEDURE_AND_FORECAST_2026-12-25.json)
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 For a registered pure computation, the description can identify each
@@ -1382,6 +1392,12 @@ does not hide a deferral or an unconfirmed return. The diagnostic has
 offline regression coverage. A verified autonomous transformation and
 live mend remain open.
 [Runtime regression](../tests/test_mind_tick_runtime_contract.py)
+
+A parallel task interrupted before it returns a receipt leaves its
+effect awaiting reconciliation. Independent outcomes stay on the
+pursuit record. Replanning reads a copy of that record, so changes
+to the copy cannot release a previously completed action for replay.
+[Pursuit checks](../tests/test_goal_pursuit.py)
 
 Later on that launch, certification reported ten recent empty cognitive
 turns while conversation and vault readiness remained available. The dream

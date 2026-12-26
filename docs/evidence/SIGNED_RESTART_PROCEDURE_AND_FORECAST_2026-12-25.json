@@ -1,0 +1,58 @@
+{
+  "date_local": "2026-12-25T20:48:38-08:00",
+  "previous_revision": "f9e86c0461511e3ff02b47b5b9ae3a8d2d5d046d",
+  "replacement_revision": "c5eb046982184fe4dfdd96d2ff0e585ec31ed40e",
+  "launch_mode": "signed_app",
+  "source_current": true,
+  "shell_assets_match": true,
+  "restart_replay": {
+    "same_session_replies_matched": 3,
+    "different_session_http": 404,
+    "method": "Read original delivery keys after a graceful process replacement"
+  },
+  "new_checks": [
+    {
+      "message": "Apply procedure bc97f89758ee643180dce85633053deb834b49c17bf0133465c3d53519c67d03 to stock=41 and spent=9.",
+      "response": "The kept procedure computes 32 for these inputs. This case is a prediction from the procedure. Its outcome hasn't been observed.",
+      "status": "native_problem_checked",
+      "model_generation_used": false,
+      "same_session_delivery_exact": true,
+      "different_session_delivery_http": 404
+    },
+    {
+      "message": "How accurately do you forecast your actions?",
+      "response": "I have no settled forecasts of my developmental actions to measure my accuracy.",
+      "status": "operational_identity_observed",
+      "model_generation_used": false,
+      "same_session_delivery_exact": true,
+      "different_session_delivery_http": 404
+    }
+  ],
+  "health_after": {
+    "conversation_ready": true,
+    "certification_ready": true,
+    "memory_vault": {
+      "state": "ready"
+    },
+    "integrity_blockers": []
+  },
+  "background_observations": {
+    "tick_counts": [
+      55,
+      59,
+      63
+    ],
+    "closed_transformations": [
+      0,
+      0,
+      0
+    ],
+    "phi_sources": [
+      "surrogate",
+      "surrogate",
+      "surrogate"
+    ],
+    "final_kernel_status": "skipped",
+    "final_kernel_reason": "no_objective"
+  }
+}

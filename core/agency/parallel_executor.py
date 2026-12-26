@@ -127,7 +127,11 @@ class ParallelExecutor:
                     )
                 except asyncio.TimeoutError:
                     logger.warning("[Parallel] task '%s' timed out after %.0fs", task.goal, self.per_task_timeout_s)
-                    return ExecutionReceipt(goal=task.goal, completed=False, stalled=True, elapsed_s=self.per_task_timeout_s)
+                    # An interrupted executor can have acted before it returned a receipt.
+                    return ExecutionReceipt(
+                        goal=task.goal, completed=False, stalled=True, elapsed_s=self.per_task_timeout_s,
+                        outcome="awaiting_reconciliation",
+                    )
                 except (RuntimeError, AttributeError, TypeError, ValueError, OSError) as exc:
                     record_degradation("parallel_executor", exc)
                     return ExecutionReceipt(goal=task.goal, completed=False, stalled=False)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -197,7 +198,8 @@ class GoalPursuitEngine:
 
             if replan is not None and attempt <= self.max_replans:
                 try:
-                    new_plan = await _maybe_await(replan(receipt))
+                    # The record used to guard replay belongs to the executor.
+                    new_plan = await _maybe_await(replan(deepcopy(receipt)))
                 except (RuntimeError, AttributeError, TypeError, ValueError) as exc:
                     record_degradation("goal_pursuit", exc)
                     new_plan = None
