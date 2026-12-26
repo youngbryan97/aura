@@ -219,6 +219,24 @@ vary structure within a single constructed task.
 [Paired records](../tests/test_paired_wording.py) ·
 [Separate accounts](../tests/test_parallel_wording.py)
 
+### December 26 reusing a trial account in a later session
+
+After a checked trial, the owner can say “Keep that trial account.”
+Aura replays the delivered account before saving its text and source
+reference in the owner's procedure store. “Apply procedure” with the
+reference and a new account selects that example again. Each spelling
+needs a local translation and a distinct new observation. A new
+counterexample can reverse the guarantee. The reference grants no
+authority to operate the controls.
+[Owner chat and altered source checks](../tests/test_kept_trial_chat.py)
+
+In a continuous run the first complete observation can supply the
+starting point for the next shortened record. The reader uses two
+entries to identify a unique field order and checks a third separately.
+A broken run needs fresh evidence. The same reader linked the closing
+balance of a ledger to the next opening balance in six column orders.
+[Continuous records and ledgers](../tests/test_anchored_trial_wording.py)
+
 ### December 26 reusing several ways of recording a trial
 
 The same account can teach more than one field order. In a new

@@ -1,8 +1,11 @@
-"""Replay vocabulary from the immediately preceding checked trial account."""
+"""Recheck a trial reading from an admitted exchange or an owner-selected account."""
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from interface.routes.chat_http_shapes import OperationOutput
 
 
 def checked_trial_wording_source(chain: list[dict[str, Any]], session: str, turn: str) -> str | None:
@@ -131,3 +134,87 @@ def transfer_from_recent(
         if notation := transferred_trial_notation(said.strip(), source):
             return notation, trial_wording_reference(chain, session)
     return None
+
+
+def _report_id(owner: str, source: str, origin: str) -> str:
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    return canonical_request_hash({"owner": owner, "trial_report": source, "origin": origin, "version": 1})
+
+
+async def keep_previous_account(owner: str, session: str, said: str) -> OperationOutput:
+    """Replay the selected report before retaining it under the requesting owner."""
+    from hashlib import sha256
+    from sqlite3 import Error as SqliteError
+
+    from core.cognition.transition_account import has_checked_trial_wording
+    from core.conversation.rolling_dialogue import MAX_PAIRS
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.runtime.executors import run_blocking_io, run_interactive_cpu
+    from interface.routes.chat_http_shapes import OperationOutput
+    from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
+    from interface.routes.chat_observed_procedure import _key, _memory, _open
+
+    custody = current_turn_evidence_custody()
+    if custody is None or custody.session_id != session or not custody.admits_current_execution():
+        return _open("I need a checked trial from this conversation.")
+    records = await _recent_completed_conversation_exchanges(
+        current_user_message=said, session_id=session, limit=MAX_PAIRS, allow_cross_session=False,
+    )
+
+    def verified_report() -> dict[str, str] | None:
+        chain = records[-1:]
+        source = checked_trial_wording_source(chain, session, custody.turn_id)
+        if source is None:
+            joined = clarified_trial_source(records, 0, session, custody.turn_id)
+            if joined is None:
+                return None
+            source, chain = joined
+        if not has_checked_trial_wording(source):
+            return None
+        origin = trial_wording_reference(chain, session)
+        return {"schema": "aura.trial_report.v1", "text": source, "origin": origin,
+                "receipt_sha256": _report_id(owner, source, origin)}
+
+    try:
+        record = await run_interactive_cpu(verified_report, timeout_s=1.5)
+        if record is None:
+            return _open("I need a checked trial account with a learned field order immediately before this request.")
+        reference = record["receipt_sha256"]
+        key = _key(owner, reference)
+        if not await run_blocking_io(lambda: _memory().keep(key, record), timeout_s=0.75):
+            return _open("I couldn't confirm the trial report was saved.")
+    except (OSError, SqliteError, TimeoutError):
+        return _open("I couldn't confirm storage of the trial report.", deferred=True)
+    return OperationOutput(
+        f"I kept the trial account. To reuse its wording, write “Apply procedure `{reference}` to” "
+        "followed by a new account. Pair each shorthand with a full observation and include another trial in that form.",
+        complete=True, status="native_problem_checked",
+        computation_evidence=(sha256(said.encode()).hexdigest(), reference, record["origin"]),
+    )
+
+
+async def apply_trial_report(record: dict[str, Any], owner: str, reference: str, text: str, digest: str) -> OperationOutput:
+    """Transfer syntax only. Prove the policy again over the target observations."""
+    from core.runtime.executors import run_interactive_cpu
+    from interface.routes.chat_floor_analysis import _work_observed_native_problem
+    from interface.routes.chat_observed_procedure import _open
+
+    source, origin = record.get("text"), record.get("origin")
+    if (not isinstance(source, str) or len(source) > 4096 or not isinstance(origin, str)
+            or len(origin) != 64 or record.get("receipt_sha256") != reference
+            or _report_id(owner, source, origin) != reference):
+        return _open("I couldn't verify this trial report for your account.")
+    try:
+        notation = await run_interactive_cpu(transferred_trial_notation, text, source, timeout_s=1.5)
+    except TimeoutError:
+        return _open("I ran out of time checking the new trial report.", deferred=True)
+    if not notation:
+        return _open("I couldn't verify the field order against the new report. Include the local controls, "
+                     "a translated example of each form and a separate trial in that form.")
+    result = await _work_observed_native_problem(
+        notation, medium="operator", digest=digest, budget_s=6.0, reference=reference,
+    )
+    if result is None:
+        return _open("The new report did not yield a checked policy.")
+    return result

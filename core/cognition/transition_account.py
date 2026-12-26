@@ -583,6 +583,11 @@ def _checked_wording(text: str) -> TrialReading | None:
     return source[2] if proof.get("status") == "proved" else None
 
 
+def has_checked_trial_wording(text: str) -> bool:
+    """Require an independent complete policy and an induced record reading."""
+    return _checked_wording(text) is not None
+
+
 def _decode_account(
     text: str, *, earlier: TrialReading | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:

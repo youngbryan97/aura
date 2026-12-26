@@ -206,6 +206,10 @@ async def _compute(
             retained = await run_blocking_io(lambda: _memory().get(_key(owner, reference)), timeout_s=0.75)
             if not retained or retained.get("receipt_sha256") != reference:
                 return _open("I couldn't find that kept procedure in your account.")
+            if retained.get("schema") == "aura.trial_report.v1":
+                from interface.routes.chat_trial_transfer import apply_trial_report
+
+                return await apply_trial_report(retained, owner, reference, asked.source, request_digest)
             if asked.result_name:
                 examples = retained.get("examples")
                 if not isinstance(examples, dict) or examples.get("outcome") != asked.result_name:
@@ -481,6 +485,11 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
     if (scope := current_shared_past_scope()) is None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    if re.fullmatch(r"(?:please )?keep (?:this|that) trial account[.!]?", " ".join(said.casefold().split())):
+        from interface.routes.chat_trial_transfer import keep_previous_account
+
+        result = await keep_previous_account(owner, scope.session_id, said)
+        return await _deliver_source_computation(said, result, "the preceding checked trial account", scope.session_id)
     if asked is None and not previous and file_request is None and browser_request is None:
         if not (form := passage_key(said)):
             return None
