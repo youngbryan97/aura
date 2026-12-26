@@ -633,3 +633,21 @@ questions is given too.
 
 Three things wait until after the report: the 40 questions of MuSR, 139 of MMLU-Pro and 26 of MATH-500 and BBEH Mini that she was asked before, the
 rest of BBEH Mini for her model alone, and a second asking on a newer version.
+
+### The whole of her goes first
+
+*Written on 26 December, before any score of this run was worked out.* Her model alone answers IFBench at about 30 tokens a second, eight questions
+at a time, and that took until 12:36 today. BBEH Mini takes it about ten hours more, where one had been planned. With that, most of the list above would
+not have been asked by Sunday. The questions are there to measure the whole of her, so she now goes first and her model alone gets the
+time that is left. The new order:
+
+1. The eight questions that broke a second time, at the last mend.
+2. The 24 planning puzzles and the 200 questions of SimpleQA that she was asked before.
+3. The first 100 questions of GPQA Diamond.
+4. MMLU-Pro from its 61st question to its 120th, then MuSR from its 41st to its 80th.
+5. The other 98 questions of GPQA Diamond.
+6. Her model alone: the same questions of MuSR, MMLU-Pro and SimpleQA first, then the added ones.
+
+Her model alone was stopped on BBEH Mini with 14 of the 115 shared questions answered. Those answers are kept and the rest are asked later. Until then
+there is no comparison on BBEH Mini. IFBench and MATH-500 have theirs. The other rules above stand as they were: the clock ends it at
+14:00 PST on 27 December, no question is begun after that, and nothing is marked before the last one is answered.
