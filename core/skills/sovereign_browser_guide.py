@@ -17,9 +17,10 @@ import logging
 import re
 import time
 from typing import Any
+
 from core.runtime.page_gateway import get_page_gateway, page_script
 
-__all__ = ["guide_to_the_page", "how_this_place_works"]
+__all__ = ["guide_to_the_page", "how_this_place_works", "words_of_the_page"]
 
 logger = logging.getLogger("Skills.SovereignBrowser.Guide")
 
@@ -27,6 +28,12 @@ logger = logging.getLogger("Skills.SovereignBrowser.Guide")
 MOST_PAGE_TEXT = 20_000
 
 _ITS_WORDS = page_script(f"(() => (document.body && document.body.innerText || '').slice(0, {MOST_PAGE_TEXT}))()")
+
+
+async def words_of_the_page(page: Any) -> str:
+    """What ``page`` says in words, as a person would read it."""
+    text = await get_page_gateway().read(page, _ITS_WORDS)
+    return text if isinstance(text, str) else ""
 
 
 async def guide_to_the_page(page: Any, thing: str) -> Any:
@@ -38,11 +45,10 @@ async def guide_to_the_page(page: Any, thing: str) -> Any:
     guide = Guide(place=thing)
     began = time.monotonic()
     try:
-        text = await get_page_gateway().read(page, _ITS_WORDS)
+        text = await words_of_the_page(page)
     except (RuntimeError, OSError, ValueError, TypeError, AttributeError) as exc:
         logger.debug("The page's words could not be read: %s", exc)
         text = ""
-    text = text if isinstance(text, str) else ""
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", text) if 3 <= len(s.split()) <= 60]
     guide.take_in(PAGE, [s for s in sentences if says_how_it_is_worked(s)])
     read = await read_what_the_page_runs(page)

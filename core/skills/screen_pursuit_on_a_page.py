@@ -35,10 +35,10 @@ from core.perception.recording_the_frames_and_inputs import (
     begin_navigation_input,
     finish_navigation_input,
 )
-from core.runtime.what_stops_it import current
 from core.runtime.errors import record_degradation
-from core.verify import invariant
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.what_stops_it import current
+from core.verify import invariant
 
 logger = logging.getLogger(__name__)
 
@@ -209,8 +209,9 @@ def _read_before_scene_wait(reflexes: Any) -> bool:
            owner='core/skills/screen_pursuit_on_a_page.py', observational=False)
 def _read_before_scene_wait_invariant() -> tuple:
     from types import SimpleNamespace
+
     from core.agency.how_a_game_works import seen_going_on_by_itself
-    from core.cognition.a_guide_to_a_place import Guide, THE_GUIDE
+    from core.cognition.a_guide_to_a_place import THE_GUIDE, Guide
 
     guide = Guide(place='observed running world')
     seen_going_on_by_itself(guide, True)
@@ -649,6 +650,18 @@ class _PagePictures:
         from core.perception.a_picture_of_her_page import picture_of
 
         # The whole window, cut down here: a picture of part of the page made a visible window flicker (LIVE 2026-10-09).
+        picture = await picture_of(self.page, self.clip, css=False, kind="png")
+        return None if picture is None else picture[:, :, ::-1].copy()
+
+    async def from_one_place(self) -> Any:
+        """A picture from where the last one came from, so that two of them can be held against each other: the drawing itself, or
+        screenshots where it cannot be read. None where this one look was missed."""
+        from core.perception.a_picture_of_her_page import picture_of
+
+        if self.canvas is not None and not self.canvas.unavailable:
+            drawn = await self.canvas.look(self.clip)
+            if drawn is not None or not self.canvas.unavailable:
+                return drawn
         picture = await picture_of(self.page, self.clip, css=False, kind="png")
         return None if picture is None else picture[:, :, ::-1].copy()
 

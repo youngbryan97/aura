@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from core.agency.which_one_answers_to_her import WAYS
 from core.verify import invariant
 
-__all__ = ["a_legend_of_controls", "controls_named_in", "the_pointer_only_clicks", "tried_in_turn", "without_a_legend"]
+__all__ = ["a_legend_of_controls", "controls_named_in", "key_to_begin_again", "the_pointer_only_clicks", "tried_in_turn", "without_a_legend"]
 
 #: Words that say a game is played with the pointer.
 _POINTER_WORDS = ("mouse", "cursor", "pointer", "click", "drag", "aim", "trackpad")
@@ -118,6 +118,15 @@ _A_LETTER_KEY = re.compile(
 _TO_BEGIN = frozenset({"start", "begin", "restart", "continue", "play", "pause", "quit"})
 
 
+def key_to_begin_again(text: str) -> str:
+    """The key a game's own words name for beginning it again ("Press R to restart"), or ""."""
+    for match in _A_LETTER_KEY.finditer(text):
+        purpose = (match.group(3) or match.group(5) or "").lower()
+        if purpose in _TO_BEGIN - {"pause", "quit", "continue"}:
+            return (match.group(2) or match.group(4)).lower()
+    return ""
+
+
 #: A number key named after a word for pressing: "hit 1 to switch to Anais", "press 2".
 _A_NUMBER_KEY = re.compile(r"\b(?:press|hit|tap|push)\s+(?:the\s+)?[\"'“]?([0-9])[\"'”]?(?![\w'.,]?\d)(?:\s+key)?\b")
 
@@ -160,6 +169,17 @@ _ARROWS_AS_KEYS = re.compile(
 
 def _space_is_a_key(lowered: str) -> bool:
     return bool(_SPACE_A_KEY.search(lowered))
+
+
+#: A list that is headed as what a thing is worked with: "Controls: space, click", "Keys: left / right".
+_HEADED_AS_CONTROLS = re.compile(r"\b(?:controls?|keys?|buttons?)\s*(?::|=)\s*([^.!?;]+)")
+
+
+def _in_a_list_of_controls(lowered: str) -> list[str]:
+    """The keys a headed list of controls holds by their bare names. LIVE 2026-12-24 a page that said "Controls: space, click" was
+    played with the pointer alone, and the one press of the space bar that would have ended its first stage was never made."""
+    listed = {item.strip() for run in _HEADED_AS_CONTROLS.findall(lowered) for item in re.split(r"[,/|]|\band\b|\bor\b", run)}
+    return [key for names, meant in _NAMED_KEYS if listed & set(names) for key in meant]
 
 
 def controls_named_in(text: str, *, keys_without_words: Sequence[str] = ("up", "down", "left", "right", "space"),
@@ -207,7 +227,7 @@ def controls_named_in(text: str, *, keys_without_words: Sequence[str] = ("up", "
             continue
         if any((name in words) if " " not in name else (name in lowered) for name in names):
             keys.extend(key for key in meant if key not in keys)
-    keys.extend(key for key in keys_named_in(lowered) if key not in keys)
+    keys.extend(key for key in dict.fromkeys((*_in_a_list_of_controls(lowered), *keys_named_in(lowered))) if key not in keys)
     keys.extend(key for key in _letter_keys(str(text or ""), during_play=during_play) if key not in keys)
     # Its forms too: "score points by clicking on the ghosts", "aiming" (offline 2026-10-11).
     # Substring, deliberately: none; `words` is the set of the text's own words, so this is a whole word's membership.

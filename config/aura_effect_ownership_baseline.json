@@ -8990,7 +8990,7 @@
       "category": "page_gateway",
       "count": 1,
       "path": "core/skills/sovereign_browser_guide.py",
-      "scope": "<module>.guide_to_the_page"
+      "scope": "<module>.words_of_the_page"
     },
     {
       "callee": "core.runtime.page_gateway.get_page_gateway().read",
@@ -17594,6 +17594,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "06548c59ad9039b14e3d0bcdd8cb7c289960da3b81d2bc3aaa7e8ff3c268c4f4",
+  "inventory_sha256": "50c90c9daf33d6fe85be153a0bd5034c0017836c707519c2226401a445d58afd",
   "schema_version": 1
 }

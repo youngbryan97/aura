@@ -141,3 +141,72 @@ process.stdout.write(JSON.stringify({first, second, resized, replaced, navigated
     assert all(sample["scene"] == {"same": True} and sample["sounds"] == {"heard": []}
                for sample in samples.values())
     assert samples["unknown"]["pixels"] == "pixels" and samples["unknown"]["capture"] is None
+
+
+def _reader_that_reads(monkeypatch, answers):
+    """A drawing whose reads come out as told: True where there is a picture, False where the read failed."""
+    told = iter(answers)
+
+    async def evaluate(_script, _clip):
+        if not next(told):
+            raise TimeoutError
+        return {"pixels": "encoded", "capture": CAPTURE.copy()}
+
+    async def decode(_function, _encoded):
+        return np.arange(12 * 20 * 3, dtype=np.uint8).reshape(12, 20, 3)
+
+    monkeypatch.setattr(frames, "run_interactive_cpu", decode)
+    reader = frames.CanvasFrames(SimpleNamespace(evaluate=evaluate))
+    reader._observing = True
+    return reader
+
+
+@pytest.mark.asyncio
+async def test_one_read_that_failed_does_not_make_the_drawing_unreadable(monkeypatch):
+    reader = _reader_that_reads(monkeypatch, [True, False, True])
+    assert await reader.look(CLIP) is not None
+    assert await reader.look(CLIP) is None and not reader.unavailable
+    assert await reader.look(CLIP) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("answers", "looks"), [([False], 1), ([True] + [False] * frames.MISSED_IN_A_ROW, 1 + frames.MISSED_IN_A_ROW)])
+async def test_a_drawing_that_cannot_be_read_is_let_go(monkeypatch, answers, looks):
+    monkeypatch.setattr(frames, "MISSED_FOR_S", 0.0)
+    reader = _reader_that_reads(monkeypatch, answers)
+    for _look in range(looks):
+        assert not reader.unavailable
+        await reader.look(CLIP)
+    assert reader.unavailable
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_does_not_answer_for_a_while_does_not_lose_her_the_drawing(monkeypatch):
+    clock = SimpleNamespace(at=10.0)
+    monkeypatch.setattr(frames, "time", SimpleNamespace(monotonic=lambda: clock.at))
+    reader = _reader_that_reads(monkeypatch, [True] + [False] * 40)
+    await reader.look(CLIP)
+    while clock.at - 10.0 < frames.MISSED_FOR_S:
+        assert not reader.unavailable
+        clock.at += 2.0
+        await reader.look(CLIP)
+    assert reader.unavailable
+
+
+@pytest.mark.asyncio
+async def test_two_looks_that_are_held_against_each_other_come_from_one_place(monkeypatch):
+    from core.perception import a_picture_of_her_page
+    from core.skills.screen_pursuit_on_a_page import _PagePictures
+
+    async def screenshot(*_page, **_how):
+        return np.full((12, 20, 3), 7, np.uint8)
+
+    monkeypatch.setattr(a_picture_of_her_page, "picture_of", screenshot)
+    monkeypatch.setattr(frames, "MISSED_FOR_S", 0.0)
+    reader = _reader_that_reads(monkeypatch, [True, False, True] + [False] * frames.MISSED_IN_A_ROW)
+    pictures = _PagePictures(None, CLIP, None, reader)
+    first, missed, third = [await pictures.from_one_place() for _look in range(3)]
+    assert missed is None and np.array_equal(first[0], third[0])
+    # Only when the drawing cannot be read at all does she go over to screenshots, and stays with them.
+    later = [await pictures.from_one_place() for _look in range(frames.MISSED_IN_A_ROW + 1)]
+    assert later[:-2] == [None] * (frames.MISSED_IN_A_ROW - 1) and all((one == 7).all() for one in later[-2:])

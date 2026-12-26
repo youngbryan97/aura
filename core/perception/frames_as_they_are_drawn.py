@@ -421,6 +421,12 @@ def _canvas_capture_bounds_invariant() -> tuple:
     return ()
 
 
+#: How many reads in a row may fail, and over how long, before a drawing that could be read is taken to be unreadable. A computer that
+#: was busy with something else has left a browser without an answer for half a minute.
+MISSED_IN_A_ROW = 5
+MISSED_FOR_S = 60.0
+
+
 class CanvasFrames:
     """The drawing read from its own canvas; told apart from a canvas that reads back blank."""
 
@@ -430,6 +436,7 @@ class CanvasFrames:
         self._checked = False
         self._closed = False
         self._observing = False
+        self._missed, self._read_at = 0, 0.0
 
     async def look(self, clip: dict[str, float]) -> tuple[Any, float] | None:
         if self.unavailable or self._closed:
@@ -449,7 +456,7 @@ class CanvasFrames:
             finished = time.monotonic()
         except Exception as why:  # noqa: BLE001 - a page that cannot be asked has no canvas to read
             logger.debug("the canvas could not be read: %s", why)
-            data = None
+            data, finished = None, time.monotonic()
         encoded = data.get("pixels") if isinstance(data, dict) else data
         try:
             picture = await run_interactive_cpu(_from_data_url, encoded) if encoded else None
@@ -457,8 +464,11 @@ class CanvasFrames:
             logger.info("canvas decoding exceeded its interactive budget")
             return None
         if picture is None:
-            self.unavailable = True
+            # One that has been read before is not unreadable for one read that failed, as they do on a busy computer.
+            self._missed += 1
+            self.unavailable = not self._checked or self._missed >= MISSED_IN_A_ROW and finished - self._read_at >= MISSED_FOR_S
             return None
+        self._missed, self._read_at = 0, finished
         at = _canvas_capture_time(data.get("capture") if isinstance(data, dict) else None,
                                   began, finished, picture.shape)
         if not self._checked:
