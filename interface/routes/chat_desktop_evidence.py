@@ -474,7 +474,18 @@ def _filter_required_search_result_by_subject(
     kept_chunks = []
     kept: list[dict[str, str]] = []
     measurements: list[dict[str, Any]] = []
-    selected = candidates[:5]
+    # Prefer independent fetched documents within the five checks. Repeated
+    # passages from an index can otherwise consume the whole reply budget.
+    leaders, rest = [], []
+    represented: set[str] = set()
+    for entry, chunk in candidates:
+        if chunk is not None and entry["url"] not in represented:
+            leaders.append((entry, chunk))
+            represented.add(entry["url"])
+        else:
+            rest.append((entry, chunk))
+    leaders.sort(key=lambda pair: pair[0]["evidence_kind"] == "publication_collection")
+    selected = (leaders + rest)[:5]
     passages = [f"{entry['title']} {entry['snippet']}".strip() for entry, _ in selected]
     verdicts = assess_evidence_alignments(user_message, passages)
     for (entry, chunk), verdict in zip(selected, verdicts, strict=True):
@@ -1538,9 +1549,13 @@ async def _what_the_world_says_for_the_turn(
                     await read_as_shown(found, _read_a_page_as_shown, evidence_room)
             except TimeoutError:
                 logger.info("Page rendering reached its deadline; retained its original readings.")
-        evidence.sources = [source for page in found if (source := world_source_from_retrieval(page)) is not None] + evidence.sources
+        retrieved = [source for page in found if (source := world_source_from_retrieval(page)) is not None]
+        evidence.sources = retrieved + evidence.sources
         evidence.searched.append(str(contracted.get("query") or user_message))
-        evidence.read.extend(str(page.get("url")) for page in found if page.get("text"))
+        # Bind the observed body to the final fetch address. The requested
+        # address can redirect, and a canonical link is a publisher claim.
+        evidence.read.extend(source.location for source in retrieved if source.full_text
+                             and source.evidence_kind in {"article_body", "publication_collection"})
         # Saved when asked, or kept by the pipeline's own rule (retain=None).
         evidence.saved = bool(contracted.get("memory_saved") or dict(contracted.get("result") or {}).get("retained"))
     evidence.saved = evidence.saved or any(result.get("retained") is True for result, _ in ran.values())
@@ -1565,7 +1580,14 @@ async def _what_the_world_says_for_the_turn(
             elif any(source.evidence_kind == "search_snippet" for source in evidence.sources):
                 status = "snippets_only"
             elif contracted:
-                status = "empty" if contracted.get("ok") is True else "failed"
+                result = contracted.get("result")
+                if (isinstance(result, dict) and result.get("status") == "required_search_subject_mismatch"
+                        and result.get("irrelevant_results_removed")):
+                    status = "off_topic"
+                elif isinstance(result, dict) and result.get("status") == "required_search_subject_mismatch":
+                    status = "empty"
+                else:
+                    status = "empty" if contracted.get("ok") is True else "failed"
             elif ran:
                 status = "empty" if any(result.get("ok") is True for result, _ in ran.values()) else "failed"
             else:

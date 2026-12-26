@@ -298,7 +298,8 @@ async def test_repeated_findings_question_continues_only_the_uninterrupted_looku
 
 
 @pytest.mark.asyncio
-async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_survives(monkeypatch):
+@pytest.mark.parametrize("redirect", [False, True])
+async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_survives(monkeypatch, redirect):
     import json
     import time
     from hashlib import sha256
@@ -318,12 +319,14 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
         "fetched_at": time.time(),
     }
     page["document_sha256"] = page["material_digest"] = sha256(page["text"].encode()).hexdigest()
+    if redirect:
+        page.update(url="https://example.org/latest", resolved_url=page["url"], canonical_url="https://example.org/unread")
     delivered = []
 
     async def skill(name, params, *, extra_context, **_kwargs):
         assert name == "web_search" and params["query"] == question.rstrip("?")
         assert extra_context["recent_days"] == 7
-        return {"ok": True, "sources": [page]}
+        return {"ok": True, "chunks" if redirect else "sources": [page]}
 
     async def gather(message, *, search, progress, **_kwargs):
         query = message.rstrip("?")
@@ -344,7 +347,17 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
     monkeypatch.setattr(world, "gather_world_evidence", gather)
     monkeypatch.setattr(chat_preflight, "_complete_logged_exchange", deliver)
     monkeypatch.setattr("interface.routes.chat._emit_chat_output_receipt", receipt)
-    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (False, "", None))
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (redirect, question, None))
+    if redirect:
+        from types import SimpleNamespace
+
+        from core.cognition import evidence_relevance
+
+        monkeypatch.setattr("core.language.search_request.read_search_request", lambda *_: SimpleNamespace(
+            decided_by="", query="", about_the_world=True))
+        monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", lambda *_: [
+            SimpleNamespace(relevant=True, measured=True, score=1.0, reason="match"),
+        ])
     with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="owner", turn_id=turn.turn_id):
         await route._what_the_world_says_for_the_turn(question, question, session_id="owner")
         options = dict(lane="test", failed_status="no_reply", exchange_id="exchange")
@@ -354,7 +367,47 @@ async def test_read_sources_reach_the_same_conversation_when_no_draft_answer_sur
     body = json.loads(recovered.body)
     assert body["status"] == "supporting_evidence_delivered"
     assert "[Today's public bulletin](https://example.org/news/today)" in body["response"]
+    assert "/latest" not in body["response"] and "/unread" not in body["response"]
     assert delivered == [("exchange", question, body["response"])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("web_result", "expected"), [
+    ({"ok": True, "results": [{"title": "On rings", "snippet": "Algebraic structures."}]}, "addressed your question"),
+    ({"ok": False, "status": "network_error"}, "web search failed"),
+])
+async def test_a_completed_search_can_exclude_every_result(monkeypatch, web_result, expected):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from core.conversation import what_the_world_says as world
+    from core.conversation.supporting_evidence import public_search_gap, public_search_readings
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route
+
+    question = "Who won the city election yesterday?"
+
+    async def skill(*args, **kwargs):
+        return web_result
+
+    async def gather(*args, progress, **kwargs):
+        return progress
+
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", skill)
+    monkeypatch.setattr(world, "gather_world_evidence", gather)
+    monkeypatch.setattr(route, "_about_the_world_now", lambda *_: True)
+    monkeypatch.setattr(route, "_should_collect_desktop_required_search_evidence", lambda _: (True, question, None))
+    monkeypatch.setattr("core.language.search_request.read_search_request", lambda *_: SimpleNamespace(
+        decided_by="", query="", about_the_world=True))
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", lambda *_: [
+        SimpleNamespace(relevant=False, measured=True, score=0.01, reason="mismatch"),
+    ])
+    with bind_turn(TurnOutcome()) as turn, bind_turn_evidence_custody(session_id="empty", turn_id=turn.turn_id):
+        result, _ = await route._what_the_world_says_for_the_turn(question, question, session_id="empty")
+        assert result and result["ok"] is False
+        assert expected in public_search_gap(question)
+        assert not public_search_readings(question)
 
 
 @pytest.mark.asyncio

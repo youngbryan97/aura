@@ -93,3 +93,25 @@ def test_desktop_search_carries_observed_passage_through_subject_filter():
     page, = _pages_from_search(kept)
     assert page["url"] == url and page["text"] == passage and page["evidence_kind"] == "article_body"
     assert "Ocean cargo" not in str(kept)
+
+
+def test_several_passages_from_a_single_index_cannot_hide_a_second_document(monkeypatch):
+    from types import SimpleNamespace
+
+    from core.cognition import evidence_relevance
+    from interface.routes.chat_desktop_evidence import _pages_from_search
+
+    def measure(question, passages):
+        assert len(passages) <= 5
+        return [SimpleNamespace(relevant="survey" in p, measured=True, score=None, reason="fixture") for p in passages]
+
+    monkeypatch.setattr(evidence_relevance, "assess_evidence_alignments", measure)
+    index = {"title": "Publisher", "url": "https://example.org/", "fetched": True, "fetched_at": 7,
+             "evidence_kind": "article_body", "publication_collection": True, "document_sha256": "a" * 64}
+    article = {**index, "url": "https://example.org/item", "publication_collection": False,
+               "text": "A survey of local households.", "document_sha256": "b" * 64}
+    rows = [{**index, "text": f"Archive item {i}."} for i in range(5)]
+    kept = _filter_required_search_result_by_subject("Which local survey?", {"ok": True, "chunks": [*rows, article]})
+    page, = _pages_from_search(kept)
+    assert page["url"] == article["url"] and page["text"] == article["text"]
+    assert "Archive item" not in str(kept)
