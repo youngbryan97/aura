@@ -219,6 +219,16 @@ vary structure within a single constructed task.
 [Paired records](../tests/test_paired_wording.py) ·
 [Separate accounts](../tests/test_parallel_wording.py)
 
+### December 26 reusing several ways of recording a trial
+
+The same account can teach more than one field order. In a new
+vocabulary each form needs its own local translation and a further
+observation. Only the new controls and trials supply the policy.
+The [transfer checks](../tests/test_mixed_trial_transfer.py) vary both
+orders over all 36 pairs. The [chat check](../tests/test_transition_dialogue.py)
+also rejects a changed source, owner or session. Reusing a form
+still requires the same fixed words between labels.
+
 ### December 24 keeping calculations from repeated passages
 
 When a question identifies a missing quantity in a recurring passage,

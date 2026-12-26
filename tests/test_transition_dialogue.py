@@ -166,7 +166,7 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
             for key, value in (
                 ("answer_incomplete", True), ("work_notices", ["intervening work"]),
                 ("principal_id", "another owner"), ("answer_provenance", {}),
-                ("user", entry["user"].replace("arm", "swivel")),
+                ("user", entry["user"].replace("arm", "swivel").replace("next", "advance")),
             ):
                 changed = deepcopy(entry)
                 changed[key] = value
@@ -245,6 +245,16 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     checked = await ask(record_log(states, records))
     assert checked["status"] == "native_problem_checked", checked
     assert "continuous run" in checked["response"] and "in 3 actions" in checked["response"]
+
+    from tests.test_mixed_trial_transfer import accounts
+
+    source, target = accounts()
+    session = uuid4().hex
+    assert (await ask(source, session))["status"] == "native_problem_checked"
+    result = await ask(target, session)
+    assert result["status"] == "native_problem_checked", result
+    assert "earlier field orders" in result["response"] and 'first action is "press"' in result["response"]
+    assert checked_sources[-1] == source
 
 
 @pytest.mark.parametrize("kind", ["observe", "observe_outcome"])

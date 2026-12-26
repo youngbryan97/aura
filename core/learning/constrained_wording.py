@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import permutations
 from types import MappingProxyType
 
-from core.learning.paired_wording import LearnedWording, _parts, _reading
+from core.learning.paired_wording import LearnedWording, _parts, _reading, recheck_wording
 
 
 _Table = tuple[tuple[str, ...], frozenset[tuple[str, ...]]]
@@ -52,17 +52,45 @@ class RecordWordings:
     tables: tuple[_Table, ...]
     conditions: tuple[ConditionalField, ...] = ()
 
-    def read(self, phrase: str) -> dict[str, str]:
+    def match(self, phrase: str) -> tuple[LearnedWording, dict[str, str]]:
         matches = []
         for form in self.forms:
             try:
                 row = form.read(phrase)
             except ValueError:
                 continue
-            matches.append(row)
-        if len(matches) != 1 or not _fits(matches[0], self.tables, self.conditions):
+            matches.append((form, row))
+        if len(matches) != 1 or not _fits(matches[0][1], self.tables, self.conditions):
             raise ValueError("The record needs one established wording and a legal combination of labels.")
         return matches[0]
+
+    def read(self, phrase: str) -> dict[str, str]:
+        return self.match(phrase)[1]
+
+
+def recheck_record_wordings(
+    forms: tuple[LearnedWording, ...], domains: Mapping[str, Collection[str]],
+    witnesses: list[tuple[tuple[str, ...], str]],
+) -> RecordWordings:
+    """Transfer only forms independently translated in the new vocabulary."""
+    if (not 1 <= len(witnesses) <= 48 or not 1 <= len(domains) <= 16
+            or any(not 1 <= len(values) <= 256 for values in domains.values())):
+        raise ValueError("Expected bounded local witnesses and domains.")
+    names = frozenset(v for values in domains.values() for v in values)
+    grouped: dict[tuple[str | None, ...], list[tuple[tuple[str, ...], str]]] = {}
+    seen = set()
+    for event, phrase in witnesses:
+        # The labels determine slots, never their order. Two translations
+        # of the same event cannot establish separate forms.
+        signature = tuple(None if word in names or word[0] in {'"', '“'} else word
+                          for word in _parts(phrase, names))
+        if event in seen:
+            raise ValueError("The same event cannot serve as two translations.")
+        seen.add(event)
+        grouped.setdefault(signature, []).append((event, phrase))
+    checked = tuple(recheck_wording(forms, domains, group) for group in grouped.values())
+    tables = tuple(((name,), frozenset((v,) for v in values)) for name, values in domains.items())
+    return RecordWordings(checked, tables)
 
 
 def infer_record_fields(

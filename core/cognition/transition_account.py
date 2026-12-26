@@ -374,10 +374,9 @@ def _read_trials(
     if earlier is not None:
         # The earlier account provides syntax alone. Require an independent
         # local translation and at least one additional record to read.
-        if log or not 1 <= len(examples) < 3 or not unknown:
+        if log or not examples or not unknown:
             return None
-        from core.learning.constrained_wording import RecordWordings
-        from core.learning.paired_wording import recheck_wording
+        from core.learning.constrained_wording import RecordWordings, recheck_record_wordings
 
         available = {(item.state, action) for item in inventories for action in item.actions}
         sources = {item.state for item in inventories}
@@ -386,15 +385,21 @@ def _read_trials(
             return None
         forms = earlier.forms if isinstance(earlier, RecordWordings) else (earlier,)
         domains = {"before": sources, "action": {a for _, a in available}, "after": labels}
-        wording = recheck_wording(forms, domains, examples)
-        fresh = [TransitionObservation.model_validate(wording.read(phrase)) for phrase in unknown]
-        if not any(trial not in observed for trial in fresh):
+        wording = recheck_record_wordings(forms, domains, examples)
+        remaining = set(wording.forms)
+        for phrase in unknown:
+            form, event = wording.match(phrase)
+            trial = TransitionObservation.model_validate(event)
+            if trial not in observed:
+                remaining.discard(form)
+            observed.append(trial)
+        if remaining:
             return None
-        observed.extend(fresh)
         if any((row.before, row.action) not in available or row.after not in labels for row in observed):
             return None
-        order = ", ".join(role for _, role, _ in wording.bindings)
-        explanation = (f"I checked the earlier field order ({order}) against the new paired evidence. "
+        order = " / ".join(", ".join(role for _, role, _ in form.bindings) for form in wording.forms)
+        noun = "order" if len(wording.forms) == 1 else "orders"
+        explanation = (f"I checked the earlier field {noun} ({order}) against the new paired evidence. "
                        "I used only this account's controls and observations for the policy. ")
     elif examples or unknown:
         controls = {item for reading in inventories for item in reading.actions}
