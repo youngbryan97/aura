@@ -54,6 +54,30 @@ def test_audio_fusion_preserves_independently_observed_channels(monkeypatch, sam
     assert fused.fusion.has_usable(Modality.SPEECH) is ("transcript" in sample)
 
 
+def test_sensor_sequence_and_occurrence_are_bound_to_the_instrument_stream():
+    import time
+
+    from core.perception.multimodal_sync import PerceptualClaim
+
+    pump = PerceptualPump()
+    wall, monotonic = time.time(), time.monotonic_ns()
+    for modality, instrument, value in (
+        (Modality.VISION, "sensor-a", 1),
+        (Modality.SPATIAL, "sensor-a", 1),
+        (Modality.VISION, "sensor-b", 2),
+    ):
+        pump._ingest_event(
+            modality=modality, source=instrument, observed_at=wall, observed_monotonic_ns=monotonic,
+            summary="measured panel state", confidence=0.9,
+            claims=(PerceptualClaim("panel.position", value, 1.0),), acquisition_id=instrument,
+        )
+    frame = pump._synchronizer.fuse("panel")
+    belief = frame.belief("panel.position")
+    assert frame.late_events == 0
+    assert belief.status == "contested"
+    assert len(set(belief.supporting_event_ids)) == 3
+
+
 def test_screen_state_probe_uses_read_only_subprocess_gateway(monkeypatch) -> None:
     import core.perception.perceptual_pump as pump_mod
 

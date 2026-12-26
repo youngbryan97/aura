@@ -398,7 +398,7 @@ class MultimodalSynchronizer:
             modality: deque() for modality in self.policy.expected_modalities
         }
         self._lock = threading.RLock()
-        self._source_history: OrderedDict[str, tuple[int, int]] = OrderedDict()
+        self._source_history: OrderedDict[tuple[Modality, str], tuple[int, int]] = OrderedDict()
         self._seen_event_ids: set[str] = set()
         self._seen_order: deque[str] = deque()
         self._seen_limit = self.policy.queue_limit * len(self.policy.expected_modalities) * 4
@@ -435,9 +435,8 @@ class MultimodalSynchronizer:
                 self._rejected += 1
                 return IngestReceipt(event.event_id, False, "expired_before_ingest", len(queue))
 
-            previous_sequence, latest_source_time = self._source_history.get(
-                event.source, (-1, event.observed_monotonic_ns),
-            )
+            stream = (event.modality, event.source)
+            previous_sequence, latest_source_time = self._source_history.get(stream, (-1, event.observed_monotonic_ns))
             if now_ns - latest_source_time > retained_ns:
                 previous_sequence = -1
                 latest_source_time = event.observed_monotonic_ns
@@ -455,11 +454,11 @@ class MultimodalSynchronizer:
                     )
                 self._late_events += 1
 
-            self._source_history[event.source] = (
+            self._source_history[stream] = (
                 max(previous_sequence, event.sequence),
                 max(latest_source_time, event.observed_monotonic_ns),
             )
-            self._source_history.move_to_end(event.source)
+            self._source_history.move_to_end(stream)
             # Match the finite deduplication window independently of queue eviction.
             if len(self._source_history) > self._seen_limit:
                 self._source_history.popitem(last=False)

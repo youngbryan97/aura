@@ -779,6 +779,12 @@ establishing energy or voice activity, and an energy reading carries no
 voice-activity value unless the source measured it. Explicit zero and
 false readings survive.
 
+Each instrument and modality has its own event sequence. Observations
+from two instruments in the same clock interval retain distinct
+identities. Two projections of one capture retain their common
+acquisition ID for evidence checking.
+[Sensor sequence check](../tests/test_perceptual_pump_runtime.py)
+
 Disagreeing projections of the same capture leave their claim open.
 An independent capture can resolve it. Only the independent evidence
 then supports downstream action or retention.

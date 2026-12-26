@@ -984,6 +984,7 @@ class PerceptualPump:
             return
         sequence_source = f"{source}:{modality.value}"
         sequence = self._next_sensor_sequence(sequence_source)
+        source_id = hashlib.sha256(source.encode("utf-8", errors="replace")).hexdigest()
         calibration_state = (
             "valid"
             if calibration_status == "valid"
@@ -994,7 +995,7 @@ class PerceptualPump:
             else "unknown"
         )
         event = PerceptualEvent(
-            event_id=f"{modality.value}:{sequence}:{observed_monotonic_ns}",
+            event_id=f"{modality.value}:{sequence}:{observed_monotonic_ns}:{source_id}",
             modality=modality,
             source=source[:160],
             sequence=sequence,
