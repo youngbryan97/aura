@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,8 +66,12 @@ _ARRIVAL = re.compile(
     re.IGNORECASE,
 )
 _INVENTORY = re.compile(rf"only (?P<items>{_LIST})\.?", re.IGNORECASE)
+_TRANSLATION = re.compile(r"Entry (?P<number>[1-9]\d?) means (?P<report>.+)", re.IGNORECASE)
+_SEPARATE = "Separate trial: "
 _TRIAL_LOG = re.compile(
-    r"(?:my (?:trial (?:log|notes|records)|recorded trials)|I (?:logged|recorded) these trials)\s*:\s*",
+    r"(?:(?P<continuous>my (?:continuous|uninterrupted) trial (?:log|notes|records)"
+    r"|I (?:logged|recorded) (?:one|a single) (?:continuous|uninterrupted) run)"
+    r"|my (?:trial (?:log|notes|records)|recorded trials)|I (?:logged|recorded) these trials)\s*:\s*",
     re.IGNORECASE,
 )
 
@@ -75,7 +80,8 @@ def possible_trial_reply(text: str) -> bool:
     """A whole trial report or an answer fragment with a named observation."""
     if len(text) > 4096 or ('"' not in text and "“" not in text):
         return False
-    return any(form.fullmatch(text.strip()) for form in (
+    words = text.strip()
+    return any(form.fullmatch(words + ".") for form in _ATTEMPT) or any(form.fullmatch(words) for form in (
         _ARRIVAL, _INVENTORY, *_ATTEMPT, _AVAILABLE, _STOPPED, _OUTCOMES,
     ))
 
@@ -100,12 +106,22 @@ def possible_trial_transfer(text: str) -> bool:
 def with_trial_reply(account: str, reply: str) -> str:
     """Keep the end of an unpunctuated note when attaching a new observation."""
     separator = " " if account.rstrip().endswith((".", "?", "!")) else "\n"
+    if not _TRANSLATION.fullmatch(reply) and not any(
+        form.fullmatch(reply) for form in (_AVAILABLE, _STOPPED, _OUTCOMES)
+    ) and any((header := _TRIAL_LOG.match(row)) and header["continuous"]
+              for row in _sentences(account, layout=True)):
+        # A reply about a missing choice need not start where the
+        # original run finished. Keep it out of syntax induction.
+        reply = _SEPARATE + reply
     return account + separator + reply
 
 
 def trial_question(gap: dict[str, Any] | None) -> str:
     if not gap:
         return ""
+    if gap.get("kind") == "translate_record":
+        return (f"Entry {gap['entry']} ({gap['record']!r}) has more than one possible reading. "
+                "Where did you start, what did you try, and where did you end up in that entry?")
     place, control, kind = gap["state"], gap.get("action"), gap["kind"]
     if kind in ("observe", "observe_outcome"):
         return f"Which state did you reach when you tried {control!r} at {place!r}?"
@@ -129,6 +145,12 @@ def trial_reply(words: str, gap: dict[str, Any] | None) -> str | None:
     if not gap or not possible_trial_reply(words):
         return None
     words = words.strip()
+    if any(form.fullmatch(words + ".") for form in _ATTEMPT):
+        words += "."
+    if gap.get("kind") == "translate_record":
+        if any(form.fullmatch(words) for form in _ATTEMPT):
+            return f"Entry {gap['entry']} means {words}"
+        return None
     state, action, kind = gap["state"], gap.get("action"), gap["kind"]
     place, control = _quote(state), _quote(action) if action else None
     forms: tuple[re.Pattern[str], ...]
@@ -203,7 +225,7 @@ class TransitionAccount(BaseModel):
 def transition_account_source(text: str) -> dict[str, str] | None:
     # Delivered dialogue trims outer whitespace. Hash the same account on
     # the first read and on replay, preserving every character within it.
-    return {"text": text.strip()} if read_transition_account(text) is not None else None
+    return {"text": text.strip()} if account_reading(text) is not None else None
 
 
 def _label(quoted: str) -> str:
@@ -244,7 +266,7 @@ def _sentences(text: str, *, layout: bool = False) -> tuple[str, ...]:
 
 def _logged_wording(
     inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
-    outcomes: list[OutcomeInventoryObservation],
+    outcomes: list[OutcomeInventoryObservation], *, continuous: bool, translations: dict[int, dict[str, str]],
 ) -> RecordWordings:
     from core.learning.constrained_wording import ConditionalField, infer_record_wordings
 
@@ -256,8 +278,9 @@ def _logged_wording(
     legal = {(place, action) for place, actions in choices.items() for action in actions}
     fields = {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped}
     relations = {("before", "action"): legal}
+    links = (("after", "before"),) if continuous else ()
     try:
-        return infer_record_wordings(fields, relations, records)
+        return infer_record_wordings(fields, relations, records, adjacent_fields=links, translations=translations)
     except ValueError:
         if not outcomes:
             raise
@@ -270,12 +293,21 @@ def _logged_wording(
         if pair not in legal or cases.setdefault(pair, labels) != labels:
             raise ValueError("The outcome inventories disagree with each other or with the controls.")
     guard = ConditionalField(("before", "action"), "after", cases)
-    return infer_record_wordings(fields, relations, records, conditional_fields=(guard,))
+    return infer_record_wordings(fields, relations, records, conditional_fields=(guard,),
+                                 adjacent_fields=links, translations=translations)
+
+
+@dataclass(frozen=True)
+class TranslationNeeded:
+    """A particular entry where two surviving readings predict different roles."""
+
+    entry: int
+    record: str
 
 
 def _read_trials(
     sentences: tuple[str, ...], *, start: str, goal: str, earlier: TrialReading | None = None,
-) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
     from core.learning.paired_wording import learn_wording
 
     names = set()
@@ -286,6 +318,9 @@ def _read_trials(
     examples = []
     unknown = []
     log = False
+    continuous = False
+    separate: list[str] = []
+    translations: dict[int, dict[str, str]] = {}
     explanation = ""
     wording = None
     for sentence in sentences:
@@ -293,7 +328,17 @@ def _read_trials(
             if log or observed or unknown or not sentence.endswith("."):
                 return None
             log = True
+            continuous = bool(header["continuous"])
             unknown.append(sentence[header.end():-1])
+        elif continuous and sentence.startswith(_SEPARATE) and sentence.endswith("."):
+            separate.append(sentence[len(_SEPARATE):])
+        elif log and (reference := _TRANSLATION.fullmatch(sentence)):
+            index = int(reference["number"]) - 1
+            event = next((one for form in _ATTEMPT if (one := form.fullmatch(reference["report"]))), None)
+            if event is None or index in translations or index >= len(unknown):
+                return None
+            translations[index] = {"before": _label(event["state"]), "action": _label(event["action"]),
+                                   "after": _label(event["after"])}
         elif match := _AVAILABLE.fullmatch(sentence):
             state = _label(match["state"])
             items = [_label(item[0]) for item in _TOKEN.finditer(match["items"])]
@@ -321,6 +366,8 @@ def _read_trials(
             observed.append(TransitionObservation(before=state, action=action, after=after))
             names.update((state, after))
         elif sentence.endswith("."):
+            if separate:
+                return None
             unknown.append(sentence[:-1])
         else:
             return None
@@ -357,10 +404,30 @@ def _read_trials(
             # They cannot participate in choosing the log's field order.
             if examples or start not in stopped | {item.state for item in inventories}:
                 return None
-            wording = _logged_wording(inventories, stopped, unknown, outcomes)
+            # Explicit trials are collected separately. Linking across
+            # such a trial would invent an adjacency in the raw report.
+            if continuous and observed:
+                return None
+            from core.learning.constrained_wording import AmbiguousRecord
+
+            try:
+                wording = _logged_wording(inventories, stopped, unknown, outcomes,
+                                          continuous=continuous, translations=translations)
+            except AmbiguousRecord as ambiguity:
+                if goal in stopped:
+                    return TranslationNeeded(ambiguity.index + 1, unknown[ambiguity.index])
+                return None
             constraints = "the available controls and stated outcome limits" if wording.conditions else "the available controls"
+            if translations:
+                constraints += " and your explanation of " + ", ".join(f"entry {i + 1}" for i in translations)
             orders = [", ".join(role for _, role, _ in form.bindings) for form in wording.forms]
-            if len(orders) == 1:
+            if continuous:
+                listed = " / ".join(orders)
+                explanation = (f"In order of first appearance, the fields are {listed}. "
+                               f"I used {constraints} and your report of a continuous run. "
+                               "Each result must be the next starting state. Only one assignment fits "
+                               "the first two entries of each wording. I checked the remaining entries separately. ")
+            elif len(orders) == 1:
                 explanation = (f"The fields give {orders[0]}, in that order. "
                                "I assumed each log entry describes one trial in the same order. "
                                f"Only one order fits {constraints} in the first two entries. "
@@ -400,6 +467,17 @@ def _read_trials(
             if trial.before not in names or trial.after not in names or trial.action not in controls:
                 return None
             observed.append(trial)
+        for report in separate:
+            attempt = next((one for form in _ATTEMPT if (one := form.fullmatch(report))), None)
+            if attempt is None:
+                trial = TransitionObservation.model_validate(wording.read(report[:-1]))
+            else:
+                trial = TransitionObservation(before=_label(attempt["state"]), action=_label(attempt["action"]),
+                                              after=_label(attempt["after"]))
+            if trial.before not in names or trial.action not in controls:
+                return None
+            names.add(trial.after)
+            observed.append(trial)
         if not log:
             order = ", ".join(role for _, role, _ in wording.bindings)
             explanation = f"The changing words give {order}, in that order. " + explanation
@@ -425,11 +503,17 @@ def read_transition_account(text: str) -> dict[str, Any] | None:
 
 
 def decode_account(text: str, *, wording_source: str | None = None) -> tuple[FiniteTraceSpec, str] | None:
+    parsed = account_reading(text, wording_source=wording_source)
+    return (parsed[0], parsed[1]) if isinstance(parsed, tuple) else None
+
+
+def account_reading(
+    text: str, *, wording_source: str | None = None,
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
     earlier = _checked_wording(wording_source) if wording_source is not None else None
     if wording_source is not None and earlier is None:
         return None
-    parsed = _decode_account(text, earlier=earlier)
-    return (parsed[0], parsed[1]) if parsed else None
+    return _parse_trials(text, earlier=earlier)
 
 
 def _checked_wording(text: str) -> TrialReading | None:
@@ -448,6 +532,13 @@ def _checked_wording(text: str) -> TrialReading | None:
 def _decode_account(
     text: str, *, earlier: TrialReading | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
+    result = _parse_trials(text, earlier=earlier)
+    return result if isinstance(result, tuple) else None
+
+
+def _parse_trials(
+    text: str, *, earlier: TrialReading | None = None,
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
     text = text.strip()
@@ -459,7 +550,7 @@ def _decode_account(
 
 def _read_account_sentences(
     sentences: tuple[str, ...], earlier: TrialReading | None,
-) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
     if not 3 <= len(sentences) <= 48:
         return None
     questions = [(index, match) for index, sentence in enumerate(sentences)

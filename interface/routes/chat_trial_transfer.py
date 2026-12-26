@@ -52,3 +52,82 @@ def transfer_trials(entry: dict[str, Any], said: str, session: str, turn: str) -
         if (notation := transferred_trial_notation(said.strip(), source)) is not None:
             return notation, trial_wording_reference(chain, session)
     return None
+
+
+def replay_trial_input(chain: list[dict[str, Any]], said: str, wording_source: str | None = None) -> str | None:
+    """Rebuild the original input from an already admitted series of questions and replies."""
+    from hashlib import sha256
+
+    from core.cognition.native_problem import read_native_request
+    from core.cognition.transition_account import learned_trial_reply, trial_reply, with_trial_reply
+    from core.cognition.worked_apart import settle_transition_account
+
+    combined = chain[0]["user"]
+    for prior, reply in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
+        inputs = {"text": combined}
+        if wording_source is not None:
+            inputs["wording_source"] = wording_source
+        notation = (read_native_request(combined) if wording_source is None
+                    else transferred_trial_notation(combined, wording_source))
+        if (not notation or json.loads(notation)["backend"] != "finite transition account"
+                or prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest()):
+            return None
+        _, answer, method, receipt = settle_transition_account(inputs)
+        if receipt.get("status") != "unresolved" or prior["aura"] != f"{answer} {method}":
+            return None
+        gap = receipt.get("next_observation")
+        added = trial_reply(reply, gap) or learned_trial_reply(reply, gap, combined, wording_source=wording_source)
+        if added is None:
+            return None
+        combined = with_trial_reply(combined, added)
+    result = (read_native_request(combined) if wording_source is None
+              else transferred_trial_notation(combined, wording_source))
+    if not result or json.loads(result)["backend"] != "finite transition account":
+        return None
+    return result
+
+
+def clarified_trial_source(
+    exchanges: list[dict[str, Any]], following: int, session: str, turn: str,
+) -> tuple[str, list[dict[str, Any]]] | None:
+    """Recover a checked account assembled over several turns without skipping an exchange."""
+    from core.cognition.transition_account import transition_account_source
+    from core.conversation.rolling_dialogue import MAX_PAIRS
+    from interface.routes.chat_floor_analysis import _admit_measurements, _checked_observation_source
+
+    last = len(exchanges) - 1 - following
+    if last < 1 or following < 0 or not isinstance(source := exchanges[last], dict):
+        return None
+    if source.get("measurement_problem_sha256") or not _checked_observation_source(source):
+        return None
+    for i in range(last - 1, max(-1, len(exchanges) - MAX_PAIRS - 1), -1):
+        prior = exchanges[i]
+        if (not isinstance(prior, dict) or not prior.get("measurement_problem_sha256")
+                or not isinstance(text := prior.get("user"), str)):
+            return None
+        if transition_account_source(text) is None:
+            continue
+        chain = exchanges[i:]
+        required = [j != last for j in range(i, len(exchanges))]
+        if not _admit_measurements(exchanges, chain, required, session, turn):
+            return None
+        notation = replay_trial_input(exchanges[i:last], source["user"])
+        if notation is None or not _checked_observation_source(source, notation=notation):
+            return None
+        return json.loads(notation)["inputs"]["text"], chain
+    return None
+
+
+def transfer_from_recent(
+    history: list[dict[str, Any]], said: str, session: str, turn: str,
+) -> tuple[str, str] | None:
+    """Transfer only the last checked account, whether delivered in one turn or several."""
+    if not history:
+        return None
+    if direct := transfer_trials(history[-1], said, session, turn):
+        return direct
+    if joined := clarified_trial_source(history, 0, session, turn):
+        source, chain = joined
+        if notation := transferred_trial_notation(said.strip(), source):
+            return notation, trial_wording_reference(chain, session)
+    return None

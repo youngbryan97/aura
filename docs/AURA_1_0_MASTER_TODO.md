@@ -166,7 +166,9 @@ verify what happened in the environment.
 [Constraint and replay checks](../tests/test_constrained_wording.py)
 
 A fresh account can reuse the field order from the immediately preceding
-checked trial account in the same conversation. It needs a paired local
+checked trial account in the same conversation. If a clarification
+completed that account, replay must recover every question and answer
+and match the delivered proof. The new task still needs a paired local
 translation that distinguishes each role and a separate record to read.
 The result is checked against the new account's observations and
 inventories. A missing trial can be supplied as a reply, with the checked
@@ -181,6 +183,16 @@ own state and control. The third record still checks the proposed
 reading. Listed outcomes that have no trial remain gaps in the policy.
 [Outcome constraints](../tests/test_trial_outcome_wording.py)
 
+An explicitly continuous run links each result to the next starting
+state. The reader can solve the field orders together across interleaved
+wordings. Only adjacent training entries can choose an order. A link
+through a held-out record can disprove a reading but cannot select it.
+Ordinary trial notes allow resets. If two readings disagree about a
+training entry, Aura can ask the owner to explain that entry. Replaying
+the explanation constrains its roles and leaves the trial count unchanged.
+The same constraints were tested on paired account balances and reviewers.
+[Consecutive records and clarification](../tests/test_continuous_trial_wording.py)
+
 A trial account can use separate lines or semicolons between complete
 entries. Quoted names keep their punctuation. The proof keeps the
 original notes, and a follow-up preserves the boundary after an
@@ -194,7 +206,8 @@ records. Overlapping names need explicit quotes. A state mentioned
 only in a question cannot supply a missing label for an observation.
 For a trial log with complete inventories, several recurring wordings
 can occur in the same account. Aura groups entries by the words and
-punctuation between their labels. Each group must establish its own
+punctuation between their labels. In a log without explicit links,
+each group must establish its own
 field order from two entries and pass a distinct third check. Restating
 the same event across groups, a tie, or an unrecognised line leaves
 the question open. A reply can use either checked form. The comparison

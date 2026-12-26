@@ -7,14 +7,18 @@ from typing import Any
 
 
 def settle_transition_account(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
-    from core.cognition.transition_account import TransitionAccount, decode_account, trial_question
+    from core.cognition.transition_account import TransitionAccount, TranslationNeeded, account_reading, trial_question
 
     source = TransitionAccount.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    reading = decode_account(source.text, wording_source=source.wording_source)
+    reading = account_reading(source.text, wording_source=source.wording_source)
+    if isinstance(reading, TranslationNeeded):
+        gap = {"kind": "translate_record", "entry": reading.entry, "record": reading.record}
+        return ("identify the fields of an observed trial", "The trial wording is ambiguous.",
+                trial_question(gap), {"status": "unresolved", "next_observation": gap})
     if reading is None:
         return ("learn a finite transition model from observed trials", "model unresolved",
                 "The account needs identifiable trials with a stated goal and starting state.", {"status": "unresolved"})
-    spec, explanation = reading
+    spec, explanation, _ = reading
     asked, _, method, receipt = finite_trace_answer(spec.model_dump(mode="json"), use_memory=False)
     if source.wording_source is not None:
         from core.runtime.chat_delivery_journal import canonical_request_hash

@@ -417,22 +417,18 @@ def _continued_trials(
     exchanges: list[dict[str, Any]], said: str, session: str, *, answering_turn: str = "",
 ) -> tuple[str, str] | None:
     """Rebuild the exact account through every delivered request for an observation."""
-    from core.cognition.native_problem import read_native_request
     from core.cognition.transition_account import (
-        learned_trial_reply,
         possible_trial_reply,
         possible_trial_shorthand,
         possible_trial_transfer,
-        read_transition_account,
-        trial_reply,
-        with_trial_reply,
+        transition_account_source,
     )
-    from core.cognition.worked_apart import settle_transition_account
     from core.conversation.rolling_dialogue import MAX_PAIRS
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from interface.routes.chat_trial_transfer import (
         checked_trial_wording_source,
-        transferred_trial_notation,
+        clarified_trial_source,
+        replay_trial_input,
         trial_wording_reference,
     )
 
@@ -444,7 +440,7 @@ def _continued_trials(
         if not isinstance(prior, dict) or not isinstance(text := prior.get("user"), str) or len(text) > 4096:
             return None
         chain.append(prior)
-        if read_transition_account(text) is not None:
+        if transition_account_source(text) is not None:
             break
         if possible_trial_transfer(text):
             if len(exchanges) <= len(chain):
@@ -452,7 +448,10 @@ def _continued_trials(
             source_chain = exchanges[-len(chain) - 1:]
             wording_source = checked_trial_wording_source(source_chain, session, answering_turn)
             if wording_source is None:
-                return None
+                joined = clarified_trial_source(exchanges, len(chain), session, answering_turn)
+                if joined is None:
+                    return None
+                wording_source, source_chain = joined
             break
         if not possible_trial_reply(text) and not possible_trial_shorthand(text):
             return None
@@ -462,27 +461,8 @@ def _continued_trials(
     if not _admit_measurements(exchanges, chain, [True] * len(chain), session, answering_turn):
         return None
 
-    combined = chain[0]["user"]
-    for prior, reply in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
-        inputs = {"text": combined}
-        if wording_source is not None:
-            inputs["wording_source"] = wording_source
-        notation = (read_native_request(combined) if wording_source is None
-                    else transferred_trial_notation(combined, wording_source))
-        if (not notation or json.loads(notation)["backend"] != "finite transition account"
-                or prior.get("measurement_problem_sha256") != sha256(notation.encode()).hexdigest()):
-            return None
-        _, answer, method, receipt = settle_transition_account(inputs)
-        if receipt.get("status") != "unresolved" or prior["aura"] != f"{answer} {method}":
-            return None
-        gap = receipt.get("next_observation")
-        added = trial_reply(reply, gap) or learned_trial_reply(reply, gap, combined, wording_source=wording_source)
-        if added is None:
-            return None
-        combined = with_trial_reply(combined, added)
-    result = (read_native_request(combined) if wording_source is None
-              else transferred_trial_notation(combined, wording_source))
-    if not result or json.loads(result)["backend"] != "finite transition account":
+    result = replay_trial_input(chain, said, wording_source)
+    if result is None:
         return None
     return result, trial_wording_reference(chain if wording_source is None else source_chain, session)
 
@@ -545,13 +525,14 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         clarification = possible_clarification(said)
         other = reading is not None or clarification or potential_observation_followup(said)
         if possible_trial_transfer(said) and (custody := current_turn_evidence_custody()) is not None:
-            from interface.routes.chat_trial_transfer import transfer_trials
+            from core.conversation.rolling_dialogue import MAX_PAIRS
+            from interface.routes.chat_trial_transfer import transfer_from_recent
 
             prior_trials = await _recent_completed_conversation_exchanges(
-                current_user_message=said, session_id=scope.session_id, limit=1, allow_cross_session=False,
+                current_user_message=said, session_id=scope.session_id, limit=MAX_PAIRS, allow_cross_session=False,
             )
             if prior_trials and (transfer := await asyncio.to_thread(
-                transfer_trials, prior_trials[-1], said, scope.session_id, custody.turn_id,
+                transfer_from_recent, prior_trials, said, scope.session_id, custody.turn_id,
             )) is not None:
                 notation, reference = transfer
         if shorthand and not other:

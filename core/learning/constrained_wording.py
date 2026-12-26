@@ -11,6 +11,17 @@ from core.learning.paired_wording import LearnedWording, _parts, _reading
 
 
 _Table = tuple[tuple[str, ...], frozenset[tuple[str, ...]]]
+_Order = tuple[str, ...]
+_Position = tuple[int, int]  # wording, occurrence within that wording
+_Link = tuple[str, str]
+
+
+class AmbiguousRecord(ValueError):
+    """Two orders disagree on the roles in this zero-based training record."""
+
+    def __init__(self, index: int):
+        super().__init__("More than one field order satisfies the constraints.")
+        self.index = index
 
 
 @dataclass(frozen=True)
@@ -66,22 +77,97 @@ def infer_record_fields(
     return forms[0]
 
 
+def _unique_orders(
+    training: list[list[tuple[str, ...]]], positions: list[_Position], links: Sequence[_Link],
+    roles: tuple[str, ...], tables: tuple[_Table, ...], conditions: tuple[ConditionalField, ...],
+    translations: Mapping[int, Mapping[str, str]],
+) -> tuple[_Order, ...]:
+    """Solve only on the first two rows of each wording. A missing link breaks the chain."""
+    joins: list[list[tuple[_Position, _Position]]] = [[] for _ in training]
+    if links:
+        for left, right in zip(positions, positions[1:]):
+            if left[1] < 2 and right[1] < 2:
+                joins[max(left[0], right[0])].append((left, right))
+
+    named = {}
+    for index, event in translations.items():
+        if type(index) is not int or not 0 <= index < len(positions) or positions[index][1] >= 2:
+            raise ValueError("Translations must refer to a training record.")
+        if set(event) != set(roles):
+            raise ValueError("A translation must identify every role.")
+        named[positions[index]] = event
+
+    def consistent(group: int, order: _Order) -> bool:
+        for i, row in enumerate(training[group]):
+            event = dict(zip(order, row, strict=True))
+            if not _fits(event, tables, conditions) or named.get((group, i), event) != event:
+                return False
+        return True
+
+    candidates = [[order for order in permutations(roles) if consistent(group, order)]
+                  for group in range(len(training))]
+    if not all(candidates):
+        raise ValueError("No order satisfies the constraints.")
+    chosen: list[_Order] = []
+    solution = None
+    budget = 32_768
+
+    def value(pos: _Position, role: str) -> str:
+        group, index = pos
+        return training[group][index][chosen[group].index(role)]
+
+    def visit(group: int) -> None:
+        nonlocal budget, solution
+        if group == len(candidates):
+            if solution is not None:
+                for index, (g, i) in enumerate(positions):
+                    if i < 2 and solution[g] != chosen[g]:
+                        row = training[g][i]
+                        if dict(zip(solution[g], row, strict=True)) != dict(zip(chosen[g], row, strict=True)):
+                            raise AmbiguousRecord(index)
+                # Even a perfect translation of the first two rows
+                # cannot distinguish these orders. Keep the check blind.
+                raise ValueError("More than one field order satisfies the constraints.")
+            solution = tuple(chosen)
+            return
+        for order in candidates[group]:
+            budget -= 1
+            if budget < 0:
+                raise ValueError("Could not establish uniqueness within the search budget.")
+            chosen.append(order)
+            if all(value(left, a) == value(right, b) for left, right in joins[group] for a, b in links):
+                visit(group + 1)
+            chosen.pop()
+
+    visit(0)
+    if solution is None:
+        raise ValueError("No order preserves the links between consecutive records.")
+    return solution
+
+
 def infer_record_wordings(
     domains: Mapping[str, Collection[str]],
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
     records: Sequence[str], *, conditional_fields: Sequence[ConditionalField] = (),
+    adjacent_fields: Sequence[_Link] = (),
+    translations: Mapping[int, Mapping[str, str]] | None = None,
 ) -> RecordWordings:
     """Infer each field order from its first two records, then try to falsify it.
 
     Each name occupies an unambiguous or quoted span, each role occurs once, and
     everything else must repeat verbatim. The constraints originate outside
-    the records. A compatible third record checks consistency only. It is
+    the records. Each adjacent pair names a field on the previous record
+    and the matching field on the next. A third record checks consistency only. It is
     neither evidence for choosing an order nor independent proof of meaning.
     """
     if (not 2 <= len(domains) <= 6 or not 3 <= len(records) <= 48 or len(relations) > 16
             or any(not role or not 1 <= len(values) <= 256 for role, values in domains.items())):
         raise ValueError("Expected bounded fields, vocabulary and at least three records.")
     fields = {role: frozenset(values) for role, values in domains.items()}
+    if len(adjacent_fields) > 16 or any(
+        len(pair) != 2 or not set(pair) <= fields.keys() for pair in adjacent_fields
+    ):
+        raise ValueError("Adjacent links must name fields in the supplied schema.")
     known = frozenset().union(*fields.values())
     tables = {}
     for keys, rows in relations.items():
@@ -131,24 +217,24 @@ def infer_record_wordings(
 
     # Partition by the literal surface alone. No labels, position in the log,
     # outcome or fit to a proposed order can decide group membership.
-    groups = {}
+    indices = {}
+    groups: list[list[tuple[str, ...]]] = []
+    positions = []
     for phrase in records:
         literals, values = split(phrase)
-        groups.setdefault(literals, []).append(values)
+        if literals not in indices:
+            indices[literals] = len(groups)
+            groups.append([])
+        group = indices[literals]
+        positions.append((group, len(groups[group])))
+        groups[group].append(values)
+    if any(len(rows) < 3 or len(set(rows[:3])) != 3 for rows in groups):
+        raise ValueError("Each wording needs two distinct records and a separate check.")
+    orders = _unique_orders([rows[:2] for rows in groups], positions, adjacent_fields,
+                            tuple(fields), constraints, conditions, translations or {})
     forms = []
     earlier = set()
-    for literals, rows in groups.items():
-        if len(rows) < 3 or len(set(rows[:3])) != 3:
-            raise ValueError("Each wording needs two distinct records and a separate check.")
-        # At most 6! orders. No other group can resolve a tie.
-        order = None
-        for candidate in permutations(fields):
-            if all(_fits(dict(zip(candidate, row, strict=True)), constraints, conditions) for row in rows[:2]):
-                if order is not None:
-                    raise ValueError("More than one field order satisfies the constraints.")
-                order = candidate
-        if order is None:
-            raise ValueError("No order satisfies the constraints.")
+    for literals, rows, order in zip(indices, groups, orders, strict=True):
         # With independently named values, quotes mark a boundary only.
         # Paired induction without inventories still preserves the notation.
         slots = (index for index, word in enumerate(literals) if word is None)
@@ -166,4 +252,11 @@ def infer_record_wordings(
             raise ValueError("Restating the same event cannot support another wording.")
         earlier.update(events)
         forms.append(wording)
+    if adjacent_fields:
+        previous = None
+        for group, index in positions:
+            event = dict(zip(orders[group], groups[group][index], strict=True))
+            if previous is not None and any(previous[a] != event[b] for a, b in adjacent_fields):
+                raise ValueError("A later record breaks the declared continuity.")
+            previous = event
     return RecordWordings(tuple(forms), constraints, conditions)

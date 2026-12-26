@@ -21,6 +21,7 @@ on:
       - core/language/quantity_relations.py
       - tests/test_parallel_wording.py
       - tests/test_constrained_wording.py
+      - tests/test_continuous_trial_wording.py
       - tests/test_transition_account.py
       - tests/test_trial_note_layout.py
       - tests/test_trial_outcome_wording.py
@@ -169,7 +170,7 @@ jobs:
             tests/test_prose_observations.py tests/test_passage_procedure.py tests/test_count_relations.py tests/test_procedure_connections.py \
             tests/test_a_rule_can_be_about_all_of_a_rows_measurements.py \
             tests/test_transition_account.py tests/test_paired_wording.py tests/test_parallel_wording.py tests/test_constrained_wording.py tests/test_number_wording.py tests/test_unique_correspondence.py \
-            tests/test_trial_note_layout.py tests/test_trial_outcome_wording.py tests/test_transfer_trial_syntax.py
+            tests/test_trial_note_layout.py tests/test_trial_outcome_wording.py tests/test_transfer_trial_syntax.py tests/test_continuous_trial_wording.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash
         run: |

@@ -198,6 +198,54 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert "earlier field order" in final["response"] and "aura-policy" in final["response"]
     assert checked_sources == [source, source]
 
+    from tests.test_continuous_trial_wording import account as record_log, entry
+
+    states = ("fresh copy", "fixed", "packed", "issued")
+    records = [entry(a, b, (2, 0, 1)) for a, b in zip(states, states[1:])]
+    session = uuid4().hex
+    question = await ask(record_log(states, records, "My trial log:"), session)
+    assert question["status"] == "native_problem_unresolved", question
+    assert records[0] in question["response"] and records[2] not in question["response"]
+    reply = await ask('At “fresh copy” I tried “next” and reached “fixed”', session)
+    assert reply["status"] == "native_problem_checked", reply
+    assert "in 3 actions" in reply["response"] and "aura-policy" in reply["response"]
+    recover = chat_trial_transfer.clarified_trial_source
+    recovered = {}
+
+    def check_clarification(history, following, session, turn):
+        result = recover(history, following, session, turn)
+        if result:
+            assert "Entry 1 means" in result[0]
+            assert recover(history[1:], following, session, turn) is None
+            assert recover(history, following, "another-session", turn) is None
+            for index in range(len(history)):
+                for key, value in (("user", "At “fixed” I tried “next” and reached “packed”."),
+                                   ("answer_provenance", {}), ("work_notices", ["other"]),
+                                   ("principal_id", "someone else"), ("answer_incomplete", True)):
+                    changed = deepcopy(history)
+                    changed[index][key] = value
+                    assert recover(changed, following, session, turn) is None
+            # The outer verification also probes a damaged digest on the
+            # subsequent task. Reconstructing the same source twice is fine,
+            # but neither the source nor the accepted chain may change.
+            identity = result[0], tuple(entry["dialogue_binding"] for entry in result[1])
+            assert recovered.setdefault(following, identity) == identity
+        return result
+
+    monkeypatch.setattr(chat_trial_transfer, "clarified_trial_source", check_clarification)
+    renamed = unfinished.replace("welp, ", "ok ").replace(" offa ", " via ").replace(" w/ ", " sorta ")
+    pending = await ask(renamed, session)
+    assert pending["status"] == "native_problem_unresolved" and "'confirm' at 'inside'" in pending["response"]
+    reused = await ask("ok all set via inside sorta confirm", session)
+    assert reused["status"] == "native_problem_checked", reused
+    assert "earlier field order" in reused["response"] and 'first action is "ask"' in reused["response"]
+    assert "fresh copy" not in reused["response"]
+    assert list(recovered) == [0, 1] and recovered[0][0] == recovered[1][0]
+    assert len(recovered[0][1]) == 2 and recovered[0][1] == recovered[1][1][:-1]
+    checked = await ask(record_log(states, records))
+    assert checked["status"] == "native_problem_checked", checked
+    assert "continuous run" in checked["response"] and "in 3 actions" in checked["response"]
+
 
 @pytest.mark.parametrize("kind", ["observe", "observe_outcome"])
 def test_learned_trial_reply_uses_the_requested_source_and_action(kind):
