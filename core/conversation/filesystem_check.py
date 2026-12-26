@@ -137,6 +137,42 @@ _OWNED_KIND_RE = re.compile(
 )
 
 
+#: What may follow a kind of file in a question about her own: "do YOU HAVE", "are THERE", and then the clause is over.
+#: "How many tests do you need to run?" goes on, and so does "how many logs are in the stack?".
+_OF_HERS_RE = re.compile(
+    r"\s*(?:(?P<hers>(?:you|we)\s+(?:have|got|own))|there)?\s*(?:(?:right\s+)?now\b|altogether\b|in\s+(?:total|all)\b)?"
+    r"\s*(?:[?.!,;:]|and\b|$)",
+    re.IGNORECASE,
+)
+
+
+def _tells_of_something(text: str, asked: re.Match[str]) -> bool:
+    """Whether the message tells anything beside the sentence that asks for the count, other than by asking more."""
+    from core.language.sentence_ends import sentences_in
+
+    words = " ".join(asked.group(0).split())
+    return any(not sentence.endswith("?") and words not in " ".join(sentence.split()) for sentence in sentences_in(text))
+
+
+def _asks_for_hers(asked: re.Match[str], text: str) -> bool:
+    """Whether a kind of thing is asked for as files of hers, and is not something the message itself tells of.
+
+    Checked on 26 December 2026 over 5,700 practice questions: "How many logs are in the stack?" was about a stack of logs, and
+    the finished answer was replaced with the number of files in her log directory.
+    """
+    ends = asked.group(0).endswith("?") or asked.end() == len(text)
+    after = _OF_HERS_RE.match(text, asked.end())
+    if not ends and after is None:
+        return False
+    kind = re.compile(rf"\b{re.escape(asked.group('owned').lower().rstrip('s'))}s?\b", re.IGNORECASE)
+    if kind.search(text[: asked.start()]) or kind.search(text[asked.end():]):
+        return False
+    # "How many test files do you have, and how many docs?" says whose the docs are in its first half.
+    sentence = re.split(r"[.?!]\s", text[: asked.start()])[-1]
+    hers = bool(after is not None and after.group("hers")) or bool(re.search(r"\bhow\s+many\b.*\byou\s+(?:have|got)\b", sentence, re.IGNORECASE))
+    return hers or not _tells_of_something(text, asked)
+
+
 def _home_for_kind(kind: str) -> Path | None:
     """The directory a kind of file lives in, found rather than declared.
 
@@ -344,6 +380,28 @@ def _resolve(path_text: str) -> Path | None:
     return None
 
 
+def _written_as_a_place(name: str, match: re.Match[str], text: str) -> bool:
+    """Whether a name is written the way places on a disk are: with a slash or a dot in it, or called a directory."""
+    called = re.compile(r"\s*(?:directory|dir|folder)\b", re.IGNORECASE)
+    return ("/" in name or "." in name.strip(".")
+            or bool(called.match(text, match.end()) or re.search(r"\s(?:directory|dir|folder)$", match.group(0), re.IGNORECASE)))
+
+
+def _place_meant(name: str, match: re.Match[str], text: str) -> Path | None:
+    """The directory these words name, or None where they name something else.
+
+    Until 26 December 2026 any word after "in" was a directory: "How many characters are in the word banana?" was answered
+    "There is no directory at .../word". A plain word is one only if she has a directory of that name and the message tells of
+    nothing else. That a place is missing is said only of a path.
+    """
+    target = _resolve(name)
+    if target is None or ("/" in name or "." in name.strip(".")):
+        return target
+    if not target.is_dir() or (_tells_of_something(text, match) and not _written_as_a_place(name, match, text)):
+        return None
+    return target
+
+
 def requested_filesystem_counts(user_message: Any) -> list[FilesystemCount]:
     """Every count this message asks for, taken from disk, in the order asked.
 
@@ -366,7 +424,7 @@ def requested_filesystem_counts(user_message: Any) -> list[FilesystemCount]:
         for match in _MEASURE_COUNT_RE.finditer(text):
             stated_a_place = True
             named = match.groupdict().get("path")
-            target = _resolve(named) if named else None
+            target = _place_meant(named, match, text) if named else None
             if target is None and _OWN_SOURCE_RE.search(text):
                 roots = _allowed_roots()
                 target = roots[0] if roots else None
@@ -439,7 +497,7 @@ def requested_filesystem_counts(user_message: Any) -> list[FilesystemCount]:
     if not stated_a_place or found:
         implied: list[FilesystemCount] = []
         for owned in _OWNED_KIND_RE.finditer(text):
-            home = _home_for_kind(owned.group("owned"))
+            home = _home_for_kind(owned.group("owned")) if _asks_for_hers(owned, text) else None
             if home is None:
                 continue
             single = _count_in(
@@ -540,7 +598,7 @@ def _count_for_match(match: "re.Match[str]", text: str) -> FilesystemCount | Non
         # An unrecognised qualifier ("how many test files") would silently
         # become "all files", which answers a different question.
         return None
-    target = _resolve(match.group("path"))
+    target = _place_meant(match.group("path"), match, text)
     if target is not None and (match.groupdict().get("owned") or "").strip() and not target.is_dir():
         # A possessive in front of a word that is not a place of hers: the
         # phrase is a reference, not a path. Fall through to what she does
@@ -1277,6 +1335,9 @@ def asserted_filesystem_counts(user_message: Any) -> list[tuple[int, FilesystemC
         suffix = _KIND_SUFFIXES.get(kind, "")
         if kind and not suffix:
             # An unrecognised qualifier would compare against a different set.
+            continue
+        if not _written_as_a_place(raw_path, match, text):
+            # "The archive has 54 files. How long does it take to read them?" tells of an archive in a problem.
             continue
         target = _resolve(raw_path)
         if target is None or not target.is_dir():
