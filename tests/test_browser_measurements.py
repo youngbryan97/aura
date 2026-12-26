@@ -22,6 +22,9 @@ LINKED = (
     '<h2 id="station"><strong>Reservoir</strong> measurements</h2>'
     + UNNAMED.replace("<table>", '<table aria-labelledby="station">')
 )
+SCOPED = DOCUMENT.replace("<thead><tr>", "<tbody><tr>").replace("</thead><tbody>", "").replace(
+    "<th>", '<th scope="col">',
+)
 
 
 HIDDEN = f"""
@@ -41,8 +44,9 @@ async def learn(document):
     return await learn_browser_measurements(document, CAPTION, "remainder")
 
 
-def test_browser_measurements_support_a_fresh_numerical_application():
-    result = asyncio.run(learn(DOCUMENT))
+@pytest.mark.parametrize("document", [DOCUMENT, SCOPED])
+def test_browser_measurements_support_a_fresh_numerical_application(document):
+    result = asyncio.run(learn(document))
     assert result["ok"] and result["effect_verified"], result
     receipt = result["receipt"]
     assert receipt["observation"]["columns"] == ["remainder", "drain", "fill"]
@@ -92,6 +96,9 @@ def test_visible_labels_explicitly_associated_with_a_table_supply_its_name(docum
     DOCUMENT.replace("<tr><td>13", '<tr aria-colindex="2"><td>13'),
     DOCUMENT.replace("<td>-2", '<td aria-colindex="4">-2'),
     DOCUMENT.replace("<td>-2", '<td aria-colspan="2">-2'),
+    SCOPED.replace(' scope="col"', "", 1),
+    SCOPED.replace('scope="col"', 'scope="row"', 1),
+    DOCUMENT.replace("<th>", '<th scope="row">', 1),
 ])
 def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
     result = asyncio.run(learn(document))

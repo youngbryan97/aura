@@ -274,6 +274,12 @@ trial can follow a visible control to a complete view and reproduce
 that reading in an independent session.
 [ARIA table properties](https://www.w3.org/WAI/ARIA/apg/practices/grid-and-table-properties/)
 
+A table can declare its column names in the first body row when every
+header explicitly identifies a column. The measurement reader checks
+the same row shape and visible cells as it does for a separate header
+section. An ambiguous or contradictory heading leaves learning open.
+[HTML header scope](https://www.w3.org/WAI/tutorials/tables/two-headers/)
+
 Signed build `f9e86c0461` verified the partial and complete reading,
 learned and applied the rule, and separately checked composition of
 two retained procedures. A contradictory check row kept the proposed

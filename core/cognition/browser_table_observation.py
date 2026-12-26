@@ -46,12 +46,18 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
         Array.from(element.querySelectorAll('[aria-busy="true"]')).some(visible);
     if (visible(table) && (updating(table) || names.some(nodes => nodes.some(node => visible(node) && updating(node)))))
         return {busy: true};
-    const header = table.tHead;
-    if (!header || header.rows.length !== 1 || table.rows.length > maxRows + 1 || !visible(table)) return null;
-    const dataRows = Array.from(table.tBodies).flatMap(section => Array.from(section.rows));
-    if (dataRows.length < 4 || dataRows.length + 1 !== table.rows.length) return null;
-    const size = header.rows[0].cells.length;
+    const head = table.tHead;
+    if ((head && head.rows.length !== 1) || table.rows.length > maxRows + 1 || !visible(table)) return null;
+    const bodyRows = Array.from(table.tBodies).flatMap(section => Array.from(section.rows));
+    const header = head ? head.rows[0] : bodyRows[0];
+    const dataRows = head ? bodyRows : bodyRows.slice(1);
+    if (!header || header !== table.rows[0] || dataRows.length < 4
+            || dataRows.length + 1 !== table.rows.length) return null;
+    const headers = Array.from(header.cells);
+    const size = headers.length;
     if (size < 2 || size > maxColumns) return null;
+    // A first row outside the header group needs explicit column scope.
+    if (headers.some(cell => cell.scope !== 'col' && (!head || cell.hasAttribute('scope')))) return null;
     const agrees = (element, attribute, expected) => {
         const declared = element.getAttribute(attribute);
         return declared === null || (/^\+?\d+$/.test(declared.trim()) && Number(declared) === expected);
@@ -95,7 +101,7 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
         const texts = nodes.map(readText);
         return texts.every(text => text !== null) && texts.join(' ') === caption;
     })) return null;
-    const columns = Array.from(header.rows[0].cells, cell => read(cell, 'TH'));
+    const columns = headers.map(cell => read(cell, 'TH'));
     const rows = dataRows.map(row => Array.from(row.cells, cell => read(cell, 'TD')));
     if (columns.some(cell => cell === null)
         || rows.some(row => row.length !== size || row.some(cell => cell === null))) return null;
