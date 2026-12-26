@@ -223,8 +223,9 @@ def _sentences(text: str) -> tuple[str, ...]:
 
 def _logged_wording(
     inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
+    outcomes: list[OutcomeInventoryObservation],
 ) -> RecordWordings:
-    from core.learning.constrained_wording import infer_record_wordings
+    from core.learning.constrained_wording import ConditionalField, infer_record_wordings
 
     choices: dict[str, set[str]] = {}
     for inventory in inventories:
@@ -232,10 +233,23 @@ def _logged_wording(
         if state in stopped or len(actions) != len(inventory.actions) or choices.setdefault(state, actions) != actions:
             raise ValueError("The control inventories disagree.")
     legal = {(place, action) for place, actions in choices.items() for action in actions}
-    return infer_record_wordings(
-        {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped},
-        {("before", "action"): legal}, records,
-    )
+    fields = {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped}
+    relations = {("before", "action"): legal}
+    try:
+        return infer_record_wordings(fields, relations, records)
+    except ValueError:
+        if not outcomes:
+            raise
+    # A listed set can rule out an interpretation. A choice with no
+    # outcome inventory gives no information about its target.
+    cases: dict[tuple[str, ...], frozenset[str]] = {}
+    for outcome in outcomes:
+        pair = outcome.state, outcome.action
+        labels = frozenset(outcome.successors)
+        if pair not in legal or cases.setdefault(pair, labels) != labels:
+            raise ValueError("The outcome inventories disagree with each other or with the controls.")
+    guard = ConditionalField(("before", "action"), "after", cases)
+    return infer_record_wordings(fields, relations, records, conditional_fields=(guard,))
 
 
 def _read_trials(
@@ -322,18 +336,19 @@ def _read_trials(
             # They cannot participate in choosing the log's field order.
             if examples or start not in stopped | {item.state for item in inventories}:
                 return None
-            wording = _logged_wording(inventories, stopped, unknown)
+            wording = _logged_wording(inventories, stopped, unknown, outcomes)
+            constraints = "the available controls and stated outcome limits" if wording.conditions else "the available controls"
             orders = [", ".join(role for _, role, _ in form.bindings) for form in wording.forms]
             if len(orders) == 1:
                 explanation = (f"The fields give {orders[0]}, in that order. "
                                "I assumed each log entry describes one trial in the same order. "
-                               "Only one order fits the available controls in the first two entries. "
+                               f"Only one order fits {constraints} in the first two entries. "
                                "I checked that order against the remaining entries. ")
             else:
                 listed = " / ".join(orders)
                 explanation = (f"I found {len(orders)} recurring wordings. In order of first appearance, "
                                f"their fields are {listed}. I assumed one trial per entry. "
-                               "For each wording only one order fits the available controls in its "
+                               f"For each wording only one order fits {constraints} in its "
                                "first two entries. I checked it against the remaining entries. ")
         elif examples:
             inventory_names = stopped | {item.state for item in inventories} | {

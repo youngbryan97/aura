@@ -168,6 +168,12 @@ incomplete delivery or competing fields prevents reuse.
 [Transfer checks](../tests/test_transfer_trial_syntax.py) ·
 [Chat replay](../tests/test_transition_dialogue.py)
 
+When the controls allow more than one reading, explicitly listed
+outcomes can rule out a field order. Each list constrains only its
+own state and control. The third record still checks the proposed
+reading. Listed outcomes that have no trial remain gaps in the policy.
+[Outcome constraints](../tests/test_trial_outcome_wording.py)
+
 The trial reader can group an unquoted name of several words in a
 record or a reply when an independent inventory gives the exact name.
 It preserves the same boundaries while checking paired or reordered

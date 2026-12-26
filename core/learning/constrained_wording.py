@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import permutations
+from types import MappingProxyType
 
 from core.learning.paired_wording import LearnedWording, _parts, _reading
 
@@ -12,8 +13,24 @@ from core.learning.paired_wording import LearnedWording, _parts, _reading
 _Table = tuple[tuple[str, ...], frozenset[tuple[str, ...]]]
 
 
-def _fits(event: dict[str, str], tables: tuple[_Table, ...]) -> bool:
-    return all(tuple(event[key] for key in keys) in rows for keys, rows in tables)
+@dataclass(frozen=True)
+class ConditionalField:
+    """Possible values for one field where the other fields give a known case."""
+
+    when: tuple[str, ...]
+    field: str
+    cases: Mapping[tuple[str, ...], Collection[str]]
+
+    def permits(self, event: Mapping[str, str]) -> bool:
+        allowed = self.cases.get(tuple(event[name] for name in self.when))
+        return allowed is None or event[self.field] in allowed
+
+
+def _fits(
+    event: dict[str, str], tables: tuple[_Table, ...], conditions: tuple[ConditionalField, ...],
+) -> bool:
+    return (all(tuple(event[key] for key in keys) in rows for keys, rows in tables)
+            and all(rule.permits(event) for rule in conditions))
 
 
 @dataclass(frozen=True)
@@ -22,6 +39,7 @@ class RecordWordings:
 
     forms: tuple[LearnedWording, ...]
     tables: tuple[_Table, ...]
+    conditions: tuple[ConditionalField, ...] = ()
 
     def read(self, phrase: str) -> dict[str, str]:
         matches = []
@@ -31,7 +49,7 @@ class RecordWordings:
             except ValueError:
                 continue
             matches.append(row)
-        if len(matches) != 1 or not _fits(matches[0], self.tables):
+        if len(matches) != 1 or not _fits(matches[0], self.tables, self.conditions):
             raise ValueError("The record needs one established wording and a legal combination of labels.")
         return matches[0]
 
@@ -51,7 +69,7 @@ def infer_record_fields(
 def infer_record_wordings(
     domains: Mapping[str, Collection[str]],
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
-    records: Sequence[str],
+    records: Sequence[str], *, conditional_fields: Sequence[ConditionalField] = (),
 ) -> RecordWordings:
     """Infer each field order from its first two records, then try to falsify it.
 
@@ -77,6 +95,23 @@ def infer_record_wordings(
 
     domains_as_tables = tuple(((role,), frozenset((v,) for v in values)) for role, values in fields.items())
     constraints = domains_as_tables + tuple(tables.items())
+    if len(conditional_fields) > 16:
+        raise ValueError("Expected bounded conditional fields.")
+    checked = []
+    for rule in conditional_fields:
+        if (not rule.when or len(set(rule.when)) != len(rule.when)
+                or rule.field not in fields or rule.field in rule.when
+                or not set(rule.when) <= fields.keys() or not 1 <= len(rule.cases) <= 1024):
+            raise ValueError("A conditional field needs known roles and listed cases.")
+        cases = {}
+        for values, allowed in rule.cases.items():
+            if (len(values) != len(rule.when) or not 1 <= len(allowed) <= 256
+                    or not set(allowed) <= fields[rule.field]
+                    or any(value not in fields[key] for key, value in zip(rule.when, values, strict=True))):
+                raise ValueError("Each conditional case needs values from its declared roles.")
+            cases[values] = frozenset(allowed)
+        checked.append(ConditionalField(rule.when, rule.field, MappingProxyType(cases)))
+    conditions = tuple(checked)
 
     def split(phrase: str) -> tuple[tuple[str | None, ...], tuple[str, ...]]:
         words: list[str | None] = []
@@ -108,7 +143,7 @@ def infer_record_wordings(
         # At most 6! orders. No other group can resolve a tie.
         order = None
         for candidate in permutations(fields):
-            if all(_fits(dict(zip(candidate, row, strict=True)), constraints) for row in rows[:2]):
+            if all(_fits(dict(zip(candidate, row, strict=True)), constraints, conditions) for row in rows[:2]):
                 if order is not None:
                     raise ValueError("More than one field order satisfies the constraints.")
                 order = candidate
@@ -124,11 +159,11 @@ def infer_record_wordings(
         events = set()
         for values in rows:
             event = dict(zip(order, values, strict=True))
-            if not _fits(event, constraints):
+            if not _fits(event, constraints, conditions):
                 raise ValueError("A later record contradicts the inferred order.")
             events.add(tuple(event[role] for role in fields))
         if events & earlier:
             raise ValueError("Restating the same event cannot support another wording.")
         earlier.update(events)
         forms.append(wording)
-    return RecordWordings(tuple(forms), constraints)
+    return RecordWordings(tuple(forms), constraints, conditions)
