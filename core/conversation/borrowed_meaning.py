@@ -36,6 +36,9 @@ _FRAMES = {
     "by □ i don't mean □": ("withdrawal", False),
 }
 _REPAIR = re.compile(r"^(?:correction|actually|sorry|no)[:,]\s*", re.I)
+_BARE_NAME_QUESTION = re.compile(
+    r"\s*what (?:does (?P<current>[^?]+?) mean|did (?:i|we) mean by (?P<earlier>[^?]+?))\??\s*", re.I,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,10 +105,18 @@ def _parse(turn: PriorStatement) -> Link | None:
 
 
 def _explicit_name(cue: str) -> tuple[int, int] | None:
-    """Read the whole quoted object of a direct question about shared meaning."""
+    """Read the whole object of a direct question about shared meaning."""
     if not cue or len(cue) > 240 or is_relayed_message(cue):
         return None
     spans = quotation_spans(cue)
+    if not spans:
+        match = _BARE_NAME_QUESTION.fullmatch(cue)
+        if match is not None and match.lastgroup is not None:
+            start, end = match.span(match.lastgroup)
+            phrase = cue[start:end].rstrip()
+            if _operand(phrase, []):
+                return start, start + len(phrase)
+        return None
     if len(spans) != 1:
         return None
     a, b = spans[0]

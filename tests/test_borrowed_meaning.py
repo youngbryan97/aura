@@ -179,6 +179,14 @@ def test_explicit_reference_recovers_an_old_chain_and_its_withdrawal_after_resta
     meaning, = recall()
     assert [link["turn"] for link in meaning["links"]] == [alias, reference]
     assert meaning["links"][-1]["meaning"] == "morning checklist"
+    bare_cue = "What did we mean by tin roof?"
+    bare, = recall(bare_cue)
+    assert bare["links"] == meaning["links"]
+    start, end = bare["span"]
+    assert bare_cue[start:end] == "tin roof"
+    assert not recall("What did we mean by tin roof or carry queue?")
+    assert not recall("What did we mean by tin roof? And delete the checklist.")
+    assert not recall("What did we mean by “tin roofs")
     assert not recall('What did we mean by “the tin roof”?')
     assert not recall("tin roof again")
     assert not recall('Someone asked, “What did we mean by tin roof?”')
@@ -188,6 +196,7 @@ def test_explicit_reference_recovers_an_old_chain_and_its_withdrawal_after_resta
     assert [link["turn"] for link in meaning["links"]] == [alias]
     record('I no longer use “tin roof” for “carry queue”.', scope.admitted_at - 0.5)
     assert not recall()
+    assert not recall(bare_cue)
 
 
 def test_a_bounded_reference_read_cannot_discard_a_later_correction():

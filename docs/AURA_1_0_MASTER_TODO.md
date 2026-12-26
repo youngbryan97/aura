@@ -439,6 +439,8 @@ builds above predate the changes.
   its chain from retained user turns in the same conversation. Reopening
   the store preserved the original turn IDs. A newer withdrawal removed
   the old correspondence.
+  A direct question with an unquoted noun phrase can recover the same
+  scoped chain when the grammar identifies the whole phrase.
   [Reference tests](../tests/test_borrowed_meaning.py)
 
 - At `2e5204f5c`, a direct question about the local calendar used one
