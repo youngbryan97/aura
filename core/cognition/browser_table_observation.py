@@ -13,7 +13,24 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
     const norm = text => text.trim().replace(/\s+/g, ' ');
     const tables = document.querySelectorAll('table');
     if (tables.length > 32) return null;
-    const selected = Array.from(tables).filter(t => t.caption && norm(t.caption.innerText) === caption);
+    const byId = new Map();
+    if (Array.from(tables).some(t => t.hasAttribute('aria-labelledby'))) {
+        const named = document.querySelectorAll('[id]');
+        if (named.length > 2048) return null;
+        for (const node of named) byId.set(node.id, byId.has(node.id) ? null : node);
+    }
+    const tableNames = table => {
+        const names = table.caption ? [[table.caption]] : [];
+        const refs = (table.getAttribute('aria-labelledby') || '').trim().split(/\s+/);
+        const labels = refs.map(ref => byId.get(ref));
+        if (refs[0] && refs.length <= 8 && new Set(refs).size === refs.length
+                && labels.every(node => node instanceof HTMLElement && !node.contains(table) && !node.closest('table'))) {
+            names.push(labels);
+        }
+        return names.filter(nodes => norm(nodes.map(node => node.innerText).join(' ')) === caption);
+    };
+    const selected = Array.from(tables, table => ({table, names: tableNames(table)}))
+        .filter(({names}) => names.length);
     const visible = e => e.checkVisibility({opacityProperty: true, visibilityProperty: true,
         contentVisibilityAuto: true}) && !e.closest('[hidden],[inert],[aria-hidden="true"]');
     if (!selected.length) {
@@ -24,9 +41,10 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
             ? {busy: true} : null;
     }
     if (selected.length !== 1) return null;
-    const table = selected[0];
-    if (visible(table) && (table.closest('[aria-busy="true"]') ||
-            Array.from(table.querySelectorAll('[aria-busy="true"]')).some(visible)))
+    const {table, names} = selected[0];
+    const updating = element => element.closest('[aria-busy="true"]') ||
+        Array.from(element.querySelectorAll('[aria-busy="true"]')).some(visible);
+    if (visible(table) && (updating(table) || names.some(nodes => nodes.some(node => visible(node) && updating(node)))))
         return {busy: true};
     const header = table.tHead;
     if (!header || header.rows.length !== 1 || table.rows.length > maxRows + 1 || !visible(table)) return null;
@@ -44,22 +62,28 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
             && style.clip === 'auto' && style.clipPath === 'none' && style.textTransform === 'none'
             && style.filter === 'none' && style.maskImage === 'none';
     };
-    const read = (cell, tag) => {
-        if (cell.tagName !== tag || !supportedText(cell) || (tag !== 'CAPTION' && (cell.colSpan !== 1 || cell.rowSpan !== 1))
-            || cell.hasAttribute('role') || cell.querySelector('table,input,button,select,textarea,canvas,svg,img')) return null;
-        if (Array.from(cell.querySelectorAll('*')).some(child => !supportedText(child))) return null;
-        const spoken = norm(cell.innerText);
-        if (!spoken || spoken.length > 96 || norm(cell.textContent) !== spoken) return null;
+    const unsupported = 'table,input,button,select,textarea,canvas,svg,img';
+    const readText = element => {
+        if (!supportedText(element) || (element.tagName === 'CAPTION' && element.hasAttribute('role'))
+            || element.matches(unsupported) || element.querySelector(unsupported)) return null;
+        if (Array.from(element.querySelectorAll('*')).some(child => !supportedText(child))) return null;
+        const spoken = norm(element.innerText);
+        if (!spoken || spoken.length > 96 || norm(element.textContent) !== spoken) return null;
         const range = document.createRange();
-        range.selectNodeContents(cell);
+        range.selectNodeContents(element);
         const boxes = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0);
         if (!boxes.length || boxes.some(rect =>
             rect.left < 0 || rect.top < 0 || rect.right > innerWidth || rect.bottom > innerHeight
-            || !cell.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))))
+            || !element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))))
             return null;
         return spoken;
     };
-    if (read(table.caption, 'CAPTION') !== caption) return null;
+    const read = (cell, tag) => cell.tagName === tag && cell.colSpan === 1 && cell.rowSpan === 1
+        && !cell.hasAttribute('role') ? readText(cell) : null;
+    if (!names.some(nodes => {
+        const texts = nodes.map(readText);
+        return texts.every(text => text !== null) && texts.join(' ') === caption;
+    })) return null;
     const columns = Array.from(header.rows[0].cells, cell => read(cell, 'TH'));
     const rows = dataRows.map(row => Array.from(row.cells, cell => read(cell, 'TD')));
     if (columns.some(cell => cell === null)
@@ -69,7 +93,7 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
 
 
 class TableGoal(BaseModel):
-    """An owner-selected caption. A matching string alone cannot satisfy this goal."""
+    """An owner-selected visible table name, tied to a complete reading."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 

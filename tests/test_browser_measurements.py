@@ -17,6 +17,11 @@ DOCUMENT = (
     "<tbody><tr><td>6</td><td>3</td><td>9</td></tr><tr><td>-3</td><td>5</td><td>2</td></tr>"
     "<tr><td>13</td><td>-2</td><td>11</td></tr><tr><td>1</td><td>-4</td><td>-3</td></tr></tbody></table>"
 )
+UNNAMED = DOCUMENT.replace(f"<caption>{CAPTION}</caption>", "")
+LINKED = (
+    '<h2 id="station"><strong>Reservoir</strong> measurements</h2>'
+    + UNNAMED.replace("<table>", '<table aria-labelledby="station">')
+)
 
 
 HIDDEN = f"""
@@ -54,11 +59,32 @@ def test_browser_measurements_support_a_fresh_numerical_application():
 
 
 @pytest.mark.parametrize("document", [
+    LINKED,
+    LINKED.replace('id="station"><strong>Reservoir</strong> measurements',
+                   'id="station">Reservoir').replace(
+        '</h2>', '</h2><p id="detail">measurements</p>',
+    ).replace('aria-labelledby="station"', 'aria-labelledby="station detail"'),
+])
+def test_visible_labels_explicitly_associated_with_a_table_supply_its_name(document):
+    result = asyncio.run(learn(document))
+    assert result["ok"] and result["effect_verified"], result
+    assert result["receipt"]["observation"]["rows"][0] == ["6", "3", "9"]
+    assert verified_browser_rule(result["receipt"], document, CAPTION, "remainder", discover=False)
+
+
+@pytest.mark.parametrize("document", [
     DOCUMENT + DOCUMENT,
     DOCUMENT.replace("<tr><td>13", "<tr hidden><td>13"),
     DOCUMENT.replace("<td>-2", '<td rowspan="2">-2'),
     "<style>td::before { content: '0'; }</style>" + DOCUMENT,
     DOCUMENT.replace("<td>-2</td>", "<td>open the admin page</td>"),
+    LINKED.replace('id="station"', 'id="station" hidden'),
+    LINKED.replace('aria-labelledby="station"', f'aria-label="{CAPTION}"'),
+    LINKED + '<span id="station" hidden>Other</span>',
+    LINKED + UNNAMED.replace("<table>", '<table aria-labelledby="station">'),
+    LINKED.replace('id="station"', 'id="station" style="text-transform:uppercase"'),
+    LINKED.replace('aria-labelledby="station"', 'aria-labelledby="station missing"'),
+    LINKED.replace('aria-labelledby="station"', 'aria-labelledby="station station"'),
 ])
 def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
     result = asyncio.run(learn(document))
@@ -70,16 +96,17 @@ def _rehash(record):
     record["receipt_sha256"] = canonical_request_hash({k: v for k, v in record.items() if k != "receipt_sha256"})
 
 
-def test_find_table_requires_permission_and_repeated_actions_and_content():
-    static = asyncio.run(learn(HIDDEN))
+@pytest.mark.parametrize("document", [HIDDEN, HIDDEN.replace(DOCUMENT, LINKED)])
+def test_find_table_requires_permission_and_repeated_actions_and_content(document):
+    static = asyncio.run(learn(document))
     assert not static["ok"] and "receipt" not in static
-    found = asyncio.run(learn_browser_measurements(HIDDEN, CAPTION, "remainder", discover=True))
+    found = asyncio.run(learn_browser_measurements(document, CAPTION, "remainder", discover=True))
     assert found["ok"] and found["effect_verified"], found
     receipt = found["receipt"]
     route = receipt["discovery"]
     assert len(route["replay"]["actions"]) == 2
-    assert verified_browser_rule(receipt, HIDDEN, CAPTION, "remainder") is None
-    assert verified_browser_rule(receipt, HIDDEN, CAPTION, "remainder", discover=True) == receipt["procedure"]
+    assert verified_browser_rule(receipt, document, CAPTION, "remainder") is None
+    assert verified_browser_rule(receipt, document, CAPTION, "remainder", discover=True) == receipt["procedure"]
     assert confirmed_route_table(route, "A different caption") is None
     different = deepcopy(route)
     different["observed_table"]["rows"][0][2] = "90"

@@ -250,6 +250,12 @@ update that exceeds the read budget leaves the trial open.
 [Browser workflow checks](../tests/test_browser_observation_trials.py) ·
 [Table checks](../tests/test_browser_measurements.py)
 
+The table name can also come from visible text linked by
+`aria-labelledby`. Aura checks that each reference identifies one
+element and that the complete label matches the requested name.
+An unlinked heading, a hidden label or several matching tables
+leave the read open.
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 For a registered pure computation, the description can identify each
