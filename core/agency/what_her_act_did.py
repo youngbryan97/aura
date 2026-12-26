@@ -34,7 +34,7 @@ __all__ = ["LearnsFromHerActs"]
 #: The looks that serve an end, and are no finding out: what a stage ended by of these comes first in the next.
 SERVING = frozenset({"_bring_like_parts_together", "_put_it_where_it_fits", "_turn_them", "_do_as_is_shown", "_press_it_there", "_make_one_like_another",
                      "_go_for_an_end", "_send_them_there", "_take_what_can_be_taken", "_put_with_what_it_goes_with", "_put_what_is_in_hand", "_do_there_what_ended_the_last",
-                     "_do_beside_what_ended_the_last"})
+                     "_do_beside_what_ended_the_last", "_set_each_place"})
 
 
 class LearnsFromHerActs(LearnsWhatAKeyDoes):
@@ -90,6 +90,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                 self.shown.pressed(act.at, before, before, self.ground)
             self.shown.ended(before, self.ground)
             self.copying.ended()
+            self.each_place.ended()
             self.painting.ended()
             if self.by == "_walk_till_all_are_alike":
                 self.coming.ended()

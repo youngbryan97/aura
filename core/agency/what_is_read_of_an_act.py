@@ -236,6 +236,7 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                 self.writing.pressed(act.where, self.drawn_before, self.drawn_now, self.counts)):
             self.plan.clear()
         self.differing.pressed(act.where, before, after, self.counts)
+        self.each_place.pressed(act.where, before, after, self.counts, self.ground)
         self.joining.pressed(act.where, before, after)
         self.sending.pressed(act.where, before, after, change)
         self.leaping.pressed(act.where, self._things_in(before), self._things_in(after), before == self.ground)

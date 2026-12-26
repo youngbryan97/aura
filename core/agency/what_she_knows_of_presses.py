@@ -11,6 +11,7 @@ from core.agency.what_a_press_clears import Clearing
 from core.agency.what_a_press_leaps_to import Leaping
 from core.agency.what_a_press_sends import Sending
 from core.agency.what_a_press_writes import Writing
+from core.agency.what_each_place_is_to_show import EachPlace
 from core.agency.what_fills_a_hollow import Filling
 from core.agency.what_goes_round_at_a_press import GoingRound
 from core.agency.what_goes_where_she_presses import Pressing
@@ -41,6 +42,7 @@ class KnowsWhatPressesDo:
     cut_off: CutOff = field(default_factory=CutOff)
     leaping: Leaping = field(default_factory=Leaping)
     differing: Differing = field(default_factory=Differing)
+    each_place: EachPlace = field(default_factory=EachPlace)
     joining: Joining = field(default_factory=Joining)
     clearing: Clearing = field(default_factory=Clearing)
     shown: Shown = field(default_factory=Shown)

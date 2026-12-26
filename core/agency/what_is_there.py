@@ -439,6 +439,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.pressing.begin(picture, self.ground, ended=stage > was_stage >= 0)
         self.copying.begin()
         self.differing.begin()
+        self.each_place.begin()
         self.walked.clear()
         self.did_here, self.put_none = "", False
         self.put_at.clear()

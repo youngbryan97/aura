@@ -142,6 +142,22 @@ class BringsAbout(BringsThingsThere):
         """Press the few places in which two parts of the picture are not alike."""
         return self._press_all(self.differing.next) if self.presses and self.body is None else None
 
+    def _set_each_place(self) -> Act | None:
+        """Turn each of the places that a press turns to what it is to show."""
+        if not self.presses or self.body is not None or self.taken is not None:
+            return None
+        # A key that has changed something is for something else than to hand in what is set.
+        keys = tuple(key for key in self.keys if all(done.get(Act(key), state) == state for state, done in self.tried.items()))
+        if (found := self.each_place.next(self.picture, self.ground, keys)) is None:
+            return None
+        (what,), self.why = found
+        return Act(what) if isinstance(what, str) else Act("press", what)
+
+    def _press_the_one_unlike_the_rest(self) -> Act | None:
+        if not self.presses or self.body is not None or self.taken is not None:
+            return None
+        return self._press_all(lambda picture: self.each_place.the_one_unlike_the_rest(picture, self.ground))
+
     def _paint_what_is_shown(self) -> Act | None:
         """Walk so that the floor comes to be painted like the part of the picture beside it."""
         if self.body is None or not self.painting.colours or not self._goes_from_place_to_place():
