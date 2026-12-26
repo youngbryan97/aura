@@ -57,6 +57,11 @@ On reopening, the companion reads the pending turn from the
 delivery journal first. Only an unacknowledged request may be
 resent after missing reads, with its original key. A result for
 a different turn cannot settle the saved request.
+The companion also matches a restored unsolicited remark by its
+occurrence ID. A new occurrence with the same words appears in
+the transcript before the surface acknowledges it.
+Concurrent acknowledgements wait for retention. A retry carries
+the same ID and the original display time.
 [Image receipts](../tests/test_image_gen_routing_honesty.py) ·
 [Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py) ·
 [Companion recovery checks](../tests/js/chat_delivery_ceiling.mjs)

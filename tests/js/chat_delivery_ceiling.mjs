@@ -244,15 +244,23 @@ function check(label, condition) {
 
 {
   const companion = readFileSync(join(dirname(SRC), "companion_chat.js"), "utf8");
-  const functions = ["replyEnvelope", "replyText", "noticeText", "historyExchangeId", "showReply"];
+  const functions = ["replyEnvelope", "replyText", "noticeText", "occurrenceId", "showReply"];
   const source = functions.map(name => extract(`  function ${name}(`, "\n  }\n", companion)).join("\n");
   const restore = extract("  async function restoreConversation(", "\n  }\n", companion);
+  const ambient = extract("  async function restoreAmbientRemark(", "\n  }\n", companion);
   const moduleSource = `
     const historyStatus = {};
-    const shown = new Set();
+    const shownRemarks = new Map();
     const exchangeReplies = new Map();
     const messages = [];
+    const acknowledgements = [];
     let recent = [];
+    let pending, acknowledged;
+    const jsonFetch = async (path, options) => {
+      if (path === "/api/ambient/state") return { payload: pending };
+      acknowledgements.push([path, JSON.parse(options.body).receipt_id]);
+      return { response: {ok: true}, payload: {ok: acknowledged} };
+    };
     const readCompanionHistory = async () => ({ recent, history_status: "ready" });
     const bubble = (text, kind, images) => {
       const node = { text, kind, images, replaceWith(replacement) {
@@ -264,16 +272,29 @@ function check(label, condition) {
     };
     ${source}
     ${restore}
+    ${ambient}
     export async function recover(history, payload) {
       recent = history;
       messages.length = 0;
       exchangeReplies.clear();
+      shownRemarks.clear();
       await restoreConversation();
       showReply(payload, "empty");
       return messages.slice();
     }
+    export async function recoverRemark(history, state, acceptance = true) {
+      recent = history;
+      pending = state;
+      acknowledged = acceptance;
+      acknowledgements.length = messages.length = 0;
+      exchangeReplies.clear();
+      shownRemarks.clear();
+      await restoreConversation();
+      await restoreAmbientRemark();
+      return { messages: messages.slice(), acknowledgements: acknowledgements.slice() };
+    }
   `;
-  const { recover } = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
+  const { recover, recoverRemark } = await import("data:text/javascript;base64," + Buffer.from(moduleSource).toString("base64"));
   const id = "d".repeat(32);
   const image = "/data/generated_images/gen_companion.png";
   const history = { id, user: "Draw it.", aura: "Here it is.", status: "complete", metadata: { generated_images: [image] } };
@@ -287,6 +308,24 @@ function check(label, condition) {
   const notice = await recover([{ ...history, aura: "", notice: "Open question.", unanswered: true }],
     { result: { history_exchange_id: id, notice: "Open question." } });
   check("companion recovery renders a restored runtime notice once", notice.length === 2 && notice[1].kind === "err");
+  const remark = "f".repeat(32), next = "a".repeat(32);
+  const remarkHistory = [{ ...history, said_after: ["The page changed."], said_after_ids: [remark] }];
+  const visible = { has_utterance: true, utterance: "The page changed.", utterance_id: remark };
+  const same = await recoverRemark(remarkHistory, visible);
+  check("the companion acknowledges the restored remark once", same.messages.length === 3 &&
+    same.acknowledgements.length === 2 && same.acknowledgements.every(([, id]) => id === remark));
+  const newRemark = await recoverRemark(remarkHistory, { ...visible, utterance_id: next });
+  check("equal wording in a new ambient remark is shown and acknowledged", newRemark.messages.length === 4 &&
+    newRemark.acknowledgements.length === 2 && newRemark.acknowledgements.every(([, id]) => id === next));
+  const conflict = await recoverRemark(remarkHistory, { ...visible, utterance: "Something else." });
+  check("conflicting text for the same ambient remark is withheld", conflict.messages.length === 3 &&
+    conflict.acknowledgements.length === 0);
+  const refused = await recoverRemark(remarkHistory, { ...visible, utterance_id: next }, false);
+  check("a failed display acknowledgement never clears the remark", refused.messages.length === 4 &&
+    refused.acknowledgements.length === 1 && refused.acknowledgements[0][0] === "/api/ambient/rendered");
+  const legacy = await recoverRemark(remarkHistory, { ...visible, utterance_id: "" });
+  check("a remark without identity does not acknowledge or clear any occurrence", legacy.messages.length === 4 &&
+    legacy.acknowledgements.length === 0);
 }
 
 await import('./tool_progress_ownership.mjs');

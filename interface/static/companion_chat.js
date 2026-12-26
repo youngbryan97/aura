@@ -258,13 +258,13 @@
     return node;
   }
 
-  function historyExchangeId(value) {
+  function occurrenceId(value) {
     return typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : "";
   }
 
   function showReply(payload, emptyNotice) {
     const data = replyEnvelope(payload);
-    const exchange = historyExchangeId(data.history_exchange_id);
+    const exchange = occurrenceId(data.history_exchange_id);
     const previous = exchangeReplies.get(exchange);
     if (previous?.terminal) return;
     const reply = replyText(payload);
@@ -395,7 +395,7 @@
   // The conversation so far, as much of it as her window shows, so what was said here and what she said in the
   // bubble is still here when the panel opens again. It opened on nothing: reported live 16 November 2026, "the
   // messages dont stick in the panel".
-  const shown = new Set();
+  const shownRemarks = new Map();
 
   async function readCompanionHistory() {
     let history = { recent: [], history_status: "unavailable" };
@@ -431,17 +431,37 @@
       } else if (entry.unanswered && typeof entry.notice === "string" && entry.notice.trim()) {
         node = bubble(entry.notice, "err");
       }
-      const exchange = historyExchangeId(entry.id);
+      const exchange = occurrenceId(entry.id);
       if (exchange && node) exchangeReplies.set(exchange, { node, terminal: entry.status === "complete" });
       for (const [index, item] of (Array.isArray(entry.said_after) ? entry.said_after : []).entries()) {
         const words = String(item && typeof item === "object" ? item.words || "" : item || "").trim();
         if (words) {
           const id = item?.id || entry.said_after_ids?.[index];
           bubble(words, "her", item?.generated_images || (id && entry.said_after_images?.[id]));
-          shown.add(words);
+          if (occurrenceId(id)) shownRemarks.set(id, words);
         }
       }
     }
+  }
+
+  async function restoreAmbientRemark() {
+    const { payload: state } = await jsonFetch("/api/ambient/state", {}, 2400);
+    if (!state?.has_utterance || typeof state.utterance !== "string") return;
+    const words = state.utterance.trim();
+    if (!words) return;
+    const receipt = occurrenceId(state.utterance_id);
+    const earlier = shownRemarks.get(receipt);
+    if (earlier !== undefined && earlier !== words) return;
+    if (earlier === undefined) bubble(words, "her");
+    if (!receipt) return;
+    shownRemarks.set(receipt, words);
+    const action = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ receipt_id: receipt }),
+    };
+    const { response, payload } = await jsonFetch("/api/ambient/rendered", action, 2400);
+    if (response.ok && payload?.ok === true) await jsonFetch("/api/ambient/clear", action, 2400);
   }
 
   (async () => {
@@ -452,19 +472,7 @@
       /* the conversation could not be read; the panel starts empty */
     }
     try {
-      const { payload: state } = await jsonFetch("/api/ambient/state", {}, 2400);
-      if (state && state.has_utterance && state.utterance) {
-        // Already in the conversation it was kept in: shown once, not twice.
-        if (!shown.has(String(state.utterance).trim())) bubble(String(state.utterance), "her");
-        const receipt = String(state.utterance_id || "");
-        const action = {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ receipt_id: receipt }),
-        };
-        if (receipt) await jsonFetch("/api/ambient/rendered", action, 2400);
-        await jsonFetch("/api/ambient/clear", action, 2400);
-      }
+      await restoreAmbientRemark();
     } catch (error) {
       /* an empty transcript is a fine starting state */
     }

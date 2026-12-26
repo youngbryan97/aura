@@ -27,20 +27,21 @@ def test_the_panel_opens_on_the_conversation_so_far():
     assert "await readCompanionHistory()" in restore
     assert "entry.said_after" in restore and 'bubble(entry.user, "me")' in restore
     opened = COMPANION_JS[COMPANION_JS.index("await restoreConversation()"):]
-    assert opened.index("await restoreConversation()") < opened.index('jsonFetch("/api/ambient/state"'), (
+    assert opened.index("await restoreConversation()") < opened.index("await restoreAmbientRemark()"), (
         "the conversation comes before the remark that opened the panel")
-    assert "!shown.has(" in opened, "a remark already in the conversation is not shown twice"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed for the browser contract test")
 def test_the_companion_retries_a_partial_history_before_rendering():
     start = COMPANION_JS.index("async function readCompanionHistory")
     end = COMPANION_JS.index("\n  (async ()", start)
-    program = COMPANION_JS[start:end] + """
+    id_start = COMPANION_JS.index("function occurrenceId(")
+    id_end = COMPANION_JS.index("\n  }", id_start) + len("\n  }")
+    program = COMPANION_JS[id_start:id_end] + COMPANION_JS[start:end] + """
     const assert = require('node:assert/strict');
     const window = {setTimeout: resolve => resolve()};
     const historyStatus = {};
-    const shown = new Set();
+    const shownRemarks = new Map();
     const rendered = [];
     const bubble = (text, kind) => rendered.push([text, kind]);
     const recent = {id: 'new', user: 'A new question', aura: 'A new answer'};

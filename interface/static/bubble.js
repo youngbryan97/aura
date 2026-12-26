@@ -165,8 +165,8 @@
       speaking = render(state);
       if (say.textContent && shownReceipt && shownReceipt !== acknowledgedReceipt && !document.hidden) {
         const receipt = shownReceipt;
-        await api("/api/ambient/rendered", { method: "POST", body: JSON.stringify({ receipt_id: receipt }) });
-        acknowledgedReceipt = receipt;
+        const ack = await api("/api/ambient/rendered", { method: "POST", body: JSON.stringify({ receipt_id: receipt }) });
+        if (ack?.ok === true) acknowledgedReceipt = receipt;
       }
       forwardHighlight(state && state.highlight);
       forwardMove(state && state.bubble_move);

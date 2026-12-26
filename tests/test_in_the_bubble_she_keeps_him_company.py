@@ -39,8 +39,9 @@ def presence(monkeypatch):
 
     monkeypatch.setattr("core.together.remarks.remark_in_a_with", in_a_with)
 
-    async def kept(words, *, origin, remark_id):
+    async def kept(words, *, origin, remark_id, at):
         routed.setdefault("kept", []).append((words, origin, remark_id))
+        routed.setdefault("kept_at", []).append(at)
         return True
 
     monkeypatch.setattr("core.conversation.said_unasked.she_said_unasked", kept)
@@ -80,6 +81,7 @@ def test_what_she_says_in_the_bubble_is_kept_in_her_conversation(presence):
     assert routed["kept"] == [(
         "That second question wants the five layers of one thing you built, not five things.", "ambient_remark", receipt)]
     assert len(routed["displayed"]) == 1
+    assert routed["displayed"] == routed["kept_at"]
 
 
 @pytest.mark.parametrize("change", ["conversation", "screen", "window", "quiet"])

@@ -197,7 +197,7 @@ def _stop_keeping_company() -> None:
         record_degradation("ambient_presence", exc, severity="warning", action="company kept at the desk was left open")
 
 
-async def _keep_it_in_her_conversation(thought: str, *, receipt_id: str) -> None:
+async def _keep_it_in_her_conversation(thought: str, *, receipt_id: str, at: float) -> bool:
     """What she said in the bubble is said in her conversation (core/conversation/said_unasked.py).
 
     It was shown and kept nowhere, so her next turn did not know she had said it, and a person's "yes, go on"
@@ -207,10 +207,11 @@ async def _keep_it_in_her_conversation(thought: str, *, receipt_id: str) -> None
     try:
         from core.conversation.said_unasked import she_said_unasked
 
-        await she_said_unasked(thought, origin=_REMARK_ORIGIN, remark_id=receipt_id)
+        return await she_said_unasked(thought, origin=_REMARK_ORIGIN, remark_id=receipt_id, at=at)
     except (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
         record_degradation("ambient_presence", exc, severity="warning",
                            action="her remark was shown in the bubble and not kept in her conversation")
+        return False
 
 
 #: What a remark of hers in the bubble is kept as (core/perception/ambient_utterance.py names its generation so).
@@ -409,7 +410,9 @@ class AmbientPresence(_CarriesTheBubble):
         self._last_observed_at = 0.0
         self._pending_utterance: str = ""
         self._utterance_id = ""
-        self._on_utterance_display: Callable[[str, str, float], Awaitable[None]] | None = None
+        self._on_utterance_display: Callable[[str, str, float], Awaitable[bool | None]] | None = None
+        self._utterance_retaining = ""
+        self._utterance_displayed: tuple[str, float] = ("", 0.0)
         self._utterance_can_present: Callable[[], bool] | None = None
         #: Lines the person asked for, waiting their turn. Bounded, because a
         #: loop that narrates faster than anyone reads must not grow forever;
@@ -487,7 +490,7 @@ class AmbientPresence(_CarriesTheBubble):
 
     def offer_utterance(
         self, text: str, *, requested: bool = False,
-        on_display: Callable[[str, str, float], Awaitable[None]] | None = None,
+        on_display: Callable[[str, str, float], Awaitable[bool | None]] | None = None,
         can_present: Callable[[], bool] | None = None,
     ) -> bool:
         """Queue something for the bubble, if she is allowed to speak.
@@ -603,11 +606,25 @@ class AmbientPresence(_CarriesTheBubble):
             callback = self._on_utterance_display
             if callback is None:
                 return True
-            self._on_utterance_display = None
+            if self._utterance_retaining == receipt_id:
+                return False
+            self._utterance_retaining = receipt_id
             text = self._pending_utterance
-            at = self._last_spoke_at = time.time()
-        await callback(text, receipt_id, at)
-        return True
+            if self._utterance_displayed[0] != receipt_id:
+                self._last_spoke_at = time.time()
+                self._utterance_displayed = (receipt_id, self._last_spoke_at)
+            at = self._utterance_displayed[1]
+        retained = False
+        try:
+            outcome = await callback(text, receipt_id, at)
+            retained = outcome is not False
+            return retained
+        finally:
+            with self._lock:
+                if self._utterance_retaining == receipt_id:
+                    self._utterance_retaining = ""
+                if retained and receipt_id == self._utterance_id:
+                    self._on_utterance_display = None
 
     def clear_utterance(self, receipt_id: str = "") -> bool:
         """The person dismissed it. It does not come back.
@@ -1217,10 +1234,15 @@ class AmbientPresence(_CarriesTheBubble):
                     return (current is not None and current_window == observed_window
                             and (current.source, current.capture) == (seen.source, seen.capture))
 
-                async def on_display(text: str, receipt_id: str, at: float) -> None:
-                    displayed(at)
+                display_recorded = False
+
+                async def on_display(text: str, receipt_id: str, at: float) -> bool:
+                    nonlocal display_recorded
+                    if not display_recorded:
+                        display_recorded = True
+                        displayed(at)
                     with bind_desk_conversation(conversation):
-                        await _keep_it_in_her_conversation(text, receipt_id=receipt_id)
+                        return await _keep_it_in_her_conversation(text, receipt_id=receipt_id, at=at)
 
                 return (
                     conversation == current_desk_conversation()

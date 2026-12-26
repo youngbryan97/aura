@@ -1,6 +1,8 @@
 """The bubble's server surface: read and forward, never grant."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -71,6 +73,38 @@ def test_render_and_dismiss_are_bound_to_the_same_utterance(client):
     for _ in range(2):
         assert api.post("/api/ambient/rendered", json={"receipt_id": second}).json()["ok"]
     assert displayed == [("second remark", second)]
+
+
+def test_concurrent_display_acknowledgement_waits_for_a_retriable_keep(client):
+    _, presence = client
+
+    async def run():
+        attempts = []
+        entered = asyncio.Event()
+        complete = asyncio.Event()
+
+        async def keep(words, receipt, at):
+            attempts.append((words, receipt, at))
+            if len(attempts) == 1:
+                entered.set()
+                await complete.wait()
+                return False
+            return True
+
+        assert presence.offer_utterance("a progress remark", on_display=keep)
+        receipt = presence.state()["utterance_id"]
+        first = asyncio.create_task(presence.acknowledge_utterance(receipt))
+        await entered.wait()
+        assert not await presence.acknowledge_utterance(receipt)
+        assert len(attempts) == 1
+        complete.set()
+        assert not await first
+        assert presence.state()["utterance_id"] == receipt
+        assert await presence.acknowledge_utterance(receipt)
+        assert await presence.acknowledge_utterance(receipt)
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+    asyncio.run(run())
 
 
 def test_hiding_stops_observation_not_just_display(client):
