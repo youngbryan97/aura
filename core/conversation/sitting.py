@@ -11,6 +11,8 @@ bore on all seven by meaning, and the earlier answers came with it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
 from collections.abc import Iterator, Sequence
@@ -53,6 +55,15 @@ class DeskConversation:
     def turn_order(self) -> tuple[float, float]:
         """Keep the last user turn when an older request takes longer to finish."""
         return self.admitted_at or self.delivered_at, self.delivered_at
+
+    def inquiry_delivery_key(self, question: str) -> str:
+        """Identify the delivered exchange to which an inquiry could return."""
+        question = question.strip()
+        if not question or self.work_subject_id or question != self.user_message.strip():
+            return ""
+        identity = ("inquiry-delivery.v1", self.session_id, self.principal,
+                    self.exchange_id, self.delivered_at, question)
+        return hashlib.sha256(json.dumps(identity).encode("ascii")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

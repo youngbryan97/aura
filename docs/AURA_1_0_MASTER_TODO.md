@@ -62,6 +62,13 @@ occurrence ID. A new occurrence with the same words appears in
 the transcript before the surface acknowledges it.
 Concurrent acknowledgements wait for retention. A retry carries
 the same ID and the original display time.
+Background inquiries also retain the authenticated exchange that
+started them. A completed finding can return to that exchange after
+an inquiry resumes. Repeating the question in another exchange or
+account does not redirect the unsolicited reply. Older findings
+without the binding stay in the record.
+[Inquiry follow-up checks](../tests/test_on_her_own_time_she_looks_with_her_tools.py)
+
 [Image receipts](../tests/test_image_gen_routing_honesty.py) ·
 [Delivery and restart](../tests/test_what_she_says_unasked_is_in_the_conversation.py) ·
 [Companion recovery checks](../tests/js/chat_delivery_ceiling.mjs)

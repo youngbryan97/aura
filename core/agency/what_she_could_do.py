@@ -243,12 +243,16 @@ def _how_much_holds(request: Any) -> float | None:
 
 async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) -> tuple[CameOf, Inquiry]:
     """Track reading progress and credit only what an independent check resolved."""
+    from core.conversation.sitting import current_desk_conversation
+
+    desk = current_desk_conversation()
+    reply_target = desk.inquiry_delivery_key(about) if desk else ""
     if not await hers.restore():
         return CameOf(put_down=True, what="the retained inquiry could not be read"), Inquiry(about)
     if not hers.begin_inquiry(of):
         return CameOf(put_down=True, what="another task owns this inquiry"), Inquiry(about)
     try:
-        inquiry = hers.inquiry(of, about)
+        inquiry = hers.inquiry(of, about, reply_target=reply_target)
         if inquiry.is_done:
             return CameOf(
                 declined=True, what="its checked answer was retained",
@@ -266,8 +270,11 @@ async def _look_into(hers: HerOwnTime, looks: LooksInto, of: str, about: str) ->
         readings = ()
         if evidence is not None and question.verified and one.got > 0.0:
             readings = tuple(r.address for r in evidence.readings)
+            outcome: dict[str, Any] = {"inquiry_evidence": dataclasses.asdict(evidence)}
+            if inquiry.reply_target:
+                outcome["inquiry_reply_target"] = inquiry.reply_target
             hers.finds(question.question, evidence.answer, ", ".join(readings),
-                       outcome={"inquiry_evidence": dataclasses.asdict(evidence)})
+                       outcome=outcome)
             await hers.keep()
         result = "it is answered" if question.credit else "it remains unresolved"
         source = f" from {one.resource}" if one.resource else ""

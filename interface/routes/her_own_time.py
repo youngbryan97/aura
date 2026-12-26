@@ -347,9 +347,10 @@ def _finding_for(find: dict[str, Any], conversation: DeskConversation) -> Answer
         return None
     try:
         checked = AnswerEvidence.of(outcome["inquiry_evidence"])
-        if (float(find["at"]) > conversation.delivered_at
-                and " ".join(checked.question.split())[:600] == find["about"]
-                and checked.question.strip() == conversation.user_message.strip()):
+        delivery_key = conversation.inquiry_delivery_key(checked.question)
+        if (delivery_key and delivery_key == outcome.get("inquiry_reply_target")
+                and float(find["at"]) > conversation.delivered_at
+                and " ".join(checked.question.split())[:600] == find["about"]):
             return checked
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None

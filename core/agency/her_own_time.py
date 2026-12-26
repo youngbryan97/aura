@@ -362,12 +362,12 @@ class HerOwnTime:
         with self._lock:
             self._active_inquiries.remove(key)
 
-    def inquiry(self, of: str, about: str) -> Inquiry:
+    def inquiry(self, of: str, about: str, *, reply_target: str = "") -> Inquiry:
         """What she is finding out about something, begun where it is not."""
         with self._lock:
             held = self.inquiries.get(of)
             if held is None or held.about != about:
-                held = self.inquiries[of] = Inquiry(about, changed_at=time.time())
+                held = self.inquiries[of] = Inquiry(about, changed_at=time.time(), reply_target=reply_target)
             for old in sorted(self.inquiries, key=lambda k: self.inquiries[k].changed_at)[: max(0, len(self.inquiries) - KEPT)]:
                 if old != of and old not in self._active_inquiries:
                     del self.inquiries[old]

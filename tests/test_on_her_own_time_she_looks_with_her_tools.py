@@ -191,11 +191,25 @@ async def test_unsolicited_chat_returns_new_checked_evidence_to_the_exchange_tha
     assert not await _tell(reflection)
 
     evidence = AnswerEvidence(question, "Three sides.", (Reading("record:triangle", "sha"),))
-    result = {"about": question, "what": "Unrelated summary.", "at": now, "outcome": {"inquiry_evidence": asdict(evidence)}}
+    result = {
+        "about": question, "what": "Unrelated summary.", "at": now,
+        "outcome": {"inquiry_evidence": asdict(evidence), "inquiry_reply_target": exchange.inquiry_delivery_key(question)},
+    }
     assert not await _tell({"about": question, "what": "Unverified note.", "at": now})
     assert not await _tell({**result, "about": "How many sides does a hexagon have?"})
     assert not await _tell({**result, "at": now - 2})
-    expired = {**result, "outcome": {"inquiry_evidence": asdict(replace(evidence, valid_on="2000-01-01"))}}
+    for same_words in (
+        replace(exchange, session_id="another conversation"),
+        replace(exchange, exchange_id="later exchange"),
+        replace(exchange, principal="another person"),
+    ):
+        monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", same_words)
+        assert not await _tell(result)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", exchange)
+    assert not await _tell({**result, "outcome": {"inquiry_evidence": asdict(evidence)}})
+    expired = {**result, "outcome": result["outcome"] | {
+        "inquiry_evidence": asdict(replace(evidence, valid_on="2000-01-01")),
+    }}
     assert not await _tell(expired)
     monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", replace(exchange, user_message="Thanks for playing."))
     assert not await _tell(result)
@@ -213,6 +227,50 @@ async def test_unsolicited_chat_returns_new_checked_evidence_to_the_exchange_tha
     assert outcome.got == 0.5 and outcome.evidence == ("kept",)
     assert delivered == ["I checked this after we spoke. Three sides."]
     assert reflection in hers.found and result not in hers.found
+
+
+@pytest.mark.asyncio
+async def test_resumed_inquiry_keeps_the_reply_exchange_it_started_with(tmp_path, monkeypatch):
+    from core.agency.her_inquiries import NotNowError, look_into_one
+    from core.agency.her_own_time import HerOwnTime
+    from core.agency.what_she_could_do import _look_into
+    from core.conversation import sitting
+    from core.epistemics.checked_answer import answer_from_calculation
+    from interface.routes.her_own_time import _finding_for
+
+    words = "Calculate 17 + 25."
+    now = time.time()
+    initial = sitting.DeskConversation("desk", "owner", "first", now - 3, user_message=words)
+    later = sitting.DeskConversation("new desk", "owner", "second", now - 2, user_message=words)
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", initial)
+    path = tmp_path / "own-time.json"
+    hers = HerOwnTime(path=path)
+
+    async def pause(inquiry, seen):
+        assert inquiry.reply_target == initial.inquiry_delivery_key(words)
+        await hers.keep()
+        raise NotNowError("worker yielded")
+
+    pending, _ = await _look_into(hers, pause, "sum", words)
+    assert pending.put_down
+    monkeypatch.setattr(sitting, "_LAST_DESK_CONVERSATION", later)
+    restored = HerOwnTime(path=path)
+
+    async def resolve(question):
+        return answer_from_calculation(question)
+
+    async def no_pages(question):
+        pytest.fail(f"The calculation should establish {question!r} directly.")
+
+    async def look(inquiry, seen):
+        return await look_into_one(inquiry, resolve=resolve, pages=no_pages, seen=seen)
+
+    answered, inquiry = await _look_into(restored, look, "sum", words)
+    assert answered.checked_complete
+    assert inquiry.reply_target == initial.inquiry_delivery_key(words)
+    (finding,) = restored.found
+    assert _finding_for(finding, later) is None
+    assert _finding_for(finding, initial).candidate == "42"
 
 
 @pytest.mark.asyncio

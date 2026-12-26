@@ -6,6 +6,7 @@ Only a witness tied to the exact question can advance it to answered.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import InitVar, asdict, dataclass, field, replace
@@ -148,6 +149,7 @@ class Inquiry:
     questions: list[Question] = field(default_factory=list)
     changed_at: float = 0.0
     previous_questions: list[dict[str, Any]] = field(default_factory=list)
+    reply_target: str = ""
 
     @staticmethod
     def of(kept: Any) -> "Inquiry | None":
@@ -158,8 +160,11 @@ class Inquiry:
             # Old question selection and credit came from model output. Keep the record as research history.
             if previous is None:
                 previous, questions = questions, []
+            target = held.get("reply_target")
+            if not isinstance(target, str) or not re.fullmatch(r"[0-9a-f]{64}", target):
+                target = ""
             return Inquiry(str(held["about"]), [Question.of(q) for q in questions],
-                           float(held.get("changed_at") or 0.0), list(previous))
+                           float(held.get("changed_at") or 0.0), list(previous), reply_target=target)
         # not a failure: what cannot be read as an inquiry of this shape is begun again when it is next taken up.
         except (KeyError, TypeError, ValueError):
             return None
