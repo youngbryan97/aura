@@ -5,6 +5,7 @@ import logging
 import os
 import time
 from collections import deque
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,13 @@ from core.senses.captured_visual_frame import CapturedVisualFrame, VisualSource
 from core.utils.task_tracker import get_task_tracker
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _FrameAdmission:
+    frame: CapturedVisualFrame
+    payload: tuple[str, bytes]
+    camera_lease: Any = None
 
 
 class ScreenBackendState(StrEnum):
@@ -87,6 +95,7 @@ class ContinuousSensoryBuffer:
 
         self.frame_buffer = deque(maxlen=6)
         self._measured_frames: dict[VisualSource, CapturedVisualFrame] = {}
+        self._frame_admissions: deque[_FrameAdmission] = deque(maxlen=self.frame_buffer.maxlen)
         self._capture_task = None
         self._is_active = False
         # The device handle is the camera authority's, never this
@@ -361,6 +370,7 @@ class ContinuousSensoryBuffer:
         self.monitor = None
         self._screen_backend_kind = ""
         self._last_native_frame_receipt = {}
+        self._discard_frames()
         if candidate is not None:
             await self._close_screen_backend_candidate(candidate)
         self._set_screen_backend_state(ScreenBackendState.BACKEND_ERROR, reason)
@@ -782,14 +792,21 @@ class ContinuousSensoryBuffer:
             return
         if not hasattr(self, "_measured_frames"):
             self._measured_frames = {}
-        self._measured_frames[source] = CapturedVisualFrame(source, media_type, data, captured_at, surface)
-        self.frame_buffer.append((media_type, data))
+        if not hasattr(self, "_frame_admissions"):
+            self._frame_admissions = deque(maxlen=self.frame_buffer.maxlen)
+        frame = CapturedVisualFrame(source, media_type, data, captured_at, surface)
+        payload = media_type, data
+        self._measured_frames[source] = frame
+        self.frame_buffer.append(payload)
+        self._frame_admissions.append(_FrameAdmission(frame, payload, self._camera_lease if source == "camera" else None))
         if source == "camera":
             self._frame_lease = self._camera_lease
         # Never extend the rolling buffer's retention for a source that
         # has gone quiet while the other source keeps publishing.
+        payload_ids = {id(item) for item in self.frame_buffer}
+        frame_ids = {id(item.frame) for item in self._frame_admissions if id(item.payload) in payload_ids}
         for kind, frame in tuple(self._measured_frames.items()):
-            if not any(payload is frame.data for _, payload in self.frame_buffer):
+            if id(frame) not in frame_ids:
                 del self._measured_frames[kind]
                 if kind == "camera":
                     self._frame_lease = None
@@ -799,9 +816,13 @@ class ContinuousSensoryBuffer:
         self._frame_lease = None
         if hasattr(self, "_measured_frames"):
             self._measured_frames.clear()
+        if hasattr(self, "_frame_admissions"):
+            self._frame_admissions.clear()
 
-    async def recent_measured_frame(self, source: VisualSource) -> CapturedVisualFrame | None:
-        """Resolve one recent admitted frame without opening a sensor or using the model."""
+    async def recent_measured_frame(
+        self, source: VisualSource, *, pinned: CapturedVisualFrame | None = None,
+    ) -> CapturedVisualFrame | None:
+        """Resolve the selected observation while its source and permissions still hold."""
         if not self._is_active or is_shutdown_requested():
             return None
         if source == "screen":
@@ -818,10 +839,14 @@ class ContinuousSensoryBuffer:
                 return None
         else:
             return None
-        frame = self._measured_frames.get(source) if hasattr(self, "_measured_frames") else None
-        if frame is None or not 0 <= time.monotonic() - frame.captured_at <= 4.0:
+        latest = self._measured_frames.get(source) if hasattr(self, "_measured_frames") else None
+        frame = pinned if pinned is not None else latest
+        if (frame is None or latest is None or frame.source != source or frame.surface != latest.surface
+                or not 0 <= time.monotonic() - frame.captured_at <= 4.0):
             return None
-        if not any(media_type == frame.media_type and data is frame.data for media_type, data in self.frame_buffer):
+        admission = next((item for item in getattr(self, "_frame_admissions", ()) if item.frame is frame), None)
+        if (admission is None or (source == "camera" and admission.camera_lease is not self._camera_lease)
+                or not any(payload is admission.payload for payload in self.frame_buffer)):
             return None
         return frame
 

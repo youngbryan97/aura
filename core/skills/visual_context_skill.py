@@ -88,7 +88,7 @@ class VisualContextSkill(BaseSkill):
             receipt = await asyncio.to_thread(measure_captured_frame, frame, goal, words)
         except (OSError, ValueError):
             return {"ok": False, "effect_verified": False, "error": "The frame could not be measured within its limits."}
-        if await recent(goal.source) is not frame:
+        if await recent(goal.source, pinned=frame) is not frame:
             return {"ok": False, "effect_verified": False, "error": "The source changed or its frame expired during measurement."}
         pixels = receipt["largest_connected_pixels"]
         threshold = goal.condition.minimum_pixels

@@ -1137,6 +1137,14 @@ The full transition models remain unresolved.
 
 ### Checking a goal directly from pixels
 
+A screen or camera measurement keeps its original frame while the
+pixel check runs. A newer capture may arrive before that check
+finishes. The receipt still describes the selected frame if it
+remains in the rolling buffer and the source still permits the read.
+Eviction, a different capture surface, a camera lease change or a
+screen backend reset invalidates the observation.
+[Capture checks](../tests/test_vision.py)
+
 An owner can supply a color, minimum connected area in viewport pixels and
 an optional channel tolerance. The exact statement is converted to a typed
 [visual predicate](../core/cognition/pixel_goal.py). A screenshot alone

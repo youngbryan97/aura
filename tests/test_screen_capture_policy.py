@@ -5,6 +5,7 @@ import hashlib
 import json
 import queue
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -819,6 +820,8 @@ async def test_continuous_vision_reopens_backend_after_live_grab_failure(monkeyp
 
     capture = _Capture()
     buffer = ContinuousSensoryBuffer.__new__(ContinuousSensoryBuffer)
+    buffer.frame_buffer = deque(maxlen=6)
+    buffer._publish_frame("screen", "image/png", b"captured frame", time.monotonic(), "foreground_window")
     buffer.sct = capture
     buffer.monitor = {"width": 100, "height": 100}
     buffer._screen_backend_state = ScreenBackendState.READY
@@ -837,6 +840,7 @@ async def test_continuous_vision_reopens_backend_after_live_grab_failure(monkeyp
     assert buffer._screen_backend_state is ScreenBackendState.BACKEND_ERROR
     assert buffer._screen_backend_reason == "OSError"
     assert buffer._screen_probe_cooldown_until > 0.0
+    assert not buffer.frame_buffer and not buffer._measured_frames and not buffer._frame_admissions
 
 
 @pytest.mark.asyncio

@@ -56,12 +56,12 @@ async def test_visual_context_skill_routes_prompt_to_buffer(monkeypatch):
     assert vision.calls[0].kwargs["mode"] is ThinkingMode.FAST
 
 
-def _measurement_image(*, fmt="PNG"):
+def _measurement_image(*, fmt="PNG", fill="#bb3344"):
     import io
     from PIL import Image, ImageDraw
 
     image = Image.new("RGB", (160, 120), "#ffffff")
-    ImageDraw.Draw(image).rectangle((32, 31, 91, 90), fill="#bb3344")
+    ImageDraw.Draw(image).rectangle((32, 31, 91, 90), fill=fill)
     stream = io.BytesIO()
     image.save(stream, format=fmt, **({"quality": 100, "subsampling": 0} if fmt == "JPEG" else {}))
     return stream.getvalue()
@@ -113,6 +113,62 @@ async def test_screen_measurement_uses_a_fresh_admitted_frame_without_generation
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["newer_frame", "evicted", "disabled", "different_surface", "backend_reset"])
+async def test_screen_measurement_keeps_its_capture_identity_across_refresh(monkeypatch, tmp_path, change):
+    import hashlib
+    import time
+    from core.senses import continuous_vision as vision_module
+    from core.senses.continuous_vision import ScreenBackendState
+
+    vision = ContinuousSensoryBuffer(tmp_path)
+    vision._is_active = True
+    vision._screen_backend_state = ScreenBackendState.READY
+    permissions = True
+
+    async def policy():
+        return SimpleNamespace(allowed=permissions)
+
+    monkeypatch.setattr(vision_module, "evaluate_screen_capture_admission_async", policy)
+    monkeypatch.setattr(visual_context_module.ServiceContainer, "get", lambda key, **_: vision)
+    image = _measurement_image()
+    vision._publish_frame("screen", "image/png", image, time.monotonic(), "foreground_window")
+    recent = vision.recent_measured_frame
+
+    async def after_measurement(source, *, pinned=None):
+        nonlocal permissions
+        if pinned is not None:
+            if change == "disabled":
+                permissions = False
+            elif change == "backend_reset":
+                await vision._invalidate_screen_backend("test")
+                vision._screen_backend_state = ScreenBackendState.READY
+            elif change == "evicted":
+                # Reusing the same bytes object does not make it the same capture.
+                for _ in range(vision.frame_buffer.maxlen):
+                    vision._publish_frame(source, "image/png", image, time.monotonic(), "foreground_window")
+            else:
+                surface = "monitor" if change == "different_surface" else "foreground_window"
+                vision._publish_frame(source, "image/png", _measurement_image(fill="#ffffff"), time.monotonic(), surface)
+        return await recent(source, pinned=pinned)
+
+    monkeypatch.setattr(vision, "recent_measured_frame", after_measurement)
+    try:
+        original = await recent("screen")
+        words = "The screen should contain a connected region of #bb3344 covering at least 3000 pixels."
+        result = await VisualContextSkill().execute({"measurement": words}, {})
+        if change == "newer_frame":
+            assert result["effect_verified"] is True
+            assert result["receipt"]["captured_monotonic"] == original.captured_at
+            assert result["receipt"]["frame_sha256"] == hashlib.sha256(original.data).hexdigest()
+            assert result["receipt"]["largest_connected_pixels"] == 3600
+            assert await recent("screen") is not original
+        else:
+            assert result["ok"] is False and "receipt" not in result
+    finally:
+        vision._vision_executor.shutdown(wait=False, cancel_futures=True)
+
+
+@pytest.mark.asyncio
 async def test_camera_measurement_does_not_use_screen_data_or_open_a_device(monkeypatch, tmp_path):
     import time
     from core.runtime import permission_gates
@@ -138,6 +194,7 @@ async def test_camera_measurement_does_not_use_screen_data_or_open_a_device(monk
         result = await skill.execute({"measurement": words}, {})
         assert result["effect_verified"] and result["receipt"]["condition_met"]
         assert result["receipt"]["source"] == "camera"
+        original = await buffer.recent_measured_frame("camera")
         buffer._camera_lease.active = False
         expired = await skill.execute({"measurement": words}, {})
         assert expired["ok"] is False and "receipt" not in expired
@@ -145,6 +202,7 @@ async def test_camera_measurement_does_not_use_screen_data_or_open_a_device(monk
         assert await buffer.recent_measured_frame("camera") is None
         buffer._publish_frame("camera", "image/jpeg", _measurement_image(fmt="JPEG"), time.monotonic(), "camera_frame")
         assert await buffer.recent_measured_frame("camera") is not None
+        assert await buffer.recent_measured_frame("camera", pinned=original) is None
         for _ in range(buffer.frame_buffer.maxlen):
             buffer._publish_frame("screen", "image/png", _measurement_image(), time.monotonic(), "monitor")
         assert "camera" not in buffer._measured_frames and buffer._frame_lease is None
