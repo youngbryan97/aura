@@ -54,6 +54,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             self.ended += [end for end in self._brought_by(act.key) if end not in self.ended]
             if (onto := self._coming_onto(act.key) - self.rules.pushed) and onto not in self.ended_on:
                 self.ended_on.append(onto)
+            self.left_lying |= {kind for kind, _at in self.things} - onto
             for kind in onto:
                 if isinstance(kind, Shape):
                     self.rules.opening.let_her_in(kind, self.rules.taken_now)
@@ -102,6 +103,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             self.running_down.begin()
             self.ends_there.clear()
             self.sets_out.clear()
+            self.turned.clear()
             self.see(picture, stage)
             return Change()
         change = what_changed(before, picture, ground=self.ground)
@@ -116,8 +118,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             kept = self._was_kept_where_she_was(act.key, picture)
             onto = frozenset(self._part_she_came_onto(what, act.key) for what in self._coming_onto(act.key))
             stood, going = self._may_have_met_her(act.key)
-            if not onto & self.rules.deadly and (stood or going):
-                # What goes about by itself could have come to her just then. What she went at has done nothing yet that she knows of,
+            came = self._came_at_her(act.key, change) if (stood or going) and not onto & self.rules.deadly else set()
+            if came:
+                # What goes about by itself came to her just then. What she went at has done nothing yet that she knows of,
                 # but that where only staying could have been the end of her, it kept her back.
                 if stood and not going and onto and self.body is not None:
                     self._stayed(act.key, self.body, self.at, self.rules.step(act.key), Change())
@@ -129,7 +132,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                     self.rules.fears_as(self.body)
             self.rules.deadly |= {what for what in onto if what not in self.rules.entered | self.rules.pushed and not self.rules.let_in[what]
                                   and not (kept and (what in self.rules.solid or self.rules.kept_out[what]))}
-            self.rules.deadly |= self._came_at_her(act.key, change)
+            self.rules.deadly |= came or self._came_at_her(act.key, change)
         if act.at is not None:
             lost, drawn = self.lost_at.setdefault(act.at, Counter()), self._pressed_on(before, act.at).kind
             lost[drawn] = lost[drawn] + 1 if over else 0

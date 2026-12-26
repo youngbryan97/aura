@@ -86,12 +86,14 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         how = next((way for way in ways if way in does and (does[way][1] or way == act.key)), None)
         known = self.swings.brings.keys() | set()
         self.swings.saw(pieces, before, picture, None if how is None else (how, does[how][0]), () if how is None else does[how][1])
-        if self.swings.brings.keys() - known:
-            # It was not reckoned with as she set out: the gate she was going to may have shut behind her first step.
+        if self.swings.brings.keys() - known and any(
+                at is not None and not self.body.squares(at).keys().isdisjoint(piece) for _act, at in self.plan for piece in self.swings.pieces):
+            # It was not reckoned with as she set out: the gate she was going through may have shut behind her first step.
             self.plan.clear()
         for kind in Counter(self.took) - took:
-            beyond = kind.squares(self.gone_from[kind][-1]).keys() - own if self.gone_from[kind] else set()
-            if beyond and any(self._is_one_place(beyond.union(piece)) for piece in pieces):
+            lay = kind.squares(self.gone_from[kind][-1]).keys() if self.gone_from[kind] else set()
+            beyond = lay - own
+            if beyond and beyond != lay and any(self._is_one_place(beyond.union(piece)) for piece in pieces):
                 # A lever and the wall right against it were read as one thing. She came onto the lever, and the wall opened: she has nothing by that.
                 self.rules.taken.discard(kind)
                 self.took[kind] -= 1

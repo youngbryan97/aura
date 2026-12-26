@@ -172,6 +172,8 @@ class LiesThere:
     stands_at: Place | None = None
     #: Whether she keeps from going at what may keep her out where staying would be the end of her, and whether that has come up.
     wary: bool = True
+    #: Whether a place that looks just as one did that has let her in is taken to let her in too.
+    by_its_look: bool = True
     _was_wary: bool = field(default=False, repr=False)
     _alone: World | None = None
     #: The same with nothing in it that can be moved.
@@ -281,7 +283,7 @@ class LiesThere:
         if looks is not None and any(self.came_onto.get((to, other)) == looks for other in WAYS if other != key):
             return True
         opens = self.floor.opens(to)
-        if opens is None and looks is not None and self.rules.onto.get((self.floor.shape, looks)) and not self._opens_by_something(to):
+        if opens is None and self.by_its_look and looks is not None and self.rules.onto.get((self.floor.shape, looks)) and not self._opens_by_something(to):
             # A place that looked just so has let her in, here or in another stage: a gate that something holds open.
             return True
         return None if opens is False and self.not_tried and self._may_open_by(to, key) else opens

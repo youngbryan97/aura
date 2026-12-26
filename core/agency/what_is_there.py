@@ -217,6 +217,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: What came to look like something a stage has ended on, as it looked before, over all the stages; and where on this one such a thing has been.
     ends_while_shut: set[Shape] = field(default_factory=set)
     ends_there: set[tuple[Shape, Place]] = field(default_factory=set)
+    #: What lay there still as a stage ended, over all the stages: a stage can end without all of its kind having been taken.
+    left_lying: set[Shape] = field(default_factory=set)
     #: Which key did nothing from which of her looks, and where; and what she has been on in which of them.
     nothing_came: set[tuple[int, str, Place]] = field(default_factory=set)
     looked_on: set[tuple[Shape, int]] = field(default_factory=set)
@@ -262,6 +264,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: first act of a try at this stage.
     came_by: dict[tuple[Shape, Place], Place] = field(default_factory=dict)
     sets_out: dict[tuple[Shape, Place], Place] = field(default_factory=dict)
+    #: Where on this stage each of them has turned back, coming that way, though nothing that shows was in its way.
+    turned: set[tuple[Shape, Place, Place]] = field(default_factory=set)
     #: Which look her last act came of, and those that stages have ended by, the last first.
     by: str = ""
     #: What she was going for as a thing that goes about crossed her way.

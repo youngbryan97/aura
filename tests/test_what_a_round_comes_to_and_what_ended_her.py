@@ -12,7 +12,7 @@ import pytest
 from core.agency.a_world_that_waits import Act
 from core.agency.one_round_of_them_all import the_shortest_round
 from tests.test_going_on_with_enough_and_what_is_let_loose import _goes
-from tests.test_worlds_that_grow_with_every_stage import _begun, _of, _played
+from tests.test_worlds_that_grow_with_every_stage import _begun, _of, _played, _thing
 
 pytestmark = pytest.mark.unit
 
@@ -117,6 +117,33 @@ A_LEVER_BEHIND_THE_PLATE = """
 #.b....p..#
 #..@#..#..#
 ###########"""
+
+
+A_GUARD_THAT_TURNS = """
+#########
+#..@....#
+#.mb....#
+#.......#
+#......G#
+#########"""
+
+
+A_GUARD_BEHIND_A_BOX = """
+#########
+#...#...#
+#.m.b...#
+#...#...#
+#..@...G#
+#########"""
+
+
+A_WAY_ROUND = """
+#########
+#..o....#
+#.@.....#
+#.......#
+#...G...#
+#########"""
 
 
 def _in_order(ends_after):
@@ -303,3 +330,80 @@ def test_a_step_that_may_come_to_nothing_is_not_taken_where_staying_would_be_the
     assert replace(there, wary=False).after(before, "right")[0].at == onto_it
     her.rules.entered.add(plate)
     assert there.after(before, "right")[0].at == onto_it
+
+
+def test_a_part_that_fails_beside_the_choice_costs_her_nothing(monkeypatch):
+    """Weighing up what she had left failed in the middle of a game, and the game was over for her."""
+    world, seen = _begun(A_PLATE_AND_A_BOX)
+    her, told = _goes(world, seen, "right", "down"), []
+    monkeypatch.setattr(her, "tells", lambda fault, where: told.append((type(fault), where)))
+
+    def fails(*_what):
+        raise ValueError("out of step")
+
+    monkeypatch.setattr(her, "_fill_up_first", fails)
+    assert her.next() is not None and told == [(ValueError, "_fill_up_first")]
+    chooses, told[:] = her._next, []
+
+    def fails_once():
+        if not told:
+            raise ValueError("out of step")
+        return chooses()
+
+    monkeypatch.setattr(her, "_next", fails_once)
+    assert her.next() is not None and told[0] == (ValueError, "choosing what to do")
+
+
+def test_a_way_found_with_other_things_in_mind_is_reckoned_with_as_they_lie_now(monkeypatch):
+    """The way was one for a thing she brings somewhere, and what can be moved had been counted otherwise for it."""
+    world, seen = _begun(A_PLATE_AND_A_BOX)
+    her = _goes(world, seen, "right", "down", "up", "left")
+    her.rules.pushed.add(_thing(her, "b")[0])
+    _there, now, _numbers = her._world()
+    assert now.things
+    way = her._keys_that_go()[:1]
+    her.sets_out_on = [(way[0], now._replace(things=()))]
+    her.plan.clear()
+    monkeypatch.setattr(type(her.running_down), "left", lambda *_a: 0)
+    monkeypatch.setattr(type(her.running_down), "would_be", lambda *_a: 9)
+    monkeypatch.setattr(her, "_where_it_is_filled", lambda: set(her._hers_then(now._replace(at=(0, 0)))))
+    assert her._fill_up_first(Act(way[0]), "a look") == Act(way[0])
+
+
+def test_a_guard_that_turned_where_nothing_shows_is_looked_for_where_it_turns():
+    """It never went over the place a box had stood on. The box was long gone, and she kept out of its way there, act after act."""
+    world, seen = _begun(A_GUARD_THAT_TURNS)
+    her = _goes(world, seen, "down", "right", "right", "right", "right")
+    kind, _at = _thing(her, "m")
+    her.rules.deadly.add(kind)
+    assert {(one, way) for one, _where, way in her.turned} == {(kind, (0, 5))}
+    for key in ("up", "down", "up"):
+        kind, at = _thing(her, "m")
+        foreseen = her._its_way(kind, at)[0][1]
+        _goes(world, seen, key)
+        assert foreseen == frozenset(kind.squares(_thing(her, "m")[1]))
+
+
+def test_where_a_box_lay_until_she_shoved_it_nothing_else_was():
+    """What a guard would come onto once the box is gone was taken for a place it was at, and the box was not to be shoved off."""
+    world, seen = _begun(A_GUARD_BEHIND_A_BOX)
+    her = _goes(world, seen, "left", "right")
+    (box, at), (guard, _where) = _thing(her, "b"), _thing(her, "m")
+    her.rules.pushed.add(box)
+    her.rules.deadly.add(guard)
+    there, now, _numbers = her._world()
+    there = replace(there, are_things=True, perils=(frozenset(), frozenset(box.squares(at)), frozenset(), frozenset()), round_from=0)
+    before = now._replace(at=(at[0], at[1] - 5), moment=1)
+    her.rules.met_where_it_was = True
+    assert there.after(before, "right")[0].at == at
+    elsewhere = before._replace(things=((at[0] + 10, at[1]),))
+    assert there.after(elsewhere, "right")[0] is elsewhere
+
+
+def test_what_stages_have_ended_without_is_not_taken_first():
+    world, seen = _begun(A_WAY_ROUND)
+    her = _goes(world, seen, "right", "up", "down", "down", "down")
+    piece = _thing(_goes(*_begun(A_WAY_ROUND), "right"), "o")
+    her.rules.taken.add(piece[0])
+    her.left_lying.add(piece[0])
+    assert her._take_them_all_and_end() is None

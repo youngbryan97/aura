@@ -60,7 +60,8 @@ class World(LiesThere):
         moment = now.moment + 1 if now.moment + 1 < len(self.perils) else self.round_from
         was, own = self.hers(now).keys(), self.hers(then).keys()
         there, here = self.perils[moment], self.perils[now.moment]
-        if not there.isdisjoint(own) or (self.are_things and not here.isdisjoint(own) and (self.rules.met_where_it_was or not self.rules.passes_them and not there.isdisjoint(was))):
+        # What she shoves off lay there until now, and nothing else did.
+        if not there.isdisjoint(own) or (self.are_things and not here.isdisjoint(own) and not self.has_shoved(now, then) and (self.rules.met_where_it_was or not self.rules.passes_them and not there.isdisjoint(was))):
             return now, True
         if self.wary and then.at != now.at and not self.may_stay(now) and self._may_keep_her_out(then.at):
             # Were she kept out after all, she would be met where she stands.
@@ -292,7 +293,11 @@ class World(LiesThere):
 
     def asking(self, not_tried: dict[Shape, frozenset[str]]) -> World:
         """The same with what has kept her out an open question by the keys by which she has ``not_tried`` it."""
-        return replace(self, not_tried=not_tried, _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={}, has_gone={})
+        return replace(self.afresh(), not_tried=not_tried, has_gone={})
+
+    def afresh(self) -> World:
+        """The same with nothing worked out of it yet, for when what she takes to keep her out has changed."""
+        return replace(self, floor=replace(self.floor, _met={}, _answers=None), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
 
     def _as_it_goes(self, start: Standing, way: list[tuple[str, Standing]], may_be: bool = False) -> list[tuple[str, Standing]] | None:
         """How things stand along a way found without what goes about by itself, or nothing where that is in the way."""

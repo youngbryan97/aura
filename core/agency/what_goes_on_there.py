@@ -125,6 +125,7 @@ class GoesOnThere(ReckonsWithAnAct):
                 if self.key_goes is not None and not goes((now[0] - was[0], now[1] - was[1]), self.key_goes):
                     self.rules.goes_its_own_way.add(kind)
                 self.came_at[kind, now] = self.acts_here
+                self._see_where_it_turns(kind, was, (now[0] - was[0], now[1] - was[1]), picture)
                 self.rules.gaits[kind] = self.came_by[kind, now] = now[0] - was[0], now[1] - was[1]
                 if not self.acts_here:
                     self.sets_out[kind, was] = self.came_by[kind, now]

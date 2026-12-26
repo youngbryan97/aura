@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Collection, Hashable
+from dataclasses import replace
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -67,10 +69,21 @@ class TriesWhatIsNew(LearnsFromHerActs):
         if self.body is None:
             return None
         world, now, _numbers = self._world()
-        done = self.tried.get(self.state(self.picture), {})
-        # Past what goes before her, where there is a way past it: she only wants to see what is there.
-        return self._take(world.way_there(now, self._keys_that_go(), lambda was, _then, key, sure: not sure and not (was == now and Act(key) in done)
-                                          and which(world, was, key), somewhere=False), why)
+        # A kind of thing she has not been on is still to be seen, though its place looks like another.
+        world = replace(world.afresh(), by_its_look=False)
+        done, keys = self.tried.get(self.state(self.picture), {}), self._keys_that_go()
+
+        def not_known(was: Standing, _then: Standing, key: str, sure: bool) -> bool:
+            return not sure and not (was == now and Act(key) in done) and which(world, was, key)
+
+        way = world.way(now, keys, not_known)
+        shoves = [world.has_shoved(was, then) for was, then in pairwise([now, *(then for _key, then in way or ())])]
+        if way and any(shoves) and not shoves[-1]:
+            # To the same place past what goes before her, where there is a way past it: what she does not know is there, and not of what
+            # she shoves.
+            there = way[-1][1].at
+            way = world.way(now, keys, lambda was, then, key, sure: then.at == there and not_known(was, then, key, sure), stays=True) or way
+        return self._take(way, why)
 
     def _try_what_is_only_likely(self) -> Act | None:
         """Go into the nearest thing that she takes to keep her out for no more than its colours, those of others that did."""
@@ -136,9 +149,11 @@ class TriesWhatIsNew(LearnsFromHerActs):
             return None
         most = max(self.hers.tall, self.hers.wide, self.rules.stride)
         keys = {key: step for key in self.keys if (step := self.rules.step(key))}
+        # Of these she can tell where they will be. What only slides about as she does is no less in the way for that.
+        goes = {kind for kind in self.rules.alive if kind in self.rules.ways and self.rules.ways[kind].way is not None}
         room = {(number, key) for number, (kind, at) in enumerate(self.things) for key, step in keys.items()
                 if kind in self.rules.solid and kind not in self.rules.pushed and by(kind, key)
-                and max(kind.tall, kind.wide) <= most and self._has_room_behind(kind, at, step, but_for=self.rules.alive)}
+                and max(kind.tall, kind.wide) <= most and self._has_room_behind(kind, at, step, but_for=goes)}
         if not room:
             return None
         world, now, _numbers = self._world()

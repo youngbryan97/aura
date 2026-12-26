@@ -67,11 +67,13 @@ class MeetsWhatGoes(StandsThere):
 
     def _may_have_met_her(self, key: str) -> tuple[bool, bool]:
         """Whether a step of something that goes about by itself, on or back the way it went last, would have brought it to where she stood,
-        and whether one would have to where she was going."""
-        step, reached = self.rules.step(key) or (0, 0), set()
+        and whether one would have to where she was going. What she was coming onto itself is another matter."""
+        if self.body is None:
+            return False, False
+        step, reached, onto = self.rules.step(key) or (0, 0), set(), self._coming_onto(key)
         for kind, at in self.things:
             gait = self.came_by.get((kind, at)) or self.rules.gaits.get(kind)
-            if gait is not None and kind in self.rules.alive and kind not in self.harmless:
+            if gait is not None and kind in self.rules.alive - self.harmless and kind not in onto:
                 for way in (1, -1):
                     reached |= kind.squares((at[0] + gait[0] * way, at[1] + gait[1] * way)).keys()
         stood, going = (self.hers.squares(at).keys() for at in (self.at, (self.at[0] + step[0], self.at[1] + step[1])))
@@ -190,10 +192,10 @@ class MeetsWhatGoes(StandsThere):
         while len(came) <= AHEAD:
             let_go: set[Place] = set()
             for _side in range(2):
-                to = at[0] + step[0], at[1] + step[1]
-                if self._bare(kind, to):
+                to, turns = (at[0] + step[0], at[1] + step[1]), (kind, at, step) in self.turned
+                if self._bare(kind, to) and not turns:
                     break
-                if self._bare(kind, to, but_for_hers=True):
+                if not turns and self._bare(kind, to, but_for_hers=True):
                     # Only what she can shove holds it. She comes to be there by shoving that off, and then it comes there too.
                     let_go |= kind.squares(to).keys()
                 step = -step[0], -step[1]
@@ -201,10 +203,22 @@ class MeetsWhatGoes(StandsThere):
                 step = 0, 0
             at = at[0] + step[0], at[1] + step[1]
             if (at, step) in came:
-                return frames, came.index((at, step))
+                again = came.index((at, step))
+                frames[again] |= let_go
+                return frames, again
             came.append((at, step))
             frames.append(frozenset(kind.squares(at)) | let_go)
         return [*frames, frozenset()], len(frames)
+
+    def _see_where_it_turns(self, kind: Shape, was: Place, step: Place, picture: np.ndarray) -> None:
+        """Whether one that goes about has turned back there though only bare floor showed ahead of it, before and after, or has gone on after all."""
+        self.turned.discard((kind, was, step))
+        came = self.came_by.get((kind, was))
+        if came is None or came == (0, 0) or step != (-came[0], -came[1]):
+            return
+        on = was[0] + came[0], was[1] + came[1]
+        if self._bare(kind, on) and all(shown[place] == self.ground for shown in (self.picture, picture) for place in kind.squares(on)):
+            self.turned.add((kind, was, came))
 
     def _is_due(self) -> dict[tuple[Shape, Place], frozenset[Place]]:
         """Of what goes about by itself and undoes her, by a step that she has seen, the squares it is to be on after the next act."""

@@ -36,6 +36,8 @@ class GoesOnWithEnough(BringsAbout):
             return act
         world, now, _numbers = self._world()
         goes = self.sets_out_on if self.sets_out_on and Act(self.sets_out_on[0][0]) == act and len(self.sets_out_on) == len(self.plan) + 1 else [(act.key, now)]
+        # A way can have been found with other things in mind than those that can be moved now. She goes by them as they lie then.
+        goes = [(key, then if len(then.things) == len(now.things) else now._replace(at=then.at, facing=then.facing, look=then.look)) for key, then in goes]
         # Where she cannot come to what she goes for with what is left, and nothing is known to fill it, what she has never been on may.
         spots = self._where_it_is_filled() or (self._where_nothing_is_known_of() if len(goes) > left else set())
         if not spots:
@@ -107,16 +109,26 @@ class GoesOnWithEnough(BringsAbout):
     def _take_them_all_and_end(self) -> Act | None:
         """Where it is known what a stage is to end at, and one round of all there is to take leads there, she goes that round: what an act
         of hers has changed on the way need not be looked at first. Where no way leads there any more, and one would from the beginning,
-        the stage is begun again."""
-        if not self.ends_there or self.body is None or self.held is not None:
+        the stage is begun again. Where stages have ended with what she takes still lying there, they are not for having it all."""
+        if not self.ends_there or self.body is None or self.held is not None or self.rules.taken & self.left_lying:
             return None
         left, full = self.running_down.left(self.picture, self.counts), self.running_down.would_be(self.picture, self.counts)
         found = self._round_of_them_all(left, full)
         if found is not None and found.whole:
-            return self._take_what_can_be_taken()
+            return None if self._lets_her_in_sooner(found.acts) else self._take_what_can_be_taken()
         if found is None and self._comes_to_the_end():
             return None
         return self._again_once_if(lambda: (round_of_all := self._round_of_them_all(full, full)) is not None and round_of_all.whole)
+
+    def _lets_her_in_sooner(self, acts: int) -> bool:
+        """Whether what the stage is to end at is come to in fewer than so many acts, and nothing of its kind has yet been shut to her."""
+        ends, rules = {what for onto in self.ended_on for what in onto}, self.rules
+        if self.ends_while_shut or any(what in rules.solid or rules.kept_out[what] for what in ends):
+            return False
+        world, now, _numbers = self._world()
+        out = self._out()
+        way = world.way_there(now, self._keys_that_go(), lambda was, then, _key, _sure: then.at != was.at and not out.isdisjoint(self._hers_then(then)))
+        return way is not None and len(way) < acts
 
     def _comes_to_the_end(self) -> bool:
         """Whether a way that she knows leads to what the stage is to end at, whether or not it lets her in yet."""

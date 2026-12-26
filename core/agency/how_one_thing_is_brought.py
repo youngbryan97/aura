@@ -260,17 +260,18 @@ class BringsOneThing(FindsOut):
         likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been}
         if self.body is None or not likened:
             return None
-        known, keys = set(self.rules.to_be_seen), self._keys_that_go()
-        self.rules.to_be_seen |= {kind for kind, _at in likened}
+        known, keys = self.rules.to_be_seen, self._keys_that_go()
+        self.rules.to_be_seen = known | {kind for kind, _at in likened}
         here, now, _numbers = self._world()
+        later = world.afresh()
 
         def onto(kind: Shape, at: Place) -> Callable[[Standing, Standing, str, bool], bool]:
             squares = kind.squares(at).keys()
             return lambda was, to, _key, _sure: to.at != was.at and not squares.isdisjoint(self._hers_then(to))
 
-        shut = {kind for kind, at in likened if here.way(now, keys, onto(kind, at), stays=True) and not world.way(then, keys, onto(kind, at), stays=True)}
-        self.rules.to_be_seen = known | shut
-        return self._go_onto(lambda what: what in shut, "a thing only likened to what keeps her out, before the way there is shut") if shut else None
+        ways = [way for kind, at in likened if (way := here.way(now, keys, onto(kind, at), stays=True)) and not later.way(then, keys, onto(kind, at), stays=True)]
+        self.rules.to_be_seen = known
+        return self._take(min(ways, key=len), "a thing only likened to what keeps her out, before the way there is shut") if ways else None
 
     def _find_out_whether_it_can_be_brought(self) -> Act | None:
         """Where something is known to belong somewhere, and no way that she knows brings it there: the way that goes through the least of

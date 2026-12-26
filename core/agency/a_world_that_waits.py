@@ -63,10 +63,24 @@ class WorldThatWaits(GoesOnWithEnough):
             self.plan.clear()
             return None
 
+    def _with_enough_left(self, act: Act) -> Act:
+        """The act she has chosen, or what she had better do first with an eye on how many acts are left. Where that fails, the act."""
+        try:
+            return self._fill_up_first(act, self.by)
+        except Exception as fault:  # noqa: BLE001 - told of, and she does what she had chosen
+            self.tells(fault, "_fill_up_first")
+            return act
+
     def next(self) -> Act | None:
-        """The act that serves an end she knows, or tells her most of what she does not, as her hand does it."""
+        """The act that serves an end she knows, or tells her most of what she does not, as her hand does it. Where weighing it up fails, the
+        plan goes and she looks once more."""
         self.swung_to.clear()
-        act = self._next()
+        try:
+            act = self._next()
+        except Exception as fault:  # noqa: BLE001 - told of, and she chooses again without the plan it failed on
+            self.tells(fault, "choosing what to do")
+            self.plan.clear()
+            act = self._next()
         return Act("press", self.where_pressed[act.key]) if act is not None and act.key in self.where_pressed else act
 
     @property
@@ -119,7 +133,7 @@ class WorldThatWaits(GoesOnWithEnough):
             if act is not None:
                 if look not in (self._go_on, self._try_it_on_what_she_is_on):
                     self.by = look.__name__
-                    act = self._fill_up_first(act, self.by)
+                    act = self._with_enough_left(act)
                 self._acts_done.append(act)
                 return act
         if again:
