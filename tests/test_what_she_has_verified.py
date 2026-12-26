@@ -86,6 +86,55 @@ def test_a_dispute_needs_independent_opposition_against_the_exact_claim(tmp_path
     assert dispute.contradicts.url == opposing
 
 
+def test_conflicting_copies_cannot_supply_a_deciding_source_at_any_rank():
+    from itertools import permutations
+
+    from core.epistemics.what_she_has_verified import (
+        CONTRADICTED, SUPPORTED, UNSETTLED, VERIFIED, Attestation, Fact,
+    )
+
+    claim = "The observatory reopened for visitors in June."
+    independent = Attestation(WIKI, SUPPORTED, source_digest="original")
+    other = Attestation("https://www.noaa.gov/dates", SUPPORTED, source_digest="separate")
+    for mirror, dissent in [(NASA, NEWS), (NEWS, "https://www.bbc.co.uk/story")]:
+        yes = Attestation(mirror, SUPPORTED, source_digest="copied")
+        no = Attestation(dissent, CONTRADICTED, source_digest="copied")
+        for rows in permutations([yes, no, independent]):
+            assessment = Fact(claim, list(rows)).assessment()
+            assert assessment.status == UNSETTLED and not assessment.basis
+        for rows in permutations([yes, no, independent, other]):
+            assessment = Fact(claim, list(rows)).assessment()
+            assert assessment.status == VERIFIED
+            assert set(assessment.basis) == {independent, other}
+
+
+def test_a_conflict_through_a_reposted_document_is_rechecked_after_reload(tmp_path, monkeypatch):
+    from core.epistemics.epistemic_reach import _settled_verdict
+    from core.epistemics.what_she_has_verified import (
+        CONTRADICTED, INCONCLUSIVE, SUPPORTED, UNSETTLED, VerifiedFacts,
+    )
+    from core.runtime.atomic_writer import flush_writes_behind
+
+    claim = "The observatory opened to visitors in 1937."
+    path = tmp_path / "facts.json"
+    store = VerifiedFacts(path)
+    bridge = "https://archive.example.org/report"
+    store.attest(claim, NASA, SUPPORTED, source_digest="report")
+    store.attest(claim, bridge, INCONCLUSIVE, source_digest="archive", canonical_url=NASA)
+    store.attest(claim, NEWS, CONTRADICTED, source_digest="repost", canonical_url=bridge)
+    store.attest(claim, WIKI, SUPPORTED, source_digest="reference")
+    flush_writes_behind()
+    reopened = VerifiedFacts(path)
+    monkeypatch.setattr("core.epistemics.what_she_has_verified.her_verified_facts", lambda: reopened)
+    assert len(reopened.get(claim).attestations) == 4
+    assert reopened.get(claim).status == UNSETTLED
+    assert _settled_verdict(claim, "test", retained=True) is None
+    # Only clean, independent readings can appear in the actual correction.
+    reopened.attest(claim, "https://www.noaa.gov/history", SUPPORTED, source_digest="journal")
+    verdict = _settled_verdict(claim, "test", retained=False)
+    assert {row.source_digest for row in verdict.basis} == {"reference", "journal"}
+
+
 @pytest.mark.asyncio
 async def test_tension_projection_uses_disputes_and_expires_dated_readings(tmp_path, monkeypatch):
     import json

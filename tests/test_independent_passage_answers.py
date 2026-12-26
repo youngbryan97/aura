@@ -81,6 +81,18 @@ def test_stale_day_and_missing_original_digest_never_supply_independence():
     assert checked_passage_answer(CLAIM, (first, old, missing)) is None
 
 
+def test_long_shared_assertion_cannot_be_its_own_independent_witness():
+    from core.epistemics.checked_answer import publication_claim
+
+    claim = ("The observatory opened the new northern entrance to visitors on the first Monday "
+             "of the summer season in the city park")
+    first = reading(claim + ". The schedule follows.", PRIMARY)
+    second = reading(claim + ". The opening was quiet.", REFERENCE)
+    assert publication_claim(claim, first.material) == ("holds", claim + ".")
+    assert publication_claim(claim, second.material) == ("holds", claim + ".")
+    assert checked_passage_answer(claim, (first, second)) is None
+
+
 def test_retained_publication_links_can_remove_apparent_fresh_independence(monkeypatch):
     from types import SimpleNamespace
 

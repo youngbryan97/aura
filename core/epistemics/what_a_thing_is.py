@@ -198,26 +198,16 @@ def _says_the_qualifier(text: str, qualifier: Sequence[Any]) -> bool:
     return all(_keys(word) & said for word in qualifier)
 
 
-def _reading_day(raw: str, today: str) -> bool:
-    from datetime import date
-
-    try:
-        return date.fromisoformat(raw).isoformat() == raw <= today
-    except (TypeError, ValueError):
-        return False
-
-
 def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
     """What two independent sources both say of the thing a bare name asks about: what it is, and failing that what it
     does or what is done with it. None where the question is not a bare name, or no two say one thing."""
-    from core.epistemics.checked_answer import AnswerEvidence, Reading
+    from core.epistemics.checked_answer import AnswerEvidence, Reading, publication_text
     from core.epistemics.what_she_has_verified import (
         INCONCLUSIVE,
         SUPPORTED,
         VERIFIED,
         Attestation,
         _assess,
-        _web_identity,
     )
 
     thing = thing_named(question)
@@ -227,13 +217,14 @@ def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> Ans
     today = time.strftime("%Y-%m-%d")
     pages: list[tuple[SourceReading, list[tuple[Said, str]]]] = []
     for reading in readings:
-        if (reading.scope not in ("read_day", "timeless") or not _reading_day(reading.read_at, today)
-                or not isinstance(reading.material_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
-                or not isinstance(reading.url, str) or not _web_identity(reading.url)):
+        if (material := publication_text(reading, today)) is None:
             continue
-        if not (reading.scope == "timeless" or reading.read_at == today) or not _says_the_qualifier(reading.excerpt, qualifier):
-            continue
-        pages.append((reading, said_of_it(reading.excerpt, head, words, qualifier)))
+        # A stale or off-topic document can connect two copies, even
+        # though it cannot establish an answer to this question.
+        applicable = reading.scope == "timeless" or reading.read_at == today
+        found = (said_of_it(material, head, words, qualifier)
+                 if applicable and _says_the_qualifier(material, qualifier) else [])
+        pages.append((reading, found))
     first: dict[Said, int] = {}
     for _reading, found in pages:
         for position, (said, _sentence) in enumerate(found):
@@ -248,8 +239,7 @@ def what_they_say_of_it(question: str, readings: Sequence[SourceReading]) -> Ans
     for claim in ranked:
         observed, timeless = [], []
         for reading, quote in bearing_out(claim):
-            row = Attestation(reading.url, SUPPORTED if quote else INCONCLUSIVE, quote, reading.read_at,
-                              reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls)
+            row = Attestation.from_publication(reading, SUPPORTED if quote else INCONCLUSIVE, quote)
             observed.append(row)
             timeless.append(row if reading.scope == "timeless" else replace(row, verdict=INCONCLUSIVE))
         assessment = _assess(observed)

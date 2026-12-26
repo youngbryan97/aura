@@ -455,11 +455,26 @@ def publication_claim(question: str, material: str) -> tuple[Literal["holds", "r
     return None, ""
 
 
-def _reading_day(raw: str, today: str) -> bool:
+def publication_text(reading: SourceReading, today: str) -> str | None:
+    """Use the actual publication when available. Stored passages retain the full document's digest."""
+    from core.epistemics.what_she_has_verified import _web_identity, source_text_digest
+
     try:
-        return date.fromisoformat(raw).isoformat() == raw <= today
+        if date.fromisoformat(reading.read_at).isoformat() != reading.read_at or reading.read_at > today:
+            return None
     except (TypeError, ValueError):
-        return False
+        return None
+    if (reading.scope not in ("read_day", "timeless") or not isinstance(reading.material_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
+            or not isinstance(reading.url, str) or not _web_identity(reading.url)
+            or not isinstance(reading.material, str)):
+        return None
+    if reading.material:
+        if source_text_digest(reading.material) != reading.material_digest:
+            return None
+        return reading.material
+    # Empty excerpts can still identify shared origins.
+    return reading.excerpt if isinstance(reading.excerpt, str) else None
 
 
 def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> AnswerEvidence | None:
@@ -477,9 +492,7 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
         VERIFIED,
         Attestation,
         _assess,
-        _web_identity,
         her_verified_facts,
-        source_text_digest,
     )
     if len(readings) < 2:
         return None
@@ -492,21 +505,12 @@ def checked_passage_answer(question: str, readings: Sequence[SourceReading]) -> 
     observed: list[Attestation] = []
     timeless: list[Attestation] = []
     for reading in readings:
-        if (reading.scope not in ("read_day", "timeless") or not _reading_day(reading.read_at, today)
-                or not isinstance(reading.material_digest, str)
-                or not re.fullmatch(r"[0-9a-f]{64}", reading.material_digest)
-                or not isinstance(reading.url, str) or not _web_identity(reading.url)):
-            continue
-        material = reading.material or reading.excerpt
-        if reading.material and source_text_digest(material) != reading.material_digest:
+        if (material := publication_text(reading, today)) is None:
             continue
         applicable = reading.scope == "timeless" or reading.read_at == today
         value, quote = publication_claim(question, material) if applicable else (None, "")
         verdict = SUPPORTED if value == "holds" else CONTRADICTED if value == "refuted" else INCONCLUSIVE
-        row = Attestation(
-            reading.url, verdict, quote, reading.read_at,
-            reading.material_digest, canonical_url=reading.canonical_url, related_urls=reading.related_urls,
-        )
+        row = Attestation.from_publication(reading, verdict, quote)
         observed.append(row)
         timeless.append(row if reading.scope == "timeless" else replace(row, verdict=INCONCLUSIVE))
 

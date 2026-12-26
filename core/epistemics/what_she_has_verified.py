@@ -255,6 +255,13 @@ class Attestation:
     def __post_init__(self) -> None:
         object.__setattr__(self, "related_urls", tuple(self.related_urls))
 
+    @classmethod
+    def from_publication(cls, reading: SourceReading, verdict: str, quote: str) -> Attestation:
+        """Keep the same passage identity for fresh checks and retained assessments."""
+        return cls(reading.url, verdict, quote, reading.read_at, reading.material_digest,
+                   canonical_url=reading.canonical_url, related_urls=reading.related_urls,
+                   basis_version=_PUBLICATION_BASIS_VERSION)
+
     @property
     def tier(self) -> str:
         return tier_of(self.url)
@@ -369,19 +376,17 @@ def _independent_disagreement(
     supporting: list[tuple[int, Attestation]], opposing: list[tuple[int, Attestation]],
     origins: dict[Attestation, str],
 ) -> tuple[Attestation, Attestation] | None:
-    # The same material read both ways is an unresolved reading, even when mirrored.
-    ambiguous = {origins.get(row) for _, row in supporting} & {origins.get(row) for _, row in opposing}
     for rank in dict.fromkeys(rank for rank, _ in opposing):
         publishers = {}
         for standing, row in opposing:
             material = origins.get(row)
-            if standing == rank and row.publisher and material and material not in ambiguous:
+            if standing == rank and row.publisher and material:
                 publishers.setdefault(row.publisher, row)
         if not publishers:
             continue
         for standing, source in supporting:
             owner, material = source.publisher, origins.get(source)
-            if standing > rank or not owner or not material or material in ambiguous:
+            if standing > rank or not owner or not material:
                 continue
             if len(publishers) > int(owner in publishers):
                 other = next(row for who, row in publishers.items() if who != owner)
@@ -453,17 +458,26 @@ def _assess(attestations: list[Attestation]) -> Assessment:
     for_it, against = sides[SUPPORTED], sides[CONTRADICTED]
     observed = for_it + against
     origins = material_origins(attestations)
+    # A conflicting interpretation of one underlying document cannot
+    # corroborate either side, even when the mirrors have different ranks.
+    # Keep every reading for the standing veto and the original history.
+    ambiguous = {origins[row] for _, row in for_it if row in origins} & {
+        origins[row] for _, row in against if row in origins
+    }
+    eligible = {row: material for row, material in origins.items() if material not in ambiguous}
     best_for = for_it[0][0] if for_it else 0
     best_against = against[0][0] if against else 0
     strong = _STANDING["reference"]
     if for_it and against and best_against >= best_for:
-        if pair := _independent_disagreement(for_it, against, origins):
+        if pair := _independent_disagreement(for_it, against, eligible):
             return Assessment(DISPUTED, pair)
         return Assessment(UNSETTLED)
-    if best_for >= strong and (pair := _independent_pair(for_it, origins)):
+    if best_for >= strong and (pair := _independent_pair(for_it, eligible)):
         return Assessment(VERIFIED, pair)
-    if not for_it and best_against >= strong and (pair := _independent_pair(against, origins)):
+    if not for_it and best_against >= strong and (pair := _independent_pair(against, eligible)):
         return Assessment(REFUTED, pair)
+    if ambiguous:
+        return Assessment(UNSETTLED)
     if observed and _source_count(observed, origins) == 1:
         return Assessment(SINGLE_SOURCE, (observed[0][1],))
     return Assessment(UNSETTLED)

@@ -109,6 +109,37 @@ def test_her_checker_answers_a_bare_name_by_what_they_say_of_it():
     assert answer is not None and answer.candidate == "operation"
 
 
+def test_a_reprinted_definition_is_one_origin_even_on_different_pages():
+    sentence = ("Subtraction is an operation that represents the removal of objects from a collection "
+                "when a known quantity is taken away.")
+    first = reading(sentence + " More examples follow.", REFERENCE)
+    mirror = reading(sentence + " The handout ends here.", OTHER_REFERENCE)
+    assert checked_passage_answer("Subtraction", (first, mirror)) is None
+    third = reading("Subtraction is an operation for finding a difference.", "https://www.si.edu/lesson")
+    answer = checked_passage_answer("Subtraction", (first, mirror, third))
+    assert answer is not None and third.url in {row.address for row in answer.readings}
+
+
+def test_changed_definition_cannot_be_substituted_for_the_original_material():
+    from dataclasses import replace
+
+    first = reading("Subtraction is an operation.", REFERENCE)
+    second = reading("A handout gives the schedule.", OTHER_REFERENCE)
+    fabricated = "Subtraction is an arithmetic operation."
+    for changed in (replace(second, excerpt=fabricated), replace(second, excerpt=fabricated, material=fabricated)):
+        assert checked_passage_answer("Subtraction", (first, changed)) is None
+
+
+def test_a_stale_publication_can_link_fresh_copies_but_cannot_supply_a_definition():
+    first = reading("Subtraction is an operation.", REFERENCE)
+    second = reading("Subtraction is an arithmetic operation.", OTHER_REFERENCE)
+    bridge = verified.SourceReading.from_material(
+        "Subtraction is a mathematical operation.", UNRANKED, read_at="2000-01-01",
+        canonical_url=REFERENCE, related_urls=(OTHER_REFERENCE,),
+    )
+    assert checked_passage_answer("Subtraction", (first, second, bridge)) is None
+
+
 @pytest.mark.parametrize("second", [
     reading("Subtraction is a district of the old town.", OTHER_REFERENCE),                          # another class
     reading("Subtraction is an operation used to find the difference.", UNRANKED),                  # does not count

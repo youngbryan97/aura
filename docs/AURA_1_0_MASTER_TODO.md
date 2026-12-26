@@ -12288,6 +12288,16 @@ needs her 27B free (her app down, or her app's own influence trials).
     readings. Retained readings keep their original dates, and a single reading cannot drive a background
     correction. Ordinary answers still need independent corroboration across source types. Older excerpt digests
     and rewritten copies also need further provenance.
+    Fresh assertion and definition checks now use the same identity for
+    substantial matching passages as the retained fact store. When the
+    complete document is available, both readers check its digest and use
+    its text. A stored excerpt alone still relies on its original collection
+    record. A document read both ways cannot supply corroboration through a
+    lower-ranked mirror. Independent sources can still establish a result
+    under the standing rules. The stored readings survive reloading.
+    [Fact checks](../tests/test_what_she_has_verified.py) ·
+    [Definition checks](../tests/test_what_a_thing_is_as_sources_agree.py) ·
+    [Passage checks](../tests/test_independent_passage_answers.py)
     Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
     interrupted turn or a different answer supplies no passages to that follow-up.
     Prepared recall is bound to the authenticated conversation and the exact delivered reply revision. When a
