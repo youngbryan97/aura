@@ -167,6 +167,28 @@ def test_a_spoken_quantity_cannot_fill_a_scalar_if_surrounded_by_uncertainty_or_
     assert not read_operations(words, {tool.name: tool})
 
 
+def test_a_bare_directive_retains_all_questions_then_reads_typed_answers():
+    from interface.routes.chat_operation_continuation import _advance_operation
+
+    tool = registration()
+    item, = read_operations("Please compute a load index.", {tool.name: tool})
+    assert item.arguments is None and item.pending.observed == {}
+    assert item.pending.missing == {"z1", "y0"}
+    partial, _, _ = _advance_operation(item, "Crate readings [29, 8, 5].")
+    assert partial.arguments is None and partial.pending.observed == {"y0": [29, 8, 5]}
+    filled, _, gap = _advance_operation(partial, "Seven.")
+    assert gap == "" and filled.arguments == {"y0": [29, 8, 5], "z1": 7}
+
+
+@pytest.mark.parametrize("said", [
+    "Can you compute a load index?", 'We discussed "Compute a load index."',
+    "What if we compute a load index?", "Compute a load index if you have time.",
+])
+def test_discussion_does_not_create_an_argument_question(said):
+    tool = registration()
+    assert not read_operations(said, {tool.name: tool})
+
+
 def test_a_bare_spoken_reply_uses_the_type_of_the_retained_question():
     from interface.routes.chat_operation_continuation import _advance_operation
 

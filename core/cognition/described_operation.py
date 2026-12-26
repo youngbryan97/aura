@@ -291,7 +291,13 @@ def read_described_arguments(form: type, description: str, said: str, operation:
             if choices != written:
                 given = bind(_with_spoken_numbers(said, choices), bounds)
     if given is None:
-        return None
+        # An entire directive can choose a tool even when the person has
+        # supplied none of its required inputs. Open a question in that
+        # case. A capability question supplies no binding.
+        if (literals or said.rstrip().endswith("?") or _intent(said) != target
+                or not any(info.is_required() for info in form.model_fields.values())):
+            return None
+        given = {}
     missing = frozenset(name for name, info in form.model_fields.items() if info.is_required() and name not in given)
     if missing:
         questions = question_for_roles(roles, missing)

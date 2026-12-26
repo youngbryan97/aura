@@ -697,6 +697,7 @@ def read_operations(said: str, catalog: Mapping[str, Any]) -> list[OperationRead
 def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[OperationReading]:
     """Offer one newly read computation through the ordinary operation checks."""
     from core.cognition.described_operation import (
+        _intent,
         read_described_arguments,
         registered_description_contract,
     )
@@ -711,6 +712,7 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
         declared_action_name,
         resolve_skill_target,
     )
+    from core.skills.catalog_policy import effect_scope_of
     from core.utils.english_cardinals import spoken_integer_spans
 
     if len(said) > 1200 or not action_source(said).allows(0, len(said)):
@@ -720,9 +722,14 @@ def _read_documented_computation(said: str, catalog: Mapping[str, Any]) -> list[
     present = (("[" in said and "]" in said) or ("{" in said and "}" in said)
                or any(sort in {"quoted words", "number"} for sort, *_ in _written_in(said))
                or bool(spoken_integer_spans(said)))
+    noun_directive = _intent(said) if not present and not said.rstrip().endswith("?") else None
     candidates: list[OperationReading] = []
     for name, registration in catalog.items():
-        if not present:
+        matches_directive = (
+            noun_directive is not None and effect_scope_of(name, registration) == "pure_compute"
+            and _intent(str(getattr(registration, "description", "")).partition(".")[0]) == noun_directive
+        )
+        if not present and not matches_directive:
             form = form_of(registration, load_class=False)
             if form is not None and not with_documented_options(form, said, (), bounds=(0, len(said))):
                 continue

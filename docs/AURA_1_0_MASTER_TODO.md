@@ -460,6 +460,12 @@ values leave the request open.
 
 ### December 26 unfamiliar inputs with matching types
 
+A complete instruction can select a registered pure calculation
+before any of its required inputs are supplied. Aura retains the
+questions for those inputs and checks each later answer against the
+same contract. An inquiry about the capability leaves the plan
+unstarted. [Follow-up checks](../tests/test_documented_input_definitions.py)
+
 Two integer fields can have different allowed ranges. A registered
 pure calculation can now identify them by those limits even if both
 user values fit both fields. The same check distinguishes lengths
