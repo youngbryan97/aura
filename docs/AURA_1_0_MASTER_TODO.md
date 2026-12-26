@@ -281,6 +281,16 @@ also cover a validator that sorts its input in place. These checks
 exercise the routes and task engine in isolation. Signed verification
 remains open.
 
+### December 26 references without an input label
+
+A request can attach an earlier result without naming the receiving
+field. The supplied literals and explicit labels constrain the
+remaining fields. Aura requires a unique assignment by the declared
+types, then validates the actual observations before use. A series
+and a scalar can reach different fields in either spoken order. Two
+possible assignments leave the plan unresolved before dispatch.
+[Reference checks](../tests/test_calculation_series.py)
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

@@ -7,7 +7,7 @@ from core.agency.calculation_values import calculation_port, checked_value
 from core.agency.task_result_bindings import registered_result_port
 from core.cognition.documented_composition import capture_computation, linked_computations, resolve_computation
 from core.cognition.operation_requests import operation_clauses
-from tests.test_documented_composition import PAIR, Adjusted, Assortment, Total, catalog
+from tests.test_documented_composition import JOIN, PAIR, Adjusted, Assortment, Total, catalog
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -103,3 +103,24 @@ def test_first_use_can_resolve_a_catalog_entry_before_the_class_is_instantiated(
     tools[Total.name].output_model = Total.result_model
     tools[Adjusted.name].schema_override = Total.input_model.model_json_schema()
     assert not linked_computations(clauses, tools)
+
+
+@pytest.mark.parametrize("last", [
+    "Then compute a parcel tally using the second result and the first result.",
+    "Then compute a parcel tally using the first result and the second result.",
+])
+def test_unaddressed_references_follow_the_only_complete_type_assignment(last):
+    asked = PAIR.replace(" as the base reading", "") + " " + last
+    clauses = operation_clauses(asked)
+    _, second, third = linked_computations(clauses, catalog(Adjusted, Total))
+    assert second.inputs == (("p", 0, "value"),)
+    assert set(third.inputs) == {("p", 0, "value"), ("q", 1, "amount")}
+    resolved = resolve_computation(third, clauses.parts[2], [{"value": [5, 2, 9]}, {"amount": 7}])
+    assert resolved.arguments == {"p": [5, 2, 9], "q": 7}
+
+
+def test_ambiguous_unaddressed_results_cannot_choose_roles_by_order():
+    asked = JOIN.replace(" as the base reading", "").replace(" as the group count", "")
+    clauses = operation_clauses(asked)
+    assert clauses is not None
+    assert not linked_computations(clauses, catalog())

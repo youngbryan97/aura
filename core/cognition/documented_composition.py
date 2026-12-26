@@ -20,12 +20,14 @@ from core.cognition.operation_requests import (
 )
 from core.cognition.procedure import _same_constant
 from core.language.action_authority import action_source
+from core.learning.paired_roles import unique_correspondence
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.tool_result_contracts import tool_execution_outcome
 from core.voice.duplex.spoken_form import two_digit_ordinal
 
 _REFERENCE = re.compile(
-    r"\s+(?:using|with|and)\s+(?:the\s+(?P<prior>[\w-]+)\s+result|result\s+(?P<number>[1-9]\d?))\s+as\s+", re.I,
+    r"\s+(?:using|with|and)\s+(?:the\s+(?P<prior>[\w-]+)\s+result|result\s+(?P<number>[1-9]\d?))"
+    r"\b(?P<address>\s+as\s+)?", re.I,
 )
 _META = {"ok", "success", "status", "effect_verified", "verification", "message"}
 
@@ -65,7 +67,7 @@ def _identity(name: str, registration: Any, arguments: dict[str, Any], words: st
                                    getattr(declared, "description", "")])
 
 
-def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
+def _split(part: str, index: int) -> tuple[str, tuple[tuple[str | None, int], ...]] | None:
     """Take out only complete references, leaving all literal clauses for the ordinary reader."""
     scope = action_source(part)
     if not scope.allows(0, len(part)):
@@ -76,7 +78,8 @@ def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
         return None
     if len(matches) > 12:
         raise ValueError("A computation cannot have more links than documented inputs.")
-    links = {}
+    links = []
+    named_roles = set()
     kept = []
     cursor = 0
     for i, match in enumerate(matches):
@@ -89,15 +92,21 @@ def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
         label = part[match.end():end].strip()
         if end == len(part):
             label = label.removesuffix(".")
-        role = noun_phrase_role(label)
-        if (not ordinal or not 1 <= ordinal <= index or not role or role in links
-                or not re.fullmatch(r"[\w ’'-]+", label)):
-            raise ValueError("A link needs one earlier result and one declared input role.")
-        links[role] = ordinal - 1
+        if not ordinal or not 1 <= ordinal <= index:
+            raise ValueError("A link must point to an earlier result.")
+        role = None
+        if match["address"]:
+            role = noun_phrase_role(label)
+            if not role or role in named_roles or not re.fullmatch(r"[\w ’'-]+", label):
+                raise ValueError("An addressed link must name a distinct input role.")
+            named_roles.add(role)
+        elif label.strip():
+            raise ValueError("The unaddressed result reference contains extra words.")
+        links.append((role, ordinal - 1))
         kept.append(part[cursor:match.start()])
         cursor = end
     kept.append(part[cursor:])
-    return "".join(kept).strip(), links
+    return "".join(kept).strip(), tuple(links)
 
 
 def references_result(text: str) -> bool:
@@ -111,7 +120,7 @@ def references_result(text: str) -> bool:
 
 
 def _documented_request(
-    text: str, catalog: Mapping[str, Any], links: dict[str, int],
+    text: str, catalog: Mapping[str, Any], links: tuple[tuple[str | None, int], ...],
 ) -> tuple[str, dict[str, Any], dict[str, str]]:
     readings = read_operations(text, catalog)
     if readings:
@@ -132,13 +141,39 @@ def _documented_request(
     target = _intent(text) if links else None
     if target is None:
         raise ValueError("The computation is incomplete.")
+    named = {role for role, _ in links if role is not None}
     candidates = [(name, contract[2]) for name, reg in catalog.items()
                   if (contract := registered_description_contract(reg, name))
-                  and _intent(contract[1].partition(".")[0]) == target and contract[2].keys() == links.keys()]
+                  and _intent(contract[1].partition(".")[0]) == target
+                  and len(contract[2]) == len(links) and named <= contract[2].keys()]
     if len(candidates) != 1:
         raise ValueError("A computation must select exactly one registered contract.")
     name, roles = candidates[0]
     return name, {}, roles
+
+
+def _bind_links(
+    registration: Any, roles: dict[str, str], args: dict[str, Any],
+    links: tuple[tuple[str | None, int], ...], steps: list[LinkedReading],
+) -> tuple[tuple[str, int, str], ...]:
+    missing = set(roles.values()) - args.keys()
+    if args.keys() - set(roles.values()) or len(missing) != len(links):
+        raise ValueError("The supplied literals and result links must fill all declared roles.")
+    if not links:
+        return ()
+    types = {field: calculation_input(registration, field) for field in missing}
+    eligible = {}
+    for index, (role, source) in enumerate(links):
+        prior = steps[source]
+        port = calculation_port(prior.registration, prior.output)
+        eligible[str(index)] = {
+            field for field, kind in types.items()
+            if kind == port.annotation and (role is None or roles.get(role) == field)
+        }
+    assignment = unique_correspondence(missing, eligible)
+    if assignment is None:
+        raise ValueError("The result references do not identify a unique set of receiving fields.")
+    return tuple((assignment[str(i)], source, steps[source].output) for i, (_, source) in enumerate(links))
 
 
 def linked_computations(
@@ -150,12 +185,9 @@ def linked_computations(
     steps: list[LinkedReading] = []
     try:
         for i, part in enumerate(clauses.parts):
-            request, links = _split(part, i) or (part, {})
+            request, links = _split(part, i) or (part, ())
             name, args, roles = _documented_request(request, catalog, links)
             registration = catalog[name]
-            if (not links.keys() <= roles.keys() or set(args) & {roles[r] for r in links}
-                    or set(args) | {roles[r] for r in links} != set(roles.values())):
-                return None
             fields = result_form_of(registration)
             if fields is None or len(outputs := fields.model_fields.keys() - _META) != 1:
                 return None
@@ -164,18 +196,12 @@ def linked_computations(
             calculation_type(field.annotation)
             if not field.is_required() or field.alias or field.validation_alias:
                 return None
-            inputs = []
-            for role, source in links.items():
-                prior = steps[source]
-                port = calculation_port(prior.registration, prior.output)
-                if calculation_input(registration, roles[role]) != port.annotation:
-                    return None
-                inputs.append((roles[role], source, prior.output))
-            dependencies = tuple(sorted(set(clauses.dependencies(i)) | set(links.values())))
+            inputs = _bind_links(registration, roles, args, links, steps)
+            dependencies = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
             if any(not 0 <= prior_index < i for prior_index in dependencies):
                 return None
             steps.append(LinkedReading(
-                name, registration, name, "pure_compute", args, "", inputs=tuple(inputs), output=output,
+                name, registration, name, "pure_compute", args, "", inputs=inputs, output=output,
                 prerequisites=dependencies,
                 identity=canonical_request_hash([_identity(name, registration, args, part), inputs, output, dependencies]),
             ))
