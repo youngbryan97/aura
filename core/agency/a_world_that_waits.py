@@ -103,8 +103,8 @@ class WorldThatWaits(GoesOnWithEnough):
                  self._put_one_on_each, self._try_it_where_it_is_untried, self._try_a_key_on_what_is_new,
                  self._take_what_can_be_taken, self._put_what_is_in_hand, self._put_with_what_it_goes_with, self._close_the_gap, self._fill_the_hollow, self._take_it_where_it_goes, self._try_a_key_in_another_look, self._find_out_whether_it_can_be_brought, self._meet_what_is_new, self._go_for_an_end, self._begin_again_for_an_end,
                  self._bring_like_parts_together, self._put_it_where_it_fits, self._make_one_like_another, self._press_where_two_parts_differ, self._paint_what_is_shown, self._join_what_is_alike, self._send_them_there, self._turn_them, self._bring_them_round, self._carry_it_round, self._clear_them_away, self._do_as_is_shown, self._press_it_there,
-                 self._press_where_it_points, self._set_each_place, self._press_the_one_unlike_the_rest, self._press_what_is_new, self._cut_it_off, self._see_for_herself, self._push_it_into_what_is_there, self._look_as_it_lets_her_in, self._be_on_it_in_each_look, self._go_to_each_thing, self._walk_till_all_are_alike, self._look_as_she_has_not_there, self._try_it_from_another_side, self._lead_it_to_what_is_there, self._try_again_what_kept_her_out,
-                 self._try_it_the_other_way, self._pass_one_that_goes_about, self._take_what_gives_her_more, self._begin_again_for_what_she_left_behind, self._walk_over_all_of_it, self._begin_again_with_what_got_stuck, self._go_everywhere, self._pass_one_to_where_she_has_not_been, self._where_something_is_untried, self._meet_what_is_shut_for_now)
+                 self._press_where_it_points, self._set_each_place, self._press_the_one_unlike_the_rest, self._press_what_is_new, self._cut_it_off, self._see_for_herself, self._push_it_into_what_is_there, self._cover_a_mark, self._look_as_it_lets_her_in, self._be_on_it_in_each_look, self._go_to_each_thing, self._walk_till_all_are_alike, self._look_as_she_has_not_there, self._try_it_from_another_side, self._lead_it_to_what_is_there, self._try_again_what_kept_her_out,
+                 self._try_it_the_other_way, self._pass_one_that_goes_about, self._take_what_gives_her_more, self._begin_again_for_what_she_left_behind, self._walk_over_all_of_it, self._begin_again_with_what_got_stuck, self._try_what_is_only_likely, self._go_everywhere, self._pass_one_to_where_she_has_not_been, self._where_something_is_untried, self._meet_what_is_shut_for_now)
         # What a stage ended by is what the next is likeliest to end by.
         first = [look for name in self.ended_by for look in looks if look.__name__ == name]
         if self._do_there_what_ended_the_last in first[:1]:
@@ -118,7 +118,7 @@ class WorldThatWaits(GoesOnWithEnough):
             first = [look for look in looks if look.__name__ == self.still_for] + first
             self.still_for = ""
         again, lost_by, ended = False, self._lost_by(), None
-        for look in (self._try_it_on_what_she_is_on, self._go_on, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._put_them_together, self._make_way, self._be_rid_of_what_undoes_it, self._take_them_all_and_end, *first, *(look for look in looks if look not in first)):
+        for look in (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._put_them_together, self._make_way, self._be_rid_of_what_undoes_it, self._take_them_all_and_end, *first, *(look for look in looks if look not in first)):
             act = self._looked(look)
             if act is not None and act.at is None and act.key in lost_by:
                 # Whatever it was to be for, from just here the stage has been lost by it.
@@ -132,7 +132,7 @@ class WorldThatWaits(GoesOnWithEnough):
                 continue
             if act is not None:
                 if look not in (self._go_on, self._try_it_on_what_she_is_on):
-                    self.by = look.__name__
+                    self.by = look.__name__ if look != self._go_on_where_she_ran_out else self.by
                     act = self._with_enough_left(act, look)
                 self._acts_done.append(act)
                 return act

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from core.agency.how_another_goes import BEATS, Free
+from core.agency.how_she_looks_by_then import OneLook
 from core.agency.the_rules_of_a_waiting_world import (
     EDGE,
     WAYS,
@@ -174,6 +175,11 @@ class LiesThere:
     wary: bool = True
     #: Whether a place that looks just as one did that has let her in is taken to let her in too.
     by_its_look: bool = True
+    #: The looks that something there gives her, the one she has first; the places she comes to have one at; and the one this is read for.
+    wears: tuple[OneLook, ...] = ()
+    puts_on: dict[Place, int] = field(default_factory=dict)
+    worn: int = 0
+    _worn: dict[int, World] = field(default_factory=dict)
     _was_wary: bool = field(default=False, repr=False)
     _alone: World | None = None
     #: The same with nothing in it that can be moved.
@@ -355,7 +361,7 @@ class LiesThere:
         kind, start, steps = self.kinds[0], now.things[0], [step for key in keys if (step := self.rules.step(key))]
         hers, floor = self._goes_about(now.at, steps), self._floor_of(kind)
         alike = (kind.tall, kind.wide) == (self.floor.shape.tall, self.floor.shape.wide)
-        carried, sides = kind in self.rules.carried, [(-down, -across) for down, across in steps]
+        carried, sides = kind in self.rules.carried or self.rules.clings[kind] > 0, [(-down, -across) for down, across in steps]
         came, edge = {start: 0}, deque([start])
         while edge:
             at = edge.popleft()

@@ -292,7 +292,10 @@ class LaidAllOver:
             numbered, _many = ndimage.label(picture == colour)
             goes_on = np.unique(numbered[(numbered > 0) & ~fits])
             of_it &= ~(loose & np.isin(numbered, goes_on))
-        return of_it
+        # So is what shows of it inside a thing that stands on it, a ring, where all of that lies as the pattern does.
+        numbered, _many = ndimage.label(np.isin(picture, tile.colours))
+        shut_in: np.ndarray = (numbered > 0) & near & ~np.isin(numbered, np.unique(numbered[(numbered > 0) & ~fits]))
+        return of_it | shut_in
 
 
 def _side_by_side(whole: np.ndarray) -> np.ndarray:

@@ -77,7 +77,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
     def _is_borne_otherwise(self) -> None:
         """What bears her along is thought to be another than it was: what was read of her keys without that no longer holds."""
         logger.info("she is borne along: %s, with keys that go %s", self.rules.bears.way, self.rules.bears.keys)
-        for read in (self.rules.slides, self.rules.gates, self.rules.by_way, self.rules.onto, self.stopped, self.came_onto, self.leads_to, self.given_up, self.plan):
+        for read in (self.rules.slides, self.rules.gates, self.rules.by_way, self.rules.onto, self.stopped, self.came_onto, self.came_onto_as, self.leads_to, self.given_up, self.plan):
             read.clear()
 
     def _another_is_there(self, was: Place, after: np.ndarray) -> bool:

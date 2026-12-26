@@ -100,7 +100,7 @@ A_PILLAR = """
 
 
 def _drawn(colour):
-    return Shape(((((0, 0), colour), ((0, 1), colour))))
+    return Shape((((0, 0), colour), ((0, 1), colour)))
 
 
 def _lies(her, letter):

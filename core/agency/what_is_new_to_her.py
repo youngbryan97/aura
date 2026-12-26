@@ -207,7 +207,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         world, now, numbers = self._world()
         spared_for_later = self.running_down.fills - {what for onto in self.ended_on for what in onto} if spared else set()
         spots = {place for kind, at in self.things if wanted(kind) and kind not in spared_for_later and (but or at not in self.been) and not kind.colours <= self.clock.harms
-                 and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done and not (swings and self._is_held_down(kind, at)) for place in kind.squares(at)}
+                 and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done and not (swings and self._is_held_down(kind, at)) for place in self._all_of_its_place(kind, at)}
         spots |= {(int(down), int(across)) for colour in np.unique(self.still) if colour != self.ground and wanted(int(colour))
                   for down, across in zip(*np.nonzero(self.still == colour), strict=True) if but or (int(down), int(across)) not in self.stood}
         if not spots:
@@ -234,6 +234,20 @@ class TriesWhatIsNew(LearnsFromHerActs):
     def _look_as_she_has_not_there(self) -> Act | None:
         """Where something keeps her out as she looks: onto what makes her look as she has not come to it yet."""
         return self._look_otherwise(None, "what makes her look as she has not come to it")
+
+    def _go_on_where_she_ran_out(self) -> Act | None:
+        """Straight to what she was about when what she goes on with ran out, by what made her look as she did then. What she went out of her
+        way for before that is left out."""
+        if self.was_about is None or self.body is None or self.held is not None:
+            return None
+        look, about = self.was_about
+        if self.body != look:
+            act = self._go_to_one([(kind, at) for kind, at in self.things if self.rules.changes_her.get(kind) == look], "what makes her look as she did when it ran out")
+        else:
+            act, self.by = getattr(self, about)(), about
+        if act is None:
+            self.was_about = None
+        return act
 
     def _look_otherwise(self, lets: bool | None, why: str) -> Act | None:
         shut = {kind for kind, _at in self.things if kind in self.rules.solid}
@@ -328,7 +342,16 @@ class TriesWhatIsNew(LearnsFromHerActs):
         """Lead what goes after her, or drive what goes from her, onto what it was on as an earlier stage ended, she being where she
         was then."""
         return self._lead([*reversed(self.led), *((kind, what, frozenset()) for kind, what, onto in reversed(self.led) if onto)],
-                          "led to where it was when the last stage ended")
+                          "led to where it was when the last stage ended") or self._lead(self._one_on_each(), "one on each of them at one time")
+
+    def _one_on_each(self) -> list[tuple[Shape, Shape | int, frozenset[Shape | int]]]:
+        """Where there are several of what a stage has ended on, or others cut like it, and she on one has ended nothing here: another
+        that goes about on one, and she on one."""
+        tried, many = {onto for onto, _how in self.not_yet}, Counter(kind for kind, _at in self.things)
+        others = [kind for kind in many if kind in self.rules.alive and self.rules.ways[kind].way is not None]
+        return [(one, like, frozenset({what})) for onto in reversed(self.ended_on) if onto in tried for what in onto if isinstance(what, Shape)
+                for like in sorted((kind for kind in many if kind.outline == what.outline), key=lambda kind: kind != what)
+                if like != what or many[what] > 1 for one in others if one != like]
 
     def _lead_it_to_what_is_there(self) -> Act | None:
         """The same onto each kind of thing it has not been led to yet, to see what comes of it."""
@@ -387,7 +410,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
     def _where_it_lies(self, what: Shape | int) -> list[set[Place]]:
         """The squares of each such thing, or all of those of such a colour."""
         if isinstance(what, Shape):
-            return [set(one.squares(at)) for one, at in self.things if one == what]
+            return [self._all_of_its_place(one, at) for one, at in self.things if one == what]
         there = {(int(down), int(across)) for down, across in zip(*np.nonzero(self.still == what), strict=True)}
         return [there] if there else []
 
@@ -471,7 +494,20 @@ class TriesWhatIsNew(LearnsFromHerActs):
     def _go_to_each_thing(self) -> Act | None:
         # What she shoves is not there any more when she comes to where it was.
         other = self.rules.changes_her.keys() | self.rules.pushed
-        return self._go_onto(lambda what: isinstance(what, Shape) and what not in other and not self._is_of_the_walls(what), "a thing she has not been on")
+        # What lies in a place where she can stand is no wall, whatever its colour.
+        walls = [(kind, at) for kind, at in self.things if self._is_of_the_walls(kind)] if self.body is not None else []
+        leaves_room = {kind for kind, at in walls if self._leaves_her_room(kind, at)}
+        return self._go_onto(lambda what: isinstance(what, Shape) and what not in other and (what in leaves_room or not self._is_of_the_walls(what)),
+                             "a thing she has not been on")
+
+    def _leaves_her_room(self, kind: Shape, at: Place) -> bool:
+        """Whether she could stand in the place it lies in without touching it."""
+        own, all_of_it = kind.squares(at).keys(), self._all_of_its_place(kind, at)
+        if len(all_of_it) == len(own) or (size := self._a_place()) is None:
+            return False
+        first, off = min(all_of_it), self._place_of((0, 0), size)
+        there = first[0] - off[0], first[1] - off[1]
+        return self.hers.squares(there).keys().isdisjoint(own) and self._world()[0].floor.opens(there) is not False
 
     def _is_of_the_walls(self, what: Shape) -> bool:
         """Whether it is only a piece of what has kept her out all over."""

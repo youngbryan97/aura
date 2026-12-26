@@ -47,6 +47,12 @@ class BringsThingsThere(BringsOneThing):
                 return act
         return None
 
+    def _cover_a_mark(self) -> Act | None:
+        """Something brought over the whole of a smaller thing. That one may be hers to come onto: where she has, and nothing came of it, it
+        is a mark for another to cover."""
+        met = self.rules.entered - self.rules.taken
+        return next((act for end in self._ends(marks=True) if end.to in met and (act := self._bring(end)) is not None), None)
+
     def _ends_for_what_cannot_come_there(self, ends: list[End]) -> Iterator[End]:
         """What else there is for things that cannot be brought to where they are meant, from where they lie."""
         meant: dict[Shape, list[tuple[Shape, Place]]] = {}
@@ -93,7 +99,7 @@ class BringsThingsThere(BringsOneThing):
         found = []
         for end in alike:
             there = [(kind, at) for kind, at in self.things if kind == end.to and self._rooms(end.brought, [(kind, at)])]
-            lie = {number: [one for one in there if self._within(end.brought, at, [one])] for number, (kind, at) in enumerate(self.things) if kind == end.brought}
+            lie = {number: [one for one in there if self._stands_there(end.brought, at, [one])] for number, (kind, at) in enumerate(self.things) if kind == end.brought}
             free = [one for one in there if all(one not in on for on in lie.values())]
             found += [(number, end, free) for number, on in lie.items() if not on and free]
         return found
@@ -114,7 +120,7 @@ class BringsThingsThere(BringsOneThing):
                 continue
 
             def in_one(_was: Standing, then: Standing, _key: str, sure: bool, kind: Shape = end.brought, free: list[tuple[Shape, Place]] = free) -> bool:
-                return sure and self._within(kind, then.things[0], free) and (*self.brought_there, (kind, then.things[0])) not in self.came_to_nothing
+                return sure and self._stands_there(kind, then.things[0], free) and (*self.brought_there, (kind, then.things[0])) not in self.came_to_nothing
 
             way = world.way(now, self.keys, in_one, left=KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms))
             if not way:

@@ -246,6 +246,8 @@ class Standing(NamedTuple):
     beat: int = 0
     #: Which of her looks she has, where her ways hang on that.
     look: int = 0
+    #: How she looks by then, by what she has come onto: which of the looks that something there gives her.
+    worn: int = 0
 
 
 def square_of(colour: int) -> Shape:
@@ -286,6 +288,8 @@ class Rules:
     goes_its_own_way: set[Shape] = field(default_factory=set)
     #: How much oftener each of those has gone before her than stood in her way and not done so.
     went_before_her: Counter[Shape] = field(default_factory=Counter)
+    #: What has come along from where it lay against her, with nothing done to it: how often, less how often it has stayed.
+    clings: Counter[Shape] = field(default_factory=Counter)
     #: By how she looked, how a place looked that she came onto with nothing going before her: whether such a place has let her in
     #: every time.
     onto: dict[tuple[Shape, bytes], bool] = field(default_factory=dict)

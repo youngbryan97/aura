@@ -140,10 +140,15 @@ class WhatOpensThem:
         return frozenset()
 
     def lets_in(self, kind: Shape, taken: Taken) -> bool | None:
-        """Whether the kind lets her in with what she has: yes, no, or not known by this."""
-        if needs := self.opened_by(kind):
-            return needs <= taken.for_opening(kind, {need.kind for need in needs})
-        return None
+        """Whether the kind lets her in with what she has: yes, no, or not known by this. In colours she was not in any time it kept her out
+        it may be those that it goes by."""
+        if not (needs := self.opened_by(kind)):
+            return None
+        if needs <= taken.for_opening(kind, {need.kind for need in needs}):
+            return True
+        own = self.met.get(kind)
+        in_other_colours = own is not None and own.kept_out and all(taken.looking != had.looking for had in own.kept_out)
+        return None if in_other_colours else False
 
     def may_have_changed(self, kind: Shape, taken: Taken) -> bool:
         """Whether something is so that was not each time the kind kept her out."""

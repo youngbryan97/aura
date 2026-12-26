@@ -167,6 +167,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     walked: list[Place] = field(default_factory=list)
     #: The places she has come to on this stage, by which key, and how each looked as she did.
     came_onto: dict[tuple[Place, str], bytes] = field(default_factory=dict)
+    #: The same for each other way she has looked on this stage.
+    came_onto_as: dict[Shape, dict[tuple[Place, str], bytes]] = field(default_factory=dict)
     #: The step of the last key, and the things that stood where it was to take her, as they were before it.
     key_goes: Place | None = None
     went_from: list[tuple[Shape, Place]] = field(default_factory=list)
@@ -343,6 +345,9 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     _acts_done: list[Act] = field(default_factory=list)
     #: After how many acts she last forgot what she had tried on a stage, all of it having been tried.
     forgot_at: int = -1
+    #: How she looked and what she was about when what she goes on with ran out, and how often it has while she was.
+    was_about: tuple[Shape, str] | None = None
+    ran_out_at: Counter[tuple[Shape, str]] = field(default_factory=Counter)
 
     @property
     def hers(self) -> Shape:
@@ -461,6 +466,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         if stage != was_stage:
             self.swings.begin()
             self.came_onto.clear()
+            self.came_onto_as.clear()
             self.leads_to.clear()
             self._two_that_send()
             self.came_to_nothing.clear()
@@ -739,7 +745,11 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
                     continue
                 self.at, self.body = min(places, key=lambda at: abs(at[0] - near[0]) + abs(at[1] - near[1])), shape
                 return True
-        shows, at, shape = max(((shape.shows(picture, at), at, shape) for at in (near, self.at) for shape in ways), key=lambda one: one[0])
+        inside = [(shape, at) for at in (near, self.at) for shape in ways
+                  if min(at) >= 0 and at[0] + shape.tall <= picture.shape[0] and at[1] + shape.wide <= picture.shape[1]]
+        if not inside:
+            return False
+        shows, at, shape = max(((shape.shows(picture, at), at, shape) for shape, at in inside), key=lambda one: one[0])
         # What is drawn over her hides her. Bare ground where a part of her should show is another look.
         gone = [picture[place] == self.ground for place, colour in shape.squares(at).items()
                 if 0 <= place[0] < picture.shape[0] and 0 <= place[1] < picture.shape[1] and picture[place] != colour]
@@ -788,6 +798,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.as_she_looked[self.hers] = rules.kept_out, rules.solid, rules.let_in, rules.entered
         anew: tuple[Counter[Any], set[Shape], Counter[Any], set[Shape]] = Counter(), set(), rules.let_in.copy(), set(rules.entered)
         rules.kept_out, rules.solid, rules.let_in, rules.entered = self.as_she_looked.pop(look, anew)
+        self.came_onto_as[self.hers], self.came_onto = self.came_onto, self.came_onto_as.get(look, self.came_onto.copy())
         rules.stopped_after_all.clear()
         self.stopped.clear()
         if look.colours != self.hers.colours:

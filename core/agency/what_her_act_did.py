@@ -67,6 +67,8 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             self.pressed_once.clear()
             self.comes_next.begin()
             self.under_one_look.forget()
+            self.ran_out_at.clear()
+            self.was_about = None
             self.in_vain.clear()
             self.writing.begin()
             self.answered_at.clear()
@@ -150,6 +152,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                 self.does_beside.lost(act.key, before, self.at, self._her_size(), self._where_things_stand())
             if not ran_out:
                 self._stood_by_the_clock(act, picture, set(), True)
+            elif self.body is not None and self.by:
+                self.ran_out_at[self.body, self.by] += 1
+                self.was_about = (self.body, self.by) if self.ran_out_at[self.body, self.by] == 1 else None
             self.plan.clear()
             self.picture = picture
             if self.body is not None:
@@ -386,11 +391,12 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self.been |= {at for _kind, at in over}
         self.not_as_it_was |= {(kind, at) for kind, at in over if kind.shows(before, at) < STILL_KNOWN}
         if not sent:
-            self.been.add(self.at)
+            self.been |= {self.at, *(at for _kind, at in self._is_at(looked, self.at))}
             self.leads_to.pop(self.at, None)
         elif self.at in self.leads_to:
             # Where she came out she has come to by herself before, and what lies there has done what it does.
-            self.been |= {self.at, *(self.things[number][1] for number in self._on_the_way(looked, self.at, (0, 0)))}
+            self.been |= {self.at, *(self.things[number][1] for number in self._on_the_way(looked, self.at, (0, 0))), *(
+                at for _kind, at in self._is_at(looked, self.at))}
         feared = set(self.rules.deadly)
         if went == step:
             self.came_onto[self.at, key] = came = how_it_looks(shown, looked, self.at, self.counts)

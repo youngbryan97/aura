@@ -10,6 +10,7 @@ import numpy as np
 
 from core.agency.how_a_waiting_world_goes import World
 from core.agency.how_another_goes import BEATS
+from core.agency.how_she_looks_by_then import makes_her_look, the_looks_of_hers
 from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing, square_of
 from core.agency.what_goes_by_itself_there import AHEAD, MeetsWhatGoes, _in_the_round
 from core.agency.what_is_there import STILL_KNOWN, Act, End
@@ -205,6 +206,10 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                       has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers),
                       spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)),
                       ends_it=self._lost_by(), stands_at=self.at, wary=not self.in_haste)
+        if not self.rules.by_look.holds and self.body is not None:
+            stand = [one for number, one in enumerate(self.things) if number not in numbers]
+            if wears := the_looks_of_hers(self.rules, self.body, self.as_she_looked, self.came_onto, self.came_onto_as, {kind for kind, _at in stand}):
+                world.wears, world.puts_on = wears, makes_her_look(self.rules, wears, stand)
         held = numbers.index(self.held) if self.held in numbers else None
         now = Standing(self.at, self.facing, held, tuple(self.things[number][1] for number in numbers), trail=tail or frozenset(), shows=shows,
                        others=tuple(self.things[number][1] for number in others), beat=self.acts_here % BEATS,

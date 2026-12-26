@@ -78,6 +78,7 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
             left.append((kind, at))
             self.rules.pushed.add(kind)
             self.rules.solid.discard(kind)
+        ahead = {(down + (went[0] > 0) - (went[0] < 0), across + (went[1] > 0) - (went[1] < 0)) for down, across in over}
         for number in along:
             kind, at = self.things[number]
             self.things[number] = kind, (at[0] + went[0], at[1] + went[1])
@@ -95,6 +96,21 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                     if not any(was[0] <= down < was[0] + self.hers.tall and was[1] <= across < was[1] + self.hers.wide for down, across in kind.squares(at)):
                         self.holds_beside.add(use)
                     logger.info("a thing of %d squares comes along once %s is pressed at it", len(kind.drawn), use)
+                elif kind in self.rules.pushed and not against.isdisjoint(kind.squares(at)) and kind not in self.rules.alive:
+                    # It lies still but for what she does. Where it lay before her she sent it on, however far they went. Else it has come after
+                    # her with nothing done to it.
+                    if ahead.isdisjoint(kind.squares(at)):
+                        if not self.rules.clings[kind]:
+                            self.given_up.clear()
+                        self.rules.clings[kind] += 1
+                        logger.info("a thing of %d squares comes along from where it lies against her", len(kind.drawn))
+                elif len(self.came_along[kind]) > 1:
+                    # She has done nothing to it, and it goes as she goes: another that goes about, and where things stop it is its own.
+                    self.rules.alive.add(kind)
+                    logger.info("a thing of %d squares goes as she goes", len(kind.drawn))
+        for number, (kind, at) in enumerate(self.things) if self.rules.clings else ():
+            if number not in along and self.rules.clings[kind] > 0 and not against.isdisjoint(kind.squares(at)) and self._has_room_behind(kind, at, went):
+                self.rules.clings[kind] -= 1
         self._see_what_they_lay_on(left, set(looked.squares((was[0] + went[0], was[1] + went[1]))), after)
         if self.held is not None:
             kind = self.things[self.held][0]

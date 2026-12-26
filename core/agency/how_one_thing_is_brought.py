@@ -29,15 +29,18 @@ def how_far_from(at: Place, rooms: list[tuple[int, int, int, int]]) -> int:
 class BringsOneThing(FindsOut):
     """How one thing is brought nearer to where it is wanted, met on its way, or got rid of."""
 
-    def _ends(self, beside: bool = False) -> Iterator[End]:
+    def _ends(self, beside: bool = False, marks: bool = False) -> Iterator[End]:
         """What the stage may be for, the likeliest first: what can be moved brought to what cannot, first to what something has swung
         something elsewhere by lying on, and then the most alike first. What has ended a stage by lying in something of one look is meant for
-        nothing else while there is such a thing here, and ``beside`` gives what else there is for it."""
+        nothing else while there is such a thing here, and ``beside`` gives what else there is for it. What is smaller than the thing to be
+        brought would be covered by it: ``marks`` gives those, but for the sort that a stage has ended by, which is among the rest."""
         kinds = Counter(kind for kind, _at in self.things)
         moved = [kind for kind in kinds if kind in self.rules.pushed or kind in self.rules.carried]
         stay = [kind for kind in kinds if kind not in moved and kind not in self.rules.alive]
         meant = {one: {end.to.colours for end in self.ended if end.brought == one} & {two.colours for two in stay} for one in moved}
-        pairs = [End(one, two) for one in moved for two in stay if (bool(meant[one]) and two.colours not in meant[one]) == beside]
+        ended = {(end.brought, end.to.colours) for end in self.ended}
+        pairs = [End(one, two) for one in moved for two in stay if (bool(meant[one]) and two.colours not in meant[one]) == beside
+                 and marks == ((two.tall, two.wide) != (one.tall, one.wide) and two.tall <= one.tall and two.wide <= one.wide and (one, two.colours) not in ended)]
         swings = {kind for how, kind in self.swings.kinds if how == LAID}
         yield from sorted(pairs, key=lambda end: (end.to not in swings, -len(end.brought.colours & end.to.colours), kinds[end.to], -len(end.to.drawn)))
 
@@ -216,13 +219,13 @@ class BringsOneThing(FindsOut):
         if end in self.given_up or self.body is None:
             return None
         count = self._of_those_that_count(end)
-        lie = [self._within(end.brought, at, count) for kind, at in self.things if kind == end.brought]
+        lie = [self._stands_there(end.brought, at, count) for kind, at in self.things if kind == end.brought]
         if len(count) == 1 and lie and all(lie):
             self.came_about.add(end)
         there = [(kind, at) for kind, at in count if not self._is_full(end.brought, kind, at)]
         # One left for another to take on stays where it was left.
         left = [number for number, (kind, at) in enumerate(self.things) if kind == end.brought
-                and (number == self.held or not (at in self.handed_on or (kind, at) in self.settled or self._within(kind, at, there)))]
+                and (number == self.held or not (at in self.handed_on or (kind, at) in self.settled or self._stands_there(kind, at, there)))]
         left.sort(key=lambda number: (number != self.held, abs(self.things[number][1][0] - self.at[0]) + abs(self.things[number][1][1] - self.at[1])))
         if not (rooms := self._rooms(end.brought, there)):
             self.given_up.add(end)
@@ -240,7 +243,7 @@ class BringsOneThing(FindsOut):
                     nearer.append((nearest, world, now))
                 continue
             # What has come to nothing in that order from the beginning is not done over.
-            way = world.way(now, self.keys, lambda _was, then, _key, sure: sure and then.held is None and self._within(end.brought, then.things[0], there)
+            way = world.way(now, self.keys, lambda _was, then, _key, sure: sure and then.held is None and self._stands_there(end.brought, then.things[0], there)
                             and (*self.brought_there, (end.brought, then.things[0])) not in self.came_to_nothing, left=KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms))
             if way:
                 if (first := self._see_first_what_it_would_shut_off(world, way[-1][1], end.brought)) is not None:
@@ -258,7 +261,7 @@ class BringsOneThing(FindsOut):
         """Onto what she has only likened to what keeps her out, where she can come to it now, and not without shoving anything once things
         lie as they would ``then``: a box brought to where it belongs may stand in the only way there. What it is ``brought`` to is where it
         belongs, and that says enough of what that is for."""
-        likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been and not self._within(brought, then.things[0], [(kind, at)])}
+        likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been and not self._stands_there(brought, then.things[0], [(kind, at)])}
         if self.body is None or not likened:
             return None
         known, keys = self.rules.to_be_seen, self._keys_that_go()
@@ -290,13 +293,13 @@ class BringsOneThing(FindsOut):
             there = [(kind, at) for kind, at in self.things if kind == end.to and not self._is_full(end.brought, kind, at)]
             if not (rooms := self._rooms(end.brought, there)):
                 continue
-            for number in [number for number, (kind, at) in enumerate(self.things) if kind == end.brought and not self._within(kind, at, there)]:
+            for number in [number for number, (kind, at) in enumerate(self.things) if kind == end.brought and not self._stands_there(kind, at, there)]:
                 world, now, _numbers = self._world(number)
                 world = world.asking(not_tried)
                 left = KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms)
 
                 def lies_there(_was: Standing, then: Standing, _key: str, _sure: bool, end: End = end, there: list[tuple[Shape, Place]] = there) -> bool:
-                    return then.held is None and self._within(end.brought, then.things[0], there)
+                    return then.held is None and self._stands_there(end.brought, then.things[0], there)
 
                 way = world.way(now, self.keys, lies_there, left=left, may_be=True)
                 stands = [now, *(then for _key, then in way or ())]
@@ -312,10 +315,10 @@ class BringsOneThing(FindsOut):
         lie = [at for kind, at in self.things if kind == end.brought]
         if len(there) < 2 or not lie or self.held is not None or self.missing[end.brought]:
             return [one for one in there if one not in self.not_enough] or there
-        self.not_enough |= {one for one in there if all(self._within(end.brought, at, [one]) for at in lie)}
-        if all(self._within(end.brought, at, there) for at in lie):
+        self.not_enough |= {one for one in there if all(self._stands_there(end.brought, at, [one]) for at in lie)}
+        if all(self._stands_there(end.brought, at, there) for at in lie):
             there = [one for one in there if one not in self.not_enough]
-            many = {one: sum(self._within(end.brought, at, [one]) for at in lie) for one in there}
+            many = {one: sum(self._stands_there(end.brought, at, [one]) for at in lie) for one in there}
             chosen = min(there, key=lambda one: (-many[one], abs(one[1][0] - self.at[0]) + abs(one[1][1] - self.at[1])), default=None)
             self.not_enough |= {one for one in there if one != chosen}
         return [one for one in there if one not in self.not_enough]
@@ -360,19 +363,25 @@ class BringsOneThing(FindsOut):
 
     def _is_full(self, brought: Shape, to: Shape, at: Place) -> bool:
         """Whether as many of those as it has room for, side by side, lie in it already or are on their way there."""
-        room = (to.tall // brought.tall) * (to.wide // brought.wide)
+        room = max(1, to.tall // brought.tall) * max(1, to.wide // brought.wide)
         lie = [where for number, (kind, where) in enumerate(self.things) if kind == brought and number != self.held]
         going = [where for where in lie if where in self.handed_on and self.handed_on[where] == (to, at)]
         alike = [(kind, where) for kind, where in self.things if kind.colours == to.colours and self._rooms(brought, [(kind, where)])]
         for was in self.gone_from[brought]:
             meant = self.handed_on.get(was) or min(alike, key=self._far_from(was, brought), default=None)
             going += [was] if meant == (to, at) else []
-        return 0 < room <= len(going) + sum(self._within(brought, where, [(to, at)]) for where in lie if where not in going)
+        return 0 < room <= len(going) + sum(self._stands_there(brought, where, [(to, at)]) for where in lie if where not in going)
 
     @staticmethod
     def _rooms(kind: Shape, there: list[tuple[Shape, Place]]) -> list[tuple[int, int, int, int]]:
-        """Where a thing stands within any of those: from which row to which, and from which column."""
-        return [(at[0], at[0] + to.tall - kind.tall, at[1], at[1] + to.wide - kind.wide) for to, at in there if to.tall >= kind.tall and to.wide >= kind.wide]
+        """Where a thing stands within any of those, or over the whole of one that is smaller: from which row to which, and from which
+        column."""
+        return [(at[0] + min(tall, 0), at[0] + max(tall, 0), at[1] + min(wide, 0), at[1] + max(wide, 0))
+                for tall, wide, at in ((to.tall - kind.tall, to.wide - kind.wide, at) for to, at in there) if min(tall, wide) >= 0 or max(tall, wide) <= 0]
+
+    def _stands_there(self, kind: Shape, at: Place, there: list[tuple[Shape, Place]]) -> bool:
+        """Whether a thing at that place stands within one of those, or over the whole of it."""
+        return any(top <= at[0] <= bottom and left <= at[1] <= right for top, bottom, left, right in self._rooms(kind, there))
 
     def _keys_left(self, kind: Shape, rooms: list[tuple[int, int, int, int]]) -> Callable[[Standing], float]:
         """The least number of keys that can bring the thing from where it stands to where it is wanted: it goes a step a key at

@@ -36,7 +36,8 @@ class GoesByHerLook(GoesOnThere):
         by_look.saw(key, before, after, self.counts, self.ground, self._figures_in(before) if at_first else None,
                     self._figures_in(after) if at_first else None, self.rules.pushed | self.rules.carried.keys())
         if not by_look.settle(self.body is None and not self.rules.steps, bool(self.rules.slick) or self.rules.bears.way is not None or by_look.lies_about(after)) or by_look.now is None:
-            if held:
+            if held and (self.body is None or len(self.body.found(after)) != 1):
+                # Her ways do not hang on her look after all. She is still what she was taken for where that shows, and in one place alone.
                 self.body = None
             return False
         look, at = by_look.now
@@ -58,7 +59,8 @@ class GoesByHerLook(GoesOnThere):
         """From now on she goes as she looks. What was read of her keys and of what lets her in without that no longer holds."""
         rules, (look, at) = self.rules, self.rules.by_look.now or (0, (0, 0))
         for read in (rules.steps, rules.slides, rules.gates, rules.by_way, rules.onto, rules.kept_out, rules.let_in, rules.solid, rules.entered, rules.carried_on, rules.rested,
-                     rules.turns, self.stopped, self.came_onto, self.leads_to, self.given_up, self.plan, self.been, self.as_she_looked):
+                     rules.turns, self.stopped, self.came_onto, self.came_onto_as, self.leads_to, self.given_up, self.plan, self.been,
+                     self.as_she_looked):
             read.clear()
         self.body, self.at, self.held = rules.by_look.looks[look], at, None
         if rules.by_look.under:

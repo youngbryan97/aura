@@ -87,7 +87,7 @@ class MeetsWhatGoes(StandsThere):
 
     def _did_not_end(self) -> None:
         """What ended an earlier stage lies under her and this one goes on: there is no more to be had by that as things are."""
-        under = {kind for kind, at in self.things if self.body is not None and self.hers.meets(self.at, kind, at)}
+        under = {kind for kind, _at in self._is_at(self.hers, self.at)} if self.body is not None else set()
         for onto in self.ended_on:
             if not under.isdisjoint(onto):
                 self.not_yet.add((onto, self._as_things_are()))
@@ -110,6 +110,23 @@ class MeetsWhatGoes(StandsThere):
     def _place_of(self, at: Place, size: Place) -> Place:
         """The first square of the place in the middle of which she stands there."""
         return at[0] - (size[0] - self.hers.tall) // 2, at[1] - (size[1] - self.hers.wide) // 2
+
+    def _all_of_its_place(self, kind: Shape, at: Place) -> set[Place]:
+        """The squares of the whole place that a thing lies in, where it lies in one: whoever comes to that place has come to it, though
+        it is drawn as a ring round her, or she round it. Of what lies across several its own."""
+        size, own = self._a_place() if self.body is not None and not self.rules.by_look.holds else None, set(kind.squares(at))
+        if size is None or kind.tall > size[0] or kind.wide > size[1]:
+            return own
+        first = self._place_of(self.at, size)
+        top, left = (one - (one - start) % by for one, start, by in zip(at, first, size, strict=True))
+        if at[0] + kind.tall > top + size[0] or at[1] + kind.wide > left + size[1]:
+            return own
+        return {(top + down, left + across) for down in range(size[0]) for across in range(size[1])}
+
+    def _is_at(self, kind: Shape, at: Place) -> list[tuple[Shape, Place]]:
+        """The things there are whose place she, or another thing, is at when it stands there."""
+        squares = kind.squares(at).keys()
+        return [one for one in self.things if not squares.isdisjoint(self._all_of_its_place(*one))]
 
     def _her_look(self) -> int:
         """Which of her looks she has, where her ways hang on that."""
@@ -275,7 +292,8 @@ class MeetsWhatGoes(StandsThere):
     def _lies_at(self, kind: Shape, at: Place, but: int | None = None) -> set[Shape | int]:
         """The kinds of thing and, beside those, the colours that a thing standing there would lie on."""
         rows, columns = self.still.shape
-        under = [(other, where) for number, (other, where) in enumerate(self.things) if number != but and kind.meets(at, other, where)]
+        squares = kind.squares(at).keys()
+        under = [one for number, one in enumerate(self.things) if number != but and not squares.isdisjoint(self._all_of_its_place(*one))]
         theirs = {place for other, where in under for place in other.squares(where)}
         colours = {int(self.still[place]) for place in kind.squares(at) if place not in theirs and 0 <= place[0] < rows and 0 <= place[1] < columns}
         return colours - {self.ground} | {other for other, _where in under}
@@ -322,6 +340,7 @@ class MeetsWhatGoes(StandsThere):
             to = self._borne_to(self.at, step)
             step = to[0] - self.at[0], to[1] - self.at[1]
         met = {self.things[number][0] for number in self._on_the_way(self.body, self.at, step)}
+        met |= {kind for kind, _at in self._is_at(self.body, (self.at[0] + step[0], self.at[1] + step[1]))}
         return frozenset(met | self._into(self.body, self.at, step) - {self.ground, EDGE})
 
     def _drop_a_way(self, has_gone: bool = False) -> None:

@@ -25,7 +25,8 @@ class KeysAway:
     def __init__(self, world: World, now: Standing, keys: Iterable[str], rooms: list[tuple[int, int, int, int]]) -> None:
         self.kind, self.rooms = world.kinds[0], rooms
         self.steps = list({step for key in keys if (step := world.rules.step(key))})
-        self.carried, self.pushed = self.kind in world.rules.carried, self.kind in world.rules.pushed
+        self.clings = world.rules.clings[self.kind] > 0
+        self.carried, self.pushed = self.kind in world.rules.carried or self.clings, self.kind in world.rules.pushed
         self.hers = world._goes_about(now.at, self.steps)
         self.start, self.world, self.floor = now.things[0], world, world._floor_of(self.kind)
         self.from_there: dict[Place, dict[Place, float]] = {}
@@ -54,7 +55,7 @@ class KeysAway:
     def _counted_back(self) -> dict[Side, float]:
         tall, wide = self.floor.picture.shape
         sides = [(-down, -across) for down, across in self.steps]
-        lets_go = 1.0 if self.carried else 0.0
+        lets_go = 1.0 if self.carried and not self.clings else 0.0
         ahead: list[tuple[float, Side]] = []
         # It goes by whole steps from where it stands.
         over, on = self.start[0] % self.kind.tall, self.start[1] % self.kind.wide
@@ -99,7 +100,7 @@ class KeysAway:
     def _walked(self, at: Place) -> dict[Place, float]:
         """The keys left from everywhere she can stand while it lies there and she has no hold of it."""
         if at not in self.from_there:
-            takes = 1.0 if self.carried else 0.0
+            takes = 1.0 if self.carried and not self.clings else 0.0
             came: dict[Place, float] = {}
             ahead = [(keys + takes, (at[0] + side[0], at[1] + side[1])) for side in ((-down, -across) for down, across in self.steps)
                      if (keys := self.away.get((at, side))) is not None]

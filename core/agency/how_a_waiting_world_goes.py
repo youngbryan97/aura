@@ -16,6 +16,7 @@ from math import inf
 
 import numpy as np
 
+from core.agency.how_she_looks_by_then import read_as_she_looks
 from core.agency.the_rules_of_a_waiting_world import (
     EDGE,
     Place,
@@ -40,8 +41,18 @@ class World(LiesThere):
     """One stage of it, in her head: the still things, her thing, and the things that can be moved."""
 
     def after(self, now: Standing, key: str) -> tuple[Standing, bool]:
-        """How things stand once the key is pressed, as far as she knows, and whether she knows it. An act that would lose the
-        stage to what goes about by itself is one she does not reckon with: it comes back as no act."""
+        """How things stand once the key is pressed, as far as she knows, and whether she knows it."""
+        if now.worn != self.worn:
+            if now.worn not in self._worn:
+                self._worn[now.worn] = read_as_she_looks(self, now.worn)
+            return self._worn[now.worn].after(now, key)
+        then, sure = self._while_she_looks_so(now, key)
+        worn = now.worn if then.at == now.at else self.puts_on.get(then.at, now.worn)
+        return (then if then.worn == worn else then._replace(worn=worn)), sure
+
+    def _while_she_looks_so(self, now: Standing, key: str) -> tuple[Standing, bool]:
+        """That, for as long as she looks as this is read for. An act that would lose the stage to what goes about by itself is one she
+        does not reckon with: it comes back as no act."""
         world = self if (now.shows, now.has, now.look) == (self.shows, self.floor.has, self.look) else self._with(now.shows, now.has, now.look)
         then, sure = world._after(now, key)
         if then is now:
@@ -106,6 +117,8 @@ class World(LiesThere):
 
     def hers(self, now: Standing) -> dict[Place, int]:
         """The squares she is on."""
+        if now.worn != self.worn:
+            return self.wears[now.worn].shape.squares(now.at)
         return (self.floor.shape if now.look == self.look else self.rules.by_look.looks[now.look]).squares(now.at)
 
     def _with(self, shows: tuple[int, ...], has: frozenset[int], look: int) -> World:
@@ -123,7 +136,7 @@ class World(LiesThere):
             return self._swung[shows, has, look]
         if (shows, has, look) not in self._swung:
             floor, looks = (self.floor, self.looks) if shows == self.shows or self.redrawn is None else self.redrawn(shows)
-            floor = replace(floor, has=has, _met={}, _answers=None)
+            floor = replace(floor, has=has, shape=self.floor.shape, rules=self.rules, _met={}, _answers=None)
             others = {place for number, look in enumerate(shows) if look != self.shows[number]
                       for place in (self.swings.pieces[number] if self.swings is not None else ())}
             others |= {place for what, kind in floor.kinds.items() if has != self.floor.has and self.rules.lets_onto(kind, floor.taken) is not False
@@ -262,7 +275,16 @@ class World(LiesThere):
                 return turned, True
             for one in row:
                 things[one] = now.things[one][0] + step[0], now.things[one][1] + step[1]
+        for number in self._that_cling_to(now, own) if self.rules.clings else ():
+            for one in self._go_together(now, number, step, own, key) or ():
+                things[one] = now.things[one][0] + step[0], now.things[one][1] + step[1]
         return Standing(to, key, now.held, tuple(things), now.moment, trail, now.shows, now.others), sure
+
+    def _that_cling_to(self, now: Standing, own: tuple[int, ...]) -> list[int]:
+        """What lies against her and comes along with her for it."""
+        beside = {place for down, across in ((-1, 0), (1, 0), (0, -1), (0, 1)) for place in self.floor.shape.squares((now.at[0] + down, now.at[1] + across))}
+        return [number for number, kind in enumerate(self.kinds)
+                if self.rules.clings[kind] > 0 and number not in own and not beside.isdisjoint(kind.squares(now.things[number]))]
 
     def _slid(self, now: Standing, key: str, step: Place) -> tuple[Standing, bool]:
         """Where she comes to rest, going on over what carries her on until something stops her or it is left behind."""
