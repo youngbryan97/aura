@@ -1947,7 +1947,10 @@ def _fixed_divisor(
             "reused_factors": proof.reused_factors}
 
 
-def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None) -> dict[str, Any]:
+def solve_floor_problem(
+    request: FloorProblemRequest, *, memory: FloorPolicyMemory | None = None,
+    allow_compound_renaming: bool = True,
+) -> dict[str, Any]:
     """Execute the typed problem and bind its result to the supplied input."""
     compiler = _Compiler()
     problem = request.problem
@@ -1958,7 +1961,7 @@ def solve_floor_problem(request: FloorProblemRequest, *, memory: FloorPolicyMemo
     elif isinstance(problem, FloorCompoundGameProblem):
         from core.cognition.floor_minimax import compound_minimax
 
-        answer = compound_minimax(request, problem, compiler)
+        answer = compound_minimax(request, problem, compiler, allow_renaming=allow_compound_renaming)
     elif isinstance(problem, FloorTransitionProblem):
         answer = _advance(request, problem, compiler)
     elif isinstance(problem, FloorPreimageProblem):

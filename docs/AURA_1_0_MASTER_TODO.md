@@ -297,6 +297,22 @@ and a scalar can reach different fields in either spoken order. Two
 possible assignments leave the plan unresolved before dispatch.
 [Reference checks](../tests/test_calculation_series.py)
 
+### December 26 proof reuse across renamed components
+
+A compound Floor request can reuse a complete local proof for another
+group when the decision order, domains, objectives, payoff and fixed
+observations agree by position. The second group receives its own
+sealed receipt and action names. Its receipt identifies the source
+proof and records the renaming. The verifier can still replay older
+receipts that solved the components separately.
+
+The [compound tests](../tests/test_floor_problem_runtime.py) compare
+the transported receipt with a separate solve, check that it takes
+less metered work and reject a changed action even after resealing.
+Changing an objective forces a separate proof. The reuse is within
+a compound request. Cross-request retention and interacting
+components remain open.
+
 ### December 24 questions with several outcomes
 
 A question can request two to four named results from the same inputs.

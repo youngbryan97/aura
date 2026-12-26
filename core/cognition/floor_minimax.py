@@ -104,8 +104,38 @@ def minimax(request: FloorProblemRequest, problem: FloorGameProblem, compiler: _
     return answer
 
 
+def _component_key(game: FloorGameProblem, *, allow_renaming: bool) -> str:
+    data = game.model_dump(mode="json")
+    if allow_renaming:
+        if len({move.variable for move in game.decisions}) != len(game.decisions):
+            raise ValueError("A component needs distinct decision names.")
+        # Floor terms read positional arguments. Every other part of the
+        # request, including the decision order and fixed prefix, stays exact.
+        for index, move in enumerate(data["decisions"]):
+            move["variable"] = index
+    return _digest(data)
+
+
+def _transport_component(
+    request: FloorProblemRequest, game: FloorGameProblem, source: FloorGameProblem,
+    proof: dict[str, Any], budget: int,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    names = {old.variable: new.variable for old, new in zip(source.decisions, game.decisions, strict=True)}
+    if all(old == new for old, new in names.items()):
+        return proof, None
+    result = {key: value for key, value in proof.items()
+              if key not in {"schema", "kind", "request_sha256", "receipt_sha256"}}
+    for key in ("next_action", "reflected_optimal_action"):
+        if result.get(key) is not None:
+            name, action = result[key]
+            result[key] = names[name], action
+    result["discovered_choices"] = {names[name]: choice for name, choice in proof["discovered_choices"].items()}
+    target = request.model_copy(update={"problem": game, "fuel": budget})
+    return seal_floor_result(target, result), {"receipt_sha256": proof["receipt_sha256"], "names": names}
+
+
 def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGameProblem,
-                      compiler: _Compiler) -> dict[str, Any]:
+                      compiler: _Compiler, *, allow_renaming: bool = True) -> dict[str, Any]:
     """Prove independent repeated games by contracting each distinct local policy once.
 
     Independence is part of the admitted construction: each copy has its
@@ -118,7 +148,7 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
     pending: list[tuple[tuple[str, ...], int, FloorGameGroup]] = []
     groups, value_terms = [], []
     factors: Counter[int] = Counter()
-    checked: dict[str, tuple[dict[str, Any], int]] = {}
+    checked: dict[str, tuple[FloorGameProblem, dict[str, Any], int]] = {}
     reused = 0
     path: tuple[str, ...] = ()
 
@@ -146,9 +176,13 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
             if isinstance(group.game, FloorCompoundGameProblem):
                 append_children(group.game, path, copies)
                 continue
-            key = _digest(group.game.model_dump(mode="json"))
+            key = _component_key(group.game, allow_renaming=allow_renaming)
+            transport = None
             if key in checked:
-                proof, budget = checked[key]
+                source_game, source_proof, budget = checked[key]
+                proof, transport = _transport_component(request, group.game, source_game, source_proof, budget)
+                if transport is not None:
+                    meter.step(len(group.game.decisions))
                 reused += 1
             else:
                 budget = request.fuel - meter.used
@@ -160,7 +194,7 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
                 proof = seal_floor_result(component, local)
                 if proof["status"] != "proved" or proof["proof_scope"] != "full_policy":
                     return unresolved("A local component still lacks a complete policy proof.", proof)
-                checked[key] = (proof, budget)
+                checked[key] = (group.game, proof, budget)
             meter.step(len(proof["population_factors"]) + 1)
             for factor in proof["population_factors"]:
                 factors[int(factor["base"])] += copies * factor["exponent"]
@@ -170,6 +204,7 @@ def compound_minimax(request: FloorProblemRequest, problem: FloorCompoundGamePro
                 "optimal_next_action": proof["next_action"], "proof_fuel": budget,
                 "request_sha256": proof["request_sha256"], "receipt_sha256": proof["receipt_sha256"],
                 "possible_sequences_bits_per_copy": proof["possible_sequences_bits"],
+                **({"transported_from": transport} if transport else {}),
             })
     except (FloorResourceLimit, OutOfFuel) as exc:
         return unresolved(str(exc))

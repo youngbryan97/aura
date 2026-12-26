@@ -142,7 +142,13 @@ def check_floor_result(result: Mapping[str, Any], source: str, *, source_root: s
             return False
         # Quantified-choice proofs have a deterministic metered replay.
         # This also rejects a rewritten value whose receipt digest was rebuilt.
-        if isinstance(request.problem, (FloorGameProblem, FloorCompoundGameProblem)):
+        if isinstance(request.problem, FloorCompoundGameProblem):
+            # Older receipts proved differently named components separately.
+            # Both forms have a deterministic replay under the original request.
+            transported = any("transported_from" in group for group in receipt.get("groups", []))
+            checked = solve_floor_problem(request, allow_compound_renaming=transported)
+            return checked["receipt_sha256"] == receipt["receipt_sha256"]
+        if isinstance(request.problem, FloorGameProblem):
             return solve_floor_problem(request)["receipt_sha256"] == receipt["receipt_sha256"]
     except (TypeError, ValueError, KeyError, RecursionError):
         return False
