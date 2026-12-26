@@ -78,3 +78,33 @@ async def test_an_inference_alone_cannot_remove_a_sentence(monkeypatch):
     suggestion = checks.Refuted(draft, (checks.RecordLine("tool", "failed"),), inference_used=True)
     monkeypatch.setattr(checks, "sentences_her_record_refutes", lambda *args, **kwargs: [suggestion])
     assert await chat_reply_repair._what_her_record_leaves("Open the ledger.", draft) == draft
+
+
+def test_a_refuted_pronoun_belongs_to_one_occurrence_even_when_the_words_repeat():
+    from dataclasses import replace
+
+    from interface.routes.chat_turn_evidence import _correct_unevidenced_action_claims as correct
+
+    failed = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False}
+    asked = "Please open Notes."
+    claim = "I opened it."
+    later = "A friend brought over a parcel. I opened it."
+    for prefix in ("", "    ", "\n\t"):
+        draft = prefix + claim + " " + later
+        found = checks.sentences_these_calls_refute(draft, [failed], asked, allow_inference=False)
+        assert len(found) == 1 and found[0].span == (len(prefix), len(prefix) + len(claim))
+        assert correct(draft, asked, found) == prefix.lstrip("\n") + later
+        assert correct(draft, asked, [replace(found[0], span=None)]) == draft
+        changed = "Earlier today, " + draft
+        assert correct(changed, asked, found) == changed
+
+
+@pytest.mark.asyncio
+async def test_a_changed_draft_is_read_again_before_an_old_finding_can_edit_it(monkeypatch):
+    failed = {"tool": "desktop_task", "action": "open_app", "object_ref": "Notes", "ok": False}
+    draft = "I opened it."
+    corrected = "A friend brought over a parcel. I opened it."
+    monkeypatch.setattr(chat_reply_repair, "_append_sensory_claim_correction", lambda *_: corrected)
+    with bind_turn_evidence_custody(session_id="owner", turn_id="changed") as custody:
+        assert custody.append_receipt(failed)
+        assert await chat_reply_repair._through_the_record_off_the_loop("Please open Notes.", draft) == corrected

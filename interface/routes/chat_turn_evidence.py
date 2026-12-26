@@ -756,13 +756,19 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
         sentence = str(getattr(claim, "sentence", "") or "")
         if not sentence:
             continue
-        if isinstance(claim, UnbackedWorkClaim):
-            start, end = claim.start, claim.end
-            matches = [(start, end)] if text[start:end] == sentence and not protected(start, end) else []
+        span = (claim.start, claim.end) if isinstance(claim, UnbackedWorkClaim) else getattr(claim, "span", None)
+        if span is not None:
+            start, end = span
+            matches = [(start, end)] if (
+                0 <= start < end <= len(text) and text[start:end] == sentence and not protected(start, end)
+            ) else []
         else:
             matches = [(match.start(), match.end())
                        for match in re.finditer(re.escape(sentence), text)
                        if not protected(match.start(), match.end())]
+            # Older findings without coordinates need a unique occurrence.
+            if len(matches) != 1:
+                continue
         if not matches:
             continue
         removed.extend(matches)

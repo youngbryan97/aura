@@ -61,6 +61,7 @@ class Recomputed:
     sentence: str
     figure: DerivedFigure
     operands: tuple[float, ...]
+    span: tuple[int, int] | None = None
 
     def said(self) -> str:
         """What the record says, for her turn asked again."""
@@ -153,12 +154,12 @@ def _what_the_run_returned(receipts: Iterable[Mapping[str, Any]]) -> str:
 
 
 def figures_her_run_does_not_give(sentences: Iterable[str], receipts: Iterable[Mapping[str, Any]],
-                                  reply: str = "") -> list[Recomputed]:
+                                  reply: str = "", *, sentence_spans: list[tuple[int, int]] | None = None) -> list[Recomputed]:
     """Each sentence with a percentage or a multiple that no comparison of her run's figures gives.
 
     ``reply``: her whole reply, whose stated figures are the operands; the sentences joined when it is not given.
     """
-    sentences = [str(sentence) for sentence in sentences if str(sentence or "").strip()]
+    sentences = [str(sentence or "") for sentence in sentences]
     returned = _what_the_run_returned(receipts)
     printed = set(numbers_in(returned))
     if not sentences or not printed:
@@ -167,11 +168,12 @@ def figures_her_run_does_not_give(sentences: Iterable[str], receipts: Iterable[M
     operands = tuple(dict.fromkeys(value for value in stated if value in printed))[:_MOST_OPERANDS]
     columns = [[value for value in column if value in operands] for column in _columns(returned)]
     found: list[Recomputed] = []
-    for sentence in sentences:
+    for index, sentence in enumerate(sentences):
         for figure in derived_figures(sentence):
             if figure.value in printed or len(operands) < 2:
                 continue
             if not _given(figure, operands, columns):
-                found.append(Recomputed(sentence.strip(), figure, operands))
+                span = sentence_spans[index] if sentence_spans is not None else None
+                found.append(Recomputed(sentence.strip(), figure, operands, span))
                 break
     return found

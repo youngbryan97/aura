@@ -141,6 +141,7 @@ class Refuted:
     record: tuple[RecordLine, ...]
     inference_used: bool = True
     code: str = ""
+    span: tuple[int, int] | None = None
 
     def said(self) -> str:
         return " ".join(line.said() for line in self.record)
@@ -727,6 +728,7 @@ def what_her_record_refutes(
     observations: Iterable[Mapping[str, Any]] = (),
     now: float | None = None,
     allow_inference: bool = True,
+    sentence_spans: list[tuple[int, int]] | None = None,
 ) -> list[Refuted]:
     """Each sentence the turn's record refutes, with the lines that do.
 
@@ -757,11 +759,12 @@ def what_her_record_refutes(
     nothing_done = all(line.outcome in {"failed", "not called"} for line in lines)
     refuted: list[Refuted] = []
     for index, sentence in enumerate(sentences):
+        span = sentence_spans[index] if sentence_spans is not None else None
         said = " ".join(str(sentence or "").split())
         if not said:
             continue
         if look := _the_look_it_denies(seen, said):
-            refuted.append(Refuted(str(sentence).strip(), (look,), inference_used=False))
+            refuted.append(Refuted(str(sentence).strip(), (look,), inference_used=False, span=span))
             continue
         # A question asserts nothing. "Will Trump topple its communist government?", a headline, was refuted by her having read
         # the page it stood on.
@@ -775,7 +778,7 @@ def what_her_record_refutes(
                 code = "unconfirmed_action_claim" if unresolved else "failed_action_claim"
                 if all(line.outcome == "not called" for line in bound):
                     code = "unattempted_action_claim"
-                refuted.append(Refuted(str(sentence).strip(), bound, inference_used=False, code=code))
+                refuted.append(Refuted(str(sentence).strip(), bound, inference_used=False, code=code, span=span))
             continue
         if may_load_reader:
             read = _reader()
@@ -799,6 +802,10 @@ _A_WORD = re.compile(r"[^\W\d_]{2,}")
 
 
 def _sentences_of(reply: str) -> list[str]:
+    return [reply[start:end] for start, end in _sentence_spans(reply)]
+
+
+def _sentence_spans(reply: str) -> list[tuple[int, int]]:
     """Each sentence of ``reply`` as it stands there: whole, on one line, with every formula in it kept in one piece.
 
     LIVE 22 December 2026 "3!" ended a sentence, and the next ran from the middle of one formula over two titles into the middle
@@ -821,7 +828,8 @@ def _sentences_of(reply: str) -> list[str]:
         for sentence in parse(line[0]).sents:
             start, end = line.start() + sentence.start_char, line.start() + sentence.end_char
             if _A_WORD.search(masked[start:end]) and not protected(start, end):
-                found.append(reply[start:end].strip())
+                raw = reply[start:end]
+                found.append((end - len(raw.lstrip()), start + len(raw.rstrip())))
     return found
 
 
@@ -866,7 +874,10 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
         offered = [name for name in offered if _effect_in_words(name)]
     if not receipts and not offered and not observations:
         return []
-    sentences = _sentences_of(reply)
+    # A repeated sentence can refer to a different object. Keep the
+    # original parser offsets through every direct delivery check.
+    spans = None if allow_inference else _sentence_spans(reply)
+    sentences = _sentences_of(reply) if spans is None else [reply[start:end] for start, end in spans]
     if not sentences:
         return []
     began = time.perf_counter()
@@ -876,12 +887,12 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
     refuted = what_her_record_refutes(sentences, receipts, asked=asked, offered=offered,
                                       describe=_declared_description() if allow_inference else None,
                                       met_only_in_the_world=in_the_world, observations=observations,
-                                      allow_inference=allow_inference)
+                                      allow_inference=allow_inference, sentence_spans=spans)
     # A figure she derived from what her run returned, worked out again from it (U07-08): arithmetic, read by no model.
     from core.epistemics.what_her_numbers_come_to import figures_her_run_does_not_give
 
     taken = {claim.sentence for claim in refuted}
-    refuted += [claim for claim in figures_her_run_does_not_give(sentences, receipts, reply)
+    refuted += [claim for claim in figures_her_run_does_not_give(sentences, receipts, reply, sentence_spans=spans)
                 if claim.sentence not in taken]
     logger.info("her reply was read against her record: %d sentences, %d calls, %d offered, %d looks, %d refuted, %.2f s",
                 len(sentences), len(receipts), len(offered), len(observations), len(refuted), time.perf_counter() - began)

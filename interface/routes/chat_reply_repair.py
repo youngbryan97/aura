@@ -233,12 +233,18 @@ async def _through_the_record(user_message: str, reply_text: Any, refuted: Any =
     turn asked again (core/brain/her_turn_as_asked.py), and nothing is written into her reply in her voice."""
     from .chat import _append_past_action_record, _correct_unsourced_self_metrics
 
+    original = str(reply_text or "")
     reply_text = _append_sensory_claim_correction(user_message, reply_text)
     reply_text = _remove_self_denials_the_record_refutes(reply_text)
     reply_text = _correct_false_capability_denials(reply_text)
     reply_text = _correct_unsourced_self_metrics(reply_text)
     reply_text = _flag_unstable_choice_commitment(user_message, reply_text)
     reply_text = await _correct_unfulfilled_write_claims(reply_text, user_message)
+    if str(reply_text or "") != original:
+        # Earlier corrections can move a sentence or change the referent
+        # of its pronoun. Recheck the revised text before any excision.
+        reply_text = await _what_her_record_leaves(user_message, reply_text)
+        return _append_past_action_record(user_message, reply_text)
     from core.conversation.unbacked_work_claims import unbacked_work_claims
 
     announcements = await asyncio.to_thread(unbacked_work_claims, str(reply_text or ""), user_message=user_message)
