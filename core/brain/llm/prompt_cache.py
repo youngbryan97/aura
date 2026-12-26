@@ -30,10 +30,39 @@ __all__ = [
     "PromptCacheResumeBinding",
     "PromptCacheLRU",
     "capture_prompt_cache_one_token_rollback",
+    "read_each_prompt_to_its_own_length",
     "rewind_hybrid_prompt_cache_one_token",
 ]
 
 
+
+def read_each_prompt_to_its_own_length() -> None:
+    """Have prompts of different lengths, read as one group, each end where it ends.
+
+    A group is filled up on the right to its longest prompt, and the layers that keep a running state are told each prompt's
+    length, so that they stop there. mlx-lm 0.31.3 starts a group's state with a left padding of nought and then asks for the
+    left padding alone, so the lengths are never looked at and every shorter prompt is followed by filler in its state. LIVE
+    26 December 2026: her model asked alone, eight questions at a time, left 50 of 300 replies unfinished. A group of equal
+    lengths, which is all her own worker makes, has no filler and was never touched.
+    """
+    import mlx.core as mx
+    from mlx_lm.models.cache import ArraysCache
+
+    group = ArraysCache.merge([ArraysCache(1), ArraysCache(1)])
+    group.prepare(lengths=[1, 2])
+    if group.make_mask(2).tolist() == [[True, False], [True, True]]:
+        return
+
+    def make_mask(self: Any, count: int) -> Any:
+        at, read = mx.arange(count), None
+        if self.left_padding is not None:
+            read = at >= self.left_padding[:, None]
+        if self.lengths is not None:
+            before_the_end = at < self.lengths[:, None]
+            read = before_the_end if read is None else read & before_the_end
+        return read
+
+    ArraysCache.make_mask = make_mask
 
 
 @dataclass

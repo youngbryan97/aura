@@ -651,3 +651,31 @@ time that is left. The new order:
 Her model alone was stopped on BBEH Mini with 14 of the 115 shared questions answered. Those answers are kept and the rest are asked later. Until then
 there is no comparison on BBEH Mini. IFBench and MATH-500 have theirs. The other rules above stand as they were: the clock ends it at
 14:00 PST on 27 December, no question is begun after that, and nothing is marked before the last one is answered.
+
+### Her model alone was reading filler
+
+*Written on the afternoon of 26 December, before any score of this run was worked out.* In arm A, 50 of the 300 IFBench replies ended inside the
+model's private reasoning. This afternoon the shortest of them was asked again by itself. In its group it had ended after 400 tokens. Alone it
+was still being written after 29 minutes. The cause was ours to find, in the library that decodes a group.
+
+Prompts decoded together are filled up on the right to the longest of them. The model keeps a running state in three of every four layers,
+and those layers are told each prompt's length so that they stop there. mlx-lm 0.31.3 starts a group with a left padding of nought, then
+looks at that alone and never at the lengths. So every prompt shorter than the longest in its group was followed by filler in that state. On a
+small model of the same build with made-up weights, the first word after a short prompt was off by 13 to 115 per cent. With the lengths
+looked at, it is off by less than one per cent, which is what rounding does. `core/brain/llm/prompt_cache.py` now sees to it, and
+`tests/test_a_group_reads_each_prompt_to_its_own_end.py` holds it.
+
+What this touches:
+
+* **Arm A.** All 500 MATH-500, 300 IFBench and 50 BBEH Mini answers were decoded in groups of eight. The 478 of 500 stated above came from
+  such groups. All of them are kept and will be published, and none is used for the comparison. The mended runner asks her model again, on the
+  requests arm B answered: first the 150 of MATH-500, then IFBench. Both askings are reported.
+* **The whole of her.** Not touched. She reads one prompt at a time. Where her worker decodes several drafts at once they are copies of one
+  prompt, so there is no filler.
+* **Earlier runs in this repository** that decoded different prompts of this model in one group, with `tools/g12_batched.py`: the rounds of G09 among
+  them. Their numbers for the model stand as measured, with this fault in them, until they are run again.
+
+The order for the rest of the time: the list above to the end of its fourth point, then arm A's second asking, then the other 98 questions
+of GPQA Diamond and her model alone on the added sets. Arm A's second asking is run at the commit that brings this section. It may go on after 14:00 PST on 27
+December. If IFBench is not finished when the report is written, the comparison is made on the questions both have answered, taken in the
+order of the benchmark's file, and the report says how many.

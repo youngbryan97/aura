@@ -115,6 +115,9 @@ def _decode_token_groups(model: Any, tokenizer: Any, prompts: Sequence[list[int]
     import mlx.core as mx
     from mlx_lm.generate import BatchGenerator
 
+    from core.brain.llm.prompt_cache import read_each_prompt_to_its_own_length
+
+    read_each_prompt_to_its_own_length()
     bounds_all = [int(max_tokens)] * len(prompts) if isinstance(max_tokens, int) else [int(b) for b in max_tokens]
     # (index, tokens to read, generated so far, bound left, first generated at)
     pending = [(i, list(prompts[i]), [], bounds_all[i], None) for i in range(len(prompts))]
@@ -280,7 +283,9 @@ def decode_batch(
     from mlx_lm.generate import BatchGenerator
 
     from core.brain.llm.chat_format import split_native_thinking_generation
+    from core.brain.llm.prompt_cache import read_each_prompt_to_its_own_length
 
+    read_each_prompt_to_its_own_length()
     prompts = [render_tokens(tokenizer, conversation, thinking=thinking) for conversation in conversations]
     if not prompts:
         return []
