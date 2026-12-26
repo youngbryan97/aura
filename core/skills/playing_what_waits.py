@@ -1,0 +1,374 @@
+"""Playing a drawn world that waits for her, on a page of her own browser.
+
+Some of what a page draws stands still until it is acted on: a puzzle, a maze, a box to be pushed. Waiting for such a page to
+move, or timing her keys to it, is time lost, and every act in it counts. Where the picture is drawn on squares of a few colours
+and stands still while she looks, she plays it act by act with core/agency/a_world_seen_in_parts.py: one key or one press, a look at
+what came of it once the picture is at rest, and the next.
+
+Which keys there are, how far along she is and whether it is lost are read from the page's own words. Nothing here knows a game.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from statistics import median
+from typing import Any
+
+import numpy as np
+
+from core.agency.a_world_seen_in_parts import WorldSeenInParts
+from core.agency.a_world_that_waits import Act
+from core.agency.the_controls_a_game_names import (
+    a_legend_of_controls,
+    controls_named_in,
+    key_to_begin_again,
+)
+from core.perception.a_picture_that_waits import drawn_on_squares
+from core.runtime.errors import FallbackClassification, record_degradation
+from core.skills.sovereign_browser_guide import words_of_the_page
+
+logger = logging.getLogger("Aura.PlayingWhatWaits")
+
+__all__ = ["HerSeat", "how_far_it_says", "played_as_it_waits"]
+
+#: How long she watches it stand still before she takes it to be waiting for her, in seconds.
+STANDS_STILL_S = 1.0
+#: How long she waits for something to be drawn where nothing is yet.
+IS_DRAWN_S = 8.0
+#: How long she waits for an act to show before anything has answered her here, and the least she waits after that.
+UNANSWERED_S = LEAST_WAIT_S = 0.6
+#: The least a picture that has changed has to stand still for the act to be over, and how many times the usual step from one
+#: picture of this act to the next. One act may be shown in many pictures, some of them alike, and what is read among them is read
+#: wrong. In five games up to 12 alike came in a row, and a busy computer shows them all more slowly.
+AT_REST_S = 1.0
+ALIKE_IN_A_ROW = 15
+#: How often in a row she looks again before an act because the picture has changed since she read it.
+LOOKS_AGAIN = 3
+#: How many times the usual answer, or the usual pause between two changes of one act, she gives the next. She waits as long as
+#: the longest there has been too, so one that was slow is not missed when it comes again.
+TIMES_THE_USUAL = 3.0
+#: The longest she waits for an answer to begin, or for the next change of one that has begun.
+MOST_WAIT_S = 3.0
+#: The longest a picture that goes on changing after an act is watched for its rest: past it, it does not wait for her. It stood
+#: still before she began, so what goes on for long is most likely a long answer, drawn step by step.
+COMES_TO_REST_S = 120.0
+#: The keys most games take, tried where the page names none.
+USUAL = ("up", "down", "left", "right", "space")
+#: The least a square is wide in the picture, in pixels. Less, and it is a photograph or writing and no drawing on squares.
+LEAST_WIDE = 3
+#: How much of what the page says is read for how far along she is, in characters.
+MOST_WORDS = 4000
+
+_SO_FAR = re.compile(r"(\d+)\s*(?:of|/)\s*(\d+)")
+
+
+def how_far_it_says(words: str) -> tuple[int, int] | None:
+    """How far along the page says she is, and how far there is to go: "Level 2 of 9", "3/12"."""
+    for found in _SO_FAR.finditer(words):
+        at, of = int(found[1]), int(found[2])
+        if at <= of:
+            return at, of
+    return None
+
+
+@dataclass
+class HerSeat:
+    """Her eyes and her hand on one drawing of one page."""
+
+    page: Any
+    band: tuple[float, float, float, float]
+    colours: list[tuple[int, int, int]] = field(default_factory=list)
+    #: How many pixels a square of the drawing is wide, by the finest that has been seen in it.
+    wide: int = 0
+    box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    #: How long it took to answer each act that it answered, and how long each pause was between two changes of one act.
+    answers: list[float] = field(default_factory=list)
+    pauses: list[float] = field(default_factory=list)
+    _eyes: Any = None
+    _hand: Any = None
+
+    async def sit(self) -> None:
+        from core.perception.what_her_page_shows import the_page_size
+        from core.skills.screen_pursuit_on_a_page import OnAPage, _pictures_of
+
+        wide, tall = await the_page_size(self.page)
+        left, top, right, bottom = self.band
+        self.box = left * wide, top * tall, (right - left) * wide, (bottom - top) * tall
+        self._eyes, self._hand = await _pictures_of(self.page, self.band), OnAPage(page=self.page, name="her own browser")
+
+    async def leave(self) -> None:
+        if self._eyes is not None:
+            await self._eyes.close()
+
+    async def words(self) -> str:
+        return " ".join((await words_of_the_page(self.page))[:MOST_WORDS].split())
+
+    async def looks(self) -> np.ndarray | None:
+        """What is drawn, as the screen has it."""
+        seen = await self._eyes.from_one_place()
+        picture = seen[0] if isinstance(seen, tuple) else seen
+        return None if picture is None else np.asarray(picture)[..., :3]
+
+    def squares(self, drawn: np.ndarray) -> np.ndarray | None:
+        """The drawing as squares, each colour by the number it was given when it was first seen here."""
+        read = drawn_on_squares(drawn, self.wide)
+        if read is None or read[2] < LEAST_WIDE:
+            return None
+        picture, colours, self.wide = read
+        numbers = []
+        for colour in map(tuple, colours.tolist()):
+            if colour not in self.colours:
+                self.colours.append(colour)
+            numbers.append(self.colours.index(colour))
+        squares: np.ndarray = np.array(numbers, np.int16)[picture]
+        return squares
+
+    @property
+    def answered(self) -> bool:
+        return bool(self.answers)
+
+    @staticmethod
+    def _as_long_as(times: list[float], least: float) -> float:
+        """How long to wait for what has taken these times before. Never so long that a still picture looks like one that goes on."""
+        return min(max(least, TIMES_THE_USUAL * median(times), max(times)), MOST_WAIT_S) if times else least
+
+    async def at_rest(self, before: np.ndarray, began: float) -> np.ndarray | None:
+        """The drawing once it stands still again after an act, or as it was where the act did nothing. None where it goes on."""
+        waits, rests = self._as_long_as(self.answers, LEAST_WAIT_S if self.answers else UNANSWERED_S), self._as_long_as(self.pauses, AT_REST_S)
+        last, changed, steps, looked, until = before, 0.0, [], began, began + COMES_TO_REST_S
+        while (now := time.monotonic()) < until:
+            seen = await self.looks()
+            if seen is None:
+                # One look that came to nothing says nothing of the game, and the time it took is none in which the game stood still.
+                await asyncio.sleep(0.05)
+                lost = time.monotonic() - looked
+                began, changed, looked = began + lost, changed + lost if changed else 0.0, looked + lost
+                continue
+            looked = time.monotonic()
+            if not np.array_equal(seen, last):
+                if changed:
+                    self.pauses.append(now - changed)
+                    steps.append(now - changed)
+                    rests = min(max(self._as_long_as(self.pauses, AT_REST_S), ALIKE_IN_A_ROW * median(steps)), MOST_WAIT_S)
+                else:
+                    self.answers.append(now - began)
+                last, changed = seen, now
+            elif now - changed >= rests if changed else now - began >= waits:
+                return seen
+            await asyncio.sleep(0.01)
+        logger.info("no rest in %.0f s: last change after %.1f s, %d answers, %d pauses", COMES_TO_REST_S, max(changed - began, 0.0), len(self.answers), len(self.pauses))
+        return None
+
+    async def does(self, act: Act, shape: tuple[int, int]) -> bool:
+        if act.at is None:
+            return bool(await self._hand.press(act.key))
+        return bool(await self._hand.click((act.at[1] + 0.5) / shape[1], (act.at[0] + 0.5) / shape[0], self.box))
+
+
+async def _stands_still(seat: HerSeat) -> np.ndarray | None:
+    """The drawing on squares, where it is one and stands still while she watches it."""
+    until = time.monotonic() + IS_DRAWN_S
+    while (first := await seat.looks()) is None or (first == first[0, 0]).all():
+        # Nothing is drawn yet. The page may still be fetching it.
+        if time.monotonic() >= until:
+            return None
+        await asyncio.sleep(0.1)
+    if seat.squares(first) is None:
+        return None
+    until = time.monotonic() + STANDS_STILL_S
+    while time.monotonic() < until:
+        await asyncio.sleep(0.15)
+        if not np.array_equal(await seat.looks(), first):
+            return None
+    return first
+
+
+def _controls(words: str) -> tuple[tuple[str, ...], bool]:
+    """The keys the page names, and whether the pointer is used. Where it names neither, the usual keys and the pointer."""
+    named, pointer = controls_named_in(words, keys_without_words=(), during_play=True)
+    again = key_to_begin_again(words)
+    keys = dict.fromkeys([key for _name, key in a_legend_of_controls(words) if key] + [key for key in named if key != again])
+    return (tuple(keys), pointer) if keys or pointer else (USUAL, True)
+
+
+async def played_as_it_waits(page: Any, band: tuple[float, float, float, float], goal: str, ends_at: float, begin_again: Any) -> dict[str, Any] | None:
+    """Play what the page draws where it waits for her; None where it does not, or where she found nothing she can do in it.
+    ``begin_again`` begins the page's thing again where no key of its own does."""
+    seat = HerSeat(page, band)
+    await seat.sit()
+    try:
+        drawn = await _stands_still(seat)
+        if drawn is None:
+            return None
+        play = _Play(seat, begin_again)
+        await play.opens(drawn)
+        logger.info("it waits for her: %s squares, keys %s, pointer %s", play.world.picture.shape, play.world.keys, play.world.presses)
+        await play.on(ends_at)
+        return play.came_to()
+    finally:
+        await seat.leave()
+
+
+def _told(fault: Exception, where: str) -> None:
+    """A part of her that failed as she played, on her own record of what went wrong."""
+    record_degradation("a_world_that_waits", fault, action=f"goes on without {where}", classification=FallbackClassification.SAFE_FALLBACK)
+
+
+@dataclass
+class _Play:
+    seat: HerSeat
+    begin_again: Any
+    world: WorldSeenInParts = field(default_factory=lambda: WorldSeenInParts(keys=(), tells=_told))
+    keys: tuple[str, ...] = ()
+    drawn: np.ndarray = field(default_factory=lambda: np.zeros((0, 0, 3), np.uint8))
+    says: str = ""
+    stage: int = 0
+    of: int = 0
+    acts: list[dict[str, Any]] = field(default_factory=list)
+    stages: list[int] = field(default_factory=list)
+    lost: int = 0
+    ended: str = ""
+    stopped: str = ""
+    #: What she knew before her last act, the act and the stage it was done in: what came of it is learned anew where it was not over.
+    before: tuple[WorldSeenInParts, Act, int] | None = None
+
+    async def opens(self, drawn: np.ndarray) -> None:
+        self.says = await self.seat.words()
+        self.keys, presses = _controls(self.says)
+        self.world = WorldSeenInParts(keys=self.keys, presses=presses, tells=_told)
+        self.drawn = drawn
+        self._how_far()
+        if (picture := self.seat.squares(drawn)) is not None:
+            self.world.see(picture, self.stage)
+
+    def _how_far(self) -> None:
+        said = how_far_it_says(self.says)
+        if said is not None:
+            self.stage, self.of = said
+
+    async def on(self, ends_at: float) -> None:
+        looked_again = 0
+        while time.monotonic() < ends_at:
+            if looked_again < LOOKS_AGAIN and not await self._still_as_read():
+                looked_again += 1
+                if self.stopped or self.ended:
+                    return
+                continue
+            looked_again = 0
+            act = await asyncio.to_thread(self.world.next)
+            if act is None:
+                self.stopped = "nothing left that I have not tried"
+                return
+            if act.key == "restart":
+                if not await self._again():
+                    return
+                continue
+            self.before = await asyncio.to_thread(copy.deepcopy, self.world), act, self.stage
+            began = time.monotonic()
+            if not await self.seat.does(act, self.world.picture.shape):
+                self.stopped = "the page did not take what I did"
+                return
+            self.acts.append({"key": act.key, "at": act.at, "why": self.world.why})
+            if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
+                return
+
+    async def _came_of(self, act: Act, drawn: np.ndarray | None) -> bool:
+        """What came of an act is read and learned from. False where the play ends with it."""
+        from core.language.how_a_game_ended import declares_a_win, how_it_ended
+
+        picture = None if drawn is None else self.seat.squares(drawn)
+        if drawn is None or picture is None:
+            self.stopped = "it no longer waits for me"
+            return False
+        self.drawn, was = drawn, self.stage
+        self.says = await self.seat.words()
+        self._how_far()
+        if declares_a_win(self.says):
+            self.stages.append(len(self.acts))
+            self.ended = "won"
+            return False
+        over = how_it_ended(self.says) == "lost"
+        if picture.shape != self.world.picture.shape:
+            self._looks_closer(picture)
+        else:
+            await asyncio.to_thread(self.world.acted, act, picture, self.stage, over)
+        if self.stage != was:
+            self.stages.append(len(self.acts))
+            logger.info("stage %s of %s after %s acts", was, self.of, len(self.acts))
+        if over:
+            self.lost += 1
+            return await self._again()
+        return True
+
+    async def _still_as_read(self) -> bool:
+        """Whether what is drawn is what she read last. Where it is not, the last act was not over: what she took from it is put
+        aside, and she learns from what it came to."""
+        seen = await self.seat.looks()
+        if seen is None or np.array_equal(seen, self.drawn):
+            return True
+        logger.info("it went on changing after act %d", len(self.acts))
+        drawn = await self.seat.at_rest(self.drawn, time.monotonic())
+        if self.before is not None:
+            world, act, was = self.before
+            if self.stage != was and self.stages:
+                self.stages.pop()
+            self.world, self.stage = await asyncio.to_thread(copy.deepcopy, world), was
+            await self._came_of(act, drawn)
+            return False
+        picture = None if drawn is None else self.seat.squares(drawn)
+        if drawn is None or picture is None:
+            self.stopped = "it no longer waits for me"
+            return False
+        self.drawn, self.says = drawn, await self.seat.words()
+        self._how_far()
+        if picture.shape != self.world.picture.shape:
+            self._looks_closer(picture)
+        else:
+            self.world.see(picture, self.stage)
+        return False
+
+    async def _again(self) -> bool:
+        """The stage begun again: by the key the page names for it, else the page's thing from the top."""
+        key, began, before = key_to_begin_again(self.says), time.monotonic(), self.drawn
+        self.before = None
+        if key:
+            await self.seat.does(Act(key), self.world.picture.shape)
+            drawn = await self.seat.at_rest(before, began)
+        else:
+            await self.begin_again()
+            drawn = await _stands_still(self.seat)
+        picture = None if drawn is None else self.seat.squares(drawn)
+        if drawn is None or picture is None:
+            self.stopped = "it did not begin again"
+            return False
+        self.acts.append({"key": key or "from the top", "at": None, "why": "begun again"})
+        self.drawn, self.says = drawn, await self.seat.words()
+        self._how_far()
+        if picture.shape != self.world.picture.shape:
+            self._looks_closer(picture)
+        else:
+            self.world.see(picture, self.stage)
+        return True
+
+    def _looks_closer(self, picture: np.ndarray) -> None:
+        """Something is drawn on finer squares than all there was before: what she had made out was made out too coarsely."""
+        logger.info("drawn on finer squares than it looked: %s", picture.shape)
+        self.world = WorldSeenInParts(keys=self.keys, presses=self.world.presses, tells=_told)
+        self.world.see(picture, self.stage)
+
+    def came_to(self) -> dict[str, Any] | None:
+        """What the play came to, as the play of any page is told; None where nothing in it answered her."""
+        if not self.seat.answered:
+            return None
+        won = self.ended == "won"
+        done = f"{len(self.stages)} of {self.of} stages" if self.of else f"{len(self.stages)} stages"
+        return {
+            "landed": len(self.acts), "moved": True, "played": self.ended, "completed": won, "last_seen": self.says[:400],
+            "runs": [self.ended or "unread"], "won": won, "finished": won, "ok": won, "stages_ended_at": self.stages,
+            "did": f"{done} in {len(self.acts)} acts", "stopped_because": self.stopped if not won else "",
+            "as_it_happened": f"{done}; begun again {sum(one['why'] == 'begun again' for one in self.acts)} times",
+        }

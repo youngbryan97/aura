@@ -23,9 +23,9 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from core.verify import invariant
-from core.runtime.wall_clock import monotonic_time
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.wall_clock import monotonic_time
+from core.verify import invariant
 
 #: The selector the observer gives what a page draws. Not a CSS selector: a move
 #: on it is a hand-over, never a click.
@@ -372,6 +372,9 @@ async def _on_the_drawing(browser: Any, goal: str, observation: Mapping[str, Any
         context.on("page", closing.opened)
     try:
         _PLAYED_HERE.add(_address(url))
+        waited = await _played_where_it_waits(page, band, goal, url)
+        if waited is not None:
+            return {**step, **waited}
         played = await _played(page, band, goal, url, {**step, "runtime_contract": observation.get("runtime_contract") or {}})
         if played.get("completed") or played.get("stopped_because"):
             _SHARE_BEGAN.pop(_address(url), None)
@@ -410,6 +413,20 @@ class _Closing:
         if not self.said:
             self.said = True
             _tell("The game opened another tab of its own; I closed it and went back to the game.")
+
+
+async def _played_where_it_waits(page: Any, band: tuple[float, float, float, float], goal: str, url: str) -> dict[str, Any] | None:
+    """What stands still until she acts, played act by act; None where the page's thing goes by itself, or gave her nothing."""
+    from core.language.how_a_game_ended import asks_to_win
+    from core.skills.playing_what_waits import played_as_it_waits
+
+    if not asks_to_win(goal):
+        return None
+    share = max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / _how_many_asked(goal))
+    played: dict[str, Any] | None = await played_as_it_waits(page, band, goal, _the_share_ends(url, share, share), lambda: _from_the_top(page, band))
+    if played is not None:
+        _SHARE_BEGAN.pop(_address(url), None)
+    return played
 
 
 async def _played(page: Any, band: tuple[float, float, float, float], goal: str, url: str,
