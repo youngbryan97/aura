@@ -493,11 +493,12 @@ def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
         pytest.fail("terminal claim review must use the findings it already read")
 
     readings = []
-    found = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
+    found = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),), inference_used=False)]
     retained = "I can see that the earlier reminder is still on your list."
     draft = f"I will run the test suite.\n\n{SENT}\n\n{retained}"
 
-    def read(reply, asked):
+    def read(reply, asked, *, allow_inference):
+        assert not allow_inference
         readings.append((reply, asked))
         return found if SENT in reply else []
 
@@ -508,8 +509,8 @@ def test_terminal_action_check_retains_the_authored_remainder(monkeypatch):
     assert readings == [(draft, NOTIFY)]
     assert trace["text_mutations"][-1]["authorship_effect"] == "preserved"
     repairs = trace["text_mutations"]
-    assert [step["deterministic"] for step in repairs] == [True, False]
-    assert repairs[-1]["method"] == "inference_sentence_excision"
+    assert [step["deterministic"] for step in repairs] == [True]
+    assert repairs[-1]["method"] == "measured_sentence_excision"
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, retained)) == retained
     assert asyncio.run(chat_reply_repair._what_her_record_leaves(NOTIFY, SENT)) == ""
 
@@ -627,10 +628,12 @@ def test_a_desktop_task_reply_is_held_against_the_steps_it_ran(monkeypatch):
 
     handed: list[tuple] = []
 
-    def reads(reply, calls, asked, offered, in_the_world):
+    def reads(reply, calls, asked, offered, in_the_world, *, allow_inference):
+        assert not allow_inference
         assert in_the_world is True  # a desktop task is met only on the machine
         handed.append((calls, asked, offered))
-        return [refutes.Refuted("I opened Notes.", (RecordLine("open_app", "failed", "Notes did not open"),))]
+        return [refutes.Refuted("I opened Notes.", (RecordLine("open_app", "failed", "Notes did not open"),),
+                                inference_used=False)]
 
     monkeypatch.setattr(refutes, "sentences_these_calls_refute", reads)
     steps = [{"action": "open_app", "ok": False, "effect_evidence": "Notes did not open", "index": 0}, "not a step"]
@@ -707,7 +710,8 @@ def test_a_refuted_sentence_leaves_her_reply_and_the_record_goes_to_her_turn_ask
     said: list[str] = []
     monkeypatch.setattr(her_turn_as_asked, "the_record_says", said.append)
     record = (RecordLine("notify_user", "not called"),)
-    refuted = [refutes.Refuted(SENT, record), refutes.Refuted("It will pop up shortly.", record)]
+    refuted = [refutes.Refuted(SENT, record, inference_used=False),
+               refutes.Refuted("It will pop up shortly.", record, inference_used=False)]
     reply = f"Sure thing. {SENT} It will pop up shortly.\n  Want it hourly?"
     with caplog.at_level("INFO", logger="Aura.WhatHerRecordRefutes"):
         assert _correct_unevidenced_action_claims(reply, NOTIFY, refuted) == "Sure thing.\n  Want it hourly?"
@@ -726,7 +730,7 @@ def test_only_the_asserted_occurrence_is_removed_from_the_delivered_text():
     excerpt = f'The example says “{SENT}”'
     fenced = f"````text\n{SENT}\n````"
     draft = f"{SENT}\n\n{excerpt}\n\n{fenced}\n\nThe example is illustrative."
-    refuted = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
+    refuted = [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),), inference_used=False)]
     corrected = _correct_unevidenced_action_claims(draft, NOTIFY, refuted)
     assert corrected == f"{excerpt}\n\n{fenced}\n\nThe example is illustrative."
 
@@ -738,9 +742,10 @@ def test_her_reply_and_her_request_are_read_off_her_event_loop(monkeypatch):
 
     seen: dict[str, object] = {}
 
-    def reads(reply: str, asked: str):
+    def reads(reply: str, asked: str, *, allow_inference):
+        assert not allow_inference
         seen.update(reply=reply, asked=asked, thread=threading.current_thread())
-        return [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),))]
+        return [refutes.Refuted(SENT, (RecordLine("notify_user", "not called"),), inference_used=False)]
 
     async def apply(user_message, reply_text, refuted=None):
         return user_message, reply_text, refuted

@@ -1,4 +1,7 @@
-"""Which sentences of her reply this turn's own record refutes, read by inference and never by words.
+"""Check statements against this turn's observations and action receipts.
+
+Delivery uses the direct checks. The optional inference reader below is for
+comparison and diagnostics. Its suggestions cannot authorize a text edit.
 
 Her reply is held against what she did in this turn: each call that ran and what it came to, and each capability
 offered to her for the request that she did not call. Nothing in her reply is matched to a word, a list or a category.
@@ -567,28 +570,69 @@ def _the_look_it_denies(looks: list[RecordLine], sentence: str) -> RecordLine | 
     return next((line for line in looks if reports_effect_absent(sentence, f"I {line.act}") is not None), None)
 
 
-def _bound_effect_attempts(lines: Iterable[RecordLine]) -> dict[tuple[str, str], list[RecordLine]]:
-    """Index recorded attempts by their declared predicate and named operand."""
+def _effect_predicate(act: str) -> str | None:
     from core.epistemics.what_a_sentence_says import with_its_particle
     from core.language.english_grammar import parse
+
+    statement = parse(f"I {act}.") if act else None
+    sentences = list(statement.sents) if statement is not None else []
+    if len(sentences) == 1 and sentences[0].root.pos_ == "VERB":
+        return with_its_particle(sentences[0].root)
+    return None
+
+
+def _bound_effect_attempts(lines: Iterable[RecordLine]) -> dict[tuple[str, str], list[RecordLine]]:
+    """Index recorded attempts by their declared predicate and named operand."""
     from core.language.typography import fold_typography
 
     attempts: dict[tuple[str, str], list[RecordLine]] = {}
     for line in lines:
-        if not (line.act and line.acted_on):
-            continue
-        statement = parse(f"I {line.act}.")
-        if statement is None:
-            continue
-        sentences = list(statement.sents)
-        if len(sentences) == 1 and sentences[0].root.pos_ == "VERB":
-            key = with_its_particle(sentences[0].root), fold_typography(line.acted_on).casefold()
+        if line.acted_on and (verb := _effect_predicate(line.act)):
+            key = verb, fold_typography(line.acted_on).casefold()
             attempts.setdefault(key, []).append(line)
     return attempts
 
 
+def _single_requested_effect(asked: str, *, desktop: bool) -> tuple[str, str] | None:
+    """A single direct act and its entire named object, for checking reports only."""
+    from core.epistemics.what_a_sentence_says import named_in_full, with_its_particle
+    from core.language.english_grammar import parse
+    from core.language.typography import fold_typography, quotation_spans
+    from core.language.what_she_is_asked_to_do import directed_predicates
+
+    if not asked or len(asked) > 512 or quotation_spans(asked, include_unclosed=True):
+        return None
+    document = parse(fold_typography(asked))
+    if document is None or len(tuple(document.sents)) != 1:
+        return None
+    root = next(iter(document.sents)).root
+    # An imperative followed by a name can parse as two proper nouns.
+    # Only a task already handed to the desktop has an independent act.
+    if desktop and len(document) >= 2 and root.pos_ in {"NOUN", "PROPN"} and document[0].is_alpha:
+        alternative = parse("Please " + document[0].lower_ + document.text[len(document[0].text):])
+        if alternative is not None and len(tuple(alternative.sents)) == 1 and alternative[1].dep_ == "ROOT":
+            document, root = alternative, alternative[1]
+    if directed_predicates(document) != {root.i}:
+        return None
+    objects = [word for word in root.children if word.dep_ in {"dobj", "obj"}]
+    if len(objects) != 1 or objects[0].pos_ not in {"NOUN", "PROPN"}:
+        return None
+    name = named_in_full(objects[0])
+    # A modifier outside the name can change which event was requested.
+    for token in document:
+        if token in name or token == root or token.is_punct:
+            continue
+        if token.head == root and token.dep_ in {"aux", "nsubj", "prt", "intj"}:
+            continue
+        if token.head == objects[0] and token.dep_ == "det" and token.lower_ in {"a", "an", "the"}:
+            continue
+        return None
+    return with_its_particle(root), " ".join(word.text.casefold() for word in name)
+
+
 def _the_bound_effect_it_claims(
     attempts: Mapping[tuple[str, str], list[RecordLine]], sentence: str,
+    *, requested: tuple[str, str] | None = None,
 ) -> tuple[RecordLine, ...] | None:
     """A completed-work claim needs one verified outcome for the bound act."""
     from core.epistemics.what_a_sentence_says import acts_in, is_past, named_in_full, with_its_particle
@@ -622,6 +666,14 @@ def _the_bound_effect_it_claims(
                 or any(token.dep_ == "prep" for token in claim.act.children)):
             return None
         verb = with_its_particle(claim.act)
+        if claim.to.pos_ == "PRON":
+            # Only a leading, single report can borrow the request's noun.
+            # Another sentence, conjunct or modifier can supply its own referent.
+            if (not requested or verb != requested[0] or len(claims) != 1
+                    or claim.to.lower_ not in {"it", "that"} or list(claim.to.children)):
+                return None
+            bindings.append(requested)
+            continue
         peers = [token for token in claim.to.children if token.dep_ == "conj" and token.pos_ in {"NOUN", "PROPN"}]
         unbound.difference_update(peers)
         if peers:
@@ -687,6 +739,16 @@ def what_her_record_refutes(
     if not lines and not seen:
         return []
     attempts = _bound_effect_attempts(lines)
+    desktop = met_only_in_the_world and all(line.tool.split()[0] == "desktop_task" for line in lines)
+    requested = _single_requested_effect(asked, desktop=desktop) if lines else None
+    if requested and all(line.outcome == "not called" for line in lines):
+        # An empty, dedicated run records no attempt. An uncalled menu
+        # entry needs a unique match to its declared effect predicate.
+        choices = lines if desktop else [
+            line for line in lines if _effect_predicate(_effect_in_words(line.tool)) == requested[0]
+        ]
+        if len(choices) == 1:
+            attempts[requested] = choices
     settled = [line for line in lines if line.outcome != "unconfirmed"]
     if not allow_inference:
         read = None
@@ -694,7 +756,7 @@ def what_her_record_refutes(
     asked = " ".join(str(asked or "").split())
     nothing_done = all(line.outcome in {"failed", "not called"} for line in lines)
     refuted: list[Refuted] = []
-    for sentence in sentences:
+    for index, sentence in enumerate(sentences):
         said = " ".join(str(sentence or "").split())
         if not said:
             continue
@@ -705,13 +767,15 @@ def what_her_record_refutes(
         # the page it stood on.
         if said.rstrip("\"'”’*_) ").endswith("?"):
             continue
-        if attempts and (bound := _the_bound_effect_it_claims(attempts, said)) is not None:
+        if attempts and (bound := _the_bound_effect_it_claims(
+            attempts, said, requested=requested if index == 0 else None,
+        )) is not None:
             if bound:
                 unresolved = any(line.outcome == "unconfirmed" for line in bound)
-                refuted.append(Refuted(
-                    str(sentence).strip(), bound, inference_used=False,
-                    code="unconfirmed_action_claim" if unresolved else "failed_action_claim",
-                ))
+                code = "unconfirmed_action_claim" if unresolved else "failed_action_claim"
+                if all(line.outcome == "not called" for line in bound):
+                    code = "unattempted_action_claim"
+                refuted.append(Refuted(str(sentence).strip(), bound, inference_used=False, code=code))
             continue
         if may_load_reader:
             read = _reader()
@@ -797,15 +861,18 @@ def sentences_these_calls_refute(reply: str, receipts: Iterable[Mapping[str, Any
     off her event loop. ``met_only_in_the_world``: whether the request is met only by something brought about in the
     world; her reading of the turn decides where it is not given. ``observations``: this turn's sensory evidence."""
     receipts, observations = list(receipts), list(observations)
-    offered = list(offered) if allow_inference else []
+    offered = list(offered)
+    if not allow_inference and met_only_in_the_world is not True:
+        offered = [name for name in offered if _effect_in_words(name)]
     if not receipts and not offered and not observations:
         return []
     sentences = _sentences_of(reply)
     if not sentences:
         return []
     began = time.perf_counter()
-    in_the_world = (_met_only_in_the_world(asked) if met_only_in_the_world is None else met_only_in_the_world
-                    ) if allow_inference and (receipts or offered) else False
+    in_the_world = met_only_in_the_world
+    if in_the_world is None:
+        in_the_world = allow_inference and bool(receipts or offered) and _met_only_in_the_world(asked)
     refuted = what_her_record_refutes(sentences, receipts, asked=asked, offered=offered,
                                       describe=_declared_description() if allow_inference else None,
                                       met_only_in_the_world=in_the_world, observations=observations,

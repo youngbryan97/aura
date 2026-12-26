@@ -250,23 +250,22 @@ async def _through_the_record(user_message: str, reply_text: Any, refuted: Any =
 
 
 async def _through_the_record_off_the_loop(user_message: str, reply_text: Any) -> Any:
-    """``_through_the_record``, with what her turn's record refutes read first on a thread: the reading runs her
-    parser, her encoder and an inference model, and none of them belongs on her event loop."""
+    """Parse statements and check measured outcomes off the event loop."""
     from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
     refuted = None
     if str(reply_text or "").strip():
         try:
-            refuted = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""))
+            refuted = await asyncio.to_thread(
+                sentences_her_record_refutes, str(reply_text), str(user_message or ""), allow_inference=False,
+            )
         except Exception as exc:  # noqa: BLE001 - a reading that failed says nothing of her reply, whatever a library raised
             record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                                action="her reply went out without being held against her record")
     return await _through_the_record(user_message, reply_text, refuted)
 
 
-async def _what_her_record_leaves(
-    user_message: str, reply_text: Any, trace: Any = None, *, deterministic_only: bool = False,
-) -> Any:
+async def _what_her_record_leaves(user_message: str, reply_text: Any, trace: Any = None) -> Any:
     """Apply the turn's findings to the exact draft presented for delivery."""
     from core.brain.her_turn_as_asked import carry_the_record_to_the_next_turn
     from core.conversation.unbacked_work_claims import unbacked_work_claims
@@ -274,40 +273,32 @@ async def _what_her_record_leaves(
     if not str(reply_text or "").strip():
         return reply_text
     direct = list(await asyncio.to_thread(unbacked_work_claims, str(reply_text), user_message=user_message))
-    inferred = []
     try:
         from core.epistemics.what_her_record_refutes import sentences_her_record_refutes
 
-        options = {"allow_inference": False} if deterministic_only else {}
-        candidates = await asyncio.to_thread(sentences_her_record_refutes, str(reply_text), str(user_message or ""), **options)
-        for candidate in candidates:
-            (inferred if getattr(candidate, "inference_used", False) else direct).append(candidate)
+        candidates = await asyncio.to_thread(
+            sentences_her_record_refutes, str(reply_text), str(user_message or ""), allow_inference=False,
+        )
+        direct.extend(item for item in candidates if not getattr(item, "inference_used", False))
     except Exception as exc:  # noqa: BLE001 - a reading that failed says nothing of her reply, whatever a library raised
         record_degradation("chat.what_her_record_refutes", exc, severity="warning",
                            action="kept the deterministic work-claim check")
-    if not direct and not inferred:
+    if not direct:
         return reply_text
     from .chat_reply_shaping import _append_turn_text_mutation
 
-    checked = reply_text
-    for claims, deterministic in ((direct, True), (inferred, False)):
-        if not claims:
-            continue
-        after = _correct_unevidenced_action_claims(checked, user_message, claims)
-        if checked == after:
-            continue
+    checked = _correct_unevidenced_action_claims(reply_text, user_message, direct)
+    if checked != reply_text:
         _append_turn_text_mutation(
             trace,
             stage="chat.what_her_record_refutes",
-            method="measured_sentence_excision" if deterministic else "inference_sentence_excision",
-            reasons=[getattr(claim, "code", "") or claim.said() for claim in claims],
-            before=checked,
-            after=after,
-            deterministic=deterministic,
+            method="measured_sentence_excision",
+            reasons=[getattr(claim, "code", "") or claim.said() for claim in direct],
+            before=reply_text,
+            after=checked,
+            deterministic=True,
             authorship_effect="preserved",
         )
-        checked = after
-    if checked != reply_text:
         carry_the_record_to_the_next_turn()
     return checked
 

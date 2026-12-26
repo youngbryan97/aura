@@ -181,7 +181,7 @@ async def test_recovery_delivery_checks_current_sensor_evidence_without_using_in
     with bind_turn_evidence_custody(session_id="desktop", turn_id="recovered-vision") as custody:
         assert custody.append_receipt({"tool": "camera", "ok": True})
         assert custody.record_sensory_evidence(observation)
-        assert await _what_her_record_leaves(COLOR, draft, trace, deterministic_only=True) == retained
+        assert await _what_her_record_leaves(COLOR, draft, trace) == retained
         assert trace["text_mutations"][0]["deterministic"] is True
     with bind_turn_evidence_custody(session_id="desktop", turn_id="other-vision"):
-        assert await _what_her_record_leaves(COLOR, draft, deterministic_only=True) == draft
+        assert await _what_her_record_leaves(COLOR, draft) == draft

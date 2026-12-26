@@ -8539,7 +8539,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             # Check the recovered prose before a citation can turn an empty answer into a source line.
             if recovered and not _bind_qualified_recurrent_public_answer(recovery_trace, recovered):
                 recovered = await _what_her_record_leaves(
-                    _semantic_user_message, recovered, recovery_trace, deterministic_only=True,
+                    _semantic_user_message, recovered, recovery_trace,
                 )
             if not str(recovered or "").strip():
                 return None
@@ -8716,7 +8716,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "", the_turn_ended_it(_live_turn_trace),
             )
             salvaged = await _what_her_record_leaves(
-                _semantic_user_message, salvaged, _live_turn_trace, deterministic_only=True,
+                _semantic_user_message, salvaged, _live_turn_trace,
             )
             if salvaged:
                 salvaged, salvage_output_proven = _enforce_main_requested_output_contract(
@@ -10381,7 +10381,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                             "Minimal desktop self-process repair assessment skipped: %s", exc
                         )
             bounded_repair = await _what_her_record_leaves(
-                _semantic_user_message, bounded_repair, _live_turn_trace, deterministic_only=True,
+                _semantic_user_message, bounded_repair, _live_turn_trace,
             )
             if bounded_repair:
                 bounded_repair, bounded_contract_proven = _enforce_main_requested_output_contract(
@@ -10413,7 +10413,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 _live_turn_trace.get("turn_id") or _live_turn_trace.get("idempotency_key") or "",
             )
             salvaged_no_reply = await _what_her_record_leaves(
-                _semantic_user_message, salvaged_no_reply, _live_turn_trace, deterministic_only=True,
+                _semantic_user_message, salvaged_no_reply, _live_turn_trace,
             )
             if salvaged_no_reply:
                 (

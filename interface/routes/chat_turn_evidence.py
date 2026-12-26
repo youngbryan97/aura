@@ -732,11 +732,8 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
     """Take out each sentence of her reply that this turn's own record refutes.
 
     What the record refutes is read before this runs, off her event loop (core/epistemics/what_her_record_refutes.py,
-    through chat_reply_repair._through_the_record_off_the_loop), and handed in as ``refuted``: each sentence held
-    against what she did in the turn by an inference model, never by its words. It replaced a list of the verbs that
-    assert nothing about the world and of the nouns that name something in it, which a sentence missed by being worded
-    otherwise ("I've" and "sent" were added on 16 November 2026 after "I've sent a desktop notification" passed with
-    nothing sent). Nothing read, nothing is taken out.
+    through chat_reply_repair._through_the_record_off_the_loop), and handed in as ``refuted``. Only direct findings
+    may change the reply. An inference reader's suggestion is insufficient even when a caller passes one here.
 
     Nothing is added to her reply in her voice (LIVE 12 November 2026, Bryan: "I cut a sentence short" is a leak). The
     line of the record that refuted a sentence goes to her turn asked again, as a reading
@@ -754,6 +751,8 @@ def _correct_unevidenced_action_claims(reply_text: object, user_message: object 
     removed: list[tuple[int, int]] = []
     said: list[str] = []
     for claim in refuted:
+        if getattr(claim, "inference_used", False):
+            continue
         sentence = str(getattr(claim, "sentence", "") or "")
         if not sentence:
             continue

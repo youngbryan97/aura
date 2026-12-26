@@ -1355,18 +1355,24 @@ after reopening the store.
 · [Registered plans](../tests/test_autonomous_task_engine_runtime.py)
 
 The reduced-model fallback leaves first-person affect and self-description
-to the primary and native evidence paths. The delivery trace records
-inference-assisted excision separately from independently checked edits.
+to the primary and native evidence paths. The chat repair, recovery and
+desktop step checks use direct observations and recomputed results. The
+final edit also refuses an inference reader's suggestion on its own.
 A completed first-person action can now bind to its declared runtime
 predicate and exact operand. For claims with a matching recorded attempt,
 the runtime requires one checked completion. An unconfirmed attempt
 withholds an assertion of completion and preserves the evidence that the
 outcome is still open. A verified attempt for the same operand supports
 completion. The tested cases bypass the entailment reader, including
-when the claim uses passive voice. Inference-assisted excision for other claims
-remains an open F25 authority dependency.
+when the claim uses passive voice. A leading singular pronoun can refer
+to the one object of a complete request. An empty desktop run or a
+unique uncalled effect can withhold a matching completion claim. A
+successful retry changes the result. Other paraphrases, competing
+referents and operations without a declared effect can escape this
+check. These tests cover the delivery boundary in source.
 [Fallback controls](../tests/runtime/test_fallback_ladder_answers.py)
 · [Delivery claim checks](../tests/test_what_her_record_refutes.py)
+· [Requested effects](../tests/test_requested_effect_evidence.py)
 
 Signed revision `25f8fa46d` served each of the Earth–Moon diagrams and a
 scale drawing from supplied dimensions through owner chat with zero model
