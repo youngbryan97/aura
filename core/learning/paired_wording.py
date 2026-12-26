@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, replace
 
 from core.language.action_authority import action_source
 from core.language.quantity_relations import unasserted_observation
@@ -87,6 +88,43 @@ class LearnedWording:
         # Placeholders keep names with words such as "not" out of the frame.
         frame = " ".join(word if word is not None else "label" for word in self.literals)
         _require_assertion(frame)
+
+
+def recheck_wording(
+    forms: tuple[LearnedWording, ...], domains: Mapping[str, Collection[str]],
+    witnesses: list[tuple[tuple[str, ...], str]],
+) -> LearnedWording:
+    """Transfer syntax only, with an independent check of every role in the new vocabulary."""
+    if not 1 <= len(forms) <= 16 or not 1 <= len(witnesses) <= 48 or not 1 <= len(domains) <= 16:
+        raise ValueError("The new account needs bounded forms, roles and witnesses.")
+    if any(not 1 <= len(values) <= 256 for values in domains.values()):
+        raise ValueError("Each role needs its own vocabulary.")
+    names = frozenset(value for values in domains.values() for value in values)
+    expected = []
+    for event, phrase in witnesses:
+        row = dict(zip(domains, event, strict=True))
+        if any(value not in domains[key] for key, value in row.items()):
+            raise ValueError("A witness names an unobserved value.")
+        expected.append((row, phrase))
+    # Identical columns would also agree after swapping their roles.
+    signatures = {tuple(row[key] for row, _ in expected) for key in domains}
+    if len(signatures) != len(domains):
+        raise ValueError("The new witnesses cannot distinguish all roles.")
+    compatible = []
+    for form in forms:
+        if (len(form.bindings) != len(domains) or {key for _, key, _ in form.bindings} != domains.keys()
+                or any(literal in names for literal in form.literals if literal is not None)):
+            continue
+        candidate = replace(form, names=names)
+        try:
+            candidate.require_asserted()
+            if all(candidate.read(phrase) == row for row, phrase in expected):
+                compatible.append(candidate)
+        except ValueError:
+            continue
+    if len(compatible) != 1:
+        raise ValueError("The new observations must confirm one previously checked wording.")
+    return compatible[0]
 
 
 def learn_wording(

@@ -83,7 +83,7 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
                 ):
                     tampered = deepcopy(history)
                     tampered[index][key] = value
-                    assert assess(tampered, words, session) is None
+                    assert assess(tampered, words, session) is None, (index, key)
             if len(history) == 2:
                 assert assess(history[1:], words, session) is None
                 assert assess(history[::-1], words, session) is None
@@ -152,6 +152,49 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert result["status"] == "native_problem_checked" and "2 recurring wordings" in result["response"]
     assert 'An optimal first action is "cut".' in result["response"]
     assert seen == [1, 2, 1, 1, 2, 1, 1]
+
+    from interface.routes import chat_trial_transfer
+    from tests.test_transfer_trial_syntax import new_account
+
+    transfer = chat_trial_transfer.transfer_trials
+    checked_sources = []
+
+    def inspect_transfer(entry, words, session, turn):
+        result = transfer(entry, words, session, turn)
+        if result is not None:
+            checked_sources.append(entry["user"])
+            for key, value in (
+                ("answer_incomplete", True), ("work_notices", ["intervening work"]),
+                ("principal_id", "another owner"), ("answer_provenance", {}),
+                ("user", entry["user"].replace("arm", "swivel")),
+            ):
+                changed = deepcopy(entry)
+                changed[key] = value
+                assert transfer(changed, words, session, turn) is None
+            assert transfer(entry, words, "another-session", turn) is None
+        return result
+
+    monkeypatch.setattr(chat_trial_transfer, "transfer_trials", inspect_transfer)
+    session = uuid4().hex
+    source = report()
+    assert (await ask(source, session))["status"] == "native_problem_checked"
+    final = await ask(new_account(), session)
+    assert final["status"] == "native_problem_checked", final
+    assert "earlier field order" in final["response"] and 'An optimal first action is "ask".' in final["response"]
+
+    session = uuid4().hex
+    assert (await ask(source, session))["status"] == "native_problem_checked"
+    unfinished = new_account().replace(
+        'At “inside” the trial ended.',
+        'At “inside” I could only “confirm”. At “all set” the trial ended.',
+    ).replace('reaching “inside”', 'reaching “all set”')
+    reply = await ask(unfinished, session)
+    assert reply["status"] == "native_problem_unresolved", reply
+    assert "'confirm' at 'inside'" in reply["response"]
+    final = await ask("welp, all set offa inside w/ confirm.", session)
+    assert final["status"] == "native_problem_checked", final
+    assert "earlier field order" in final["response"] and "aura-policy" in final["response"]
+    assert checked_sources == [source, source]
 
 
 @pytest.mark.parametrize("kind", ["observe", "observe_outcome"])

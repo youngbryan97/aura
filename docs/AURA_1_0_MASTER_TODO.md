@@ -158,6 +158,16 @@ The check establishes consistency with those assumptions. It cannot
 verify what happened in the environment.
 [Constraint and replay checks](../tests/test_constrained_wording.py)
 
+A fresh account can reuse the field order from the immediately preceding
+checked trial account in the same conversation. It needs a paired local
+translation that distinguishes each role and a separate record to read.
+The result is checked against the new account's observations and
+inventories. A missing trial can be supplied as a reply, with the checked
+source and delivered question replayed. A change of conversation,
+incomplete delivery or competing fields prevents reuse.
+[Transfer checks](../tests/test_transfer_trial_syntax.py) ·
+[Chat replay](../tests/test_transition_dialogue.py)
+
 The trial reader can group an unquoted name of several words in a
 record or a reply when an independent inventory gives the exact name.
 It preserves the same boundaries while checking paired or reordered

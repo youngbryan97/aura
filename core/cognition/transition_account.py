@@ -89,6 +89,13 @@ def possible_trial_shorthand(text: str) -> bool:
     return not any(mark in bare for mark in ".?!") and len(re.findall(r"\w+", bare)) >= 3
 
 
+def possible_trial_transfer(text: str) -> bool:
+    """Look for a whole trial question with a local paired translation."""
+    if len(text) > 4096 or " (" not in text or ")." not in text or "?" not in text:
+        return False
+    return any(_QUESTION.fullmatch(sentence) for sentence in _sentences(text.strip()))
+
+
 def trial_question(gap: dict[str, Any] | None) -> str:
     if not gap:
         return ""
@@ -145,14 +152,19 @@ def trial_reply(words: str, gap: dict[str, Any] | None) -> str | None:
     return None
 
 
-def learned_trial_reply(words: str, gap: dict[str, Any] | None, original_account: str) -> str | None:
+def learned_trial_reply(
+    words: str, gap: dict[str, Any] | None, original_account: str, *, wording_source: str | None = None,
+) -> str | None:
     """Recover only the new trial answering the last checked observation request."""
     from core.language.action_authority import action_source
 
     if (not gap or gap.get("kind") not in {"observe", "observe_outcome"}
             or not possible_trial_shorthand(words) or not action_source(words).allows(0, len(words))):
         return None
-    decoded = _decode_account(original_account)
+    earlier = _checked_wording(wording_source) if wording_source is not None else None
+    if wording_source is not None and earlier is None:
+        return None
+    decoded = _decode_account(original_account, earlier=earlier)
     if decoded is None or (wording := decoded[2]) is None:
         return None
     phrase = words.strip().removesuffix(".")
@@ -167,7 +179,7 @@ def learned_trial_reply(words: str, gap: dict[str, Any] | None, original_account
     sentence = phrase + "."
     if possible_trial_reply(sentence):
         return None
-    replay = _decode_account(original_account + " " + sentence)
+    replay = _decode_account(original_account + " " + sentence, earlier=earlier)
     if (replay is None or replay[2] != wording
             or replay[0].observations != [*decoded[0].observations, event]):
         return None
@@ -178,6 +190,7 @@ class TransitionAccount(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     text: str = Field(min_length=1, max_length=4096)
+    wording_source: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 def transition_account_source(text: str) -> dict[str, str] | None:
@@ -226,7 +239,7 @@ def _logged_wording(
 
 
 def _read_trials(
-    sentences: tuple[str, ...], *, start: str, goal: str,
+    sentences: tuple[str, ...], *, start: str, goal: str, earlier: TrialReading | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     from core.learning.paired_wording import learn_wording
 
@@ -276,7 +289,32 @@ def _read_trials(
             unknown.append(sentence[:-1])
         else:
             return None
-    if examples or unknown:
+    if earlier is not None:
+        # The earlier account provides syntax alone. Require an independent
+        # local translation and at least one additional record to read.
+        if log or not 1 <= len(examples) < 3 or not unknown:
+            return None
+        from core.learning.constrained_wording import RecordWordings
+        from core.learning.paired_wording import recheck_wording
+
+        available = {(item.state, action) for item in inventories for action in item.actions}
+        sources = {item.state for item in inventories}
+        labels = sources | stopped
+        if start not in labels or not names <= labels or sources & stopped:
+            return None
+        forms = earlier.forms if isinstance(earlier, RecordWordings) else (earlier,)
+        domains = {"before": sources, "action": {a for _, a in available}, "after": labels}
+        wording = recheck_wording(forms, domains, examples)
+        fresh = [TransitionObservation.model_validate(wording.read(phrase)) for phrase in unknown]
+        if not any(trial not in observed for trial in fresh):
+            return None
+        observed.extend(fresh)
+        if any((row.before, row.action) not in available or row.after not in labels for row in observed):
+            return None
+        order = ", ".join(role for _, role, _ in wording.bindings)
+        explanation = (f"I checked the earlier field order ({order}) against the new paired evidence. "
+                       "I used only this account's controls and observations for the policy. ")
+    elif examples or unknown:
         controls = {item for reading in inventories for item in reading.actions}
         controls.update(trial.action for trial in observed)
         if log:
@@ -350,12 +388,30 @@ def read_transition_account(text: str) -> dict[str, Any] | None:
     return parsed[0].model_dump(mode="json") if parsed else None
 
 
-def decode_account(text: str) -> tuple[FiniteTraceSpec, str] | None:
-    parsed = _decode_account(text)
+def decode_account(text: str, *, wording_source: str | None = None) -> tuple[FiniteTraceSpec, str] | None:
+    earlier = _checked_wording(wording_source) if wording_source is not None else None
+    if wording_source is not None and earlier is None:
+        return None
+    parsed = _decode_account(text, earlier=earlier)
     return (parsed[0], parsed[1]) if parsed else None
 
 
-def _decode_account(text: str) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
+def _checked_wording(text: str) -> TrialReading | None:
+    from core.cognition.finite_trace_model import learn_finite_trace
+
+    source = _decode_account(text)
+    if source is None or source[2] is None:
+        return None
+    try:
+        proof = learn_finite_trace(source[0], retain_outcomes=False)
+    except ValueError:
+        return None
+    return source[2] if proof.get("status") == "proved" else None
+
+
+def _decode_account(
+    text: str, *, earlier: TrialReading | None = None,
+) -> tuple[FiniteTraceSpec, str, TrialReading | None] | None:
     if len(text) > 4096 or text.count('"') + text.count("“") < 8 or "?" not in text:
         return None
     sentences = _sentences(text.strip())
@@ -369,7 +425,7 @@ def _decode_account(text: str) -> tuple[FiniteTraceSpec, str, TrialReading | Non
     try:
         return _read_trials(
             sentences[:index] + sentences[index + 1:],
-            start=_label(question["start"]), goal=_label(question["goal"]),
+            start=_label(question["start"]), goal=_label(question["goal"]), earlier=earlier,
         )
     except ValueError:
         return None
