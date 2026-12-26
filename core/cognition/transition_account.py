@@ -407,9 +407,11 @@ def _read_trials(
         available = {(item.state, action) for item in inventories for action in item.actions}
         sources = {item.state for item in inventories}
         labels = sources | stopped
-        if start not in labels or not names <= labels or sources & stopped:
+        if start not in labels or sources & stopped:
             return None
         forms = earlier.forms if isinstance(earlier, RecordWordings) else (earlier,)
+        # A full report can reveal a destination whose controls are still
+        # unknown. Only inventoried labels can ground a translation or shorthand.
         domains = {"before": sources, "action": {a for _, a in available}, "after": labels}
         wording = recheck_record_wordings(forms, domains, examples)
         remaining = set(wording.forms)
@@ -421,7 +423,7 @@ def _read_trials(
             observed.append(trial)
         if remaining:
             return None
-        if any((row.before, row.action) not in available or row.after not in labels for row in observed):
+        if any((row.before, row.action) not in available for row in observed):
             return None
         order = " / ".join(", ".join(role for _, role, _ in form.bindings) for form in wording.forms)
         noun = "order" if len(wording.forms) == 1 else "orders"

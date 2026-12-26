@@ -230,6 +230,15 @@ counterexample can reverse the guarantee. The reference grants no
 authority to operate the controls.
 [Owner chat and altered source checks](../tests/test_kept_trial_chat.py)
 
+When a later account has gaps, each answer reopens the selected
+source under the same owner and rechecks the intervening exchanges.
+A full observation can reveal a new destination. Aura then asks which
+controls were available there. A shortened report still needs labels
+grounded in the new task. A chat test follows an unfamiliar destination
+through a control inventory and a further trial to a four-action policy.
+The receiving session retains up to four exchanges for clarification.
+[Destination checks](../tests/test_transition_dialogue.py)
+
 In a continuous run the first complete observation can supply the
 starting point for the next shortened record. The reader uses two
 entries to identify a unique field order and checks a third separately.

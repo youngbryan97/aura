@@ -425,9 +425,11 @@ def _continued_trials(
     )
     from core.conversation.rolling_dialogue import MAX_PAIRS
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from interface.routes.chat_observed_procedure import read_procedure_request
     from interface.routes.chat_trial_transfer import (
         checked_trial_wording_source,
         clarified_trial_source,
+        replay_kept_trial_input,
         replay_trial_input,
         trial_wording_reference,
     )
@@ -440,6 +442,9 @@ def _continued_trials(
         if not isinstance(prior, dict) or not isinstance(text := prior.get("user"), str) or len(text) > 4096:
             return None
         chain.append(prior)
+        if (application := read_procedure_request(text)) is not None:
+            # An explicit selection cannot borrow a different report from the previous turn.
+            break
         if transition_account_source(text) is not None:
             break
         if possible_trial_transfer(text):
@@ -461,6 +466,8 @@ def _continued_trials(
     if not _admit_measurements(exchanges, chain, [True] * len(chain), session, answering_turn):
         return None
 
+    if application is not None:
+        return replay_kept_trial_input(chain, said, session, application)
     result = replay_trial_input(chain, said, wording_source)
     if result is None:
         return None
@@ -514,7 +521,11 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
             read_input_revision,
         )
         from core.cognition.predicate_reading import clarified_predicate, possible_clarification
-        from core.cognition.transition_account import possible_trial_reply, possible_trial_shorthand, possible_trial_transfer
+        from core.cognition.transition_account import (
+            possible_trial_reply,
+            possible_trial_shorthand,
+            possible_trial_transfer,
+        )
         from core.conversation.turn_evidence_custody import current_turn_evidence_custody
         from core.learning.prose_observations import reported_value
         from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges

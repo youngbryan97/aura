@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from interface.routes.chat_http_shapes import OperationOutput
+    from interface.routes.chat_observed_procedure import ProcedureRequest
 
 
 def checked_trial_wording_source(chain: list[dict[str, Any]], session: str, turn: str) -> str | None:
@@ -57,7 +58,9 @@ def transfer_trials(entry: dict[str, Any], said: str, session: str, turn: str) -
     return None
 
 
-def replay_trial_input(chain: list[dict[str, Any]], said: str, wording_source: str | None = None) -> str | None:
+def replay_trial_input(
+    chain: list[dict[str, Any]], said: str, wording_source: str | None = None, *, applied_to: str | None = None,
+) -> str | None:
     """Rebuild the original input from an already admitted series of questions and replies."""
     from hashlib import sha256
 
@@ -65,7 +68,7 @@ def replay_trial_input(chain: list[dict[str, Any]], said: str, wording_source: s
     from core.cognition.transition_account import learned_trial_reply, trial_reply, with_trial_reply
     from core.cognition.worked_apart import settle_transition_account
 
-    combined = chain[0]["user"]
+    combined = chain[0]["user"] if applied_to is None else applied_to
     for prior, reply in zip(chain, [item["user"] for item in chain[1:]] + [said], strict=True):
         inputs = {"text": combined}
         if wording_source is not None:
@@ -96,7 +99,10 @@ def clarified_trial_source(
     """Recover a checked account assembled over several turns without skipping an exchange."""
     from core.cognition.transition_account import transition_account_source
     from core.conversation.rolling_dialogue import MAX_PAIRS
-    from interface.routes.chat_floor_analysis import _admit_measurements, _checked_observation_source
+    from interface.routes.chat_floor_analysis import (
+        _admit_measurements,
+        _checked_observation_source,
+    )
 
     last = len(exchanges) - 1 - following
     if last < 1 or following < 0 or not isinstance(source := exchanges[last], dict):
@@ -140,6 +146,43 @@ def _report_id(owner: str, source: str, origin: str) -> str:
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     return canonical_request_hash({"owner": owner, "trial_report": source, "origin": origin, "version": 1})
+
+
+def _trial_report_source(record: dict[str, Any], owner: str, reference: str) -> str | None:
+    source, origin = record.get("text"), record.get("origin")
+    if (record.get("schema") != "aura.trial_report.v1" or not isinstance(source, str) or len(source) > 4096
+            or not isinstance(origin, str) or len(origin) != 64 or record.get("receipt_sha256") != reference
+            or _report_id(owner, source, origin) != reference):
+        return None
+    return source
+
+
+def replay_kept_trial_input(
+    chain: list[dict[str, Any]], said: str, session: str, application: ProcedureRequest,
+) -> tuple[str, str] | None:
+    """Reopen the owner's selection after admission of every unresolved exchange."""
+    from sqlite3 import Error as SqliteError
+
+    from core.conversation.our_shared_past import current_shared_past_scope
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+    from interface.routes.chat_inquiry_clarification import _active_owner
+    from interface.routes.chat_observed_procedure import _key, _memory
+
+    scope = current_shared_past_scope()
+    reference = application.reference
+    if (not reference or not _active_owner(said) or scope is None or scope.session_id != session
+            or any(entry.get("session_id") != session for entry in chain)):
+        return None
+    owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    try:
+        record = _memory().get(_key(owner, reference))
+    except (OSError, SqliteError):
+        return None
+    if not record or not (source := _trial_report_source(record, owner, reference)):
+        return None
+    # Replay the target account. Keep the command and its exact reference in the dialogue binding.
+    result = replay_trial_input(chain, said, source, applied_to=application.source)
+    return (result, trial_wording_reference(chain, session)) if result else None
 
 
 async def keep_previous_account(owner: str, session: str, said: str) -> OperationOutput:
@@ -200,10 +243,8 @@ async def apply_trial_report(record: dict[str, Any], owner: str, reference: str,
     from interface.routes.chat_floor_analysis import _work_observed_native_problem
     from interface.routes.chat_observed_procedure import _open
 
-    source, origin = record.get("text"), record.get("origin")
-    if (not isinstance(source, str) or len(source) > 4096 or not isinstance(origin, str)
-            or len(origin) != 64 or record.get("receipt_sha256") != reference
-            or _report_id(owner, source, origin) != reference):
+    source = _trial_report_source(record, owner, reference)
+    if not source:
         return _open("I couldn't verify this trial report for your account.")
     try:
         notation = await run_interactive_cpu(transferred_trial_notation, text, source, timeout_s=1.5)

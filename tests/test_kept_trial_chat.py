@@ -13,8 +13,8 @@ from tests.test_constrained_wording import report
 from tests.test_transfer_trial_syntax import new_account
 
 
-@pytest.mark.asyncio
-async def test_reopen_a_learned_field_order_in_another_session(tmp_path, monkeypatch):
+@pytest.fixture
+def ask_trial(tmp_path, monkeypatch):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from interface.routes import chat
@@ -33,6 +33,12 @@ async def test_reopen_a_learned_field_order_in_another_session(tmp_path, monkeyp
         assert answer["live_turn_contract"]["model_generation_used"] is False, answer
         return answer
 
+    return ask
+
+
+@pytest.mark.asyncio
+async def test_reopen_a_learned_field_order_in_another_session(tmp_path, ask_trial):
+    ask = ask_trial
     here = uuid4().hex
     assert (await ask(report(), here))["status"] == "native_problem_checked"
     assert (await ask("Keep that trial account.", uuid4().hex))["status"] == "native_problem_unresolved"
@@ -59,11 +65,84 @@ async def test_reopen_a_learned_field_order_in_another_session(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_reply_to_a_kept_account_rechecks_the_application_and_each_new_question(ask_trial, monkeypatch):
+    from interface.routes import chat_floor_analysis as route
+    from tests.test_mixed_trial_transfer import accounts
+
+    source, target = accounts()
+    first, second = uuid4().hex, uuid4().hex
+    assert (await ask_trial(source, first))["status"] == "native_problem_checked"
+    kept = await ask_trial("Keep that trial account.", first)
+    ref = re.search(r"\b[0-9a-f]{64}\b", kept["response"])[0]
+    target = target.replace(
+        'At “boxed” the trial ended.',
+        'At “boxed” I could only “dispatch”. At “dock” I could only “weigh”. '
+        'At “cleared” the trial ended. At “held” the trial ended.',
+    ).replace('reaching “boxed”', 'reaching “cleared”')
+    command = f"Apply the kept procedure `{ref}` to\n{target}"
+    pending = await ask_trial(command, second)
+    assert pending["status"] == "native_problem_unresolved" and "'dispatch' at 'boxed'" in pending["response"]
+    read = route._continued_trials
+    lengths = []
+
+    def check(history, words, session):
+        result = read(history, words, session)
+        assert result is not None
+        inputs = json.loads(result[0])["inputs"]
+        assert inputs["wording_source"] == source and inputs["text"].startswith(target)
+        assert read(history, words, first) is None
+        assert read(history, "idk weigh / boxed / dock.", session) is None
+        assert read(history, "idk dispatch / boxed / pinned.", session) is None
+        if len(history) > 1:
+            assert read(history[1:], words, session) is None
+            assert read(history[::-1], words, session) is None
+        for index in range(len(history)):
+            for field, value in (("answer_provenance", {}), ("measurement_problem_sha256", "a" * 64),
+                                 ("principal_id", "other"), ("work_notices", ["other"]), ("aura", "Which state?")):
+                edited = history.copy()
+                edited[index] = {**edited[index], field: value}
+                assert read(edited, words, session) is None, (index, field)
+        with monkeypatch.context() as patch:
+            patch.setattr(procedures, "_memory", lambda: SimpleNamespace(get=lambda key: None))
+            assert read(history, words, session) is None
+        lengths.append(len(history))
+        return result
+
+    monkeypatch.setattr(route, "_continued_trials", check)
+    following = await ask_trial("idk dispatch / boxed / dock.", second)
+    assert following["status"] == "native_problem_unresolved" and "'weigh' at 'dock'" in following["response"]
+    final = await ask_trial("I reached “held”.", second)
+    assert final["status"] == "native_problem_checked" and "No policy guarantees" in final["response"]
+    assert lengths == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_kept_wording_can_follow_an_unseen_destination_in_the_new_session(ask_trial):
+    first, second = uuid4().hex, uuid4().hex
+    await ask_trial(report(), first)
+    kept = await ask_trial("Keep that trial account.", first)
+    reference = re.search(r"\b[0-9a-f]{64}\b", kept["response"])[0]
+    target = new_account().replace(
+        'At “inside” the trial ended.',
+        'At “inside” I could only “submit”. At “issued” the trial ended.',
+    ).replace('reaching “inside”', 'reaching “issued”')
+    prompt = await ask_trial(f"Apply procedure {reference} to {target}", second)
+    assert "'submit' at 'inside'" in prompt["response"]
+    follow_up = await ask_trial("I reached “review”.", second)
+    assert "Which controls were available at 'review'" in follow_up["response"]
+    missing = await ask_trial("Only “approve”.", second)
+    assert "'approve' at 'review'" in missing["response"]
+    final = await ask_trial("welp, issued offa review w/ approve.", second)
+    assert final["status"] == "native_problem_checked", final
+    assert "in 4 actions" in final["response"]
+
+
+@pytest.mark.asyncio
 async def test_storage_cannot_substitute_another_admissible_field_order():
     from interface.routes.chat_trial_transfer import _report_id, apply_trial_report
 
     owner, origin = uuid4().hex, "3" * 64
     ref = _report_id(owner, report(), origin)
-    record = {"receipt_sha256": ref, "text": report((0, 1, 2)), "origin": origin}
+    record = {"schema": "aura.trial_report.v1", "receipt_sha256": ref, "text": report((0, 1, 2)), "origin": origin}
     result = await apply_trial_report(record, owner, ref, new_account((0, 1, 2)), "a" * 64)
     assert not result.complete and not result.computation_evidence

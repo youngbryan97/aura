@@ -1,6 +1,7 @@
 """The checked finite policy reaches chat without asking a generator."""
 
 import json
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -198,10 +199,24 @@ async def test_a_plain_chat_request_returns_policy_and_open_observations(tmp_pat
     assert "earlier field order" in final["response"] and "aura-policy" in final["response"]
     assert checked_sources == [source, source]
 
-    from tests.test_continuous_trial_wording import account as record_log, entry
+    session = uuid4().hex
+    assert (await ask(source, session))["status"] == "native_problem_checked"
+    assert "'confirm' at 'inside'" in (await ask(unfinished, session))["response"]
+    inventory = await ask("I reached “inspection”.", session)
+    assert inventory["status"] == "native_problem_unresolved", inventory
+    assert "Which controls were available at 'inspection'" in inventory["response"]
+    next_trial = await ask("Only “approve”.", session)
+    assert next_trial["status"] == "native_problem_unresolved", next_trial
+    assert "Which state did you reach when you tried 'approve' at 'inspection'?" in next_trial["response"]
+    complete = await ask("welp, all set offa inspection w/ approve.", session)
+    assert complete["status"] == "native_problem_checked", complete
+    assert "earlier field order" in complete["response"] and "in 4 actions" in complete["response"]
+
+    from tests.test_continuous_trial_wording import account as record_log
+    from tests.test_continuous_trial_wording import entry
 
     states = ("fresh copy", "fixed", "packed", "issued")
-    records = [entry(a, b, (2, 0, 1)) for a, b in zip(states, states[1:])]
+    records = [entry(a, b, (2, 0, 1)) for a, b in pairwise(states)]
     session = uuid4().hex
     question = await ask(record_log(states, records, "My trial log:"), session)
     assert question["status"] == "native_problem_unresolved", question
@@ -266,3 +281,27 @@ def test_learned_trial_reply_uses_the_requested_source_and_action(kind):
     assert answer == SHORTHAND_ANSWER
     assert learned_trial_reply(SHORTHAND_ANSWER, gap, ACCOUNT) is None
     assert learned_trial_reply(SHORTHAND_ANSWER, gap | {"kind": "observe_actions"}, SHORTHAND_ACCOUNT) is None
+
+
+def test_a_new_destination_in_a_report_cannot_supply_a_label_for_transferred_shorthand():
+    from core.cognition.transition_account import decode_account, learned_trial_reply
+    from core.cognition.worked_apart import settle_transition_account
+    from tests.test_constrained_wording import report
+    from tests.test_transfer_trial_syntax import new_account
+
+    source = report()
+    target = new_account().replace('only “ask”', 'only “ask” or “wait”')
+    gap = settle_transition_account({"text": target, "wording_source": source})[3]["next_observation"]
+    short = "welp, lobby offa front desk w/ wait."
+    assert learned_trial_reply(short, gap, target, wording_source=source) is None
+    arrival = ' At “front desk” I tried “wait” and reached “lobby”.'
+    expanded = target + arrival
+    receipt = settle_transition_account({"text": expanded, "wording_source": source})[3]
+    assert receipt["status"] == "unresolved" and receipt["missing_action_inventories"] == ["lobby"]
+    assert decode_account(expanded + " " + short, wording_source=source) is None
+    paired = expanded.removesuffix(".") + f" ({short.removesuffix('.')})."
+    assert decode_account(paired, wording_source=source) is None
+    wrong_action = target + arrival.replace("“wait”", "“check in”")
+    assert decode_account(wrong_action, wording_source=source) is None
+    stopped = expanded + ' At “lobby” the trial ended.'
+    assert settle_transition_account({"text": stopped, "wording_source": source})[3]["status"] == "proved"
