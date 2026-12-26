@@ -58,6 +58,24 @@ def test_a_press_that_changes_what_is_pressed_sends_nothing():
     assert sending.sent == []
 
 
+def _bar(knob):
+    """A rail drawn in one colour, one square wide, with a knob of one square on it and a button at either end."""
+    picture = np.zeros((16, 16), int)
+    picture[5, 1:9], picture[5, [0, 9]], picture[5, knob] = 3, 6, 9
+    return picture
+
+
+@pytest.mark.parametrize("knob", [3, 4, 5, 7])
+def test_a_knob_is_what_was_sent_wherever_on_its_rail_it_stood(knob):
+    """From the middle, as much of the rail lies on the one side before the step as on the other after it, and seems to have gone there."""
+    sending = Sending()
+    for across, step in ((0, -1), (9, 1)):
+        before, after = _bar(knob), _bar(knob + step)
+        sending.pressed((5, across), before, after, what_changed(before, after))
+        knob += step
+    assert [(one.at, sorted(one.by.values())) for one in sending.sent] == [((5, knob), [(0, -1), (0, 1)])]
+
+
 # Pieces a press turns
 
 def _lamps(lit):

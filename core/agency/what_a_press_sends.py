@@ -10,14 +10,14 @@ Nothing here knows a game.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import Place, Shape
-from core.perception.a_picture_that_waits import Change, Patch, patches
+from core.perception.a_picture_that_waits import Change, Patch, Together, patches
 
 __all__ = ["Sending"]
 
@@ -83,9 +83,10 @@ class Sending:
             return
         button = on.kind, (on.top, on.left)
         self.pressed_here.add(button)
-        if len(change.went) != 1 or not (after[on.places] == on.colour).all():
+        went = _without_what_was_gone_over(change.went)
+        if len(went) != 1 or not (after[on.places] == on.colour).all():
             return
-        thing = change.went[0]
+        thing = went[0]
         if len(thing.drawn) > LARGEST * before.size or at in thing.drawn:
             return
         shape, was = Shape.of(thing.drawn)
@@ -166,6 +167,14 @@ class Sending:
                     times = round(many)
                     yield (one.at[0] + times * step[0], one.at[1] + times * step[1]), [where] * times
                     break
+
+
+def _without_what_was_gone_over(went: Sequence[Together]) -> list[Together]:
+    """What went, without the rails. A knob in the middle of its rail has as much of it on the one side before a step as on the other after it,
+    and that much seems to have gone the other way. The two have then traded places, and the smaller is the one that went."""
+    lay = [(set(one.drawn), {(down + one.by[0], across + one.by[1]) for down, across in one.drawn}) for one in went]
+    return [one for one, (was, now) in zip(went, lay, strict=True)
+            if not any(len(small_was) < len(was) and small_was <= now and small_now <= was for small_was, small_now in lay)]
 
 
 def _piece_at(picture: np.ndarray, at: Place) -> Patch | None:
