@@ -405,7 +405,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             # She has been carried over every place on the way there.
             passed = was
             while passed != self.at:
-                passed = passed[0] + way[0], passed[1] + way[1]
+                left = self.at[0] - passed[0], self.at[1] - passed[1]
+                # The last of it may be less than a whole step, where something stopped her.
+                passed = (passed[0] + way[0], passed[1] + way[1]) if abs(way[0]) <= abs(left[0]) and abs(way[1]) <= abs(left[1]) else self.at
                 self.came_onto[passed, key] = how_it_looks(shown, looked, passed, self.counts)
                 self.rules.deadly -= self._under_her(passed)
         if self.rules.bears.way is None and not through:

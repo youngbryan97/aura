@@ -407,6 +407,7 @@ class BringsAbout(BringsThingsThere):
             self.begun_again += 1
             self.why = "too little is left to make what is wanted of it"
             return Act("restart")
+        asked: Counter[Place] = Counter()
         while self.presses:
             found = self.pressing.next(self.picture, self.ground, self.counts)
             if self.pressing.filled:
@@ -421,5 +422,8 @@ class BringsAbout(BringsThingsThere):
             if (here, Act("press", found[0])) not in self.this_time and not self._does_nothing(Act("press", found[0])):
                 self.why = found[1]
                 return Act("press", found[0])
+            asked[found[0]] += 1
+            if asked[found[0]] > OFTEN:
+                return None
             self.pressing.let_be()
         return None
