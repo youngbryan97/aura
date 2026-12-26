@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from core.agency.task_result_bindings import registered_result_input, registered_result_port
-from core.cognition.described_operation import _intent, registered_description_contract
+from core.cognition.described_operation import _NEXT, _intent, registered_description_contract
 from core.cognition.explicit_role_addresses import noun_phrase_role
 from core.cognition.invoking_herself import _validated_skill_arguments, result_form_of
 from core.cognition.operation_requests import (
@@ -56,6 +56,7 @@ def _identity(name: str, registration: Any, arguments: dict[str, Any], words: st
 
 
 def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
+    """Take out only complete references, leaving all literal clauses for the ordinary reader."""
     scope = action_source(part)
     if not scope.allows(0, len(part)):
         raise ValueError("This clause does not direct a computation.")
@@ -63,19 +64,30 @@ def _split(part: str, index: int) -> tuple[str, dict[str, int]] | None:
                if all(match.end() <= a or b <= match.start() for a, b in scope.quoted)]
     if not matches:
         return None
+    if len(matches) > 12:
+        raise ValueError("A computation cannot have more links than documented inputs.")
     links = {}
+    kept = []
+    cursor = 0
     for i, match in enumerate(matches):
         prior = (match["prior"] or "").casefold()
         ordinal = (int(match["number"]) if match["number"] else
                    index if prior == "previous" else two_digit_ordinal(prior))
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(part)
-        label = part[match.end():end].strip().removesuffix(".")
+        limit = matches[i + 1].start() if i + 1 < len(matches) else len(part)
+        separator = _NEXT.search(part, match.end(), limit)
+        end = separator.start() if separator else limit
+        label = part[match.end():end].strip()
+        if end == len(part):
+            label = label.removesuffix(".")
         role = noun_phrase_role(label)
         if (not ordinal or not 1 <= ordinal <= index or not role or role in links
                 or not re.fullmatch(r"[\w ’'-]+", label)):
             raise ValueError("A link needs one earlier result and one declared input role.")
         links[role] = ordinal - 1
-    return part[:matches[0].start()].strip(), links
+        kept.append(part[cursor:match.start()])
+        cursor = end
+    kept.append(part[cursor:])
+    return "".join(kept).strip(), links
 
 
 def references_result(text: str) -> bool:

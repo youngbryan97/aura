@@ -35,6 +35,7 @@ class Measure(BaseSkill):
 STATEMENT = Measure.description
 REQUEST = "Compute a load index using crate readings [29, 8, 5] and a scale offset of 7."
 TYPE_DESCRIPTION = "Compute a load index. It takes a list of integers for the crate readings and an integer for the scale offset."
+BOUNDED = "Compute a load index. It takes an integer from 0 to 200 for the scale offset. Uses a list of 1 to 6 integers for the crate readings."
 
 
 def registration(description=STATEMENT, form=Inputs):
@@ -311,6 +312,7 @@ def test_a_boolean_choice_can_supply_a_registered_request_or_a_pending_reply():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("wording", "revision"), [
     (REQUEST, REQUEST.replace("7.", "8.")),
+    (REQUEST.replace("using", "using the"), REQUEST.replace("using", "using the").replace("7.", "8.")),
     ("Compute a load index with crate readings twenty-nine, eight and five and a scale offset of seven.",
      "Compute a load index with crate readings twenty-nine, eight and four and a scale offset of seven."),
     (REQUEST.replace("using", "with"), REQUEST.replace("using", "with").replace("7.", "8.")),
@@ -340,7 +342,8 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
     calls = []
 
     class Installed(Measure):
-        description = TYPE_DESCRIPTION if wording.startswith("Compute a load index with") else STATEMENT
+        description = (BOUNDED if "using the" in wording else
+                       TYPE_DESCRIPTION if wording.startswith("Compute a load index with") else STATEMENT)
 
         async def execute(self, params, context):
             calls.append(self.given(params))

@@ -58,6 +58,40 @@ def catalog(*classes):
 
 PAIR = REQUEST + " Then compute a parcel tally with a group count of 3 and the previous result as the base reading."
 JOIN = PAIR + " Then compute a parcel tally with the first result as the base reading and the second result as the group count."
+LINK_FIRST = PAIR.replace("a group count of 3 and the previous result as the base reading",
+                          "the previous result as the base reading and a group count of 3")
+
+
+@pytest.mark.parametrize("divider", [" and ", ", using ", " with "])
+def test_literal_after_link_is_bound_by_its_owner_and_the_same_documented_schema(divider):
+    words = LINK_FIRST.replace(" and a group count", divider + "a group count")
+    clauses = operation_clauses(words)
+    first, step = linked_computations(clauses, catalog())
+    assert first.arguments == {"z1": 7, "y0": [29, 8, 5]}
+    assert step.inputs == (("p", 0, "value"),)
+    assert step.arguments == {"q": 3}
+    assert resolve_computation(step, clauses.parts[1], [{"value": 22}]).arguments == {"p": 22, "q": 3}
+
+
+@pytest.mark.parametrize("tail", [
+    " or a group count of 3.", " and a base reading of 3.", " and a group count of 3 unless disabled.",
+    " and a group count of 3 and a group count of 6.", " and 3.", " and a group count of about 3.",
+    " and the previous result as the base reading and a group count of 3.",
+    " and a group count of 3 and the previous result as the group count.",
+])
+def test_bad_literal_or_duplicate_role_after_link_cannot_disappear(tail):
+    clauses = operation_clauses(LINK_FIRST.removesuffix(" and a group count of 3.") + tail)
+    assert not clauses or not linked_computations(clauses, catalog())
+
+
+@pytest.mark.asyncio
+async def test_link_before_literal_reaches_the_governed_consumer(installed):
+    request, calls, _ = installed
+    content, _ = await request(LINK_FIRST)
+    assert content["status"] == "bound_operation_group_observed"
+    assert calls == [{"y0": [29, 8, 5], "z1": 7}, {"p": 22, "q": 3}]
+    assert content["response"].endswith("66")
+    assert content["live_turn_contract"]["model_generation_used"] is False
 
 
 def test_three_step_join():

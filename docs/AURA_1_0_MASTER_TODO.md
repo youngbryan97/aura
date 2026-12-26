@@ -407,6 +407,24 @@ and a clarification must reproduce the supplied JSON values after
 validation. Duplicate keys, nonfinite numbers and altered nested
 values leave the request open.
 
+### December 26 unfamiliar inputs with matching types
+
+Two integer fields can have different allowed ranges. A registered
+pure calculation can now identify them by those limits even if both
+user values fit both fields. The same check distinguishes lengths
+of lists. Aura checks a single assignment across all the documented
+inputs before reading any user values. Neither endpoint supplies an
+argument. Missing values still need an answer from the owner.
+
+The tests permute the three field definitions and three role
+descriptions independently. They also cover conflicting limits,
+ambiguous matches, and revised inputs after an approval. A reference
+to a verified prior result can precede or follow a literal in a later
+calculation. These development tests do not give a new blind rate.
+[Input ranges](../tests/test_described_input_domains.py) ·
+[Approval](../tests/test_documented_input_definitions.py) ·
+[Calculation order](../tests/test_documented_composition.py)
+
 ### December 24 body measurements
 
 The heartbeat reads CPU and memory pressure from the timestamped body
