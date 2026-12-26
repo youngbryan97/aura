@@ -46,6 +46,7 @@ from core.runtime.cpu_sampler import yielding_cpu_seconds as _yielding_cpu_secon
 from core.runtime.lockdep import LockRank, checked_lock
 from core.runtime.process_footprint import darwin_phys_footprint_bytes
 from core.runtime.walks_on_one_thread import done_by_the_walker
+from core.runtime.when_a_process_began import when_it_began
 
 #: Debug only, and it exists because this module reports a NUMBER for every
 #: field it cannot read. A process that will not say how much CPU it is using
@@ -717,7 +718,7 @@ class HostResourceObserver:
             with process.oneshot():
                 pid = int(process.pid)
                 ppid = int(process.ppid())
-                create_time = float(process.create_time())
+                create_time = when_it_began(process)
                 status = str(process.status())
                 name = str(process.name() or "")
                 cmdline = tuple(str(part) for part in (process.cmdline() or ()))
@@ -840,7 +841,7 @@ class HostResourceObserver:
             with process.oneshot():
                 pid = int(process.pid)
                 ppid = int(process.ppid())
-                create_time = float(process.create_time())
+                create_time = when_it_began(process)
                 status = str(process.status())
         except (psutil.Error, OSError, RuntimeError, SystemError, TypeError, ValueError) as exc:
             logger.debug("Process handle unreadable, reporting no lightweight observation: %s", exc)

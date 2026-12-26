@@ -18,6 +18,7 @@ import psutil
 from core.runtime import work_somebody_asked_for
 from core.runtime.lockdep import LockRank, checked_lock, get_validator
 from core.runtime.walks_on_one_thread import done_by_the_walker
+from core.runtime.when_a_process_began import when_it_began
 
 logger = logging.getLogger("Runtime.ResourceObservation")
 
@@ -121,7 +122,7 @@ def _asked_seconds_since_last_scan() -> float:
             with process.oneshot():
                 if process.nice() > mine:
                     continue
-                key, spent = (process.pid, process.create_time()), process.cpu_times()
+                key, spent = (process.pid, when_it_began(process)), process.cpu_times()
         # not a failure: as above, and what it began is still looked at.
         except (psutil.Error, OSError):
             continue
@@ -153,7 +154,7 @@ def _yielding_seconds_since_last_scan() -> float:
             with process.oneshot():
                 if process.nice() <= mine:
                     continue
-                key = (process.pid, process.create_time())
+                key = (process.pid, when_it_began(process))
                 spent = process.cpu_times()
         # not a failure: a process that has ended, or that this user may not read, is one whose share stays competing.
         except (psutil.Error, OSError):
