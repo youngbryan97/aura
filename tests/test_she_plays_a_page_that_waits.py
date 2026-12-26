@@ -97,7 +97,7 @@ async def test_it_is_played_to_its_end(name, slow_at, monkeypatch):
 def _seat(monkeypatch, changes_at):
     """A seat before a picture that changes at those times after an act, on a clock that runs as she looks."""
     clock = [100.0]
-    monkeypatch.setattr(waits.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(waits, "monotonic_time", lambda: clock[0])
 
     async def passes(seconds):
         clock[0] += seconds

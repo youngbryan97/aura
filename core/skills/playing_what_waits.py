@@ -29,6 +29,7 @@ from core.agency.the_controls_a_game_names import (
 )
 from core.perception.a_picture_that_waits import drawn_on_squares
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.wall_clock import monotonic_time
 from core.skills.sovereign_browser_guide import words_of_the_page
 
 logger = logging.getLogger("Aura.PlayingWhatWaits")
@@ -140,15 +141,15 @@ class HerSeat:
         """The drawing once it stands still again after an act, or as it was where the act did nothing. None where it goes on."""
         waits, rests = self._as_long_as(self.answers, LEAST_WAIT_S if self.answers else UNANSWERED_S), self._as_long_as(self.pauses, AT_REST_S)
         last, changed, steps, looked, until = before, 0.0, [], began, began + COMES_TO_REST_S
-        while (now := time.monotonic()) < until:
+        while (now := monotonic_time()) < until:
             seen = await self.looks()
             if seen is None:
                 # One look that came to nothing says nothing of the game, and the time it took is none in which the game stood still.
                 await asyncio.sleep(0.05)
-                lost = time.monotonic() - looked
+                lost = monotonic_time() - looked
                 began, changed, looked = began + lost, changed + lost if changed else 0.0, looked + lost
                 continue
-            looked = time.monotonic()
+            looked = monotonic_time()
             if not np.array_equal(seen, last):
                 if changed:
                     self.pauses.append(now - changed)
@@ -171,16 +172,16 @@ class HerSeat:
 
 async def _stands_still(seat: HerSeat) -> np.ndarray | None:
     """The drawing on squares, where it is one and stands still while she watches it."""
-    until = time.monotonic() + IS_DRAWN_S
+    until = monotonic_time() + IS_DRAWN_S
     while (first := await seat.looks()) is None or (first == first[0, 0]).all():
         # Nothing is drawn yet. The page may still be fetching it.
-        if time.monotonic() >= until:
+        if monotonic_time() >= until:
             return None
         await asyncio.sleep(0.1)
     if seat.squares(first) is None:
         return None
-    until = time.monotonic() + STANDS_STILL_S
-    while time.monotonic() < until:
+    until = monotonic_time() + STANDS_STILL_S
+    while monotonic_time() < until:
         await asyncio.sleep(0.15)
         if not np.array_equal(await seat.looks(), first):
             return None
@@ -252,7 +253,7 @@ class _Play:
 
     async def on(self, ends_at: float) -> None:
         looked_again = 0
-        while time.monotonic() < ends_at:
+        while time.monotonic() < ends_at:  # on the clock of whoever gave it that time
             if looked_again < LOOKS_AGAIN and not await self._still_as_read():
                 looked_again += 1
                 if self.stopped or self.ended:
@@ -268,7 +269,7 @@ class _Play:
                     return
                 continue
             self.before = await asyncio.to_thread(copy.deepcopy, self.world), act, self.stage
-            began = time.monotonic()
+            began = monotonic_time()
             if not await self.seat.does(act, self.world.picture.shape):
                 self.stopped = "the page did not take what I did"
                 return
@@ -311,7 +312,7 @@ class _Play:
         if seen is None or np.array_equal(seen, self.drawn):
             return True
         logger.info("it went on changing after act %d", len(self.acts))
-        drawn = await self.seat.at_rest(self.drawn, time.monotonic())
+        drawn = await self.seat.at_rest(self.drawn, monotonic_time())
         if self.before is not None:
             world, act, was = self.before
             if self.stage != was and self.stages:
@@ -333,7 +334,7 @@ class _Play:
 
     async def _again(self) -> bool:
         """The stage begun again: by the key the page names for it, else the page's thing from the top."""
-        key, began, before = key_to_begin_again(self.says), time.monotonic(), self.drawn
+        key, began, before = key_to_begin_again(self.says), monotonic_time(), self.drawn
         self.before = None
         if key:
             await self.seat.does(Act(key), self.world.picture.shape)
