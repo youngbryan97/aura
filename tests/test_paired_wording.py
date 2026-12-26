@@ -79,3 +79,12 @@ def test_a_different_relation_and_multiword_values_use_the_same_induction():
     for changed in ("a got it off b", "“a” didn't get it off “b”", "“a” got it off “b” too"):
         with pytest.raises(ValueError):
             phrasing.read(changed)
+
+
+def test_only_an_independent_inventory_can_supply_a_compound_name():
+    text = NOTES.replace("marked", "second round").replace("file", "put away")
+    assert decode_account(text)[0].observations[-1].action == "put away"
+    assert decode_account(text.replace("At “second round”, the only controls were “put away”. ", "")) is None
+    # The question cannot be used to supply a missing name for a trial.
+    text = NOTES.replace("from “draft”?", "from “absent”?").replace("archived off marked", "absent off marked")
+    assert decode_account(text) is None

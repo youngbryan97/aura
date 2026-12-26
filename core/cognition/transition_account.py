@@ -227,7 +227,7 @@ def _read_trials(
 ) -> tuple[FiniteTraceSpec, str, LearnedWording | None] | None:
     from core.learning.paired_wording import learn_wording
 
-    names = {start, goal}
+    names = set()
     observed = []
     stopped = set()
     inventories = []
@@ -286,7 +286,10 @@ def _read_trials(
                            "Only one order fits the available controls in the first two entries. "
                            "I checked that order against the remaining entries. ")
         elif examples:
-            wording = learn_wording(("before", "action", "after"), examples)
+            inventory_names = stopped | {item.state for item in inventories} | {
+                action for item in inventories for action in item.actions
+            }
+            wording = learn_wording(("before", "action", "after"), examples, names=frozenset(inventory_names))
             wording.require_asserted()
             explanation = f"I inferred this from {len(examples) - 1} paired trials and checked it on another. "
         else:
@@ -322,7 +325,7 @@ def _read_trials(
         return None
     states = {name: StateObservation(
         observation=name, terminal=(1 if name == goal else -1) if name in stopped else None,
-    ) for name in sorted(names)}
+    ) for name in sorted(names | {start, goal})}
     spec = FiniteTraceSpec(start=start, states=states, observations=observed, action_inventories=inventories,
                           outcome_inventories=outcomes, require_outcome_inventories=bool(outcomes),
                           show_policy=True)

@@ -158,6 +158,15 @@ The check establishes consistency with those assumptions. It cannot
 verify what happened in the environment.
 [Constraint and replay checks](../tests/test_constrained_wording.py)
 
+The trial reader can group an unquoted name of several words in a
+record or a reply when an independent inventory gives the exact name.
+It preserves the same boundaries while checking paired or reordered
+records. Overlapping names need explicit quotes. A state mentioned
+only in a question cannot supply a missing label for an observation.
+The reader still requires a stable wording between the labels.
+[Paired records](../tests/test_paired_wording.py) ·
+[Separate accounts](../tests/test_parallel_wording.py)
+
 ### December 24 keeping calculations from repeated passages
 
 When a question identifies a missing quantity in a recurring passage,

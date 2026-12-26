@@ -15,7 +15,7 @@ def infer_record_fields(
 ) -> LearnedWording:
     """Infer a single field order from the first two records, then try to falsify it.
 
-    Each name occupies a word or a quoted span, each role occurs once, and
+    Each name occupies an unambiguous or quoted span, each role occurs once, and
     everything else must repeat verbatim. The constraints originate outside
     the records. A compatible third record checks consistency only. It is
     neither evidence for choosing an order nor independent proof of meaning.
@@ -24,7 +24,7 @@ def infer_record_fields(
             or any(not role or not 1 <= len(values) <= 256 for role, values in domains.items())):
         raise ValueError("Expected bounded fields, vocabulary and at least three records.")
     fields = {role: frozenset(values) for role, values in domains.items()}
-    known = set().union(*fields.values())
+    known = frozenset().union(*fields.values())
     tables = {}
     for keys, rows in relations.items():
         if (not 2 <= len(keys) <= len(fields) or len(set(keys)) != len(keys)
@@ -43,7 +43,7 @@ def infer_record_fields(
         words: list[str | None] = []
         slots = []
         values = []
-        for index, token in enumerate(_parts(phrase)):
+        for index, token in enumerate(_parts(phrase, known)):
             if token[0] in {'"', '“'} or token in known:
                 kind, value = _reading(token)
                 if value not in known:
@@ -73,7 +73,7 @@ def infer_record_fields(
         raise ValueError("No order satisfies the constraints.")
     wording = LearnedWording(literals, tuple(
         (index, role, kind) for (index, kind), role in zip(slots, order, strict=True)
-    ))
+    ), known)
     wording.require_asserted()
     for index, phrase in enumerate(records[2:], start=2):
         event = wording.read(phrase)

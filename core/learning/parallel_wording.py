@@ -17,9 +17,9 @@ class Alignment:
     observations: tuple[tuple[str, ...], ...]
 
 
-def _names(words: str, known: set[str]) -> tuple[str, ...]:
+def _names(words: str, known: frozenset[str]) -> tuple[str, ...]:
     found = []
-    for token in _parts(words):
+    for token in _parts(words, known):
         if token[0] in {'"', '“'} or token in known:
             _, label = _reading(token)
             if label not in known:
@@ -61,7 +61,7 @@ def align_observations(
     if (not 1 <= len(roles) <= 16 or not 3 <= len(reference) <= 48 or not 3 <= len(shorthand) <= 48
             or any(not 1 <= len(domain) <= 256 for domain in domains.values())):
         raise ValueError("The two accounts need bounded, independent observations.")
-    known = {item for domain in domains.values() for item in domain}
+    known = frozenset(item for domain in domains.values() for item in domain)
     for event in reference:
         if len(event) != len(roles) or any(v not in domains[r] for r, v in zip(roles, event, strict=True)):
             raise ValueError("An independent observation does not fit its declared roles.")
@@ -74,7 +74,7 @@ def align_observations(
     # Reserve the last independently reported overlap, even if it appears
     # early in the other document. Never try another split on a failed check.
     matches = shared_records(reference, records)
-    wording = learn_wording(roles, [(reference[i], shorthand[j]) for i, j in matches])
+    wording = learn_wording(roles, [(reference[i], shorthand[j]) for i, j in matches], names=known)
     wording.require_asserted()
     rows = []
     for words in shorthand:

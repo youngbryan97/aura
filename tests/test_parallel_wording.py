@@ -96,11 +96,14 @@ def test_observed_actions_can_name_a_record_without_closing_its_inventory():
     assert result[3]["next_observation"]["state"] == "read"
 
 
-def test_separate_roles_and_multiword_labels_use_the_same_alignment():
+@pytest.mark.parametrize("quoted", [False, True])
+def test_separate_roles_and_multiword_labels_use_the_same_alignment(quoted):
     people = {"from": {"South Yard", "Oak", "Mill"}, "to": {"North Yard", "High", "Depot"}}
     receipts = [("South Yard", "North Yard"), ("Oak", "High"), ("Mill", "Depot")]
     words = ['“High” got it off “Oak”', '“North Yard” got it off “Mill”',
              '“Depot” got it off “Mill”', '“North Yard” got it off “South Yard”']
+    if not quoted:
+        words = [row.replace("“", "").replace("”", "") for row in words]
     result = align_observations(people, receipts, words)
     assert result.observations[1] == ("Mill", "North Yard")
     with pytest.raises(ValueError):

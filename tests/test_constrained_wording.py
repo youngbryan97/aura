@@ -107,6 +107,45 @@ def test_four_fields_with_overlapping_vocabularies_and_a_constant():
         infer_record_fields(fields, pairs, records[:2] + [records[-1].replace("Warehouse", "North Dock")])
 
 
+@pytest.mark.parametrize("order", permutations(range(3)))
+def test_unquoted_inventory_names_keep_their_boundaries_on_a_new_turn(order):
+    import re
+
+    renamed = dict(idle="desk 2", armed="check in", captured="north waiting room",
+                   take="take number", mute="go home", save="call next", stored="all clear")
+
+    def rewrite(words):
+        return re.sub(r"\w+", lambda m: renamed.get(m[0], m[0]), words)
+
+    text = rewrite(report(order, ROWS[:3]))
+    gap = settle_transition_account({"text": text})[3]["next_observation"]
+    assert (gap["state"], gap["action"]) == ("north waiting room", "call next")
+    answer = rewrite(line(ROWS[-1], order))
+    assert learned_trial_reply(answer, gap, text) == answer
+    for changed in ("north room", "north waiting", "north  waiting room", "north waiting room again"):
+        assert learned_trial_reply(answer.replace("north waiting room", changed), gap, text) is None
+    source = {"text": text + " " + answer}
+    result = settle_transition_account(source)
+    assert result[3]["status"] == "proved"
+    assert passes_required_replay("finite transition account", source, result)
+    assert not passes_required_replay("finite transition account", {"text": text}, result)
+
+
+@pytest.mark.parametrize("rival", ["North", "Dock", "Dock via", "North Dock via"])
+def test_ambiguous_named_spans_need_explicit_boundaries_even_in_the_check(rival):
+    fields = {"from": {"South", "East", "North Dock", rival}, "to": {"Pier", "Roof", "Hall"}}
+    with pytest.raises(ValueError, match="Overlapping"):
+        infer_record_fields(fields, {}, ["South via Pier", "East via Roof", "North Dock via Hall"])
+    words = ['“South” via Pier', '“East” via Roof', '“North Dock” via Hall']
+    assert infer_record_fields(fields, {}, words).read(words[-1])["from"] == "North Dock"
+
+
+def test_grouping_a_bare_name_cannot_erase_a_denial():
+    fields = {"from": {"South", "East", "not North"}, "to": {"Pier", "Roof", "Hall"}}
+    with pytest.raises(ValueError, match="assert"):
+        infer_record_fields(fields, {}, ["South via Pier", "East via Roof", "not North via Hall"])
+
+
 def test_enumerate_all_512_joint_constraints_against_an_independent_oracle():
     # All assignments share one vocabulary. A second field order survives
     # exactly when a second ordered edge pair exists in the same table.

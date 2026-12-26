@@ -13,13 +13,38 @@ from core.learning.paired_roles import match_roles
 _PART = re.compile(r'"[^"\n]{1,96}"|“[^”\n]{1,96}”|\w+(?:[-’\x27]\w+)*|\S')
 
 
-def _parts(text: str) -> tuple[str, ...]:
+def _require_assertion(frame: str) -> None:
+    if "if" in frame.casefold().split() or unasserted_observation(frame) or not action_source(frame).allows(0, len(frame)):
+        raise ValueError("This wording does not assert an observation.")
+
+
+def _parts(text: str, names: frozenset[str] = frozenset()) -> tuple[str, ...]:
+    """Group unquoted words only at unambiguous, independently supplied name boundaries."""
     if not 0 < len(text) <= 256 or not text.isprintable():
         raise ValueError("The example needs one short complete phrase.")
-    tokens = tuple(_PART.findall(text))
+    spans = tuple(_PART.finditer(text))
+    tokens = tuple(match[0] for match in spans)
     if any(token in {'"', '“', '”'} for token in tokens):
         raise ValueError("An example has an unfinished quotation.")
-    return tokens
+    if not names:
+        return tokens
+    # Grouping a bare label must not hide a denial or a hypothetical.
+    _require_assertion(" ".join("label" if t[0] in {'"', '“'} else t for t in tokens))
+    grouped = []
+    cursor = 0
+    for i, start in enumerate(spans):
+        for j in range(i, len(spans)):
+            if not tokens[j][0].isalnum():
+                break
+            value = text[start.start():spans[j].end()]
+            if value in names:
+                if i < cursor:
+                    raise ValueError("Overlapping names need quotation marks.")
+                grouped.extend(tokens[cursor:i])
+                grouped.append(value)
+                cursor = j + 1
+    grouped.extend(tokens[cursor:])
+    return tuple(grouped)
 
 
 def _reading(token: str) -> tuple[str, str]:
@@ -38,9 +63,10 @@ class LearnedWording:
 
     literals: tuple[str | None, ...]
     bindings: tuple[tuple[int, str, str], ...]
+    names: frozenset[str] = frozenset()
 
     def read(self, phrase: str) -> dict[str, str]:
-        parts = _parts(phrase)
+        parts = _parts(phrase, self.names)
         if len(parts) != len(self.literals) or any(
             word is not None and word != part for word, part in zip(self.literals, parts, strict=True)
         ):
@@ -57,17 +83,18 @@ class LearnedWording:
         """Reject a learned frame that explicitly withholds the observation."""
         # Placeholders keep names with words such as "not" out of the frame.
         frame = " ".join(word if word is not None else "label" for word in self.literals)
-        if "if" in frame.casefold().split() or unasserted_observation(frame) or not action_source(frame).allows(0, len(frame)):
-            raise ValueError("This wording does not assert an observation.")
+        _require_assertion(frame)
 
 
-def learn_wording(roles: tuple[str, ...], examples: list[tuple[tuple[str, ...], str]]) -> LearnedWording:
+def learn_wording(
+    roles: tuple[str, ...], examples: list[tuple[tuple[str, ...], str]], *, names: frozenset[str] = frozenset(),
+) -> LearnedWording:
     """Use the last independent pair only to falsify a reading induced from the others."""
     if (not 3 <= len(examples) <= 48 or not 1 <= len(roles) <= 16
             or len({event for event, _ in examples}) != len(examples)):
         raise ValueError("At least two distinct examples and a separate check are needed.")
     training, (check, phrase) = examples[:-1], examples[-1]
-    rows = [_parts(words) for _, words in training]
+    rows = [_parts(words, names) for _, words in training]
     columns = tuple(zip(*rows, strict=True))
     varying = [i for i, column in enumerate(columns) if len(set(column)) > 1]
     if len(varying) != len(roles):
@@ -79,6 +106,7 @@ def learn_wording(roles: tuple[str, ...], examples: list[tuple[tuple[str, ...], 
     frame = LearnedWording(
         tuple(None if i in varying else column[0] for i, column in enumerate(columns)),
         tuple((i, mapping[slot], _reading(rows[0][i])[0]) for i, slot in zip(varying, slots, strict=True)),
+        names,
     )
     for event, words in training:
         if frame.read(words) != dict(zip(roles, event, strict=True)):
