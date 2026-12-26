@@ -1,0 +1,21 @@
+{
+  "revision": "7817d76096a1e4b904e2e8f2b9d0dd11d4ce614f",
+  "python": "3.12.13",
+  "seeds": [
+    700,
+    827
+  ],
+  "worlds": 128,
+  "places": 2816,
+  "right": 2816,
+  "decision_kinds_met_before": 1747,
+  "taken_from_memory": 1747,
+  "worlds_with_all_of_them_known": 128,
+  "same_as_unaided": 128,
+  "changed_places": 2816,
+  "changed_right": 2816,
+  "changed_taken_from_memory": 1257,
+  "changed_kinds_met_before": 1257,
+  "ms_with_memory": 3.68,
+  "ms_without": 0.28
+}

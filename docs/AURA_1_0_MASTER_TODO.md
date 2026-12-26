@@ -425,6 +425,13 @@ builds above predate the changes.
   reuse passed the exact partition and policy checks. The ordering
   estimate alone could not establish an outcome. [Reuse check](../tests/test_observed_task_learning.py)
 
+- A 128-world composition sweep matched the oracle in 5,632 state
+  checks, including variants that changed one decision owner. The
+  worker reused all 1,747 eligible classes in the original worlds
+  and all 1,257 in the variants. Median time was 3.68 ms with the
+  retained library and 0.28 ms without it on these small worlds.
+  [Composition sweep](evidence/OUTCOME_COMPOSITION_SEEDS_700_827_2026-12-25.json)
+
 - At `982ed5b73`, a browser workflow reached a status whose two words
   were split by inline formatting. A fresh replay confirmed the displayed
   value. Hidden text, text from separate blocks, and a styled substring
