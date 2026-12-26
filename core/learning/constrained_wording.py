@@ -19,7 +19,7 @@ _Link = tuple[str, str]
 class AmbiguousRecord(ValueError):
     """Two orders disagree on the roles in this zero-based training record."""
 
-    def __init__(self, index: int):
+    def __init__(self, index: int) -> None:
         super().__init__("More than one field order satisfies the constraints.")
         self.index = index
 
