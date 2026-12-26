@@ -148,11 +148,17 @@ class BringsThingsThere(BringsOneThing):
         been on, on any stage, and can come onto from here, she comes onto before that."""
         if self.body is None or self.first is None or self.state(self.picture) == self.began or not self.things_first:
             return None
-        if (act := self._go_onto(lambda what: isinstance(what, Shape) and what not in self.rules.entered | self.rules.solid | self.rules.pushed | self.rules.alive
-                                 and not self._is_of_the_walls(what), "a thing she has not been on")) is not None:
-            return act
-        ends = [end for end in self._ends() if end not in self.came_about]
-        return self._again_as_this_came_to_nothing(lambda: any(self._bring(end, all_the_way=True) is not None for end in ends))
+        ends, came_to_nothing = [end for end in self._ends() if end not in self.came_about], set(self.came_to_nothing)
+        again = self._again_as_this_came_to_nothing(lambda: any(self._bring(end, all_the_way=True) is not None for end in ends))
+        if again is None:
+            return None
+        known, why = self.rules.entered | self.rules.solid | self.rules.pushed | self.rules.alive, self.why
+        new = self._go_onto(lambda what: isinstance(what, Shape) and what not in known and not self._is_of_the_walls(what), "a thing she has not been on")
+        if new is not None:
+            self.came_to_nothing = came_to_nothing
+            return new
+        self.why = why
+        return again
 
     def _bring_like_parts_together(self) -> Act | None:
         """Turn and move her own thing so that a part of it lies on a part drawn alike of another."""
@@ -256,8 +262,10 @@ class BringsThingsThere(BringsOneThing):
             if known is not None:
                 return known
             left = way.at[0] - self.at[0], way.at[1] - self.at[1]
+            comes = {key: world.after(now, key) for key in moving}
+            # No way there is known. She goes nearer, and shoves nothing for that: it may lie where it can never be brought out again.
             nearer = [key for key, step in zip(moving, steps, strict=True) if abs(left[0] - step[0]) + abs(left[1] - step[1]) < abs(left[0]) + abs(left[1])
-                      and (world.after(now, key)[0].at != now.at or not world.after(now, key)[1])]
+                      and (comes[key][0].at != now.at or not comes[key][1]) and not world.has_shoved(now, comes[key][0])]
             act = next((act for key in nearer if (act := self._unless_in_a_ring(Act(key))) is not None), None)
             if act is not None:
                 return act

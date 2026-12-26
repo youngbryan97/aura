@@ -72,12 +72,14 @@ class BringsAbout(BringsThingsThere):
         """Bring her own thing into a hollow or an outline that it fits, and then the next one that a press makes hers."""
         if self.body is None:
             return None
-        others = [(kind, at) for kind, at in self.things if kind not in self.rules.alive]
+        # What she shoves or takes along gives way before she is in it.
+        gives_way = self.rules.alive | self.rules.pushed | self.rules.carried.keys()
+        others = [(kind, at) for kind, at in self.things if kind not in gives_way]
         # What a thing fits may be larger than a thing that goes about.
         without = self.picture.copy()
         for place in self.body.squares(self.at):
             without[place] = self.ground
-        others += [one for squares in whole_things(without, self.ground) if (one := Shape.of(squares)) not in others]
+        others += [one for squares in whole_things(without, self.ground) if (one := Shape.of(squares)) not in others and one[0] not in gives_way - self.rules.alive]
         act = self._bring_hers(lambda one, _things, reach: self._ways_it_fits(one, others, reach), "a place it fits")
         if act is not None or not self.chosen:
             return act

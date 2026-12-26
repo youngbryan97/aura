@@ -125,7 +125,9 @@ class GoesOnThere(ReckonsWithAnAct):
                 if self.key_goes is not None and not goes((now[0] - was[0], now[1] - was[1]), self.key_goes):
                     self.rules.goes_its_own_way.add(kind)
                 self.came_at[kind, now] = self.acts_here
-                self.rules.gaits[kind] = now[0] - was[0], now[1] - was[1]
+                self.rules.gaits[kind] = self.came_by[kind, now] = now[0] - was[0], now[1] - was[1]
+                if not self.acts_here:
+                    self.sets_out[kind, was] = self.came_by[kind, now]
                 for place in kind.squares(was):
                     self.still[place] = self.ground if place in hers else picture[place]
         self._see_what_they_lay_on(left, set(hers), picture)
@@ -186,6 +188,7 @@ class GoesOnThere(ReckonsWithAnAct):
                 self.took[kind] += 1
             self.held = None if self.held == number else self.held - (number < self.held) if self.held is not None else None
         self._one_look_at_a_place(picture)
+        self._what_ended_one_comes_to_show(picture)
         # What was seen of a thing while the rest of it looked otherwise is a part of it again.
         whole = [kind.squares(at).items() for kind, at in self.things if len(kind.colours) > 1 and (kind in self.rules.carried or kind in self.rules.pushed)]
         for number in reversed(range(len(self.things))):
@@ -195,6 +198,23 @@ class GoesOnThere(ReckonsWithAnAct):
                 self.held = self.held - (number < self.held) if self.held is not None else None
         if lost:
             self._drop_a_way(has_gone=True)
+
+    def _what_ended_one_comes_to_show(self, picture: np.ndarray) -> None:
+        """What ended an earlier stage is to be seen now in something larger that was taken for one thing: a way out that looked otherwise
+        while it was shut, read as one with the post it lies against."""
+        for kind in {what for onto in self.ended_on for what in onto if isinstance(what, Shape)} - {kind for kind, _at in self.things}:
+            for at in kind.alone(picture):
+                own = kind.squares(at).keys()
+                for number, (other, its) in enumerate(self.things):
+                    if number != self.held and own < (lies := other.squares(its)).keys():
+                        rest = {place: colour for place, colour in lies.items() if place not in own}
+                        parts = [(kind, at), *map(Shape.of, self._pieces_of(rest, other.colours, picture.shape))]
+                        self.things[number:number + 1] = parts
+                        self.held = self.held + len(parts) - 1 if self.held is not None and self.held > number else self.held
+                        # She may have been on the one of them and not on the other.
+                        hers = {place for where in self.been - {its} for place in self.hers.squares(where)} if self.body is not None else set()
+                        self.been -= {where for part, where in parts if hers.isdisjoint(part.squares(where))}
+                        return
 
     def _one_look_at_a_place(self, picture: np.ndarray) -> None:
         """What she can take along, and looks otherwise now, as another thing does that she can take along and that is taken to lie in the very
@@ -314,6 +334,7 @@ class GoesOnThere(ReckonsWithAnAct):
                 return None
         self.why = why
         self.plan.extend((Act(key), then.at) for key, then in way)
+        self.sets_out_on = list(way)
         return self._go_on()
 
     def _again_if(self, could: Callable[[], bool]) -> Act | None:

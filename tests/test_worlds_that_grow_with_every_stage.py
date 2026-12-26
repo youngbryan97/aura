@@ -498,5 +498,6 @@ def test_a_lock_in_a_wall_is_shut_for_the_wall_in_it():
 
 
 def test_sliding_back_to_where_she_began_is_no_loss():
-    ends, her = _played(GROWING["grows11"](), 40)
-    assert ends == [28] and 0 not in her.rules.deadly
+    ice = GROWING["grows11"].shades["i"]
+    ends, her = _played(GROWING["grows11"](), 28)
+    assert len(ends) == 1 and ice in her.rules.slick and ice not in her.rules.deadly

@@ -28,6 +28,8 @@ __all__ = ["World"]
 
 #: The most standings looked through for one way.
 MOST_LOOKED_AT = 30000
+#: How many acts more a way may take that goes round what is worth more to her later: a step aside and one back.
+A_STEP_ASIDE = 2
 #: So many places to be at are room enough to keep clear of what comes.
 ROOM_ENOUGH = 12
 
@@ -277,7 +279,11 @@ class World(LiesThere):
         keys = tuple(keys)
         if somewhere and self._is_shut_off(start, keys, there):
             return None
-        return (self.way(start, keys, there, stays=True) if start.things else None) or self.way(start, keys, there)
+        way = (self.way(start, keys, there, stays=True) if start.things else None) or self.way(start, keys, there)
+        if way and self.spares and any(not self.spares.isdisjoint(self.hers(then)) for _key, then in way):
+            aside = self.way(start, keys, there, stays=bool(start.things), past=self.spares)
+            return aside if aside and len(aside) <= len(way) + A_STEP_ASIDE else way
+        return way
 
     def _is_shut_off(self, start: Standing, keys: tuple[str, ...], there: Callable[[Standing, Standing, str, bool], bool]) -> bool:
         """Whether she could not come there even with nothing in her way that can be moved: then no shoving brings her there, where what
@@ -291,7 +297,7 @@ class World(LiesThere):
                               lambda was, then, key, sure: there(was._replace(things=lie), then._replace(things=lie), key, sure)) is None
 
     @staticmethod
-    def _has_shoved(now: Standing, then: Standing) -> bool:
+    def has_shoved(now: Standing, then: Standing) -> bool:
         return then.things != now.things and any(was != is_at for number, (was, is_at) in enumerate(zip(now.things, then.things, strict=True)) if number != now.held)
 
     def _there_is_no_way_on(self, start: Standing, keys: tuple[str, ...]) -> bool:
@@ -307,7 +313,7 @@ class World(LiesThere):
 
     def way(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool],
             most: int = MOST_LOOKED_AT, left: Callable[[Standing], float] | None = None, leads: bool = False,
-            stays: bool = False) -> list[tuple[str, Standing]] | None:
+            stays: bool = False, past: frozenset[Place] = frozenset()) -> list[tuple[str, Standing]] | None:
         """The fewest keys after which ``there`` holds, of the standing before, the one after, the key and whether she knows what
         it does, each with how things should stand after it. She plans through nothing she does not know. ``left`` says how many
         keys there are still to go at the least: with it, what lies nearer is looked at first (A*, Hart, Nilsson and Raphael, 1968).
@@ -315,7 +321,7 @@ class World(LiesThere):
         so cannot be come to, and a way that keeps clear of it as it is needs no other looked for."""
         keys = tuple(keys)
         if (self.movers or self.perils) and not leads:
-            alone = self._without_others().way(start._replace(others=(), beat=0, moment=0), keys, there, most, left, stays=stays)
+            alone = self._without_others().way(start._replace(others=(), beat=0, moment=0), keys, there, most, left, stays=stays, past=past)
             if alone is None:
                 return None
             if (clear := self._as_it_goes(start, alone)) is not None and not self._there_is_no_way_on(clear[-1][1], keys):
@@ -333,7 +339,7 @@ class World(LiesThere):
                 if then is now and self.rules.step(key) is not None:
                     # The stage would be lost by it: there is nothing to be had by going there now.
                     continue
-                if stays and self._has_shoved(now, then):
+                if (stays and self.has_shoved(now, then)) or (past and not past.isdisjoint(self.hers(then))):
                     continue
                 if there(now, then, key, sure) and not (sure and self._there_is_no_way_on(then, keys)):
                     way = [(key, then)]

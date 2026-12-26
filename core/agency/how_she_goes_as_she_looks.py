@@ -119,9 +119,9 @@ class GoesAsSheLooks:
         return None if number is None else (number, whole[0][1])
 
     def saw(self, key: str, before: np.ndarray, after: np.ndarray, counts: np.ndarray | None, ground: int, things: Iterable[tuple[Shape, Place]] | None,
-            things_after: Iterable[tuple[Shape, Place]] | None) -> bool:
+            things_after: Iterable[tuple[Shape, Place]] | None, others: Iterable[Shape] = ()) -> bool:
         """What the key has done to her, if her figure alone tells all that changed. The things are those of the two pictures, and are
-        only needed while it is not known where she is."""
+        only needed while it is not known where she is. ``others`` are kinds known to go before her or with her: they are no part of her."""
         if before.shape != after.shape:
             return False
         differs = before != after
@@ -141,7 +141,7 @@ class GoesAsSheLooks:
         if was is None and things is not None and things_after is not None:
             was, came = self._found_at_first(changed, list(things), list(things_after), before.size, self._sign(before), self._sign(after))
         elif was is not None:
-            came = self._as_a_known_look(was, changed, after) or self._in_a_new_look(was, changed, before, after, ground)
+            came = self._as_a_known_look(was, changed, after) or self._in_a_new_look(was, changed, before, after, ground, others)
         else:
             came = None
         self.followed.append(came is not None)
@@ -193,13 +193,16 @@ class GoesAsSheLooks:
         most = max(fits)
         return (most[1], most[2]) if sum(one[0] == most[0] for one in fits) == 1 else None
 
-    def _in_a_new_look(self, was: tuple[int, Place], changed: set[Place], before: np.ndarray, after: np.ndarray, ground: int) -> tuple[int, Place] | None:
+    def _in_a_new_look(self, was: tuple[int, Place], changed: set[Place], before: np.ndarray, after: np.ndarray, ground: int,
+                       others: Iterable[Shape] = ()) -> tuple[int, Place] | None:
         """Where she is in a look she has not had: what covers bare ground, and what is still there of her in her own colours."""
         old, colours = self.looks[was[0]].squares(was[1]).keys(), {colour for look in self.looks for colour in look.colours} - {ground}
         if any(int(before[place]) not in (ground, *self.under.values()) and int(after[place]) not in colours for place in changed - old):
             # Something else lay there. Whether that has changed or she is on it now shows only where it has her colours.
             return None
         hers = (changed - old) | {place for place in old if int(after[place]) != self.under.get(place, ground) and int(after[place]) in colours}
+        # What she has shoved or taken along lies against her, and is not she.
+        hers -= {place for other in others for at in other.found(after) for place in other.squares(at)}
         if not hers or not 1 / GROWS <= len(hers) / len(old) <= GROWS:
             return None
         look, at = self.looks[was[0]].of({place: int(after[place]) for place in hers})

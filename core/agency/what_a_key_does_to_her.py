@@ -38,7 +38,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         on = frozenset({kind for kind, at in self.things if self.body.meets(self.at, kind, at)} | self._into(self.body, self.at, (0, 0)) - {self.ground, EDGE})
         to, onto = (self.at[0] + step[0], self.at[1] + step[1]), self._coming_onto(act.key)
         does = {ONTO: (to, onto), OFF: (self.at, on), INTO: (to, onto)}
-        with_her = [self.held] if self.held is not None else self._on_the_way(self.body, self.at, step)
+        before_her = self._on_the_way(self.body, self.at, step) if self.held is None else [self.held]
+        # Of several there, the open posts of a gate and a box between them, the one that goes before her is the box.
+        with_her = before_her if len(before_her) == 1 else [number for number in before_her if self.things[number][0] in self.rules.pushed]
         if len(with_her) == 1:
             kind, at = self.things[with_her[0]]
             for how, by in ((LAID, step), (LIFTED, (0, 0))):

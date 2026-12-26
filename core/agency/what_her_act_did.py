@@ -98,6 +98,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
                 self.sending.ended(act.at, before)
                 self.leaping.pressed(act.at, self._things_in(before), [], before == self.ground, ended=True)
             self.shown.begin()
+            self.running_down.begin()
+            self.ends_there.clear()
+            self.sets_out.clear()
             self.see(picture, stage)
             return Change()
         change = what_changed(before, picture, ground=self.ground)
@@ -105,7 +108,10 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             counted = self.counts.copy()
             self._what_counts(act, change, before)
             self._these_only_count(self.counts & ~counted)
-        if act.at is None and (over or self._sent_back(before, picture, act.key)):
+        over = over or (act.at is None and self._sent_back(before, picture, act.key))
+        # Where there was one act left, that was it, and nothing she came onto has to do with it.
+        ran_out = over and self.running_down.ran_out(before, self.counts)
+        if act.at is None and over and not ran_out:
             kept = self._was_kept_where_she_was(act.key, picture)
             onto = frozenset(self._part_she_came_onto(what, act.key) for what in self._coming_onto(act.key))
             for what in onto if self.body is not None and not self.rules.by_look.holds else ():
@@ -116,7 +122,6 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             self.rules.deadly |= {what for what in onto if what not in self.rules.entered | self.rules.pushed and not self.rules.let_in[what]
                                   and not (kept and (what in self.rules.solid or self.rules.kept_out[what]))}
             self.rules.deadly |= self._came_at_her(act.key, change)
-            over = True
         if act.at is not None:
             lost, drawn = self.lost_at.setdefault(act.at, Counter()), self._pressed_on(before, act.at).kind
             lost[drawn] = lost[drawn] + 1 if over else 0
@@ -126,13 +131,16 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if over:
             if act.at is None and act.key != "restart" and self.body is not None and self.rules.step(act.key) is None and self._goes_from_place_to_place():
                 self.does_beside.lost(act.key, before, self.at, self._her_size(), self._where_things_stand())
-            self._stood_by_the_clock(act, picture, set(), True)
+            if not ran_out:
+                self._stood_by_the_clock(act, picture, set(), True)
             self.plan.clear()
             self.picture = picture
             if self.body is not None:
                 self._found(picture, self.at)
             return change
-        body, was, does = self.body, self.at, self._what_is_done(act)
+        if act.key != "restart":
+            self.running_down.saw(before, picture, self.counts)
+        body, was, does, took = self.body, self.at, self._what_is_done(act), Counter(self.took)
         self.brought.clear()
         self.ran_at = self._what_she_runs_at(act)
         stood, hers = list(self.things), self._her_doing()
@@ -141,6 +149,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self.key_goes = step
         self.went_from = [self.things[number] for number in self._on_the_way(body, was, step)] if body is not None and step else []
         moved = {place for number in self.movable() for place in self.things[number][0].squares(self.things[number][1])} | self._where_others_may_be()
+        to_go = self._to_go_on()
         if act.at is None:
             faced = self._thing_faced() if self.held is None and self.rules.step(act.key) is None else None
             used_at = None if faced is None else self.things[faced]
@@ -151,6 +160,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if act.key == "restart":
             self._as_they_were_before_they_came_out(picture)
         self._look_again(picture)
+        if to_go & set(self.things):
+            # It was to go on and has been kept where it was: from now on it is elsewhere than she had it.
+            self._drop_a_way()
         self._what_follows_her(was, before, picture)
         if act.at is None and body is not None and self.body is not None and self.at == was and self.rules.step(act.key) is None \
                 and (looked := self._how_she_looks(before, was)) != (looks := self._how_she_looks(picture, was)):
@@ -185,8 +197,19 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if act.at is None and act.key != "restart" and body is not None and body == self.body and self.held is None:
             self._keep_where_it_took_her(act.key, was, all_else)
         self._has_met_unharmed()
+        self._where_it_may_end()
         self._did_not_end()
+        if self.running_down.filled and self.body is not None:
+            self.running_down.was_filled_by(Counter(self.took) - took or [kind for kind, at in self.things if self.hers.meets(self.at, kind, at)])
         return change
+
+    def _where_it_may_end(self) -> None:
+        """What a stage has ended on may show only once something is done. Where it shows, and what stood there until then, is kept."""
+        for kind in {what for onto in self.ended_on for what in onto if isinstance(what, Shape)}:
+            for own, at in self.things:
+                if own.outline == kind.outline and own not in self.rules.taken and (own == kind or kind.shows(self.picture, at) == 1.0):
+                    self.ends_there.add((kind, at))
+                    self.ends_while_shut |= {own} - {kind}
 
     def _part_she_came_onto(self, what: Hashable, key: str) -> Hashable:
         """What was the end of her, of what she came onto: that part of it, and not what it lies against."""

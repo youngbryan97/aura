@@ -149,7 +149,7 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         where she is herself."""
         if kind not in self.rules.deadly:
             return False
-        return self.rules.ways[kind].way is not None or ((kind, its) in self.seen_going and self._comes_next(kind, its) == frozenset(kind.squares(to)))
+        return self.rules.ways[kind].way is not None or (((kind, its) in self.seen_going or (kind, its) in self.sets_out) and self._comes_next(kind, its) >= kind.squares(to).keys())
 
     def _comes_next(self, kind: Shape, its: Place) -> frozenset[Place]:
         frames, first = self._its_way(kind, its)
@@ -195,7 +195,8 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                       frozenset(what for kind in {*floor.kinds.values(), *map(square_of, self.rules.kept_out)} for need in self.rules.opening.opened_by(kind)
                                 for what in (need.kind, kind)),
                       are_things=by_the_clock is None, look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
-                      has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers))
+                      has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers),
+                      spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)))
         held = numbers.index(self.held) if self.held in numbers else None
         now = Standing(self.at, self.facing, held, tuple(self.things[number][1] for number in numbers), trail=tail or frozenset(), shows=shows,
                        others=tuple(self.things[number][1] for number in others), beat=self.acts_here % BEATS,

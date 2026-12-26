@@ -38,8 +38,8 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         turned back. ``over`` is where she was."""
         if kind not in self.rules.goes_its_own_way or kind in self.rules.pushed or kind in self.rules.carried or (kind, at) not in self.seen_going:
             return False
-        there, back = self._comes_next(kind, at), self.rules.gaits.get(kind)
-        return there == frozenset(kind.squares((at[0] + step[0], at[1] + step[1]))) or (
+        there, back = self._comes_next(kind, at), self.came_by.get((kind, at), self.rules.gaits.get(kind))
+        return there >= kind.squares((at[0] + step[0], at[1] + step[1])).keys() or (
             back is not None and (-back[0], -back[1]) == step and not over.isdisjoint(kind.squares((at[0] + back[0], at[1] + back[1]))))
 
     def _went_along(self, looked: Shape, was: Place, went: Place, before: np.ndarray, after: np.ndarray) -> list[int]:

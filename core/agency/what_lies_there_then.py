@@ -163,6 +163,8 @@ class LiesThere:
     #: Where a key has taken her from a place, all but her standing as it does now, and where what can be moved lies as it stands so.
     has_gone: dict[tuple[Place, str], Place | None] = field(default_factory=dict)
     lie_now: tuple[Place, ...] = ()
+    #: The squares of what is worth more to her later: she steps round it where that takes her little longer.
+    spares: frozenset[Place] = frozenset()
     _alone: World | None = None
     #: The same with nothing in it that can be moved.
     _bare: World | None = None

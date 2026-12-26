@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from core.agency.a_row_that_runs_down import RowThatRunsDown
 from core.agency.how_a_picture_is_taken_apart import (
     _but_for_the_wall,
     _ground_of,
@@ -205,6 +206,9 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     ended: list[End] = field(default_factory=list)
     #: What she came onto as a stage ended, by what it was: the things, and the colours that are of no thing.
     ended_on: list[frozenset[Shape | int]] = field(default_factory=list)
+    #: What came to look like something a stage has ended on, as it looked before, over all the stages; and where on this one such a thing has been.
+    ends_while_shut: set[Shape] = field(default_factory=set)
+    ends_there: set[tuple[Shape, Place]] = field(default_factory=set)
     #: Which key did nothing from which of her looks, and where; and what she has been on in which of them.
     nothing_came: set[tuple[int, str, Place]] = field(default_factory=set)
     looked_on: set[tuple[Shape, int]] = field(default_factory=set)
@@ -242,6 +246,10 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     met: set[tuple[Shape, Place]] = field(default_factory=set)
     #: The things that go about by themselves, each where it was when last seen to go, so that she knows which way it is going.
     seen_going: set[tuple[Shape, Place]] = field(default_factory=set)
+    #: By what step each of them that has gone came where it is: two that look alike may go two ways. And by what step each has set out, at the
+    #: first act of a try at this stage.
+    came_by: dict[tuple[Shape, Place], Place] = field(default_factory=dict)
+    sets_out: dict[tuple[Shape, Place], Place] = field(default_factory=dict)
     #: Which look her last act came of, and those that stages have ended by, the last first.
     by: str = ""
     #: What she was going for as a thing that goes about crossed her way.
@@ -288,6 +296,12 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: What she is going to do, each act with where her thing should be after it. Where it comes out otherwise the rest is dropped.
     plan: deque[tuple[Act, Place | None]] = field(default_factory=deque)
     foreseen: Place | None = None
+    #: The way she set out on last, with how things should stand after each act of it.
+    sets_out_on: list[tuple[str, Any]] = field(default_factory=list)
+    #: Whether what she has left to go on with has been reckoned with in that.
+    has_enough: bool = False
+    #: The row of marks that runs down as she acts, if there is one.
+    running_down: RowThatRunsDown = field(default_factory=RowThatRunsDown)
     #: Where the one stood last that she goes after, how near she has been to it, at which act of the stage, and how many there were.
     after: tuple[Place, int, int, int] | None = None
     #: What her last key had her run against, by which step, and from where.
@@ -331,6 +345,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.taken = None
         self.marked = {}
         self.seen_going.clear()
+        self.came_by.clear()
         self.building = None
         self.asked_of.clear()
         self.unanswered.clear()

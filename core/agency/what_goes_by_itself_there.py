@@ -163,26 +163,39 @@ class MeetsWhatGoes(StandsThere):
     def _its_way(self, kind: Shape, at: Place) -> tuple[list[frozenset[Place]], int]:
         """Where one that goes about will be, act by act, and from which of those it begins again. One that has stood where it is, now or
         on an earlier try, is to be met there later on too, though it may go at any act."""
-        step = self.rules.gaits.get(kind)
+        sets_out = None if self.acts_here or (kind, at) in self.seen_going else self.sets_out.get((kind, at))
+        step = sets_out or self.came_by.get((kind, at), self.rules.gaits.get(kind))
         frames = [frozenset(kind.squares(at))]
         stands = self.acts_here - self.came_at[kind, at] > 1 if (kind, at) in self.came_at else self.stood_for.get((kind, at), 0) > 1
         if step is None:
             return (frames, 0) if stands else ([*frames, frozenset()], 1)
-        if (kind, at) not in self.seen_going:
+        if (kind, at) not in self.seen_going and sets_out is None:
             both = {place for way in (step, (-step[0], -step[1])) for place in kind.squares((at[0] + way[0], at[1] + way[1]))}
             return ([*frames, frozenset(both) | frames[0], *frames], 2) if stands else ([*frames, frozenset(both), frozenset()], 2)
         came = [(at, step)]
         while len(came) <= AHEAD:
-            if not self._bare(kind, (at[0] + step[0], at[1] + step[1])):
+            let_go: set[Place] = set()
+            for _side in range(2):
+                to = at[0] + step[0], at[1] + step[1]
+                if self._bare(kind, to):
+                    break
+                if self._bare(kind, to, but_for_hers=True):
+                    # Only what she can shove holds it. She comes to be there by shoving that off, and then it comes there too.
+                    let_go |= kind.squares(to).keys()
                 step = -step[0], -step[1]
-                if not self._bare(kind, (at[0] + step[0], at[1] + step[1])):
-                    step = 0, 0
+            else:
+                step = 0, 0
             at = at[0] + step[0], at[1] + step[1]
             if (at, step) in came:
                 return frames, came.index((at, step))
             came.append((at, step))
-            frames.append(frozenset(kind.squares(at)))
+            frames.append(frozenset(kind.squares(at)) | let_go)
         return [*frames, frozenset()], len(frames)
+
+    def _to_go_on(self) -> set[tuple[Shape, Place]]:
+        """Of what goes about by itself and undoes her, what is to be somewhere else after the next act."""
+        return {(kind, at) for kind, at in self.things if kind in self.rules.alive and kind in self.rules.deadly and (kind, at) in self.seen_going
+                and self.rules.ways[kind].way is None and self._comes_next(kind, at).isdisjoint(kind.squares(at))}
 
     def _how_others_went(self, before: list[tuple[Shape, Place]], was: Place, went: Place, key: str) -> None:
         """What each thing that goes about by itself did at an act that took her from one place to another, held against the ways
@@ -235,10 +248,10 @@ class MeetsWhatGoes(StandsThere):
         colours = {int(self.still[place]) for place in kind.squares(at) if place not in theirs and 0 <= place[0] < rows and 0 <= place[1] < columns}
         return colours - {self.ground} | {other for other, _where in under}
 
-    def _bare(self, kind: Shape, at: Place) -> bool:
-        """Whether nothing stands there that keeps a thing out."""
+    def _bare(self, kind: Shape, at: Place, but_for_hers: bool = False) -> bool:
+        """Whether nothing stands there that keeps a thing out. ``but_for_hers`` leaves out what she can shove or take away."""
         rows, columns = self.still.shape
-        moved = {*self.rules.pushed, *self.rules.carried}
+        moved = set() if but_for_hers else {*self.rules.pushed, *self.rules.carried}
         return all(0 <= down < rows and 0 <= across < columns and self.still[down, across] == self.ground for down, across in kind.squares(at)) and not any(
             other in moved and other != kind and kind.meets(at, other, where) for other, where in self.things)
 
@@ -347,12 +360,11 @@ class MeetsWhatGoes(StandsThere):
             stays = kind in self.rules.pushed and kind not in self.rules.entered
             for place in kind.squares(at) if number not in numbers and not goes_about else ():
                 still[place] = EDGE if stays else THING + number
-        looks = still.copy()
+        looks, swung = still.copy(), {place for piece in self.swings.pieces for place in piece}
         for number, (kind, at) in enumerate(things):
-            # Of what stays, a part may be gone for now: the middle of a post, with the gate open.
-            stays = kind not in self.rules.pushed and kind not in self.rules.carried and kind not in self.rules.alive
             for place, colour in kind.squares(at).items() if number not in numbers else ():
-                looks[place] = shown[place] if stays else colour
+                # Of what her acts swing a part may be gone for now: the middle of a post, with the gate open.
+                looks[place] = shown[place] if place in swung else colour
         return Floor(still, self.hers, self.ground, self.rules, kinds), looks
 
     def _floor_round(self, kind: Shape, at: Place, still: np.ndarray) -> int:

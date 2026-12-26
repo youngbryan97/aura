@@ -154,13 +154,15 @@ class TriesWhatIsNew(LearnsFromHerActs):
         world, now, _numbers = self._world()
         return self._take(world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: not spots.isdisjoint(self._hers_then(then))), why)
 
-    def _go_onto(self, wanted: Callable[[Shape | int], bool], why: str, but: Collection[tuple[Hashable, ...]] | None = None, swings: str = "") -> Act | None:
+    def _go_onto(self, wanted: Callable[[Shape | int], bool], why: str, but: Collection[tuple[Hashable, ...]] | None = None, swings: str = "",
+                 spared: bool = True) -> Act | None:
         """The nearest way she knows onto something she has not been on since the stage began, and not where it is known what ``swings`` by it,
         whatever she looks like. With ``but`` she has been on it, and goes again if things would not stand there as they do in any of those."""
         if self.body is None:
             return None
         world, now, numbers = self._world()
-        spots = {place for kind, at in self.things if wanted(kind) and (but or at not in self.been) and not kind.colours <= self.clock.harms
+        spared_for_later = self.running_down.fills - {what for onto in self.ended_on for what in onto} if spared else set()
+        spots = {place for kind, at in self.things if wanted(kind) and kind not in spared_for_later and (but or at not in self.been) and not kind.colours <= self.clock.harms
                  and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done for place in kind.squares(at)}
         spots |= {(int(down), int(across)) for colour in np.unique(self.still) if colour != self.ground and wanted(int(colour))
                   for down, across in zip(*np.nonzero(self.still == colour), strict=True) if but or (int(down), int(across)) not in self.stood}
@@ -412,7 +414,9 @@ class TriesWhatIsNew(LearnsFromHerActs):
         return self._go_onto(self.rules.taken.__contains__, "what goes when she comes onto it")
 
     def _go_to_each_thing(self) -> Act | None:
-        return self._go_onto(lambda what: isinstance(what, Shape) and what not in self.rules.changes_her and not self._is_of_the_walls(what), "a thing she has not been on")
+        # What she shoves is not there any more when she comes to where it was.
+        other = self.rules.changes_her.keys() | self.rules.pushed
+        return self._go_onto(lambda what: isinstance(what, Shape) and what not in other and not self._is_of_the_walls(what), "a thing she has not been on")
 
     def _is_of_the_walls(self, what: Shape) -> bool:
         """Whether it is only a piece of what has kept her out all over."""

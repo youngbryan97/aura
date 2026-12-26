@@ -34,7 +34,7 @@ class GoesByHerLook(GoesOnThere):
         told = by_look.comes_to(was[0], key) if was is not None and held else None
         at_first = was is None and self.rules.bears.way is None
         by_look.saw(key, before, after, self.counts, self.ground, self._figures_in(before) if at_first else None,
-                    self._figures_in(after) if at_first else None)
+                    self._figures_in(after) if at_first else None, self.rules.pushed | self.rules.carried.keys())
         if not by_look.settle(self.body is None and not self.rules.steps, bool(self.rules.slick) or self.rules.bears.way is not None or by_look.lies_about(after)) or by_look.now is None:
             if held:
                 self.body = None
