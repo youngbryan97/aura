@@ -139,6 +139,9 @@ def test_her_own_committed_reply_is_not_marked(monkeypatch):
     "Question: did the ferry leave before noon? Context: The ferry left at 10:40. Answer:",
     "I put the kettle on at 3. It takes ten minutes. Is it done at quarter past?",
     "Did the man who sold the boat keep the oars? He sold the boat with everything in it.",
+    # A phrase or a clause before the question, with its comma.
+    "In winter, is the bridge closed?", "At the old harbour, are there ferries? The reply should not hold any commas.",
+    "If the tide is out, can a boat still land?",
 ])
 def test_a_yes_is_the_answer_where_a_yes_or_a_no_is_all_that_is_asked(question: str) -> None:
     """LIVE 23 December 2026: she thought a question through, answered in one word, and was refused twice as too short."""
@@ -152,6 +155,8 @@ def test_a_yes_is_the_answer_where_a_yes_or_a_no_is_all_that_is_asked(question: 
     "Is this right, and why? 7 times 8 is 54.", "Is it made of lead or iron?", "Can you open the garage door?",
     "Do you ever get lonely?", "He said yes, then she said no. Summarise it.", "Is ice lighter than water? Explain.",
     "Tell me whether it rained and how much.", "How do I fix a leaking tap?", "Is there a way to fix it, and what does it cost?",
+    "In the harbour, are there two ferries or three?", "For the picnic, is there anything I should bring?",
+    "On Sundays, does the ferry run, and why?", "In the end, are you happy?",
 ])
 def test_a_bare_yes_is_still_a_placeholder_where_more_is_asked(question: str) -> None:
     assert not gives_the_answer_asked_for(question, "Yes.")

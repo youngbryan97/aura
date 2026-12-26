@@ -841,11 +841,13 @@ def _turned_round_for_a_yes_or_no(sentence: Any) -> Any | None:
     where it is no such question.
 
     One that opens on a finite helper and ends in a question mark is one however the rest was parsed: "Do penguins live at
-    the pole?" was read as a noun with an adverb. A label may stand before it ("Question: did the ferry leave?").
+    the pole?" was read as a noun with an adverb. A label may stand before it ("Question: did the ferry leave?"), and so may
+    a phrase or a clause with its comma: "In winter, is the bridge closed?" was read for no question at all, and her "No" to
+    one like it refused as too short, on 24 and 25 December 2026.
     """
     if sentence.text.rstrip().endswith("?"):
         for token in sentence:
-            opens = token.i == sentence.start or token.nbor(-1).lower_ in (":", "\n")
+            opens = token.i == sentence.start or token.nbor(-1).lower_ in (":", "\n", ",")
             if opens and token.pos_ == "AUX" and token.tag_ in (*_TENSED, "MD") and token.i + 1 < sentence.end:
                 return token.nbor()
     root = sentence.root
