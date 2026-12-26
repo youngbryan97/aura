@@ -19,6 +19,7 @@ import logging
 from collections import Counter, defaultdict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -51,6 +52,18 @@ Outcome = tuple[tuple[int, int], int]
 def _turned(squares: dict[Place, int]) -> dict[Place, int]:
     """The squares a quarter further round."""
     return {(across, -down): colour for (down, across), colour in squares.items()}
+
+
+@lru_cache(maxsize=4096)
+def _is_it_with_something_beside(look: Shape, less: Shape) -> bool:
+    """Whether the one look is the other, whole, with something of other colours beside it."""
+    whole = look.squares((0, 0))
+    for down in range(look.tall - less.tall + 1):
+        for across in range(look.wide - less.wide + 1):
+            hers = less.squares((down, across))
+            if hers.items() <= whole.items() and less.colours.isdisjoint(whole[place] for place in whole.keys() - hers.keys()):
+                return True
+    return False
 
 
 @dataclass
@@ -217,14 +230,7 @@ class GoesAsSheLooks:
 
     def _has_something_beside_her(self) -> bool:
         """Whether one of her looks is another of them with something of other colours beside it: that is she and a thing that touches her."""
-        for look, less in ((one, two) for one in self.looks for two in self.looks if len(one.drawn) > len(two.drawn) and two.colours < one.colours):
-            whole = look.squares((0, 0))
-            for down in range(look.tall - less.tall + 1):
-                for across in range(look.wide - less.wide + 1):
-                    hers = less.squares((down, across))
-                    if hers.items() <= whole.items() and less.colours.isdisjoint(whole[place] for place in whole.keys() - hers.keys()):
-                        return True
-        return False
+        return any(_is_it_with_something_beside(one, two) for one in self.looks for two in self.looks if len(one.drawn) > len(two.drawn) and two.colours < one.colours)
 
     def lies_about(self, picture: np.ndarray) -> bool:
         """Whether a colour that she has in one look and not in another shows where she is not: then it is the floor that looks otherwise."""

@@ -59,6 +59,9 @@ def the_dark(before: np.ndarray, after: np.ndarray, steps: Iterable[Step]) -> in
             continue
         numbered, _many = ndimage.label(lit)
         largest = numbered == np.bincount(numbered.ravel())[1:].argmax() + 1
+        if np.array_equal(before[largest], after[largest]):
+            # A light that has gone on has left some of what it fell on.
+            continue
         for down, across in steps:
             # A light that goes on is what a view that went back would show of it.
             was, then = _laid(np.where(largest, 1, 0), np.where(now, 1, 0), (-down, -across))

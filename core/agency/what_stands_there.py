@@ -132,11 +132,20 @@ class NamesWhatIsDone(SeesWhatIsThere):
             to -= shape.squares(at).keys()
         return [number for number, (kind, where) in enumerate(self.things) if to & kind.squares(where).keys()]
 
+    def goes_onto_something(self, shape: Shape, at: Place, step: Place) -> bool:
+        """Whether a figure standing there comes onto a thing by the step."""
+        return bool(self._on_the_way(shape, at, step))
+
     def _thing_faced(self) -> int | None:
         step = self.rules.step(self.facing) if self.facing and self.body is not None else None
         met = self._on_the_way(self.hers, self.at, step) if step else []
         if len(met) < 2:
             return met[0] if met else None
+        for number in met:
+            if (kind := self.things[number][0]) in self.rules.carried and all(
+                    self.things[other][0].colours <= self.rules.seen_on.get(kind, set()) for other in met if other != number):
+                # What she can take hold of, on what such things lie on.
+                return number
         # What lies on one of them is no other thing she faces.
         largest = max(met, key=lambda number: len(self.things[number][0].drawn))
         kind, at = self.things[largest]
@@ -272,7 +281,8 @@ class StandsThere(NamesWhatIsDone):
             acts.pop(0)
         best: tuple[int, Act] | None = None
         for rank, act in acts:
-            if act in tried or (rank == 0 and (self._keeps_her_out(state, act.key) or self._comes_to_what_she_knows(state, act.key))):
+            if act in tried or (rank == 0 and (self._keeps_her_out(state, act.key) or self._comes_to_what_she_knows(state, act.key)
+                                               or self._is_the_end_of_her(state, act.key))):
                 continue
             likely = self._as_it_has_answered(state, rank, act)
             if best is None or likely < best[0]:
@@ -294,6 +304,15 @@ class StandsThere(NamesWhatIsDone):
     def _has_lost(self, picture: np.ndarray, at: Place) -> int:
         """How often a press there has lost the stage with that place looking as it does in the picture."""
         return self.lost_at[at][self._pressed_on(picture, at).kind] if at in self.lost_at else 0
+
+    def _is_the_end_of_her(self, state: bytes, key: str) -> bool:
+        """Whether the key is a step onto what the stage has been lost on, and that stays where it is."""
+        if self.body is None or state not in self.stood_in or not (step := self.rules.step(key)):
+            return False
+        at, looked = self.stood_in[state]
+        picture, to = np.frombuffer(state, self.picture.dtype).reshape(self.picture.shape), (at[0] + step[0], at[1] + step[1])
+        stays = self.rules.deadly - self.rules.alive
+        return any(kind in stays and kind.shows(picture, where) >= 1.0 and looked.meets(to, kind, where) for kind, where in self.things)
 
     def _keeps_her_out(self, state: bytes, key: str) -> bool:
         if self.body is None or state not in self.stood_in or not self.rules.step(key) or key in self.rules.slides:

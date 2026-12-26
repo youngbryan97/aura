@@ -90,7 +90,7 @@ class WorldThatWaits(BringsAbout):
                  self._take_what_can_be_taken, self._put_what_is_in_hand, self._put_with_what_it_goes_with, self._close_the_gap, self._fill_the_hollow, self._take_it_where_it_goes, self._try_a_key_in_another_look, self._meet_what_is_new, self._go_for_an_end, self._begin_again_for_an_end,
                  self._bring_like_parts_together, self._put_it_where_it_fits, self._make_one_like_another, self._press_where_two_parts_differ, self._paint_what_is_shown, self._join_what_is_alike, self._send_them_there, self._turn_them, self._bring_them_round, self._carry_it_round, self._clear_them_away, self._do_as_is_shown, self._press_it_there,
                  self._press_what_is_new, self._cut_it_off, self._push_it_into_what_is_there, self._look_as_it_lets_her_in, self._be_on_it_in_each_look, self._go_to_each_thing, self._see_for_herself, self._walk_till_all_are_alike, self._look_as_she_has_not_there, self._try_it_from_another_side, self._lead_it_to_what_is_there, self._try_again_what_kept_her_out,
-                 self._walk_over_all_of_it, self._go_everywhere, self._where_something_is_untried)
+                 self._pass_one_that_goes_about, self._begin_again_for_what_she_left_behind, self._walk_over_all_of_it, self._go_everywhere, self._pass_one_to_where_she_has_not_been, self._where_something_is_untried, self._meet_what_is_shut_for_now)
         # What a stage ended by is what the next is likeliest to end by.
         first = [look for name in self.ended_by for look in looks if look.__name__ == name]
         if self._do_there_what_ended_the_last in first[:1]:

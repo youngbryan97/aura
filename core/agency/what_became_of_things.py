@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from core.agency.how_a_picture_is_taken_apart import laid_out_in
 from core.agency.the_rules_of_a_waiting_world import (
     EDGE,
     Place,
@@ -76,7 +77,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
     def _is_borne_otherwise(self) -> None:
         """What bears her along is thought to be another than it was: what was read of her keys without that no longer holds."""
         logger.info("she is borne along: %s, with keys that go %s", self.rules.bears.way, self.rules.bears.keys)
-        for read in (self.rules.slides, self.rules.gates, self.rules.by_way, self.stopped, self.came_onto, self.given_up, self.plan):
+        for read in (self.rules.slides, self.rules.gates, self.rules.by_way, self.stopped, self.came_onto, self.leads_to, self.given_up, self.plan):
             read.clear()
 
     def _another_is_there(self, was: Place, after: np.ndarray) -> bool:
@@ -149,6 +150,11 @@ class SeesWhatBecameOfThings(GoesByHerLook):
         stopped her lies against her and not round her. What she comes to rest on with room before her does not carry her: where that
         is all there is, she goes by steps longer than she is. A key that mostly takes her another way has had her sent there."""
         mostly, often = self.rules.steps[key].most_common(1)[0]
+        if key in self.rules.slides and not goes(self.rules.slides[key], mostly):
+            # She was sent the first time she went by it, and did not slide.
+            del self.rules.slides[key]
+            if not self.rules.slides:
+                self.rules.carried_on.clear()
         if often > self.rules.steps[key][went] and not goes(went, mostly):
             return
         far = abs(went[0]) + abs(went[1])
@@ -259,6 +265,31 @@ class SeesWhatBecameOfThings(GoesByHerLook):
         if len(ahead) == 1 and all(self.rules.let_in[colour] or colour == self.ground for colour in self._into(kind, at, step)):
             self.rules.others_onto[kind].setdefault(ahead.pop(), False)
 
+    def _what_it_does_not_go_onto(self, kind: Shape, at: Place, step: Place) -> None:
+        """What stopped a thing she pushes where only one thing it could be stood before it. It may well let her in: a hole that takes her
+        through and no box."""
+        if not {place for piece in self.swings.pieces for place in piece}.isdisjoint(kind.squares((at[0] + step[0], at[1] + step[1]))):
+            # An act of hers opens and shuts what is there: it stopped it as it looks now, and that is kept.
+            return
+        ahead = {self.things[number][0] for number in self._on_the_way(kind, at, step)} - self.rules.pushed
+        others = any(self.things[number][0] in self.rules.pushed for number in self._on_the_way(kind, at, step))
+        floor = {colour for colour in self._into(kind, at, step) if colour != self.ground}
+        if not others and len(ahead) + len(floor) == 1:
+            self.rules.others_onto[kind].setdefault((ahead or floor).pop(), False)
+
+    def _what_did_not_let_her_in(self, looked: Shape, was: Place, step: Place) -> list[int]:
+        """The one colour before her, where it has kept her out more often than it has let her in: that once may have been misread."""
+        ahead = [colour for colour in self._into(looked, was, step) if colour not in (self.ground, EDGE)]
+        if len(ahead) != 1 or self.rules.bears.way is not None:
+            # Where she rests on things, what lets her in from beside it may stop her from above.
+            return []
+        self.rules.stopped_after_all[ahead[0]] += 1
+        if self.rules.stopped_after_all[ahead[0]] <= self.rules.let_in[ahead[0]]:
+            return []
+        logger.info("%s keeps her out after all", ahead[0])
+        self.rules.let_in[ahead[0]] = self.rules.stopped_after_all[ahead[0]] = 0
+        return ahead
+
     def _stayed(self, key: str, looked: Shape, was: Place, step: Place | None, change: Change) -> None:
         """A key that took her thing nowhere: something kept it out, or the key does something else."""
         if step is not None:
@@ -266,9 +297,13 @@ class SeesWhatBecameOfThings(GoesByHerLook):
             if (way := self.rules.bears.way) is not None and (step == (0, 0) or way.against(step)):
                 # She rests on what is under her, or is up against what is over her.
                 step = way.by if step == (0, 0) else (-way.by[0], -way.by[1])
+            if key in self.rules.goes_round and not self.rules.goes_round[key][0] and not (
+                    0 <= was[0] + step[0] <= self.still.shape[0] - looked.tall and 0 <= was[1] + step[1] <= self.still.shape[1] - looked.wide):
+                # That side does not take her round.
+                del self.rules.goes_round[key]
+            in_hand = self._in_hand(was)
+            self.stopped[was, key, in_hand] = self._looks_ahead(was, key, in_hand, self.picture)
             if key not in self.rules.slides:
-                in_hand = self._in_hand(was)
-                self.stopped[was, key, in_hand] = self._looks_ahead(was, key, in_hand, self.picture)
                 self.kept_by.add((looked, self._looks_ahead(was, key, None, self.picture)))
                 if not change and in_hand is None:
                     # With something in her hand it may have been that which was kept out.
@@ -282,6 +317,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
                         colour for other in self._on_the_way(kind, at, step) for colour in self.things[other][0].colours}
                     # The ground that shows beside what stood there stopped nothing.
                     self.rules.pushed_against |= against - {self.ground} or against
+                    self._what_it_does_not_go_onto(kind, at, step)
                     row = [self.things[other] for other in self._on_the_way(kind, at, step)]
                     if self.rules.in_a_row is None and row and all(one in self.rules.pushed and self._has_room_behind(one, there, step) for one, there in row):
                         self.rules.in_a_row = False
@@ -292,8 +328,18 @@ class SeesWhatBecameOfThings(GoesByHerLook):
                     self._into(kind, at, step) - {self.ground} or any(self.things[other] != (kind, at) for other in self._on_the_way(kind, at, step)))]:
                 # What goes before her and could not says enough: what lies beside or under it is not known to have stopped her.
                 on_the_way, stood = barred, []
+                self.stopped.pop((was, key, self._in_hand(was)), None)
+                for kind, at in barred:
+                    self.stopped[at, key, (kind, (0, 0))] = self._looks_ahead(at, key, (kind, (0, 0)), self.picture)
             met = {kind for kind, _at in on_the_way}
+            stood += self._what_did_not_let_her_in(looked, was, step) if not stood and not met else []
+            if not stood and met <= self.rules.entered and met <= {kind for kind, at in on_the_way if at in self.been} and any(at not in self.been for _kind, at in on_the_way):
+                # She has been in there among things of this kind, and there is one more of them now. That it is shut as it looks now is kept already.
+                return
             # Of several things in the way any may have kept her out. What is alone in it did, whatever she thought of it before.
+            if len(stood) + len(met) == 1:
+                # It kept her out and she is still there: whatever the stage was once lost on, it was not that.
+                self.rules.deadly -= {*stood, *(met - self.rules.alive)}
             if len(stood) + len(met) == 1 or not self.rules.solid & met and not any(self.rules.kept_out[colour] for colour in stood):
                 self.rules.solid |= met
                 self.rules.entered -= met
@@ -334,6 +380,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
         """What went with her and was not known for a thing is one, with all that are drawn like it. It may have stood against a
         wall that is partly of its colour, and been taken for a piece of that."""
         hers = looked.squares(was).keys()
+        self._part_what_went_in_part({place for thing in change.went if thing.by == went for place in thing.drawn} - hers, went, before, after)
         known = {place for kind, at in self.things for place in kind.squares(at)}
         left = np.full(before.shape, EDGE)
         for thing in change.went:
@@ -349,6 +396,29 @@ class SeesWhatBecameOfThings(GoesByHerLook):
             self.things += [(kind, at), *((kind, other) for other in kind.alone(before) if not known & kind.squares(other).keys())]
             self.given_up.clear()
             logger.info("%d squares of %s that went with her are a thing", len(kind.drawn), sorted(kind.colours))
+
+    def _part_what_went_in_part(self, went: set[Place], by: Place, before: np.ndarray, after: np.ndarray) -> None:
+        """What she took for one thing, and of which a part went and the rest stayed as it was, is two that touched. The part that went is
+        left for the look at what went with her."""
+        parted: list[tuple[Shape, Place]] = []
+        come_to = {(down + by[0], across + by[1]) for down, across in went}
+        for number, (kind, at) in enumerate(self.things):
+            own = kind.squares(at)
+            rest = own.keys() - went
+            if number == self.held or not rest or len(rest) == len(own) or any(before[place] != after[place] for place in rest - come_to) \
+                    or any(before[place] != colour for place, colour in own.items() if place not in rest):
+                # What went lay over that part of it, or it is not so that the rest has stayed.
+                parted.append((kind, at))
+                continue
+            stayed = np.full(before.shape, EDGE)
+            for place in rest:
+                stayed[place] = own[place]
+            # What went may have stood in a row of others like it.
+            alike = laid_out_in({place: own[place] for place in rest}, Shape.of({place: own[place] for place in own.keys() - rest})[0])
+            parted += [Shape.of(squares) for squares in alike or whole_things(stayed, EDGE)]
+        if len(parted) != len(self.things) or parted != self.things:
+            held = None if self.held is None else self.things[self.held]
+            self.things, self.held = parted, None if held is None else parted.index(held)
 
     def _only_covered(self, kind: Shape, at: Place, went: Place, before: np.ndarray, after: np.ndarray) -> bool:
         """Whether the thing is where it was and she stands on it or a part of it, or what she holds lies there: the squares it would

@@ -144,10 +144,15 @@ class BringsThingsThere(BringsOneThing):
         return act
 
     def _begin_again_for_an_end(self) -> Act | None:
-        """Where what a stage is for can no longer be brought about, and could be as the stage began, it is begun again."""
+        """Where what a stage is for can no longer be brought about, and could be as the stage began, it is begun again. What she has never
+        been on, on any stage, and can come onto from here, she comes onto before that."""
         if self.body is None or self.first is None or self.state(self.picture) == self.began or not self.things_first:
             return None
-        return self._again_as_this_came_to_nothing(lambda: any(self._bring(end, all_the_way=True) is not None for end in self._ends()))
+        if (act := self._go_onto(lambda what: isinstance(what, Shape) and what not in self.rules.entered | self.rules.solid | self.rules.pushed | self.rules.alive
+                                 and not self._is_of_the_walls(what), "a thing she has not been on")) is not None:
+            return act
+        ends = [end for end in self._ends() if end not in self.came_about]
+        return self._again_as_this_came_to_nothing(lambda: any(self._bring(end, all_the_way=True) is not None for end in ends))
 
     def _bring_like_parts_together(self) -> Act | None:
         """Turn and move her own thing so that a part of it lies on a part drawn alike of another."""

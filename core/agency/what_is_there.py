@@ -1,6 +1,7 @@
 """What is there as she sees it: what of a picture on squares is a thing, which of them is hers, and what can be done."""
 from __future__ import annotations
 
+import logging
 from collections import Counter, defaultdict, deque
 from collections.abc import Hashable
 from dataclasses import dataclass, field
@@ -31,6 +32,8 @@ from core.perception.what_has_been_seen import UNSEEN
 from core.perception.what_is_laid_in_cells import Board
 
 __all__ = ["Act", "End", "SeesWhatIsThere"]
+
+logger = logging.getLogger("Aura.AWorldThatWaits")
 
 #: The most of the picture a thing that answers to her can be. More, and it is the view that moved.
 LARGEST = 0.25
@@ -105,6 +108,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: What she has brought where since the stage began, in order, and in which orders that has come to nothing at this stage.
     brought_there: list[tuple[Shape, Place]] = field(default_factory=list)
     came_to_nothing: set[tuple[tuple[Shape, Place], ...]] = field(default_factory=set)
+    #: What the stage might have been for, and was not: all of it lay in the one place there is for it, and the stage went on.
+    came_about: set[End] = field(default_factory=set)
     still_first: np.ndarray = field(default_factory=lambda: np.empty((0, 0), np.int16))
     #: The key she has used where she is, that took her nowhere; the places she has left something by one, and whether one has left nothing.
     did_here: str = ""
@@ -155,6 +160,11 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     walked: list[Place] = field(default_factory=list)
     #: The places she has come to on this stage, by which key, and how each looked as she did.
     came_onto: dict[tuple[Place, str], bytes] = field(default_factory=dict)
+    #: The step of the last key, and the things that stood where it was to take her, as they were before it.
+    key_goes: Place | None = None
+    went_from: list[tuple[Shape, Place]] = field(default_factory=list)
+    #: Where she has come out on this stage, by coming to where.
+    leads_to: dict[Place, Place] = field(default_factory=dict)
     #: Presses that sent a thing somewhere: on what, which thing, where it was, where the press was, and the step it went.
     sent: list[tuple[tuple[Any, ...], Shape, Place, Place, Place]] = field(default_factory=list)
     #: The keys that are drawn on the page, by the kind of piece each is, and where each is pressed.
@@ -179,6 +189,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     last_look: Shape | None = None
     #: How she looked before she came to where something else lies, for as long as what shows there is of both.
     covered: Shape | None = None
+    #: What shows on her that is not as she is drawn, where she was as it began to, and the things she had come onto there.
+    on_her: tuple[frozenset[tuple[Place, int]], Place, frozenset[Shape]] | None = None
     #: What kept her out and what let her in, colours and things, in each other way she has looked.
     as_she_looked: dict[Shape, tuple[Counter[Any], set[Shape], Counter[Any], set[Shape]]] = field(default_factory=dict)
     let_by: set[tuple[Shape, bytes]] = field(default_factory=set)
@@ -219,6 +231,10 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     going_for: End | None = None
     #: How often a thing has been left as near as it could be brought to where it is wanted, by what for and where.
     brought_nearer: Counter[tuple[End, Place]] = field(default_factory=Counter)
+    #: Where she is on her way to leave one for another to take on, and how many keys that still was.
+    on_her_way: tuple[End, Place, int] | None = None
+    #: Where each kind lies in the picture that is being cut into things.
+    lies_in_it: dict[Shape, list[Place]] = field(default_factory=dict)
     #: The things that are where they belong, as far as she can tell by what ended an earlier stage.
     settled: set[tuple[Shape, Place]] = field(default_factory=set)
     given_up: set[End] = field(default_factory=set)
@@ -265,6 +281,10 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     looks_left: int = 0
     #: At which act of the stage what goes about by itself last came to where it stands.
     came_at: dict[tuple[Shape, Place], int] = field(default_factory=dict)
+    #: Where each key has taken her from where on this stage, by how everything else stood.
+    has_gone: dict[bytes, dict[tuple[Place, str], Place | None]] = field(default_factory=dict)
+    #: For how many acts what goes about by itself has stood where a try of this stage found it, before it went or the try was over.
+    stood_for: dict[tuple[Shape, Place], int] = field(default_factory=dict)
     #: What she is going to do, each act with where her thing should be after it. Where it comes out otherwise the rest is dropped.
     plan: deque[tuple[Act, Place | None]] = field(default_factory=deque)
     foreseen: Place | None = None
@@ -298,8 +318,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         lay = self.still if stage == self.stage_seen and self.still.shape == picture.shape else None
         self.picture, self.stage, self.still = picture, stage, picture.copy()
         self.ground = self.floor if self.floor is not None and self._is_there(self.floor, picture) else _ground_of(picture)
-        if self.rules.kept_out[self.ground]:
-            # There may be more wall than floor. What has kept her out is no ground, and what has let her in most is.
+        if self.rules.kept_out[self.ground] or any(kept_out[self.ground] for kept_out, *_rest in self.as_she_looked.values()) and not self.rules.let_in[self.ground]:
+            # There may be more wall than floor. What has kept her out, however she looked then, is no ground, and what has let her in most is.
             self.ground = next((colour for colour in (self.walks_on, *(one for one, _often in self.rules.let_in.most_common())) if self._is_there(colour, picture)), self.ground)
         elif self.walks_on not in (None, self.ground) and not self.rules.let_in[self.ground] and self.walks_on in self._stands_in(picture):
             # Most of the picture may lie outside the place she is in, or be the walls of it.
@@ -320,6 +340,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.facing, self.held, self.going_for = "", None, None
         self.settled.clear()
         self.brought_nearer.clear()
+        self.on_her_way = None
         self.waited = self.acts_here = 0
         self.after = None
         self.its_way.clear()
@@ -344,6 +365,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
                 self._found(picture, self.at)
         if stage != self.stage_seen:
             self.not_yet.clear()
+            self.stood_for.clear()
+            self.has_gone.clear()
         self.nothing_came.clear()
         self.rules.by_look.begin(picture)
         if self.rules.by_look.holds:
@@ -393,12 +416,22 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         if stage != was_stage:
             self.swings.begin()
             self.came_onto.clear()
+            self.leads_to.clear()
+            self._two_that_send()
             self.came_to_nothing.clear()
+            self.came_about.clear()
         self.lately.clear()
         self.began = self.state(picture)
         self.open.setdefault(self.began, self._what_can_be_done(picture))
         self.plan.extend((act, None) for act in self.begins_with if stage == self.stage)
         self.begins_with = ()
+
+    def _two_that_send(self) -> None:
+        """Where two things of a kind lie that has sent her to another like it, each is taken to send her to the other until it does not."""
+        for kind, (down, across) in self.rules.sends.items():
+            lie = [(at[0] + down, at[1] + across) for one, at in self.things if one == kind]
+            if len(lie) == 2:
+                self.leads_to.update({lie[0]: lie[1], lie[1]: lie[0]})
 
     def _of_which_she_is_a_part(self, picture: np.ndarray) -> dict[Place, int] | None:
         """A new stage may have her in a larger form. Where what looks as she did goes on past it in her one colour, all of that is hers."""
@@ -449,6 +482,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         """What stands on the ground, each thing whole, and her own where that is asked for. Of what is too large to be one, a wall with a mark against it, what is
         of another colour than most of it stands for itself."""
         found = []
+        self.lies_in_it = {}
         picture = np.where(picture == UNSEEN, self.ground, picture if with_her else self._but_for_her_figure(picture))
         if self.body is not None and not with_her and not self.rules.by_look.holds:
             for place in self.body.squares(self.at):
@@ -503,7 +537,9 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         known = self.rules.pushed | self.rules.carried.keys() | self.rules.changes_her.keys()
         for kind in (*self.rules.pushed, *self.rules.carried, *self.rules.taken, *self.rules.changes_her, *self.rules.entered, *self.rules.deadly, *self.rules.alive, *ends):
             if isinstance(kind, Shape) and len(kind.drawn) < len(whole.drawn) and kind.colours <= whole.colours:
-                for at in kind.told_apart(picture) if kind in known else kind.alone(picture):
+                if kind not in self.lies_in_it:
+                    self.lies_in_it[kind] = kind.told_apart(picture) if kind in known else kind.alone(picture)
+                for at in self.lies_in_it[kind]:
                     own = kind.squares(at)
                     if own.keys() <= squares.keys():
                         rest = np.full(picture.shape, EDGE)
@@ -653,6 +689,29 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         """Whether there was as much to be seen of it at that place before the act. Of a stage that has just begun nothing is known."""
         return picture is not self.picture and picture.shape == self.picture.shape and shape.shows(self.picture, at) >= shape.shows(picture, at)
 
+    def _wears_what_she_came_onto(self, was: Place, before: np.ndarray, after: np.ndarray) -> None:
+        """What shows on her where she lies may be drawn over her, or lie there. What shows on her in the same way where she comes to next,
+        and was not to be seen there before, is hers now: paint she went over, a hat she took up."""
+        at, looked = self.at, self.hers
+        rows, columns = after.shape
+        shown = {(down, across): int(after[at[0] + down, at[1] + across]) for (down, across), _colour in looked.drawn if 0 <= at[0] + down < rows and 0 <= at[1] + across < columns}
+        odd = frozenset((place, shown[place]) for place, colour in looked.drawn if place in shown and shown[place] != colour)
+        if not odd or len(shown) < len(looked.drawn):
+            self.on_her = None
+            return
+        look = Shape(tuple((place, shown[place]) for place, _colour in looked.drawn))
+        own = looked.squares(was).keys()
+        fresh = [(at[0] + down, at[1] + across) for (down, across), _colour in odd]
+        lay_there = any(place not in own and before[place] == after[place] for place in fresh)
+        if look not in self.as_she_looked and (self.on_her is None or self.on_her[0] != odd or self.on_her[1] == at or lay_there):
+            self.on_her = odd, at, frozenset(kind for kind, there in self.things if looked.meets(at, kind, there))
+            return
+        by, self.on_her = self.on_her, None
+        if by is not None and by[0] == odd:
+            self.rules.changes_her.update(dict.fromkeys(by[2], look))
+        self._is_now(look)
+        logger.info("what she came onto is on her now: %s", sorted(look.colours))
+
     def _is_now(self, look: Shape) -> None:
         """She looks like this now. What kept her out and what let her in is known for each way she has looked. In a new one she goes
         by what let her in before, and tries again what kept her out."""
@@ -660,6 +719,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.as_she_looked[self.hers] = rules.kept_out, rules.solid, rules.let_in, rules.entered
         anew: tuple[Counter[Any], set[Shape], Counter[Any], set[Shape]] = Counter(), set(), rules.let_in.copy(), set(rules.entered)
         rules.kept_out, rules.solid, rules.let_in, rules.entered = self.as_she_looked.pop(look, anew)
+        rules.stopped_after_all.clear()
         self.stopped.clear()
         if look.colours != self.hers.colours:
             # What did nothing to her as she was may do something to her as she is.

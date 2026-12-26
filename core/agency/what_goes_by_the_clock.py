@@ -41,15 +41,22 @@ class ByTheClock:
     #: The squares that only count her acts. They go by the clock too, and never come round.
     counts: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), bool))
     _round: tuple[tuple[int, int], int | None] = ((0, 0), None)
+    #: The squares that did not come round with the rest: a pit that was filled, a door that was opened.
+    _out_of_it: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), bool))
     _perils: tuple[int, tuple[Any, ...] | None] = (-1, None)
+    #: The squares that in one try have shown one thing, then another and then a third or the first again. A pit that was filled is not of them.
+    comes_and_goes: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), bool))
+    _seen_last: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), np.int16))
+    _changed: np.ndarray = field(default_factory=lambda: np.zeros((0, 0), bool))
 
     def begin(self, picture: np.ndarray, hers: set[Place], again: bool) -> None:
         """A stage as it begins, for the first time or ``again``."""
         if not again or self.loose.shape != picture.shape:
             self.shown.clear()
             self.stood.clear()
-            self.loose = np.zeros(picture.shape, bool)
+            self.loose, self.comes_and_goes = np.zeros(picture.shape, bool), np.zeros(picture.shape, bool)
         self.moment, self._perils = 0, (-1, None)
+        self._seen_last, self._changed = np.full(picture.shape, NOT_SEEN, np.int16), np.zeros(picture.shape, bool)
         if hers:
             self._keep(picture, hers)
 
@@ -71,6 +78,12 @@ class ByTheClock:
         for down, across in own:
             if 0 <= down < seen.shape[0] and 0 <= across < seen.shape[1]:
                 seen[down, across] = NOT_SEEN
+        if seen.shape == self._seen_last.shape:
+            there = seen != NOT_SEEN
+            otherwise = there & (self._seen_last != NOT_SEEN) & (seen != self._seen_last)
+            self.comes_and_goes |= otherwise & self._changed
+            self._changed |= otherwise
+            self._seen_last = np.where(there, seen, self._seen_last)
         before = self.shown.get(self.moment)
         if before is not None:
             both = (before != NOT_SEEN) & (seen != NOT_SEEN)
@@ -103,8 +116,15 @@ class ByTheClock:
             one, two = lines[:-many], lines[many:]
             both = (one != NOT_SEEN) & (two != NOT_SEEN)
             if both.any() and ((one == two) & both).sum() >= NEARLY_ALL * both.sum():
+                self._out_of_it = np.zeros(changing.shape, bool)
+                self._out_of_it[changing] = ((one != two) & both).any(0)
                 return many
         return None
+
+    def _by_the_clock(self) -> np.ndarray:
+        """The squares that change, but for those that have not come round with the rest."""
+        changing = self._changing()
+        return changing & ~self._out_of_it if self.round() is not None and self._out_of_it.shape == changing.shape else changing
 
     def at(self, moment: int) -> np.ndarray | None:
         """What shows at an act, as seen then in any try, or a whole number of rounds before or after."""
@@ -126,7 +146,7 @@ class ByTheClock:
         said = self.at(moment) if self.shown else None
         if said is None or said.shape != picture.shape:
             return set()
-        return set(zip(*(axis.tolist() for axis in np.nonzero(self._changing() & (said == picture))), strict=True))
+        return set(zip(*(axis.tolist() for axis in np.nonzero(self._by_the_clock() & (said == picture))), strict=True))
 
     def _learn_what_harms(self) -> None:
         lost_on: dict[int, int] = {}
@@ -159,7 +179,7 @@ class ByTheClock:
         self._learn_what_harms()
         if not self.harms:
             return None
-        changing, many = self._changing(), self.round()
+        changing, many = self._by_the_clock(), self.round()
         harmful = np.isin(np.stack(list(self.shown.values())), list(self.harms)).any(0) & changing
         if not harmful.any():
             return None

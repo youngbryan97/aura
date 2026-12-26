@@ -221,6 +221,10 @@ class WorldSeenInParts:
         if self.world.body is None:
             # She has been lost sight of, and stands where she was: it is the sign that has changed.
             at = was
+        went, step = (at[0] - was[0], at[1] - was[1]), self.world.rules.step(act.key)
+        if step is not None and went != (0, 0) and not goes(went, step) and self.world.goes_onto_something(body, was, step):
+            # What she came onto has taken her on. That says nothing of the key.
+            return False
         own = {*body.squares(was), *body.squares(at)}
         return self.hangs.saw(act.key, was, at, own, before, after, self.world.counts)
 

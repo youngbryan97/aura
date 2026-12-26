@@ -7,6 +7,7 @@ Nothing here knows a game.
 """
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from collections.abc import Callable
 
@@ -17,12 +18,14 @@ from core.agency.how_a_waiting_world_goes import World
 from core.agency.the_rules_of_a_waiting_world import EDGE, WAYS, Place, Shape, Standing
 from core.agency.what_goes_on_there import a_bar_at_the_edge
 from core.agency.what_is_new_to_her import TriesWhatIsNew
-from core.agency.what_is_there import A_CELL, A_PART, A_THING, Act
+from core.agency.what_is_there import A_CELL, A_PART, A_THING, STILL_KNOWN, Act
 from core.agency.what_presses_send import SMALLEST
 from core.agency.what_she_does_there import COMING
 from core.perception.a_picture_that_waits import Patch, patches
 
 __all__ = ["FindsOut"]
+
+logger = logging.getLogger(__name__)
 
 #: How many things of a colour have to have given nothing before another of that colour is nothing new.
 SEVERAL = 3
@@ -206,6 +209,8 @@ class FindsOut(TriesWhatIsNew):
             return None
         stands = {kind.colours for number, (kind, _at) in enumerate(self.things) if kind in self.rules.solid and number not in self.movable()}
         undoes = {what for what in self.rules.deadly if isinstance(what, int) and what != EDGE}
+        # What undoes her where it stands is as well worth trying as what does so wherever its colour is.
+        undoes |= {colour for kind, _at in self.things if kind in self.rules.deadly - self.rules.alive and len(kind.colours) == 1 for colour in kind.colours}
         untried = {into for into in {*(frozenset({colour}) for colour in {*self.rules.kept_out, *undoes}), *stands} if not into <= self.rules.pushed_against}
         for into in sorted(untried, key=lambda colours: (not colours <= undoes, int(np.isin(self.picture, list(colours)).sum()), sorted(colours))):
             for number in self.movable():
@@ -266,13 +271,81 @@ class FindsOut(TriesWhatIsNew):
         world, now, _numbers = self._world(number, frozenset({colour}))
         return self._take(world.way(now, self.keys, lambda _was, then, _key, _sure: then.things[0] == at), "what runs there is cut off by it")
 
+    def _may_pass_one(self) -> bool:
+        """Whether there is one that goes about here, and it is not known what comes of going on to where it was as it comes to where she was."""
+        return not (self.body is None or self.rules.passes_them is not None or self.rules.met_where_it_was or self.rules.alive.isdisjoint(self.rules.deadly))
+
+    def _pass_one_that_goes_about(self) -> Act | None:
+        """Where something she has not been on is behind one that goes about in the only way there: through it, as each goes on to where the
+        other was. It is not known that the stage is lost by that until it has been."""
+        if not self._may_pass_one():
+            return None
+        moving = self._keys_that_go()
+        lie = [set(kind.squares(at)) for kind, at in self.things if self.stood.isdisjoint(kind.squares(at)) and kind not in self.rules.alive
+               and kind not in self.rules.pushed and self.rules.lets_onto(kind) is not False]
+
+        def ways() -> list[list[tuple[str, Standing]] | None]:
+            world, now, _numbers = self._world()
+            return [world.way_there(now, moving, lambda was, then, _key, _sure, squares=squares: then.at != was.at and not squares.isdisjoint(self._hers_then(then)))
+                    for squares in lie]
+
+        as_it_is = ways() if lie else []
+        if None not in as_it_is:
+            return None
+        self.rules.passes_them = True
+        found = [way for before, way in zip(as_it_is, ways(), strict=True) if before is None and way]
+        return self._past_it(min(found, key=len, default=None))
+
+    def _pass_one_to_where_she_has_not_been(self) -> Act | None:
+        """The same for the nearest place she has not been at, once there is none left that she can come to."""
+        if not self._may_pass_one():
+            return None
+        self.rules.passes_them = True
+        world, now, _numbers = self._world()
+        return self._past_it(world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: then.at not in self.been and not self._has_stood_so(now, then), somewhere=False))
+
+    def _past_it(self, way: list[tuple[str, Standing]] | None) -> Act | None:
+        if not way:
+            self.rules.passes_them = None
+            return None
+        logger.info("the only way there is through one that goes about: she tries it")
+        return self._take(way, "past one that goes about")
+
+    def _begin_again_for_what_she_left_behind(self) -> Act | None:
+        """Where nothing is left to do from here but to walk over bare ground, and something that shows still, and that she has not been on, can no
+        more be come to and could be as the stage began: the stage begun again, and to that first."""
+        if self.body is None or self.held is not None:
+            return None
+        lie = [(kind, at) for kind, at in self.things_first if kind.shows(self.picture, at) >= STILL_KNOWN and self.stood.isdisjoint(kind.squares(at))
+               and kind not in self.rules.alive and kind not in self.rules.pushed and self.rules.lets_onto(kind) is not False]
+        if not lie:
+            return None
+        moving = self._keys_that_go()
+
+        def way_onto(squares: set[Place], all_known: bool = False) -> list[tuple[str, Standing]] | None:
+            world, now, _numbers = self._world()
+            way = world.way_there(now, moving, lambda was, then, _key, _sure: then.at != was.at and not squares.isdisjoint(self._hers_then(then)))
+            return None if way and all_known and not all(world.after(was, key)[1] for was, (key, _then) in zip([now, *(then for _key, then in way)], way, strict=False)) else way
+
+        left = [squares for kind, at in lie if way_onto(squares := set(kind.squares(at))) is None]
+        ways: list[list[tuple[str, Standing]]] = []
+
+        def could() -> bool:
+            ways.extend(way for squares in left if (way := way_onto(squares, all_known=True)) is not None)
+            return bool(ways)
+
+        act = self._again_if(could) if left else None
+        if act is not None:
+            self.begins_with = tuple(Act(key) for key, _then in min(ways, key=len))
+        return act
+
     def _go_everywhere(self) -> Act | None:
         """To the nearest place she has not stood at."""
         if self.body is None:
             return None
         world, now, _numbers = self._world()
         moving = self._keys_that_go()
-        return self._take(world.way_there(now, moving, lambda _was, then, _key, _sure: then.at not in self.been and not self._has_stood_so(now, then)),
+        return self._take(world.way_there(now, moving, lambda _was, then, _key, _sure: then.at not in self.been and not self._has_stood_so(now, then), somewhere=False),
                           "a place she has not been at")
 
     def _try_a_key_on_what_is_new(self) -> Act | None:
@@ -295,7 +368,7 @@ class FindsOut(TriesWhatIsNew):
                 ahead = world.ahead(then)
                 met |= set() if ahead is None else {world.kinds[ahead]}
                 return EDGE not in met and not met <= pressed_at
-            way = world.way_there(now, moving, new)
+            way = world.way_there(now, moving, new, somewhere=False)
             if way:
                 return self._take([*way, (key, way[-1][1])], f"{key} has not been tried on that")
         return None
@@ -446,5 +519,5 @@ class FindsOut(TriesWhatIsNew):
         if not there:
             return None
         world, now, _numbers = self._world()
-        return self._take(world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: then.at in there and not self._has_stood_so(now, then)),
+        return self._take(world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: then.at in there and not self._has_stood_so(now, then), somewhere=False),
                           "something not tried where she has been")

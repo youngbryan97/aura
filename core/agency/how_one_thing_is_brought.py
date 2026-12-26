@@ -8,6 +8,7 @@ from itertools import product
 from core.agency.how_a_waiting_world_goes import World
 from core.agency.how_many_keys_a_thing_is_away import KeysAway
 from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing
+from core.agency.what_an_act_swings import LAID
 from core.agency.what_goes_by_itself_there import AHEAD
 from core.agency.what_goes_on_there import TRIED_AT
 from core.agency.what_is_not_known_yet import FindsOut
@@ -29,15 +30,16 @@ class BringsOneThing(FindsOut):
     """How one thing is brought nearer to where it is wanted, met on its way, or got rid of."""
 
     def _ends(self, beside: bool = False) -> Iterator[End]:
-        """What the stage may be for, the likeliest first: what can be moved brought to what cannot, the most alike first. What has ended a
-        stage by lying in something of one look is meant for nothing else while there is such a thing here, and ``beside`` gives what else
-        there is for it."""
+        """What the stage may be for, the likeliest first: what can be moved brought to what cannot, first to what something has swung
+        something elsewhere by lying on, and then the most alike first. What has ended a stage by lying in something of one look is meant for
+        nothing else while there is such a thing here, and ``beside`` gives what else there is for it."""
         kinds = Counter(kind for kind, _at in self.things)
         moved = [kind for kind in kinds if kind in self.rules.pushed or kind in self.rules.carried]
         stay = [kind for kind in kinds if kind not in moved and kind not in self.rules.alive]
         meant = {one: {end.to.colours for end in self.ended if end.brought == one} & {two.colours for two in stay} for one in moved}
         pairs = [End(one, two) for one in moved for two in stay if (bool(meant[one]) and two.colours not in meant[one]) == beside]
-        yield from sorted(pairs, key=lambda end: (-len(end.brought.colours & end.to.colours), kinds[end.to], -len(end.to.drawn)))
+        swings = {kind for how, kind in self.swings.kinds if how == LAID}
+        yield from sorted(pairs, key=lambda end: (end.to not in swings, -len(end.brought.colours & end.to.colours), kinds[end.to], -len(end.to.drawn)))
 
     def _what_ended_the_last(self) -> Act | None:
         """The nearest there is, in this stage, to what ended an earlier one. Where that very end is here, or one that is only of
@@ -213,7 +215,11 @@ class BringsOneThing(FindsOut):
         is brought nearer, but where it is to be ``all_the_way``."""
         if end in self.given_up or self.body is None:
             return None
-        there = [(kind, at) for kind, at in self._of_those_that_count(end) if not self._is_full(end.brought, kind, at)]
+        count = self._of_those_that_count(end)
+        lie = [self._within(end.brought, at, count) for kind, at in self.things if kind == end.brought]
+        if len(count) == 1 and lie and all(lie):
+            self.came_about.add(end)
+        there = [(kind, at) for kind, at in count if not self._is_full(end.brought, kind, at)]
         # One left for another to take on stays where it was left.
         left = [number for number, (kind, at) in enumerate(self.things) if kind == end.brought
                 and (number == self.held or not (at in self.handed_on or (kind, at) in self.settled or self._within(kind, at, there)))]
@@ -266,7 +272,8 @@ class BringsOneThing(FindsOut):
                 one.brought == end.brought and one.to.colours == end.to.colours for one in self.ended)):
             return None
         for nearest, world, now in nearer:
-            if not self._may_be_taken_on(end.brought, nearest) or self.brought_nearer[end, nearest] >= TRIED_AT:
+            to_go = self.on_her_way[2] if self.on_her_way is not None and self.on_her_way[:2] == (end, nearest) else 0
+            if not self._may_be_taken_on(end.brought, nearest) or (self.brought_nearer[end, nearest] >= TRIED_AT and not to_go):
                 continue
             rooms = [(nearest[0], nearest[0], nearest[1], nearest[1])]
 
@@ -278,7 +285,9 @@ class BringsOneThing(FindsOut):
                 self.going_for = end
                 meant = min((one for one in there if self._rooms(end.brought, [one])), key=self._far_from(nearest, end.brought))
                 self.handed_on[nearest] = meant
-                self.brought_nearer[end, nearest] += 1
+                # Thinking it over on the way there is no other try, as long as she comes nearer.
+                self.brought_nearer[end, nearest] += len(way) >= to_go
+                self.on_her_way = None if self.brought_nearer[end, nearest] > TRIED_AT else (end, nearest, len(way))
                 return self._take(way, f"{len(end.brought.drawn)} squares of {sorted(end.brought.colours)} as near as she can to {sorted(end.to.colours)}")
         return None
 

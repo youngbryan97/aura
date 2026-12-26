@@ -17,6 +17,7 @@ from math import inf
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import (
+    EDGE,
     Place,
     Standing,
 )
@@ -40,6 +41,8 @@ class World(LiesThere):
         stage to what goes about by itself is one she does not reckon with: it comes back as no act."""
         world = self if (now.shows, now.has, now.look) == (self.shows, self.floor.has, self.look) else self._with(now.shows, now.has, now.look)
         then, sure = world._after(now, key)
+        if then is now:
+            return now, True
         if self.opens_by:
             then = then._replace(has=now.has | (self._takes(then.at) if then.at != now.at else frozenset()))
         if now.shows:
@@ -54,13 +57,21 @@ class World(LiesThere):
         moment = now.moment + 1 if now.moment + 1 < len(self.perils) else self.round_from
         was, own = self.hers(now).keys(), self.hers(then).keys()
         there, here = self.perils[moment], self.perils[now.moment]
-        if not there.isdisjoint(own) or (self.are_things and not here.isdisjoint(own) and (self.rules.met_where_it_was or not there.isdisjoint(was))):
+        if not there.isdisjoint(own) or (self.are_things and not here.isdisjoint(own) and (self.rules.met_where_it_was or not self.rules.passes_them and not there.isdisjoint(was))):
             return now, True
         return then._replace(moment=moment), sure
 
     def _takes(self, at: Place) -> frozenset[int]:
         """What she takes by coming there, of what something opens by."""
         return frozenset(what for what in self.floor.met(at) if self.floor.kinds.get(what) in self.opens_by)
+
+    def opens_otherwise(self, now: Standing, key: str) -> bool:
+        """Whether an act of hers that swings something elsewhere makes it so that the key is known to take her on from there, and it stays
+        so once she has left the place she did it at."""
+        if self.swings is None:
+            return False
+        ways = {self.swings.after(self.swings.after(now.shows, done), (OFF, done[1])) for done in self.swings.brings} - {now.shows}
+        return any(sure and then.at != now.at for then, sure in (self.after(now._replace(shows=shows), key) for shows in ways))
 
     def hers(self, now: Standing) -> dict[Place, int]:
         """The squares she is on."""
@@ -77,7 +88,7 @@ class World(LiesThere):
             if (shows, has, look) not in self._swung:
                 one = self._with(shows, has, self.look)
                 self._swung[shows, has, look] = replace(one, floor=replace(one.floor, shape=self.rules.by_look.looks[look], _met={}, _answers=None), look=look,
-                                                        stopped=frozenset(), _root=self, _swung={}, _look={}, _floors={}, _steps={})
+                                                        stopped=frozenset(), has_gone={}, _root=self, _bare=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
             return self._swung[shows, has, look]
         if (shows, has, look) not in self._swung:
             floor, looks = (self.floor, self.looks) if shows == self.shows or self.redrawn is None else self.redrawn(shows)
@@ -88,8 +99,8 @@ class World(LiesThere):
                        for place in zip(*np.nonzero(floor.picture == what), strict=True)}
             stopped = frozenset(one for one in self.stopped if (step := self.rules.step(one[1])) is None
                                 or others.isdisjoint(self.floor.shape.squares((one[0][0] + step[0], one[0][1] + step[1]))))
-            self._swung[shows, has, look] = replace(self, floor=floor, looks=looks, stopped=stopped, shows=shows,
-                                                    _root=self, _swung={}, _look={}, _floors={}, _steps={})
+            self._swung[shows, has, look] = replace(self, floor=floor, looks=looks, stopped=stopped, shows=shows, has_gone={},
+                                                    _root=self, _bare=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
         return self._swung[shows, has, look]
 
     def _swings(self, now: Standing, then: Standing, key: str) -> Standing:
@@ -127,14 +138,17 @@ class World(LiesThere):
     def _after(self, now: Standing, key: str) -> tuple[Standing, bool]:
         if self.rules.by_look.holds:
             return self._as_she_looks(now, key)
+        if now.held is None and not now.trail and now.things == self.lie_now and (went := self.has_gone.get((now.at, key))) is not None:
+            return now._replace(at=went, facing=key), True
         step = self._steps[key] if key in self._steps else self._steps.setdefault(key, self.rules.step(key))
         if step is None:
             return self._used(now, key)
         if self.rules.bears.way is not None:
             return self._borne(now, key, step)
-        if self.rules.slides:
-            return self._slid(now, key, step)
-        return self._stepped(now, key, step)
+        then, sure = self._slid(now, key, step) if self.rules.slides else self._stepped(now, key, step)
+        if then.at != now.at and now.held is None and (out := self.leads_to.get(then.at)) is not None:
+            then = then._replace(at=out)
+        return then, sure
 
     def _borne(self, now: Standing, key: str, step: Place) -> tuple[Standing, bool]:
         """A key and what bears her after it. Where that would bring her into what the stage is lost on it comes back as no act."""
@@ -145,7 +159,7 @@ class World(LiesThere):
         def free(to: Place) -> bool:
             nonlocal sure, lost
             opens = self.floor.opens(to)
-            lost |= opens is False and any(self.floor.kinds.get(what, what) in self.rules.deadly for what in self.floor.met(to))
+            lost |= opens is False and self._undoes(to)
             sure &= opens is not None
             return opens is not False and not self._on(to, self.floor.shape, then.things, ())
 
@@ -156,16 +170,28 @@ class World(LiesThere):
         then = then._replace(at=way.borne(now.at, then.at, step, free))
         return (now, True) if lost else (then, sure)
 
+    def _undoes(self, to: Place) -> bool:
+        """Whether something lies there that has been the end of her, and is there to stay."""
+        if not any(self.floor.kinds.get(what, what) in self.rules.deadly for what in self.floor.met(to) if what != EDGE):
+            return False
+        return self.comes_and_goes is None or not any(self.comes_and_goes[place] for place in self.floor.shape.squares(to))
+
     def _stepped(self, now: Standing, key: str, step: Place) -> tuple[Standing, bool]:
         turned = now._replace(facing=key)
         if self.stopped and (now.at, key, self._held(now)) in self.stopped:
             return turned, True
         to = now.at[0] + step[0], now.at[1] + step[1]
-        opens = self._opens(now.at, to, key)
+        if key in self.rules.goes_round and not self.floor.holds(to):
+            down, across = self.rules.round_by(key, step, self.floor.picture.shape)
+            to = to[0] + down, to[1] + across
+            opens = self._opens(now.at, to, key) and (self.rules.goes_round[key][0] or None)
+        else:
+            opens = self._opens(now.at, to, key)
         if opens is False and now.things and self.rules.filled:
             opens = self._over_what_is_filled(to, now.things)
         if opens is False:
-            return turned, True
+            # What keeps her out leaves her where she is, and what would be the end of her does not: going at it is no way to wait.
+            return (now if self._undoes(to) else turned), True
         trail = now.trail
         if self.closes_behind or isinstance(trail, tuple):
             # The end of a tail has gone from where it is by the time she is there.
@@ -198,7 +224,7 @@ class World(LiesThere):
                 if not self.rules.sent[kind]:
                     return turned._replace(things=tuple(things)), sure
                 continue
-            row = self._go_together(now, number, step, own)
+            row = self._go_together(now, number, step, own, key)
             if row is None:
                 return turned, True
             for one in row:
@@ -229,7 +255,7 @@ class World(LiesThere):
     def _without_others(self) -> World:
         """The same with nothing in it that goes about by itself."""
         if self._alone is None:
-            self._alone = replace(self, movers=(), perils=(), _alone=None, _root=None, _swung={}, _look={}, _floors={}, _steps={})
+            self._alone = replace(self, movers=(), perils=(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
         return self._alone
 
     def _as_it_goes(self, start: Standing, way: list[tuple[str, Standing]]) -> list[tuple[str, Standing]] | None:
@@ -243,11 +269,26 @@ class World(LiesThere):
             found.append((key, now))
         return found
 
-    def way_there(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool]) -> list[tuple[str, Standing]] | None:
+    def way_there(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool],
+                  somewhere: bool = True) -> list[tuple[str, Standing]] | None:
         """The same where she only wants to come somewhere: past what she could shove, if there is a way past it. What is shoved on the
-        way to something else may lie where it can never be brought out again."""
+        way to something else may lie where it can never be brought out again. ``somewhere`` says that what is wanted hangs on where
+        she is alone, and not on how things then lie."""
         keys = tuple(keys)
+        if somewhere and self._is_shut_off(start, keys, there):
+            return None
         return (self.way(start, keys, there, stays=True) if start.things else None) or self.way(start, keys, there)
+
+    def _is_shut_off(self, start: Standing, keys: tuple[str, ...], there: Callable[[Standing, Standing, str, bool], bool]) -> bool:
+        """Whether she could not come there even with nothing in her way that can be moved: then no shoving brings her there, where what
+        is shoved opens nothing."""
+        if not start.things or start.held is not None or start.shows or start.trail or self.closes_behind or self.opens_by or self.rules.filled:
+            return False
+        if self._bare is None:
+            self._bare = replace(self, kinds=(), movers=(), perils=(), stopped=frozenset(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+        lie = start.things
+        return self._bare.way(start._replace(things=(), others=(), beat=0, moment=0), keys,
+                              lambda was, then, key, sure: there(was._replace(things=lie), then._replace(things=lie), key, sure)) is None
 
     @staticmethod
     def _has_shoved(now: Standing, then: Standing) -> bool:

@@ -60,6 +60,18 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                 found.append(at)
         return found
 
+    def _beside_what_is_out_of_sight(self, stood: list[tuple[Shape, Place]]) -> set[Place]:
+        """The squares a step from where one that goes about was last seen, or is seen again. It has gone on there and looks otherwise while
+        it is there, so what has changed there is its doing."""
+        found: set[Place] = set()
+        for seen, unseen in ((stood, self.things), (self.things, stood)):
+            for kind, at in seen:
+                if (kind, at) not in unseen and kind in self.rules.alive and sum(one == kind for one, _at in seen) > sum(one == kind for one, _at in unseen):
+                    stride = max((abs(part) for part in self.rules.gaits.get(kind, ())), default=0)
+                    for down, across in ((-stride, 0), (stride, 0), (0, -stride), (0, stride)) if stride else ():
+                        found.update(kind.squares((at[0] + down, at[1] + across)))
+        return found
+
     def _changed_as_it_came(self, kind: Shape, was: Place, picture: np.ndarray) -> list[Place]:
         """A step from where it was, where most of it shows now and did not before: some things look a little otherwise where they are wanted.
         Where she herself stands over it, that is why it looks so."""
@@ -182,7 +194,8 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                       tuple(self.things[number][0] for number in others),
                       frozenset(what for kind in {*floor.kinds.values(), *map(square_of, self.rules.kept_out)} for need in self.rules.opening.opened_by(kind)
                                 for what in (need.kind, kind)),
-                      are_things=by_the_clock is None, look=self._her_look())
+                      are_things=by_the_clock is None, look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
+                      has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers))
         held = numbers.index(self.held) if self.held in numbers else None
         now = Standing(self.at, self.facing, held, tuple(self.things[number][1] for number in numbers), trail=tail or frozenset(), shows=shows,
                        others=tuple(self.things[number][1] for number in others), beat=self.acts_here % BEATS,
@@ -190,6 +203,11 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         if otherwise := self._went_otherwise(world, now):
             world = replace(world, stopped=world.stopped | otherwise)
         return world, now, numbers
+
+    def _comes_and_goes(self) -> np.ndarray | None:
+        """The squares whose look comes and goes, where there is something here that has been the end of her."""
+        there = self.clock.comes_and_goes
+        return there if self.rules.deadly and there.shape == self.picture.shape and there.any() else None
 
     def _went_otherwise(self, world: World, now: Standing) -> frozenset[tuple[Place, str, tuple[Shape, Place] | None]]:
         """The keys that have not taken her from here, everything standing as it does, to where she would think: she does not reckon with
@@ -250,5 +268,9 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         things = [(kind, at) for number, (kind, at) in enumerate(self.things) if number in numbers or others.isdisjoint(kind.squares(at))]
         kept = {place for kind, at in things for place in kind.squares(at)}
         things += [(kind, at) for kind, at in self._things_in(still) if not others.isdisjoint(squares := kind.squares(at).keys()) and kept.isdisjoint(squares)]
-        self.swung_to[then, now, *numbers] = self._floor_with(still, things, [things.index(self.things[number]) for number in numbers])
+        floor, looks = self._floor_with(still, things, [things.index(self.things[number]) for number in numbers])
+        for place in others:
+            # A post of which only the middle has gone is still the post, and looks otherwise.
+            looks[place] = still[place]
+        self.swung_to[then, now, *numbers] = floor, looks
         return self.swung_to[then, now, *numbers]

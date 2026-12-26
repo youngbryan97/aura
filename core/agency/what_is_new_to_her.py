@@ -55,14 +55,21 @@ class TriesWhatIsNew(LearnsFromHerActs):
         return Act(key)
 
     def _meet_what_is_new(self) -> Act | None:
-        """Go into the nearest place of which she does not know whether it can be gone into."""
+        """Go into the nearest place of which she does not know whether it can be gone into. What an act of hers opens is not one: she knows
+        how it lets her through, and how it looks when it is not open says little that would help her."""
+        return self._go_where_she_does_not_know(lambda world, was, key: not world.opens_otherwise(was, key), "a kind of place nothing of hers has met")
+
+    def _meet_what_is_shut_for_now(self) -> Act | None:
+        """The same with what an act of hers opens, where nothing else is left."""
+        return self._go_where_she_does_not_know(lambda _world, _was, _key: True, "what may let her through as it is")
+
+    def _go_where_she_does_not_know(self, which: Callable[[World, Standing, str], bool], why: str) -> Act | None:
         if self.body is None:
             return None
         world, now, _numbers = self._world()
-        moving = self._keys_that_go()
         done = self.tried.get(self.state(self.picture), {})
-        return self._take(world.way(now, moving, lambda was, _then, key, sure: not sure and not (was == now and Act(key) in done)),
-                          "a kind of place nothing of hers has met")
+        return self._take(world.way(now, self._keys_that_go(), lambda was, _then, key, sure: not sure and not (was == now and Act(key) in done)
+                                    and which(world, was, key)), why)
 
     def _try_what_is_only_likely(self) -> Act | None:
         """Go into the nearest thing that she takes to keep her out for no more than its colours, those of others that did."""
@@ -147,24 +154,25 @@ class TriesWhatIsNew(LearnsFromHerActs):
         world, now, _numbers = self._world()
         return self._take(world.way_there(now, self._keys_that_go(), lambda _was, then, _key, _sure: not spots.isdisjoint(self._hers_then(then))), why)
 
-    def _go_onto(self, wanted: Callable[[Shape | int], bool], why: str, but: Collection[tuple[Hashable, ...]] | None = None) -> Act | None:
-        """The nearest way she knows onto something she has not been on since the stage began, if things would not stand there as they do in
-        any of ``but``."""
+    def _go_onto(self, wanted: Callable[[Shape | int], bool], why: str, but: Collection[tuple[Hashable, ...]] | None = None, swings: str = "") -> Act | None:
+        """The nearest way she knows onto something she has not been on since the stage began, and not where it is known what ``swings`` by it,
+        whatever she looks like. With ``but`` she has been on it, and goes again if things would not stand there as they do in any of those."""
         if self.body is None:
             return None
         world, now, numbers = self._world()
-        spots = {place for kind, at in self.things if wanted(kind) and at not in self.been and not kind.colours <= self.clock.harms for place in kind.squares(at)}
+        spots = {place for kind, at in self.things if wanted(kind) and (but or at not in self.been) and not kind.colours <= self.clock.harms
+                 and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done for place in kind.squares(at)}
         spots |= {(int(down), int(across)) for colour in np.unique(self.still) if colour != self.ground and wanted(int(colour))
-                  for down, across in zip(*np.nonzero(self.still == colour), strict=True) if (int(down), int(across)) not in self.stood}
+                  for down, across in zip(*np.nonzero(self.still == colour), strict=True) if but or (int(down), int(across)) not in self.stood}
         if not spots:
             return None
         moving = self._keys_that_go()
         if self.rules.by_look.holds:
             looking = self.rules.by_look.ended_as if but is not None else set()
             return self._take(world.way_there(now, moving, lambda was, then, _key, _sure: (then.at, then.look) != (was.at, was.look) and not spots.isdisjoint(
-                self._hers_then(then)) and (not looking or then.look in looking) and self._as_things_would_be(then, numbers) not in (but or ())), why)
+                self._hers_then(then)) and (not looking or then.look in looking) and self._as_things_would_be(then, numbers) not in (but or ()), somewhere=not but), why)
         # What she stands on already she comes onto by leaving it first.
-        way = world.way_there(now, moving, lambda was, then, _key, _sure: then.at != was.at and not spots.isdisjoint(self._hers_then(then)))
+        way = world.way_there(now, moving, lambda was, then, _key, _sure: then.at != was.at and not spots.isdisjoint(self._hers_then(then)), somewhere=not but)
         return None if way and but and self._as_things_would_be(way[-1][1], numbers) in but else self._take(way, why)
 
     def _look_as_it_lets_her_in(self) -> Act | None:
@@ -382,7 +390,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         moving = self._keys_that_go()
         for how in {how for how, _what in self.swings.kinds} - AS_SHE_DOES.keys() - {self.as_a_press}:
             kinds = {what for was, what in self.swings.kinds if was == how}
-            if how in (ONTO, OFF) and (act := self._go_onto(kinds.__contains__, "what swung something elsewhere")) is not None:
+            if how in (ONTO, OFF) and (act := self._go_onto(kinds.__contains__, "what swung something elsewhere", swings=how)) is not None:
                 return act
             if how in (ONTO, OFF):
                 continue
@@ -395,7 +403,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
                     return False
                 met = {world.floor.kinds.get(what, what) for what in world.floor.met(to)}
                 return not kinds.isdisjoint(met if (ahead := world.ahead(then)) is None else {*met, world.kinds[ahead]})
-            way = world.way_there(now, moving, at_one)
+            way = world.way_there(now, moving, at_one, somewhere=False)
             if way:
                 return self._take(way if how == INTO else [*way, (how, way[-1][1])], "what swung something elsewhere")
         return None

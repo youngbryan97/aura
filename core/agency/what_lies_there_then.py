@@ -66,6 +66,10 @@ class Floor:
                 int(self.picture[place]) if 0 <= place[0] < rows and 0 <= place[1] < columns else EDGE for place in self.shape.squares(at))
         return known
 
+    def holds(self, at: Place) -> bool:
+        """Whether all of it would lie in the picture there."""
+        return 0 <= at[0] <= self.picture.shape[0] - self.shape.tall and 0 <= at[1] <= self.picture.shape[1] - self.shape.wide
+
     def opens(self, at: Place) -> bool | None:
         """Whether it can stand there: yes, no, or not known."""
         if self._answers is None:
@@ -150,13 +154,24 @@ class LiesThere:
     are_things: bool = True
     #: Which of her looks the floor is read for.
     look: int = 0
+    #: The squares that have shown one thing, then another and then the first again.
+    comes_and_goes: np.ndarray | None = None
+    #: Where she comes out by coming to a place, where that is somewhere else.
+    leads_to: dict[Place, Place] = field(default_factory=dict)
     #: Where a thing would come out as something else than it is to be.
     makes_another: frozenset[Place] = frozenset()
+    #: Where a key has taken her from a place, all but her standing as it does now, and where what can be moved lies as it stands so.
+    has_gone: dict[tuple[Place, str], Place | None] = field(default_factory=dict)
+    lie_now: tuple[Place, ...] = ()
     _alone: World | None = None
+    #: The same with nothing in it that can be moved.
+    _bare: World | None = None
     #: The one this is a like of, with something looking otherwise.
     _root: World | None = None
     _swung: dict[tuple[tuple[int, ...], frozenset[int], int], World] = field(default_factory=dict)
     _look: dict[Place, bytes] = field(default_factory=dict)
+    #: Whether each movable thing, lying there, has made ground of what it lies in.
+    _fills: dict[tuple[int, Place], bool] = field(default_factory=dict)
     _floors: dict[Shape, Floor] = field(default_factory=dict)
     _steps: dict[str, Place | None] = field(default_factory=dict)
 
@@ -207,7 +222,7 @@ class LiesThere:
         in_time = any(way is not None and way.every > 1 for way in (self.rules.ways[kind].way for kind in self.movers))
         return then._replace(others=tuple(others), beat=(now.beat + 1) % BEATS if in_time else now.beat)
 
-    def _go_together(self, now: Standing, number: int, step: Place, own: tuple[int, ...]) -> list[int] | None:
+    def _go_together(self, now: Standing, number: int, step: Place, own: tuple[int, ...], key: str = "") -> list[int] | None:
         """What goes when this one is run against: it alone, or the row it stands in. Nothing does where one of them has no room."""
         row: list[int] = []
         ahead = [number]
@@ -216,7 +231,10 @@ class LiesThere:
             if one in row:
                 continue
             kind, to = self.kinds[one], (now.things[one][0] + step[0], now.things[one][1] + step[1])
-            if kind not in self.rules.pushed or to in self.makes_another or (self._floor_of(kind).opens(to) is False and not self.lies_in(one, to, self.rules.filled | self.into)):
+            if self.stopped and (now.things[one], key, (kind, (0, 0))) in self.stopped:
+                return None
+            if kind not in self.rules.pushed or to in self.makes_another or (
+                    self._floor_of(kind).opens(to) is False and not self.lies_in(one, to, self.rules.filled | self.into) and not self._has_let_her_in(to)):
                 return None
             beyond = self._on(to, kind, now.things, (one, *own))
             if beyond and not self.rules.in_a_row:
@@ -249,6 +267,11 @@ class LiesThere:
             return True
         return self.floor.opens(to)
 
+    def _has_let_her_in(self, to: Place) -> bool:
+        """Whether she has come to that very place with it looking as it does, by whatever key."""
+        looks = self._looks_at(to)
+        return looks is not None and any(at == to and one == looks for (at, _key), one in self.came_onto.items())
+
     def _opens_by_something(self, at: Place) -> bool:
         """Whether what stands there lets her in by what she has, and so by no way she comes."""
         return any(self.rules.opening.opened_by(kind) for what in self.floor.met(at) if (kind := self.floor.kinds.get(what)) is not None)
@@ -262,7 +285,9 @@ class LiesThere:
 
     def _has_filled(self, number: int, at: Place) -> bool:
         """Whether a thing lies in what it makes ground of."""
-        return self.lies_in(number, at, self.rules.filled)
+        if (number, at) not in self._fills:
+            self._fills[number, at] = self.lies_in(number, at, self.rules.filled)
+        return self._fills[number, at]
 
     def lies_in(self, number: int, at: Place, colours: set[int] | frozenset[int]) -> bool:
         """Whether the whole of a movable thing, standing there, lies in the colours."""
@@ -281,7 +306,10 @@ class LiesThere:
 
     def _over_what_is_filled(self, to: Place, things: tuple[Place, ...]) -> bool | None:
         """Whether she can stand there, where things that were pushed in have made ground of what kept her out."""
-        ground = {place for number, at in enumerate(things) if self._has_filled(number, at) for place in self.kinds[number].squares(at)}
+        filled = [(self.kinds[number], at) for number, at in enumerate(things) if self._has_filled(number, at)]
+        if not any(self.floor.shape.meets(to, kind, at) for kind, at in filled):
+            return False
+        ground = {place for kind, at in filled for place in kind.squares(at)}
         rows, columns = self.floor.picture.shape
         answers = [True if place in ground else self.floor.lets_in(int(self.floor.picture[place]))
                    if 0 <= place[0] < rows and 0 <= place[1] < columns else False for place in self.floor.shape.squares(to)]
@@ -293,7 +321,8 @@ class LiesThere:
         ahead = self.ahead(now)
         if ahead is not None and self.rules.carried.get(self.kinds[ahead]) == key:
             return now._replace(held=ahead), True
-        return now, True
+        # It does nothing, and a turn has gone by: a way to wait.
+        return now._replace(), True
 
     def within_reach(self, now: Standing, keys: Iterable[str]) -> dict[Place, int]:
         """Where the one thing that is to be moved could come to at all, and in how many steps, as if she could always get to the
@@ -326,6 +355,9 @@ class LiesThere:
                 if to not in been and self.floor.opens(to):
                     been.add(to)
                     edge.append(to)
+                    if (out := self.leads_to.get(to)) is not None and out not in been:
+                        been.add(out)
+                        edge.append(out)
         return been
 
     def ahead(self, now: Standing) -> int | None:

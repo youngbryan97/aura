@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Hashable
 
 import numpy as np
 
@@ -104,13 +105,15 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             counted = self.counts.copy()
             self._what_counts(act, change, before)
             self._these_only_count(self.counts & ~counted)
-        if act.at is None and (over or self._sent_back(before, picture)):
+        if act.at is None and (over or self._sent_back(before, picture, act.key)):
             kept = self._was_kept_where_she_was(act.key, picture)
-            for what in self._coming_onto(act.key) if self.body is not None and not self.rules.by_look.holds else ():
-                if self.body is not None and isinstance(what, Shape) and self.body not in self.rules.met_as.get(what, ()) and not (kept and what in self.rules.solid):
+            onto = frozenset(self._part_she_came_onto(what, act.key) for what in self._coming_onto(act.key))
+            for what in onto if self.body is not None and not self.rules.by_look.holds else ():
+                if self.body is not None and isinstance(what, Shape) and what not in self.rules.pushed and self.body not in self.rules.met_as.get(what, ()) \
+                        and not (kept and what in self.rules.solid):
                     self.rules.undid.setdefault(what, set()).add(self.body)
                     self.rules.fears_as(self.body)
-            self.rules.deadly |= {what for what in self._coming_onto(act.key) if what not in self.rules.entered and not self.rules.let_in[what]
+            self.rules.deadly |= {what for what in onto if what not in self.rules.entered | self.rules.pushed and not self.rules.let_in[what]
                                   and not (kept and (what in self.rules.solid or self.rules.kept_out[what]))}
             self.rules.deadly |= self._came_at_her(act.key, change)
             over = True
@@ -133,6 +136,10 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         self.brought.clear()
         self.ran_at = self._what_she_runs_at(act)
         stood, hers = list(self.things), self._her_doing()
+        all_else = self._as_all_else_stands() if body is not None else b""
+        step = self.rules.step(act.key) if act.at is None and body is not None else None
+        self.key_goes = step
+        self.went_from = [self.things[number] for number in self._on_the_way(body, was, step)] if body is not None and step else []
         moved = {place for number in self.movable() for place in self.things[number][0].squares(self.things[number][1])} | self._where_others_may_be()
         if act.at is None:
             faced = self._thing_faced() if self.held is None and self.rules.step(act.key) is None else None
@@ -164,8 +171,10 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             elif self.rules.step(act.key) is None:
                 self.does_beside.saw(act.key, before, picture, was, self._her_size(), self._where_things_stand(stood), self.counts)
         self.acts_here += 1
+        self.stood_for.update({one: max(self.acts_here, self.stood_for.get(one, 0)) for one in self.things
+                               if one[0] in self.rules.alive and one[0] in self.rules.deadly and one not in self.came_at})
         self.lately.append(self.at)
-        moved |= self.clock.foretold(picture, self.clock.moment + 1)
+        moved |= self.clock.foretold(picture, self.clock.moment + 1) | self._beside_what_is_out_of_sight(stood)
         self._stood_by_the_clock(act, picture, hers, False)
         self._what_changed_elsewhere(act, self._as_it_came_out(does, was, stood), (body, was), moved, before, picture, change)
         if laid := [one for one in self.things if one[0] in self.rules.pushed and one not in stood]:
@@ -173,9 +182,81 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if self.foreseen is not None and self.at != self.foreseen:
             self.plan.clear()
         self.picture = picture
+        if act.at is None and act.key != "restart" and body is not None and body == self.body and self.held is None:
+            self._keep_where_it_took_her(act.key, was, all_else)
         self._has_met_unharmed()
         self._did_not_end()
         return change
+
+    def _part_she_came_onto(self, what: Hashable, key: str) -> Hashable:
+        """What was the end of her, of what she came onto: that part of it, and not what it lies against."""
+        step = self.rules.step(key)
+        if self.body is not None and step is not None and isinstance(what, Shape):
+            for kind, at in self.things:
+                if kind == what and (part := self._part_under_her(kind, at, (self.at[0] + step[0], self.at[1] + step[1]))):
+                    return Shape.of(part)[0]
+        return what
+
+    def _part_under_her(self, kind: Shape, at: Place, there: Place) -> dict[Place, int]:
+        """The part of a thing of several colours that lies where she comes to, if only one colour of it does and the rest lies
+        elsewhere: a pit or a hole may have the way out right behind it. What has been seen to go about whole has no parts."""
+        if len(kind.colours) < 2 or kind in self.went_whole or kind in self.rules.pushed or kind in self.rules.carried:
+            return {}
+        lies, hers = kind.squares(at), self.hers.squares(there).keys()
+        under = {place: colour for place, colour in lies.items() if place in hers}
+        if len(colours := set(under.values())) != 1:
+            return {}
+        pieces = [piece for piece in self._pieces_of(lies, frozenset(colours), self.picture.shape) if not hers.isdisjoint(piece)]
+        return {place: colour for piece in pieces for place, colour in piece.items()} if len(pieces) == 1 or len(under) == sum(map(len, pieces)) else {}
+
+    def _keep_where_it_leads(self, looked: Shape, was: Place, step: Place, after: np.ndarray) -> None:
+        """Something lies where the key has taken her and is there still, and she has come out elsewhere: she will again, by whatever key she
+        comes to it. What carries her on may have brought her to it."""
+        there = was[0] + step[0], was[1] + step[1]
+        for _step in range(max(self.still.shape)):
+            if met := self._on_the_way(looked, (there[0] - step[0], there[1] - step[1]), step):
+                if all(self.things[number][0].shows(after, self.things[number][1]) >= STILL_KNOWN for number in met):
+                    self.leads_to[there] = self.at
+                return
+            if not self.rules.slick or not self._under_her(there) <= self.rules.slick:
+                return
+            there = there[0] + step[0], there[1] + step[1]
+
+    def _sent_to_another_like_it(self, there: Place) -> None:
+        """Where she has come out at a thing like the one that sent her, that one is taken to send her back."""
+        if self.leads_to.get(there) != self.at:
+            return
+        for kind, (down, across) in [(kind, at) for kind, at in self.things if self.hers.meets(there, kind, at)]:
+            by = there[0] - down, there[1] - across
+            if (kind, (self.at[0] - by[0], self.at[1] - by[1])) in self.things and kind not in self.rules.alive:
+                self.rules.sends[kind] = by
+                self._two_that_send()
+
+    def _has_gone_round(self, key: str, was: Place, went: Place, step: Place) -> bool:
+        """Whether she went off one side of the picture and came in at the other. She is then taken to come back by the key that goes the
+        other way, and to go round the other sides too where it is the picture's own sides that do it, until one of them stops her."""
+        size, by = self.still.shape, (went[0] - step[0], went[1] - step[1])
+        to, body = (was[0] + step[0], was[1] + step[1]), (self.hers.tall, self.hers.wide)
+        along = 0 if step[0] else 1
+        if 0 <= to[along] <= size[along] - body[along] or step[1 - along] or went[1 - along] or not goes(went, (-step[0], -step[1])):
+            return False
+        far = None if abs(by[along]) == size[along] else by
+        self.rules.goes_round[key] = True, far
+        for other in self.keys:
+            way = self.rules.step(other)
+            if way is not None and other != key and way != (0, 0) and (far is None or goes(way, by)):
+                self.rules.goes_round.setdefault(other, (False, None if far is None else (-by[0], -by[1])))
+        return True
+
+    def _part_what_sent_her(self, there: Place) -> None:
+        """Coming there has taken her somewhere else. That was the part of a thing that she came onto, and what lies against it is
+        something she has not been on."""
+        for number, (kind, at) in enumerate(self.things):
+            if part := self._part_under_her(kind, at, there):
+                rest = {place: colour for place, colour in kind.squares(at).items() if place not in part}
+                self.things[number:number + 1] = [one := Shape.of(part), *map(Shape.of, self._pieces_of(rest, kind.colours, self.picture.shape))]
+                self.rules.entered.add(one[0])
+                return
 
     def _what_the_key_did(self, key: str, before: np.ndarray, after: np.ndarray, change: Change) -> None:
         if self._goes_by_her_look(key, before, after):
@@ -213,21 +294,39 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
             return
         self.facing = key
         self.let_by.add((looked, self._looks_ahead(was, key, None, self.picture)))
-        self.rules.steps[key][went] += 1
+        by_key = step if step is not None and went != step and self._has_gone_round(key, was, went, step) else went
+        self.rules.steps[key][by_key] += 1
         # Where she was sent, she has been on what sent her. What she came out at may send her on once she comes onto it herself.
-        sent = step is not None and went != step and not (self.rules.slick and goes(went, step))
+        sent = step is not None and by_key != step and not (self.rules.slick and goes(went, step))
+        if sent and step is not None:
+            self._keep_where_it_leads(looked, was, step, after)
+            self._part_what_sent_her((was[0] + step[0], was[1] + step[1]))
+            self._sent_to_another_like_it((was[0] + step[0], was[1] + step[1]))
         self.been |= {self.things[number][1] for number in self._on_the_way(looked, was, step if sent and step is not None else went)}
         if not sent:
             self.been.add(self.at)
+            self.leads_to.pop(self.at, None)
+        elif self.at in self.leads_to:
+            # Where she came out she has come to by herself before, and what lies there has done what it does.
+            self.been |= {self.at, *(self.things[number][1] for number in self._on_the_way(looked, self.at, (0, 0)))}
         if went == step:
             self.came_onto[self.at, key] = came = how_it_looks(shown, looked, self.at, self.counts)
             self.rules.went_by((looked, came, how_it_looks(shown, looked, was, self.counts)), key, True)
+        elif (way := self.rules.slides.get(key)) is not None and goes(went, way):
+            # She has been carried over every place on the way there.
+            passed = was
+            while passed != self.at:
+                passed = passed[0] + way[0], passed[1] + way[1]
+                self.came_onto[passed, key] = how_it_looks(shown, looked, passed, self.counts)
+                self.rules.deadly -= self._under_her(passed)
         if self.rules.bears.way is None:
-            self._how_it_slides(key, went)
+            self._how_it_slides(key, by_key)
         if key in self.rules.slides and self._under_her(self.at) <= self.rules.slick:
             self._stayed(key, self.body, self.at, self.rules.slides[key], change)
         for colour in self._into(looked, was, went):
             self.rules.let_in[colour] += 1
+            # She is on it and the stage goes on: what was the end of her as she came to such a place before was something else.
+            self.rules.deadly.discard(colour)
             if self.rules.kept_out[colour]:
                 self.rules.opening.let_her_in(square_of(colour), self.rules.taken_now)
         self._is_a_thing_after_all(looked, was, went, before, after, change)
@@ -261,6 +360,9 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         if len(self.rules.pushed) > gone_before:
             self._part_what_is_alike(after)
         self._has_grown(before, after)
+        if known and went != (0, 0):
+            # Last of all: what she came onto by this act has not made her look so.
+            self._wears_what_she_came_onto(was, before, after)
 
     def _what_she_leaves(self, was: Place, before: np.ndarray, after: np.ndarray, lay: list[tuple[Shape, Place]]) -> None:
         """What shows where she was, and is not what lay there before she came."""

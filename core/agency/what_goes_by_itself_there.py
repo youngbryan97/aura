@@ -8,7 +8,7 @@ from math import lcm
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Shape, Standing
-from core.agency.what_is_there import Act
+from core.agency.what_is_there import STILL_KNOWN, Act
 from core.agency.what_lies_there_then import THING, Floor
 from core.agency.what_opens_it import Taken
 from core.agency.what_stands_there import StandsThere
@@ -28,8 +28,12 @@ def _in_the_round(number: int, many: int, first: int) -> int:
 class MeetsWhatGoes(StandsThere):
     """What goes about there by itself, where it will be, and what has come of meeting it."""
 
-    def _sent_back(self, before: np.ndarray, picture: np.ndarray) -> bool:
-        """Whether the act set everything back to how the stage began, she having been further on than a step."""
+    def _sent_back(self, before: np.ndarray, picture: np.ndarray, key: str) -> bool:
+        """Whether the act set everything back to how the stage began, she having been further on than a step. Where there is a floor that
+        carries her on, coming there the way the key goes is going there."""
+        if self.rules.slick and self.body is not None and (step := self.rules.step(key)) and any(
+                self.body.shows(picture, (self.at[0] + step[0] * far, self.at[1] + step[1] * far)) >= STILL_KNOWN for far in range(1, max(picture.shape))):
+            return False
         now = self.state(picture)
         return now == self.began != self.state(before) and Act("restart") not in self.tried.get(self.state(before), {}) and self._far_from_its_beginning(before)
 
@@ -132,7 +136,13 @@ class MeetsWhatGoes(StandsThere):
         frames = self._foreseen_of_what_goes()[0]
         if len(frames) > 1 and step != (0, 0):
             hers = self.hers.squares((self.at[0] + step[0], self.at[1] + step[1])).keys()
-            self.rules.met_where_it_was |= not frames[0].isdisjoint(hers) and frames[1].isdisjoint(hers)
+            if frames[0].isdisjoint(hers) or not frames[1].isdisjoint(hers):
+                return
+            if frames[1].isdisjoint(self.hers.squares(self.at).keys()):
+                self.rules.met_where_it_was = True
+            else:
+                # It came to where she was as she came to where it was.
+                self.rules.passes_them = False
 
     def _foreseen_of_what_goes(self) -> tuple[tuple[frozenset[Place], ...], int]:
         """Where what the stage is lost on will be, act by act: on by its step until something stops it, and back, and from which of
@@ -151,13 +161,16 @@ class MeetsWhatGoes(StandsThere):
         return tuple(frozenset().union(*(frames[_in_the_round(number, len(frames), first)] for frames, first in ways)) for number in range(begins + round_in)), begins
 
     def _its_way(self, kind: Shape, at: Place) -> tuple[list[frozenset[Place]], int]:
+        """Where one that goes about will be, act by act, and from which of those it begins again. One that has stood where it is, now or
+        on an earlier try, is to be met there later on too, though it may go at any act."""
         step = self.rules.gaits.get(kind)
         frames = [frozenset(kind.squares(at))]
+        stands = self.acts_here - self.came_at[kind, at] > 1 if (kind, at) in self.came_at else self.stood_for.get((kind, at), 0) > 1
         if step is None:
-            return [*frames, frozenset()], 1
+            return (frames, 0) if stands else ([*frames, frozenset()], 1)
         if (kind, at) not in self.seen_going:
             both = {place for way in (step, (-step[0], -step[1])) for place in kind.squares((at[0] + way[0], at[1] + way[1]))}
-            return [*frames, frozenset(both), frozenset()], 2
+            return ([*frames, frozenset(both) | frames[0], *frames], 2) if stands else ([*frames, frozenset(both), frozenset()], 2)
         came = [(at, step)]
         while len(came) <= AHEAD:
             if not self._bare(kind, (at[0] + step[0], at[1] + step[1])):
@@ -191,6 +204,8 @@ class MeetsWhatGoes(StandsThere):
             if seen.way is not None and should != to:
                 self._drop_a_way()
             if to != its:
+                if kind in self.rules.deadly and self.hers.meets(went, kind, its) and self.hers.meets(was, kind, to):
+                    self.rules.passes_them = True
                 onto.update(dict.fromkeys(self._lies_at(kind, to, number), True))
             if should not in (its, to) and len(met := self._lies_at(kind, should, number)) == 1:
                 onto.setdefault(next(iter(met)), False)
@@ -223,7 +238,9 @@ class MeetsWhatGoes(StandsThere):
     def _bare(self, kind: Shape, at: Place) -> bool:
         """Whether nothing stands there that keeps a thing out."""
         rows, columns = self.still.shape
-        return all(0 <= down < rows and 0 <= across < columns and self.still[down, across] == self.ground for down, across in kind.squares(at))
+        moved = {*self.rules.pushed, *self.rules.carried}
+        return all(0 <= down < rows and 0 <= across < columns and self.still[down, across] == self.ground for down, across in kind.squares(at)) and not any(
+            other in moved and other != kind and kind.meets(at, other, where) for other, where in self.things)
 
     def _stops(self, at: Place, way: Place) -> bool:
         """Whether she comes to rest there, going that way, as far as she knows."""
@@ -257,12 +274,12 @@ class MeetsWhatGoes(StandsThere):
         met = {self.things[number][0] for number in self._on_the_way(self.body, self.at, step)}
         return frozenset(met | self._into(self.body, self.at, step) - {self.ground, EDGE})
 
-    def _drop_a_way(self) -> None:
+    def _drop_a_way(self, has_gone: bool = False) -> None:
         """Another thing is not where she reckoned with it: a way she was going is dropped. Presses do not hang on that. What she was going
-        there for has not changed by it."""
+        there for has not changed by it, but where something ``has_gone`` there may be more to be had by something else now."""
         if any(at is not None for _act, at in self.plan):
             self.plan.clear()
-            self.still_for = self.by
+            self.still_for = "" if has_gone else self.by
 
     def _what_there_is(self) -> None:
         """The kinds of thing there are now, how many of each, and how many she has taken: what lies under her is hers if such are taken."""
@@ -296,10 +313,24 @@ class MeetsWhatGoes(StandsThere):
                 shown[place] = self.still[place]
         return shown
 
+    def _as_all_else_stands(self) -> bytes:
+        """How everything looks but her and what only counts her acts."""
+        shown = self._but_for_her()
+        shown[self.counts] = 0
+        return shown.tobytes()
+
+    def _keep_where_it_took_her(self, key: str, was: Place, stood: bytes) -> None:
+        """Where a key took her, everything but her standing as it did and does. One that has taken her elsewhere before is not to be told so."""
+        if self.at == was or self._as_all_else_stands() != stood:
+            return
+        kept = self.has_gone.setdefault(stood, {})
+        kept[was, key] = self.at if kept.get((was, key), self.at) == self.at else None
+
     def _floor_with(self, still: np.ndarray, things: list[tuple[Shape, Place]], numbers: list[int], others: list[int] | None = None) -> tuple[Floor, np.ndarray]:
         """What stands still, with each thing that is not to be moved and none of the ``others`` lying in it, and the same with every
         square in its colour."""
         still = still.astype(np.int32)
+        shown = still.copy()
         for kind, at in things:
             hides = [place for place, colour in kind.squares(at).items() if still[place] == colour]
             beneath = self._floor_round(kind, at, still) if hides else self.ground
@@ -318,8 +349,10 @@ class MeetsWhatGoes(StandsThere):
                 still[place] = EDGE if stays else THING + number
         looks = still.copy()
         for number, (kind, at) in enumerate(things):
+            # Of what stays, a part may be gone for now: the middle of a post, with the gate open.
+            stays = kind not in self.rules.pushed and kind not in self.rules.carried and kind not in self.rules.alive
             for place, colour in kind.squares(at).items() if number not in numbers else ():
-                looks[place] = colour
+                looks[place] = shown[place] if stays else colour
         return Floor(still, self.hers, self.ground, self.rules, kinds), looks
 
     def _floor_round(self, kind: Shape, at: Place, still: np.ndarray) -> int:

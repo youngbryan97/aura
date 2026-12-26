@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing
+from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing, goes
 from core.agency.what_an_act_will_come_to import ReckonsWithAnAct
 from core.agency.what_goes_by_itself_there import AHEAD
 from core.agency.what_is_there import STILL_KNOWN, TO_AND_FRO, Act
@@ -81,7 +81,10 @@ class GoesOnThere(ReckonsWithAnAct):
     def _look_again(self, picture: np.ndarray) -> None:
         """Where each thing is now. What is not where it should be went by no act of hers, and her plan did not reckon with it."""
         hers = self.body.squares(self.at).keys() if self.body is not None else set()
-        gone = [number for number, (kind, at) in enumerate(self.things) if number != self.held and not kind.squares(at).keys() <= hers
+        # She has come to where one that goes about was. It is under her, or it has gone on and shows somewhere else.
+        under_her = {number for number, (kind, at) in enumerate(self.things) if kind in self.rules.alive and number != self.held and kind.squares(at).keys() <= hers
+                     and any((kind, to) not in self.things for to in kind.found(picture))}
+        gone = [number for number, (kind, at) in enumerate(self.things) if number != self.held and (number in under_her or not kind.squares(at).keys() <= hers)
                 and kind.shows(picture, at) < (1.0 if kind in self.rules.alive else STILL_KNOWN)
                 and (kind in self.rules.alive or self._shows_beside_hers(kind, at, picture) < STILL_KNOWN)]
         went, over = [], set(hers)
@@ -89,7 +92,7 @@ class GoesOnThere(ReckonsWithAnAct):
         beside_her = {(down + one, across + two) for down, across in hers for one in (-1, 0, 1) for two in (-1, 0, 1)}
         for number in sorted(gone, key=lambda number: (-len(self.things[number][0].drawn), self._how_far_it_went(number, gone, picture))):
             kind, was = self.things[number]
-            if kind.squares(was).keys() <= over:
+            if number not in under_her and kind.squares(was).keys() <= over:
                 # Something larger has come to lie over it.
                 gone.remove(number)
                 continue
@@ -119,13 +122,16 @@ class GoesOnThere(ReckonsWithAnAct):
                     self.rules.moved_by_others.add(kind)
                 self.rules.alive.add(kind)
                 self.seen_going.add((kind, now))
+                if self.key_goes is not None and not goes((now[0] - was[0], now[1] - was[1]), self.key_goes):
+                    self.rules.goes_its_own_way.add(kind)
                 self.came_at[kind, now] = self.acts_here
                 self.rules.gaits[kind] = now[0] - was[0], now[1] - was[1]
                 for place in kind.squares(was):
                     self.still[place] = self.ground if place in hers else picture[place]
         self._see_what_they_lay_on(left, set(hers), picture)
-        if len(went) == 1 and went[0][0] not in self.rules.goes_alone and 0 in went[0][1:] and max(map(abs, went[0][1:])) <= max(went[0][0].tall, went[0][0].wide):
-            # What goes with nothing else going goes of itself, and what goes only with another is brought.
+        if len(went) == 1 and went[0][0] not in self.rules.goes_alone and len(self.rules.came_in_hand[went[0][0]]) < 2 and 0 in went[0][1:] and max(map(abs, went[0][1:])) <= max(went[0][0].tall, went[0][0].wide):
+            # What goes with nothing else going goes of itself, and what goes only with another is brought. Of what she has had in hand
+            # this way and that, that she could not see who brought it says nothing.
             self.rules.goes_alone.add(went[0][0])
             logger.info("a thing of %d squares of %s goes of itself, by %s", len(went[0][0].drawn), sorted(went[0][0].colours), went[0][1:])
             self.rules.carried.pop(went[0][0], None)
@@ -179,6 +185,7 @@ class GoesOnThere(ReckonsWithAnAct):
                 self.rules.taken.add(kind)
                 self.took[kind] += 1
             self.held = None if self.held == number else self.held - (number < self.held) if self.held is not None else None
+        self._one_look_at_a_place(picture)
         # What was seen of a thing while the rest of it looked otherwise is a part of it again.
         whole = [kind.squares(at).items() for kind, at in self.things if len(kind.colours) > 1 and (kind in self.rules.carried or kind in self.rules.pushed)]
         for number in reversed(range(len(self.things))):
@@ -187,7 +194,23 @@ class GoesOnThere(ReckonsWithAnAct):
                 self.things.pop(number)
                 self.held = self.held - (number < self.held) if self.held is not None else None
         if lost:
-            self._drop_a_way()
+            self._drop_a_way(has_gone=True)
+
+    def _one_look_at_a_place(self, picture: np.ndarray) -> None:
+        """What she can take along, and looks otherwise now, as another thing does that she can take along and that is taken to lie in the very
+        same place, is that one: there is one thing there and not two. What an earlier stage ended by is kept, whatever it looks like for now."""
+        hers = self.rules.pushed | self.rules.carried.keys()
+        for number in reversed(range(len(self.things))):
+            kind, at = self.things[number]
+            if number == self.held or kind not in hers or any(ended.brought == kind for ended in self.ended) or kind.shows(picture, at) >= STILL_KNOWN:
+                continue
+            squares = kind.squares(at).keys()
+            if any(other != number and one in hers and one.squares(where).keys() == squares and one.shows(picture, where) >= STILL_KNOWN
+                   for other, (one, where) in enumerate(self.things)):
+                self.things.pop(number)
+                self.missing[kind] += 1
+                self.gone_from[kind].append(at)
+                self.held = self.held - (number < self.held) if self.held is not None else None
 
     def _what_counts(self, act: Act, change: Change, before: np.ndarray) -> None:
         """A bar that counts loses a strip at an act, of any thickness, always from one colour to one other, and always further along
@@ -239,9 +262,9 @@ class GoesOnThere(ReckonsWithAnAct):
             return False
         if kind.shows(after, on) >= STILL_KNOWN > kind.shows(after, at) and kind.shows(before, at) >= STILL_KNOWN:
             return True
-        bare = [place for place in squares if place not in over]
-        if all(before[place] == self.ground for place in bare):
-            # Nothing of it showed there.
+        # Bare ground there says nothing of it, and is as bare a step on.
+        bare = [place for place in squares if place not in over and before[place] != self.ground]
+        if not bare:
             return False
         there = sum(before[place] == after[place[0] + went[0], place[1] + went[1]] for place in bare) / len(bare)
         here = sum(before[place] == after[place] for place in bare) / len(bare)

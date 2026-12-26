@@ -33,6 +33,15 @@ def _as_it_looks(kind: Shape, at: Place, picture: np.ndarray, parts: frozenset[i
 class ReadsWhatAnActDid(SeesWhatBecameOfThings):
     """What one act of hers changed, told from the pictures before and after it."""
 
+    def _was_to_go_there(self, kind: Shape, at: Place, step: Place, over: frozenset[Place]) -> bool:
+        """Whether what goes its own way, and has gone before nobody so far, was to take that step of its own, or stood before her and
+        turned back. ``over`` is where she was."""
+        if kind not in self.rules.goes_its_own_way or kind in self.rules.pushed or kind in self.rules.carried or (kind, at) not in self.seen_going:
+            return False
+        there, back = self._comes_next(kind, at), self.rules.gaits.get(kind)
+        return there == frozenset(kind.squares((at[0] + step[0], at[1] + step[1]))) or (
+            back is not None and (-back[0], -back[1]) == step and not over.isdisjoint(kind.squares((at[0] + back[0], at[1] + back[1]))))
+
     def _went_along(self, looked: Shape, was: Place, went: Place, before: np.ndarray, after: np.ndarray) -> list[int]:
         """What went by the same step as her thing: it was pushed where it stood in the way, and carried where it did not."""
         in_the_way = self._on_the_way(looked, was, went)
@@ -51,6 +60,8 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         against = {(down + one, across + two) for down, across in over for one, two in ((-1, 0), (1, 0), (0, -1), (0, 1))}
         along = [number for number in along if number in in_the_way or number == self.held or self.things[number][0] not in self.rules.alive
                  or not against.isdisjoint(self.things[number][0].squares(self.things[number][1]))]
+        # And where it would have gone there without her, that it did so before her says nothing of her having sent it.
+        along = [number for number in along if number == self.held or not self._was_to_go_there(*self.things[number], went, over)]
         along += self._one_of_two_alike(went, before, after, along)
         row = self._behind_one_another([number for number in along if number in in_the_way], along, went)
         if row:
@@ -73,7 +84,7 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                     self.rules.of_one_piece.add(kind)
                 self.rules.pushed.add(kind)
                 self.rules.solid.discard(kind)
-            elif self.held not in along and self._comes_along_every_way(kind, went):
+            elif self.held not in along and self._comes_along_every_way(kind, went, against.isdisjoint(kind.squares(at))):
                 use = next((act.key for act in reversed(self._last_keys) if act.key != "restart" and self.rules.step(act.key) is None), None)
                 if use is not None:
                     self.rules.carried[kind], self.held = use, number
@@ -88,15 +99,17 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                 if kind in self.rules.supposed:
                     del self.rules.carried[kind]
                     self.rules.not_so.add(kind)
+            else:
+                self.rules.came_in_hand[kind].add(went)
             self.rules.supposed.discard(kind)
         return along
 
-    def _comes_along_every_way(self, kind: Shape, went: Place) -> bool:
-        """Whether that it came with her tells that she has hold of it. What goes about by itself may have gone the same way at the same
-        time: that it does so whichever way she goes is another matter."""
+    def _comes_along_every_way(self, kind: Shape, went: Place, apart: bool) -> bool:
+        """Whether that it came with her tells that she has hold of it. What goes about by itself, or is taken along somewhere else by one
+        that does, may have gone the same way at the same time: that it does so whichever way she goes is another matter."""
         ways = self.came_along.setdefault(kind, set())
         ways.add(went)
-        return kind not in self.rules.alive or len(ways) > 1
+        return (kind not in self.rules.alive and not (apart and self.rules.alive)) or len(ways) > 1
 
     def _went_before_her(self, went: Place, before: np.ndarray, after: np.ndarray, along: list[int]) -> list[tuple[int, Place]]:
         """What she came up against as she slid, and where it is now: it went before her for no more than the rest of the way."""

@@ -61,6 +61,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         by_other_means = {place for kind, at in self.things if kind in self.rules.alive or kind in self.rules.pushed or kind in self.rules.carried
                           for place in kind.squares(at)}
         to = set() if step is None else body.all_of_it((was[0] + step[0], was[1] + step[1]))
+        # What she pushed has gone on, though it does not show where it went: into a pit, with it.
+        by_other_means |= {place for kind, at in self.went_from if step is not None and kind in self.rules.pushed
+                           for place in kind.squares((at[0] + step[0], at[1] + step[1]))}
         self.changed_elsewhere.been_at(own | to)
         pieces = self.changed_elsewhere.saw(before, picture, own | went | by_other_means | moved, self.counts, to, body, self.ground)
         hers_first = [OFF, ONTO] if (ONTO, was) in self.swings.brings and (ONTO, self.at) not in self.swings.brings else [ONTO, OFF]

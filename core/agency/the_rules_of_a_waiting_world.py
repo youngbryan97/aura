@@ -271,6 +271,8 @@ class Rules:
     steps: dict[str, Counter[Any]] = field(default_factory=lambda: defaultdict(Counter))
     #: By colour: how often a thing of hers came into it, and how often it was all that could have kept it out.
     let_in: Counter[Any] = field(default_factory=Counter)
+    #: How often a colour that has let her in was all there was before her, and she got no further.
+    stopped_after_all: Counter[Any] = field(default_factory=Counter)
     kept_out: Counter[Any] = field(default_factory=Counter)
     #: The colour she leaves behind her where there was another, and the colours that a thing pushed into them makes ground of.
     leaves: int | None = None
@@ -280,6 +282,13 @@ class Rules:
     #: The kinds of thing she has gone onto, those that kept her out, those that go along when gone into, and those that stay
     #: with her once taken hold of, by the key that takes hold.
     entered: set[Shape] = field(default_factory=set)
+    #: The kinds that have gone another way than the key goes that was pressed as they went.
+    goes_its_own_way: set[Shape] = field(default_factory=set)
+    #: The kinds of thing she was sent from to another like it, and where she lay from its place both times.
+    sends: dict[Shape, Place] = field(default_factory=dict)
+    #: The keys that take her off one side of the picture and in at the other, whether that has been seen of the key, and how far it is where
+    #: that is not the size of the picture.
+    goes_round: dict[str, tuple[bool, Place | None]] = field(default_factory=dict)
     #: What makes her look otherwise when she comes onto it, and how she looks then.
     changes_her: dict[Shape, Shape] = field(default_factory=dict)
     solid: set[Shape] = field(default_factory=set)
@@ -306,6 +315,8 @@ class Rules:
     met_as: dict[Shape, set[Shape]] = field(default_factory=dict)
     #: Whether she was lost on one that goes about by coming to where it was, though it was to go on from there.
     met_where_it_was: bool = False
+    #: Whether she and one that goes about may change places at one act and nothing comes of it, once that has been seen or is to be tried.
+    passes_them: bool | None = None
     #: How many of the places behind her are closed to her, where what she leaves there goes again by itself: she has a tail.
     tail: int | None = None
     #: Whether it grows by what she takes.
@@ -323,6 +334,8 @@ class Rules:
     alive: set[Shape] = field(default_factory=set)
     #: Those of them that have gone with nothing else going.
     goes_alone: set[Shape] = field(default_factory=set)
+    #: By which steps of hers each kind has come along while she had hold of it.
+    came_in_hand: dict[Shape, set[Place]] = field(default_factory=lambda: defaultdict(set))
     #: The things she can move that others have moved.
     moved_by_others: set[Shape] = field(default_factory=set)
     #: What goes about by itself and takes such things off where they are wanted, and which key makes what she faces go away.
@@ -358,6 +371,11 @@ class Rules:
     #: What is thought to be taken hold of as one like it but for its colour is, and has not been yet; and what was not when she tried.
     supposed: set[Shape] = field(default_factory=set)
     not_so: set[Shape] = field(default_factory=set)
+
+    def round_by(self, key: str, step: Place, size: tuple[int, ...]) -> Place:
+        """How much further than its step a key that goes round takes her."""
+        by = self.goes_round[key][1]
+        return by if by is not None else (-int(np.sign(step[0])) * size[0], -int(np.sign(step[1])) * size[1])
 
     def step(self, key: str) -> Place | None:
         """Where a key takes her thing: as seen, or, of a key named for a way, back the way the key named for the other way took her,
@@ -439,8 +457,11 @@ class Rules:
         in_the_same = {answer for met, answer in ((self.entered, True), (self.solid, False)) if any(other.colours == kind.colours for other in met)}
         if len(in_the_same) == 1:
             return in_the_same.pop()
-        # Of what has kept her out only the colours she came against say anything of another.
-        for met, answer in (([other.colours for other in self.entered], True), ([self.came_against.get(other.colours, other.colours) for other in self.solid], False)):
+        # Of what has kept her out only the colours she came against say anything of another, and of those only the ones that keep her out by
+        # themselves where there are such: a lock in a wall is shut for the wall in it. What opens by something is not shut for its colours.
+        shut = [frozenset(colour for colour in against if self.kept_out[colour] and not self.let_in[colour]) or against
+                for other in self.solid if not self.opening.opened_by(other) for against in (self.came_against.get(other.colours, other.colours),)]
+        for met, answer in (([other.colours for other in self.entered], True), (shut, False)):
             if met and kind.colours <= frozenset().union(*met):
                 return answer
         return False if all(self.kept_out[colour] and not self.let_in[colour] for colour in kind.colours) else None
