@@ -406,11 +406,22 @@ class WorldSeenInParts:
             self.around += 1
             logger.info("the view goes along with her, by %s at %s", went, act.key)
             return True
-        if self.dark is None and not self.around and self._gone_about() < SOON and (dark := the_dark(before, picture, steps)) is not None:
+        if self.dark is None and not self.around and self._gone_about() < SOON and (dark := the_dark(before, picture, steps, self._her_own(before))) is not None:
             self.dark = dark
             logger.info("only what is near her is lit: the dark is of colour %s", dark)
             return True
         return False
+
+    def _her_own(self, before: np.ndarray) -> np.ndarray | None:
+        """The squares inside the frame that her figure was on, where she knows it."""
+        if self.world.body is None or self.in_parts:
+            return None
+        top, left, _low, _right = self.lies[self.stage]
+        own = np.zeros(before.shape, bool)
+        for down, across in self.world.body.squares(self.world.at):
+            if 0 <= down - top < own.shape[0] and 0 <= across - left < own.shape[1]:
+                own[down - top, across - left] = True
+        return own
 
     def _gone_about(self) -> int:
         """How often a key for a way has changed what shows, on this stage. A light she carries goes with her from the first."""

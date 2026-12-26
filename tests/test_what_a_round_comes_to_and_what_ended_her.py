@@ -9,8 +9,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from core.agency.a_world_seen_in_parts import WorldSeenInParts
 from core.agency.a_world_that_waits import Act
 from core.agency.one_round_of_them_all import the_shortest_round
+from core.perception.what_has_been_seen import the_dark
 from tests.test_going_on_with_enough_and_what_is_let_loose import _goes
 from tests.test_worlds_that_grow_with_every_stage import _begun, _of, _played, _thing
 
@@ -144,6 +146,12 @@ A_WAY_ROUND = """
 #.......#
 #...G...#
 #########"""
+
+
+A_LONG_HALL = """
+#################
+#@.....f.......G#
+#################"""
 
 
 def _in_order(ends_after):
@@ -407,3 +415,46 @@ def test_what_stages_have_ended_without_is_not_taken_first():
     her.rules.taken.add(piece[0])
     her.left_lying.add(piece[0])
     assert her._take_them_all_and_end() is None
+
+
+def test_what_is_left_is_known_at_every_act_after_it_was_filled():
+    """The row filled up and then went on down. That was taken for a count going back, and for two acts she did not know what she had left."""
+    world = type(_of(A_LONG_HALL))()
+    world.map.fuel = 9
+    world.now = world.now._replace(fuel=9)
+    seen = WorldSeenInParts(keys=world.keys, presses=world.presses)
+    seen.see(world.draw(), 0)
+    seen.world.rules.steps["right"][0, 5] = 2
+    left = []
+    for _step in range(12):
+        her = _goes(world, seen, "right")
+        left.append(her.running_down.left(her.picture, her.counts))
+    known = left[next(number for number, one in enumerate(left) if one is not None):]
+    assert len(known) >= 5 and None not in known
+
+
+def test_where_acts_are_short_the_way_need_not_be_the_careful_one(monkeypatch):
+    world, seen = _begun(A_PLATE_AND_A_BOX)
+    her = _goes(world, seen, "right", "down")
+    monkeypatch.setattr(type(her.running_down), "left", lambda *_a: 3)
+
+    def look():
+        assert her._world()[0].wary is not her.in_haste
+        her.plan.extend([("right", (0, 0))] * (1 if her.in_haste else 6))
+        return Act("right" if her.in_haste else "up")
+
+    assert her._in_time(look(), look) == Act("right") and len(her.plan) == 1 and not her.in_haste
+    monkeypatch.setattr(type(her.running_down), "left", lambda *_a: 1)
+    her.plan.clear()
+    assert her._in_time(look(), look) == Act("up") and len(her.plan) == 6
+
+
+def test_her_own_figure_is_no_light_that_goes_with_her():
+    """She put down what she had carried and stepped away, and so looked otherwise than before: a lit part that had gone a step."""
+    before = np.zeros((20, 20), np.int16)
+    before[4:8, 4:8] = 9
+    after = np.zeros_like(before)
+    after[4:8, 8:12] = 7
+    steps = [(0, 4)]
+    assert the_dark(before, after, steps) == 0
+    assert the_dark(before, after, steps, before == 9) is None

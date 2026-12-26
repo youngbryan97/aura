@@ -316,6 +316,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     foreseen: Place | None = None
     #: The way she set out on last, with how things should stand after each act of it.
     sets_out_on: list[tuple[str, Any]] = field(default_factory=list)
+    #: Whether she is looking for a way that need not be a careful one, for want of acts.
+    in_haste: bool = False
     #: Whether what she has left to go on with has been reckoned with in that.
     has_enough: bool = False
     #: The row of marks that runs down as she acts, if there is one.

@@ -204,7 +204,7 @@ class ReckonsWithAnAct(MeetsWhatGoes):
                       are_things=by_the_clock is None or self._is_told_by_the_clock(), look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
                       has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers),
                       spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)),
-                      ends_it=self._lost_by(), stands_at=self.at)
+                      ends_it=self._lost_by(), stands_at=self.at, wary=not self.in_haste)
         held = numbers.index(self.held) if self.held in numbers else None
         now = Standing(self.at, self.facing, held, tuple(self.things[number][1] for number in numbers), trail=tail or frozenset(), shows=shows,
                        others=tuple(self.things[number][1] for number in others), beat=self.acts_here % BEATS,

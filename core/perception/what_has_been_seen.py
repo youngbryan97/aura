@@ -49,8 +49,9 @@ def view_went(before: np.ndarray, after: np.ndarray, steps: Iterable[Step]) -> S
     return None if best is None else best[1]
 
 
-def the_dark(before: np.ndarray, after: np.ndarray, steps: Iterable[Step]) -> int | None:
-    """The colour of the dark, where a lit part of the picture went a step and shows other things than it did, or None."""
+def the_dark(before: np.ndarray, after: np.ndarray, steps: Iterable[Step], own: np.ndarray | None = None) -> int | None:
+    """The colour of the dark, where a lit part of the picture went a step and shows other things than it did, or None. ``own`` is where her
+    own figure was: that is no light, however it may have come to look."""
     from scipy import ndimage
 
     for colour in np.unique(after).tolist():
@@ -61,6 +62,8 @@ def the_dark(before: np.ndarray, after: np.ndarray, steps: Iterable[Step]) -> in
         largest = numbered == np.bincount(numbered.ravel())[1:].argmax() + 1
         if np.array_equal(before[largest], after[largest]):
             # A light that has gone on has left some of what it fell on.
+            continue
+        if own is not None and own[largest].all():
             continue
         for down, across in steps:
             # A light that goes on is what a view that went back would show of it.

@@ -67,7 +67,8 @@ def test_marks_that_go_one_after_another_at_bare_steps_count_her_steps():
     assert not counter.at_a_bare_step(_strip(4), _marks(2)).any()
     counts = counter.at_a_bare_step(_strip(3), _marks(3))
     assert np.array_equal(counts, _marks(0) == FULL)
-    assert counter.filled_again(SPENT, FULL) and not counter.filled_again(FULL, SPENT)
+    # Filled again, and going on after that, it is the same row.
+    assert counter.is_the_row(SPENT, FULL) and counter.is_the_row(FULL, SPENT) and not counter.is_the_row(FULL, FULL)
 
 
 def test_marks_that_go_here_and_there_count_nothing():

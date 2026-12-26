@@ -246,7 +246,7 @@ class GoesOnThere(ReckonsWithAnAct):
         self.strips = strips
         for (was, now), strip in strips.items():
             # What has gone back is no count, but for what is known to count her steps.
-            if self.counted.pop((now, was), None) and not self.her_steps.filled_again(was, now):
+            if self.counted.pop((now, was), None) and not self.her_steps.is_the_row(was, now):
                 self.went_back[now, was] += 1
                 lines = np.zeros(before.shape, bool)
                 lines[strip[0]:strip[1] + 1] = lines[:, strip[2]:strip[3] + 1] = True

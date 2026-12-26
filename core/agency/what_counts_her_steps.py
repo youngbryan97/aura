@@ -45,9 +45,9 @@ class WhatCountsHerSteps:
                     break
         return counts
 
-    def filled_again(self, was: int, now: int) -> bool:
-        """Whether what went from the one colour to the other is such a row that is full again."""
-        return (now, was) in self.ways
+    def is_the_row(self, was: int, now: int) -> bool:
+        """Whether what went from the one colour to the other is such a row, filled again or going on after it was."""
+        return (now, was) in self.ways or (was, now) in self.ways
 
 
 def _one_after_another(marks: list[Strip], across: int) -> int:

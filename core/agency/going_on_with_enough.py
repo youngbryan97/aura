@@ -26,6 +26,26 @@ WHAT_FILLS_IT = "what gives her more to go on with"
 class GoesOnWithEnough(BringsAbout):
     """One such world, played with an eye on how many acts are left."""
 
+    def _in_time(self, act: Act, look: Callable[[], Act | None]) -> Act:
+        """The act she has chosen, or where more acts belong to it than are left, the same sooner by a way that is less careful, if there is one:
+        to run out on the careful one is no better."""
+        left = self.running_down.left(self.picture, self.counts)
+        if left is None or act.key == "restart" or 1 + len(self.plan) <= left:
+            return act
+        kept = list(self.plan), self.foreseen, self.why, self.sets_out_on
+        self.in_haste = True
+        try:
+            self.plan.clear()
+            sooner = look()
+        finally:
+            self.in_haste = False
+        if sooner is not None and sooner.key != "restart" and 1 + len(self.plan) <= left:
+            return sooner
+        self.plan.clear()
+        plan, self.foreseen, self.why, self.sets_out_on = kept
+        self.plan.extend(plan)
+        return act
+
     def _fill_up_first(self, act: Act, look: str) -> Act:
         """The act she has chosen, or the first of a way that goes by what fills the row, where she could not come to that any more once she
         has done what she has chosen. She turns off to it where it lies nearest to her way, of the places from which she has enough to come to
