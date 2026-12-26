@@ -13,7 +13,6 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -28,13 +27,9 @@ from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
 from core.search.how_near import nothing_about
 from core.search.page_text import observed_page_passages
+from core.search.publication_listings import PublicationListings
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
-from core.search.what_a_page_says_of_itself import (
-    PUBLICATION_FEED_MAX_BYTES,
-    DatedPublication,
-    publication_index,
-    read_publication_feed,
-)
+from core.search.what_a_page_says_of_itself import DatedPublication, publication_index
 from core.search.what_pages_agree_on import borne_out
 from core.security.search_query_privacy import LOCAL_ADDRESS_ERROR, has_private_search_address
 from core.thought_stream import get_emitter
@@ -672,14 +667,14 @@ class ResearchSearchPipeline:
             # does not land puts it back, silently.
             logger.warning("Gathered sources were not recorded: %s", exc)
 
-        if recent_days and not budget_ended:
-            linked_hits, linked_pages, link_budget_ended = await self._read_listed_publications(
+        if recent_days and pages:
+            linked_hits, publications, link_budget_ended = await self._read_listed_publications(
                 cleaned_query, pages, attempted, days=recent_days, limit=min(2, wanted_pages), deadline=deadline,
             )
             attempted.extend(linked_hits)
-            if linked_pages:
-                pages = [*linked_pages, *pages]
-                linked_addresses = {page.url for page in linked_pages}
+            if publications != pages:
+                pages = publications
+                linked_addresses = {page.url for page in pages}
                 hits = [*(hit for hit in linked_hits if hit.url in linked_addresses), *hits]
                 try:
                     record_gathered(cleaned_query, pages)
@@ -768,67 +763,22 @@ class ResearchSearchPipeline:
         self, query: str, pages: list[SearchPage], attempted: list[SearchHit], *,
         days: int, limit: int, deadline: float,
     ) -> tuple[list[SearchHit], list[SearchPage], bool]:
-        now = datetime.now(UTC)
-        already_read = {address.rstrip("/") for page in pages for address in (page.url, page.resolved_url)}
-        already_read.update(hit.url.rstrip("/") for hit in attempted)
-        candidates: dict[str, tuple[DatedPublication, str]] = {}
-        def collect(publications: tuple[DatedPublication, ...], source: str) -> None:
-            for publication in publications:
-                age_days = (now - publication.published_at).total_seconds() / 86400
-                if 0 <= age_days <= days and publication.address.rstrip("/") not in already_read:
-                    candidates.setdefault(publication.address, (publication, source))
-
-        for page in pages:
-            collect(page.publications, page.resolved_url or page.url)
-        if len(candidates) < limit:
-            feed = next((page.publication_feed for page in pages if page.publication_feed), "")
-            if not feed and (index := next((page for page in pages if page.publication_collection), None)):
-                origin = urlparse(index.resolved_url or index.url)
-                homepage = origin._replace(path="/", params="", query="", fragment="").geturl()
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining > 0 and homepage.rstrip("/") not in already_read:
-                    home_budget = asyncio.timeout(min(remaining, 3.0))
-                    try:
-                        async with home_budget:
-                            home = await self._fetch_page(None, SearchHit(index.title, homepage),
-                                                          timeout_val=min(remaining, 3.0))
-                    except TimeoutError:
-                        if not home_budget.expired():
-                            raise
-                        home = None
-                    if home and home.resolved_url.rstrip("/") == homepage.rstrip("/"):
-                        collect(home.publications, home.resolved_url)
-                        feed = home.publication_feed
-            if feed:
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    return [], [], True
-                feed_budget = asyncio.timeout(min(remaining, 4.0))
-                try:
-                    async with feed_budget:
-                        response = await self._fetch_public_resource(
-                            feed, timeout_val=min(remaining, 4.0), max_response_bytes=PUBLICATION_FEED_MAX_BYTES,
-                            follow_redirects=False,
-                        )
-                        publications = await asyncio.to_thread(
-                            read_publication_feed, bytes(response.get("content") or b""), feed,
-                        ) if response.get("ok") and response.get("url") == feed else ()
-                except TimeoutError:
-                    if not feed_budget.expired():
-                        raise
-                    publications = ()
-                collect(publications, feed)
+        """Return new attempts and all readings, including dated copies of pages already opened."""
+        listings = PublicationListings(pages, attempted, days)
+        if len(listings.unread()) < limit and asyncio.get_running_loop().time() < deadline:
+            await listings.supplement(self, pages, deadline)
+        pages = [listings.match(page) or page for page in pages]
+        if asyncio.get_running_loop().time() >= deadline:
+            return [], pages, True
         source_reading = query_requires_source_reading(query)
-        chosen = sorted(candidates.values(), key=lambda row: (
-            -self._hit_relevance_score(query, row[0].title, row[0].address, rank=1, source_reading=source_reading),
-            -row[0].published_at.timestamp(), row[0].address,
+        chosen = sorted(listings.unread(), key=lambda item: (
+            -self._hit_relevance_score(query, item.title, item.address, rank=1, source_reading=source_reading),
+            -item.published_at.timestamp(), item.address,
         ))[:limit]
         hits = [SearchHit(publication.title, publication.address, source_engine="publisher_listing", position=index)
-                for index, (publication, _) in enumerate(chosen, 1)]
+                for index, publication in enumerate(chosen, 1)]
         if not hits:
-            return [], [], False
-        if asyncio.get_running_loop().time() >= deadline:
-            return [], [], True
+            return [], pages, False
         completed: dict[str, SearchPage] = {}
         interruption: BaseException | None = None
         within_budget = asyncio.timeout_at(deadline)
@@ -840,24 +790,17 @@ class ResearchSearchPipeline:
                 raise
             interruption = exc
             found = [completed[hit.url] for hit in hits if hit.url in completed]
-        retained = []
-        for page in found:
-            if page.url in candidates and page.url.rstrip("/") == page.resolved_url.rstrip("/"):
-                publication, source = candidates[page.url]
-                own_date = page.publisher_date
-                if own_date and not 0 <= (now - datetime.fromisoformat(own_date)).total_seconds() <= days * 86400:
-                    continue
-                retained.append(replace(page, listed_on=source, publisher_date=own_date or publication.published_at.isoformat()))
+        requested = {hit.url for hit in hits}
+        retained = [matched for page in found if page.url in requested and (matched := listings.match(page))]
         if isinstance(interruption, asyncio.CancelledError):
-            if retained:
-                from core.search.gathered_sources import record_gathered
+            from core.search.gathered_sources import record_gathered
 
-                try:
-                    record_gathered(query, [*retained, *pages])
-                except (AttributeError, TypeError, ValueError):
-                    logger.warning("Could not retain interrupted publication reads", exc_info=True)
+            try:
+                record_gathered(query, [*retained, *pages])
+            except (AttributeError, TypeError, ValueError):
+                logger.warning("Could not retain interrupted publication reads", exc_info=True)
             raise interruption
-        return hits, retained, isinstance(interruption, TimeoutError)
+        return hits, [*retained, *pages], isinstance(interruption, TimeoutError)
 
     async def _search_candidates(
         self, queries: Iterable[str], *, num_results: int, recent_days: int = 0, allow_cached: bool = True,
