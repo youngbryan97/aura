@@ -19,6 +19,7 @@ import numpy as np
 from core.agency.the_rules_of_a_waiting_world import (
     EDGE,
     Place,
+    Shape,
     Standing,
 )
 from core.agency.what_an_act_swings import INTO, LAID, LIFTED, OFF, ONTO
@@ -61,7 +62,34 @@ class World(LiesThere):
         there, here = self.perils[moment], self.perils[now.moment]
         if not there.isdisjoint(own) or (self.are_things and not here.isdisjoint(own) and (self.rules.met_where_it_was or not self.rules.passes_them and not there.isdisjoint(was))):
             return now, True
+        if self.wary and then.at != now.at and not self.may_stay(now) and self._may_keep_her_out(then.at):
+            # Were she kept out after all, she would be met where she stands.
+            self._was_wary = True
+            return now, True
         return then._replace(moment=moment), sure
+
+    def may_stay(self, now: Standing) -> bool:
+        """Whether she can be where she is at the next act too: an act that takes her nowhere leaves her there as others go on."""
+        return not self.perils or self.perils[now.moment + 1 if now.moment + 1 < len(self.perils) else self.round_from].isdisjoint(self.hers(now))
+
+    def _may_keep_her_out(self, at: Place) -> bool:
+        """Whether anything lies there that has not let her in itself, however much it may be like what has."""
+        return any(self.floor.kinds[what] not in self.rules.entered if what in self.floor.kinds else what != self.floor.ground and not self.rules.let_in[what]
+                   for what in self.floor.met(at))
+
+    def _opens(self, at: Place, to: Place, key: str) -> bool | None:
+        """Whether the key takes her there. What an act of hers swings may let her in as it looks now, though it kept her out as it looks
+        otherwise."""
+        opens = super()._opens(at, to, key)
+        return None if opens is False and self._kept_her_out_only_otherwise(to) else opens
+
+    def _kept_her_out_only_otherwise(self, to: Place) -> bool:
+        if self.swings is None or not any(not self.floor.shape.squares(to).keys().isdisjoint(piece) for piece in self.swings.pieces):
+            return False
+        looked = {self._with(shows, self.floor.has, self.look)._looks_at(to)
+                  for done in self.swings.brings if (shows := self.swings.after(self.shows, done)) != self.shows}
+        looks, shape = self._looks_at(to), self.floor.shape
+        return looks is not None and self.rules.onto.get((shape, looks)) is not False and any(look is not None and self.rules.onto.get((shape, look)) is False for look in looked)
 
     def _takes(self, at: Place) -> frozenset[int]:
         """What she takes by coming there, of what something opens by."""
@@ -138,6 +166,8 @@ class World(LiesThere):
         return (now, True) if then.at != to else (then._replace(look=look), sure)
 
     def _after(self, now: Standing, key: str) -> tuple[Standing, bool]:
+        if key in self.ends_it and not now.moment and now.at == self.stands_at and now.things == self.lie_now:
+            return now, True
         if self.rules.by_look.holds:
             return self._as_she_looks(now, key)
         if now.held is None and not now.trail and now.things == self.lie_now and (went := self.has_gone.get((now.at, key))) is not None:
@@ -257,16 +287,24 @@ class World(LiesThere):
     def _without_others(self) -> World:
         """The same with nothing in it that goes about by itself."""
         if self._alone is None:
-            self._alone = replace(self, movers=(), perils=(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+            self._alone = replace(self, movers=(), perils=(), ends_it=frozenset(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
         return self._alone
 
-    def _as_it_goes(self, start: Standing, way: list[tuple[str, Standing]]) -> list[tuple[str, Standing]] | None:
+    def asking(self, not_tried: dict[Shape, frozenset[str]]) -> World:
+        """The same with what has kept her out an open question by the keys by which she has ``not_tried`` it."""
+        return replace(self, not_tried=not_tried, _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={}, has_gone={})
+
+    def _as_it_goes(self, start: Standing, way: list[tuple[str, Standing]], may_be: bool = False) -> list[tuple[str, Standing]] | None:
         """How things stand along a way found without what goes about by itself, or nothing where that is in the way."""
         now = start
         found: list[tuple[str, Standing]] = []
         for key, meant in way:
+            was = now
             now, sure = self.after(now, key)
-            if now.at != meant.at or now.things != meant.things or not (sure or len(found) == len(way) - 1):
+            if now is was and self.rules.step(key) is not None:
+                # She would be met there.
+                return None
+            if now.at != meant.at or now.things != meant.things or not (sure or may_be or len(found) == len(way) - 1):
                 return None
             found.append((key, now))
         return found
@@ -313,23 +351,33 @@ class World(LiesThere):
 
     def way(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool],
             most: int = MOST_LOOKED_AT, left: Callable[[Standing], float] | None = None, leads: bool = False,
-            stays: bool = False, past: frozenset[Place] = frozenset()) -> list[tuple[str, Standing]] | None:
+            stays: bool = False, past: frozenset[Place] = frozenset(), may_be: bool = False) -> list[tuple[str, Standing]] | None:
+        """The fewest keys to there by a way that is safe as far as she knows, and where there is none, by one that is not safe should
+        something keep her out that is only like what lets her in."""
+        keys, self._was_wary = tuple(keys), False
+        way = self._way(start, keys, there, most, left, leads, stays, past, may_be)
+        return replace(self, wary=False)._way(start, keys, there, most, left, leads, stays, past, may_be) if way is None and self._was_wary else way
+
+    def _way(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool],
+            most: int = MOST_LOOKED_AT, left: Callable[[Standing], float] | None = None, leads: bool = False,
+            stays: bool = False, past: frozenset[Place] = frozenset(), may_be: bool = False) -> list[tuple[str, Standing]] | None:
         """The fewest keys after which ``there`` holds, of the standing before, the one after, the key and whether she knows what
-        it does, each with how things should stand after it. She plans through nothing she does not know. ``left`` says how many
+        it does, each with how things should stand after it. She plans through nothing she does not know, but where a way that only
+        ``may_be`` one will do: that one goes through as little of it as can be. ``left`` says how many
         keys there are still to go at the least: with it, what lies nearer is looked at first (A*, Hart, Nilsson and Raphael, 1968).
         Where something goes about by itself, and what is wanted is not to lead it, it is first left out: what cannot be come to even
         so cannot be come to, and a way that keeps clear of it as it is needs no other looked for."""
         keys = tuple(keys)
         if (self.movers or self.perils) and not leads:
-            alone = self._without_others().way(start._replace(others=(), beat=0, moment=0), keys, there, most, left, stays=stays, past=past)
+            alone = self._without_others()._way(start._replace(others=(), beat=0, moment=0), keys, there, most, left, stays=stays, past=past, may_be=may_be)
             if alone is None:
                 return None
-            if (clear := self._as_it_goes(start, alone)) is not None and not self._there_is_no_way_on(clear[-1][1], keys):
+            if (clear := self._as_it_goes(start, alone, may_be)) is not None and not self._there_is_no_way_on(clear[-1][1], keys):
                 return clear
         if left is not None and left(start) == inf:
             return None
         came: dict[Standing, tuple[Standing | None, str]] = {start: (None, "")}
-        gone = {start: 0}
+        gone: dict[Standing, float] = {start: 0}
         ahead: list[tuple[float, int, Standing]] = [(0.0, 0, start)]
         looked = 0
         while ahead and len(came) < most:
@@ -349,8 +397,10 @@ class World(LiesThere):
                         now = before
                         before, key = came[now]
                     return way[::-1]
-                if sure and gone.get(then, len(came) + 1) > gone[now] + 1 and (more := left(then) if left is not None else 0) != inf:
-                    came[then], gone[then] = (now, key), gone[now] + 1
+                # One step she does not know weighs more than any number that she does.
+                far = gone[now] + (1 if sure else most)
+                if (sure or may_be) and gone.get(then, inf) > far and (more := left(then) if left is not None else 0) != inf:
+                    came[then], gone[then] = (now, key), far
                     looked += 1
                     heappush(ahead, (gone[then] + more, looked, then))
         return None

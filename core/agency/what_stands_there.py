@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -114,10 +114,10 @@ class NamesWhatIsDone(SeesWhatIsThere):
         return {int(self.still[to]) if 0 <= to[0] < rows and 0 <= to[1] < columns else EDGE
                 for down, across in shape.squares(at) if (to := (down + step[0], across + step[1])) not in own}
 
-    def _has_room_behind(self, kind: Shape, at: Place, step: Place) -> bool:
-        """Whether nothing is known to stand where a thing would go that went that way."""
+    def _has_room_behind(self, kind: Shape, at: Place, step: Place, but_for: Collection[Shape] = ()) -> bool:
+        """Whether nothing is known to stand where a thing would go that went that way, ``but_for`` what may have gone from there by then."""
         return all(self.rules.opens(colour, self.ground) for colour in self._into(kind, at, step)) and all(
-            self.things[other] == (kind, at) for other in self._on_the_way(kind, at, step))
+            self.things[other] == (kind, at) or self.things[other][0] in but_for for other in self._on_the_way(kind, at, step))
 
     def faced(self) -> frozenset[Any]:
         """What she faces, as it was drawn when the stage began: the things, and the colours that are of no thing."""

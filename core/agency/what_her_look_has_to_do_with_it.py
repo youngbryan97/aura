@@ -57,7 +57,7 @@ class GoesByHerLook(GoesOnThere):
     def _take_up_her_looks(self, after: np.ndarray) -> None:
         """From now on she goes as she looks. What was read of her keys and of what lets her in without that no longer holds."""
         rules, (look, at) = self.rules, self.rules.by_look.now or (0, (0, 0))
-        for read in (rules.steps, rules.slides, rules.gates, rules.by_way, rules.kept_out, rules.let_in, rules.solid, rules.entered, rules.carried_on, rules.rested,
+        for read in (rules.steps, rules.slides, rules.gates, rules.by_way, rules.onto, rules.kept_out, rules.let_in, rules.solid, rules.entered, rules.carried_on, rules.rested,
                      rules.turns, self.stopped, self.came_onto, self.leads_to, self.given_up, self.plan, self.been, self.as_she_looked):
             read.clear()
         self.body, self.at, self.held = rules.by_look.looks[look], at, None

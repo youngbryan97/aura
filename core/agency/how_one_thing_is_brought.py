@@ -227,6 +227,7 @@ class BringsOneThing(FindsOut):
         if not (rooms := self._rooms(end.brought, there)):
             self.given_up.add(end)
             return None
+        self.brought_there[:] = [one for one in self.brought_there if one in self.has_lain]
         nearer = []
         for number in left if self.held is None else left[:1]:
             world, now, _numbers = self._world(number)
@@ -242,6 +243,8 @@ class BringsOneThing(FindsOut):
             way = world.way(now, self.keys, lambda _was, then, _key, sure: sure and then.held is None and self._within(end.brought, then.things[0], there)
                             and (*self.brought_there, (end.brought, then.things[0])) not in self.came_to_nothing, left=KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms))
             if way:
+                if (first := self._see_first_what_it_would_shut_off(world, way[-1][1])) is not None:
+                    return first
                 self.going_for = end
                 if self.brought_there[-1:] != [brought := (end.brought, way[-1][1].things[0])]:
                     self.brought_there.append(brought)
@@ -250,6 +253,55 @@ class BringsOneThing(FindsOut):
         if act is None:
             self.given_up.add(end)
         return act
+
+    def _see_first_what_it_would_shut_off(self, world: World, then: Standing) -> Act | None:
+        """Onto what she has only likened to what keeps her out, where she can come to it now, and not without shoving anything once things
+        lie as they would ``then``: a box brought to where it belongs may stand in the only way there."""
+        likened = {(kind, at) for kind, at in self.things if self.rules.is_only_likened(kind) and at not in self.been}
+        if self.body is None or not likened:
+            return None
+        known, keys = set(self.rules.to_be_seen), self._keys_that_go()
+        self.rules.to_be_seen |= {kind for kind, _at in likened}
+        here, now, _numbers = self._world()
+
+        def onto(kind: Shape, at: Place) -> Callable[[Standing, Standing, str, bool], bool]:
+            squares = kind.squares(at).keys()
+            return lambda was, to, _key, _sure: to.at != was.at and not squares.isdisjoint(self._hers_then(to))
+
+        shut = {kind for kind, at in likened if here.way(now, keys, onto(kind, at), stays=True) and not world.way(then, keys, onto(kind, at), stays=True)}
+        self.rules.to_be_seen = known | shut
+        return self._go_onto(lambda what: what in shut, "a thing only likened to what keeps her out, before the way there is shut") if shut else None
+
+    def _find_out_whether_it_can_be_brought(self) -> Act | None:
+        """Where something is known to belong somewhere, and no way that she knows brings it there: the way that goes through the least of
+        what she does not know, as far as the first of that. What she learns there tells her whether it is one."""
+        if self.body is None or self.held is not None:
+            return None
+        does = {kind for how, kind in self.swings.kinds if how == LAID}
+        done = self.tried.get(self.state(self.picture), {})
+        most = max(self.hers.tall, self.hers.wide, self.rules.stride)
+        not_tried = {kind: frozenset(self.keys) - self.stayed_put.get((self.hers, kind), set()) for kind, _at in self.things
+                     if kind in self.rules.solid - self.rules.pushed - self.rules.deadly and max(kind.tall, kind.wide) <= most and not self._is_of_the_walls(kind)}
+        for end in self._ends():
+            if end in self.came_about or not (end.to in does or any(one.brought == end.brought and one.to.colours == end.to.colours for one in self.ended)):
+                continue
+            there = [(kind, at) for kind, at in self.things if kind == end.to and not self._is_full(end.brought, kind, at)]
+            if not (rooms := self._rooms(end.brought, there)):
+                continue
+            for number in [number for number, (kind, at) in enumerate(self.things) if kind == end.brought and not self._within(kind, at, there)]:
+                world, now, _numbers = self._world(number)
+                world = world.asking(not_tried)
+                left = KeysAway.of(world, now, self.keys, rooms) or self._keys_left(end.brought, rooms)
+
+                def lies_there(_was: Standing, then: Standing, _key: str, _sure: bool, end: End = end, there: list[tuple[Shape, Place]] = there) -> bool:
+                    return then.held is None and self._within(end.brought, then.things[0], there)
+
+                way = world.way(now, self.keys, lies_there, left=left, may_be=True)
+                stands = [now, *(then for _key, then in way or ())]
+                first = next((number for number, (key, _then) in enumerate(way or ()) if not world.after(stands[number], key)[1]), None)
+                if way and first is not None and not (first == 0 and Act(way[0][0]) in done):
+                    return self._take(way[:first + 1], "what it hangs on whether that can be brought there")
+        return None
 
     def _of_those_that_count(self, end: End) -> list[tuple[Shape, Place]]:
         """Where the end has the things be brought. Where all of them lie in such places and the stage goes on, not every one of those

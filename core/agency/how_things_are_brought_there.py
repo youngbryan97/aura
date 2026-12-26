@@ -133,7 +133,7 @@ class BringsThingsThere(BringsOneThing):
 
     def _again_as_this_came_to_nothing(self, could: Callable[[], bool]) -> Act | None:
         """Begin the stage again, if it could be done from there without what has been brought so far being brought in that order again."""
-        brought = list(self.brought_there)
+        self.brought_there[:] = brought = [one for one in self.brought_there if one in self.has_lain]
         new = {tuple(brought)} - self.came_to_nothing if brought else set()
         self.came_to_nothing |= new
         self.brought_there.clear()

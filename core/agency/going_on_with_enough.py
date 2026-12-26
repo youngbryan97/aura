@@ -7,7 +7,7 @@ Nothing here knows a game.
 """
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 
 from core.agency.how_a_waiting_world_goes import Standing
 from core.agency.one_round_of_them_all import MOST_IN_A_ROUND, Round, the_shortest_round
@@ -92,11 +92,11 @@ class GoesOnWithEnough(BringsAbout):
 
     def _take_what_can_be_taken(self) -> Act | None:
         """Everything she takes, on the shortest round of it all that ends where the last stage did. Where there is not enough left for that,
-        and there would be from the beginning, the stage is begun again."""
+        or she could not come to the end any more after it, and from the beginning it would be otherwise, the stage is begun again."""
         left, full = self.running_down.left(self.picture, self.counts), self.running_down.would_be(self.picture, self.counts)
         found = self._round_of_them_all(left, full)
-        if found is None and left is not None and self.ends_there and self._round_of_them_all(None, None) is not None:
-            again = self._again_if(lambda: self._round_of_them_all(full, full) is not None)
+        if self.ends_there and (not found.whole if found else left is not None and self._round_of_them_all(None, None) is not None):
+            again = self._again_once_if(lambda: (round_of_all := self._round_of_them_all(full, full)) is not None and round_of_all.whole)
             if again is not None:
                 return again
         if found is None:
@@ -104,13 +104,44 @@ class GoesOnWithEnough(BringsAbout):
         self.has_enough = left is not None
         return self._take(found.first, "what goes when she comes onto it")
 
+    def _take_them_all_and_end(self) -> Act | None:
+        """Where it is known what a stage is to end at, and one round of all there is to take leads there, she goes that round: what an act
+        of hers has changed on the way need not be looked at first. Where no way leads there any more, and one would from the beginning,
+        the stage is begun again."""
+        if not self.ends_there or self.body is None or self.held is not None:
+            return None
+        left, full = self.running_down.left(self.picture, self.counts), self.running_down.would_be(self.picture, self.counts)
+        found = self._round_of_them_all(left, full)
+        if found is not None and found.whole:
+            return self._take_what_can_be_taken()
+        if found is None and self._comes_to_the_end():
+            return None
+        return self._again_once_if(lambda: (round_of_all := self._round_of_them_all(full, full)) is not None and round_of_all.whole)
+
+    def _comes_to_the_end(self) -> bool:
+        """Whether a way that she knows leads to what the stage is to end at, whether or not it lets her in yet."""
+        world, now, _numbers = self._world()
+        return world.way_there(now, self._keys_that_go(), self._goes_at(self._out())) is not None
+
+    def _out(self) -> set[Place]:
+        """The squares of what the stage is to end at, as far as she knows it."""
+        ends = {what for onto in self.ended_on for what in onto if isinstance(what, Shape)}
+        return {place for kind, at in {*self.ends_there, *(one for one in self.things if one[0] in ends | self.ends_while_shut)}
+                if kind not in self.rules.taken for place in kind.squares(at)}
+
+    def _goes_at(self, out: set[Place]) -> Callable[[Standing, Standing, str, bool], bool]:
+        def goes_at_it(was: Standing, _then: Standing, key: str, _sure: bool) -> bool:
+            step = self.rules.step(key)
+            return step is not None and not out.isdisjoint(self.hers.squares((was.at[0] + step[0], was.at[1] + step[1])))
+        return goes_at_it
+
     def _round_of_them_all(self, left: int | None, full: int | None) -> Round | None:
         """That round, with so much ``left`` to go on with."""
         ends = {what for onto in self.ended_on for what in onto if isinstance(what, Shape)}
         spared = self.running_down.fills - ends
         lie = [one for one in self.things if one[0] in self.rules.taken and one[0] not in spared and one[1] not in self.been]
         fills = [one for one in self.things if one[0] in spared and one[1] not in self.been] if left is not None else []
-        if self.body is None or not lie or not 1 < len(lie) + len(fills) <= MOST_IN_A_ROUND or self.rules.tail or self.rules.closes_behind(self.ground):
+        if self.body is None or not lie or len(lie) + len(fills) > MOST_IN_A_ROUND or self.rules.tail or self.rules.closes_behind(self.ground):
             return None
         world, now, _numbers = self._world()
         keys = self._keys_that_go()
@@ -118,8 +149,7 @@ class GoesOnWithEnough(BringsAbout):
         # What she swings something by may be worth going by before she turns off to fill up.
         by = [where for how, where in self.swings.brings if how == ONTO] if fills else []
         by = by if len(lie) + len(fills) + len(by) <= MOST_IN_A_ROUND else []
-        out = {place for kind, at in {*self.ends_there, *(one for one in self.things if one[0] in ends | self.ends_while_shut)}
-               if kind not in self.rules.taken for place in kind.squares(at)}
+        out = self._out()
 
         def way(stands: Standing, one: Hashable) -> list[tuple[str, Standing]] | None:
             if one in by:
@@ -133,13 +163,11 @@ class GoesOnWithEnough(BringsAbout):
         def as_it_is(stands: Standing) -> Hashable:
             return stands if world.perils or world.movers else stands._replace(beat=0, moment=0)
 
-        def goes_at_it(was: Standing, _then: Standing, key: str, _sure: bool) -> bool:
-            step = self.rules.step(key)
-            return step is not None and not out.isdisjoint(self.hers.squares((was.at[0] + step[0], was.at[1] + step[1])))
-
         def last(stands: Standing) -> int | None:
             # The way out may be shut until all are taken, so to go at it is enough.
-            to_it = world.way_there(stands, keys, goes_at_it) if out else None
+            if not out:
+                return 0
+            to_it = world.way_there(stands, keys, self._goes_at(out))
             return len(to_it) if to_it else None
 
         within = [one for one in lie if way(now, one)]

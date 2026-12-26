@@ -176,7 +176,9 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         else:
             perils, round_from, goes_by_it = by_the_clock
             going, seen_to = self._foreseen_of_what_goes()[0], self.clock.seen_ahead()
-            if seen_to is not None and len(going) > seen_to + 1:
+            if seen_to is None:
+                perils, round_from = self._foreseen_of_what_goes(by_the_clock)
+            elif len(going) > seen_to + 1:
                 # As far as another try has shown what comes, that; and from there on, what she expects of it and where she has lost.
                 nothing: frozenset[Place] = frozenset()
                 further = zip_longest(perils[seen_to + 1:], going[seen_to + 1:], fillvalue=nothing)
@@ -194,14 +196,15 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         shows = self.swings.now(self._but_for_her())
         floor, looks = self._floor_with(still, self.things, numbers, not_there)
         world = World(self.rules, floor, tuple(self.things[number][0] for number in numbers), perils, round_from, self.rules.closes_behind(self.ground),
-                      into, looks, frozenset(one for one, looked in self.stopped.items() if self._looks_ahead(*one, self.picture) == looked and not self._opens_now(*one)) | self._lost_by(),
+                      into, looks, frozenset(one for one, looked in self.stopped.items() if self._looks_ahead(*one, self.picture) == looked and not self._opens_now(*one)),
                       self.swings, shows, lambda then: self._floor_swung(then, shows, numbers), self.came_onto, self.counts,
                       tuple(self.things[number][0] for number in others),
                       frozenset(what for kind in {*floor.kinds.values(), *map(square_of, self.rules.kept_out)} for need in self.rules.opening.opened_by(kind)
                                 for what in (need.kind, kind)),
                       are_things=by_the_clock is None or self._is_told_by_the_clock(), look=self._her_look(), comes_and_goes=self._comes_and_goes(), leads_to=self.leads_to,
                       has_gone=self.has_gone.get(self._as_all_else_stands(), {}), lie_now=tuple(self.things[number][1] for number in numbers),
-                      spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)))
+                      spares=frozenset(place for kind, at in self.things if kind in self.running_down.fills for place in kind.squares(at)),
+                      ends_it=self._lost_by(), stands_at=self.at)
         held = numbers.index(self.held) if self.held in numbers else None
         now = Standing(self.at, self.facing, held, tuple(self.things[number][1] for number in numbers), trail=tail or frozenset(), shows=shows,
                        others=tuple(self.things[number][1] for number in others), beat=self.acts_here % BEATS,
@@ -230,10 +233,10 @@ class ReckonsWithAnAct(MeetsWhatGoes):
         kind, at = self.things[self.held]
         return kind, (at[0] - hers[0], at[1] - hers[1])
 
-    def _lost_by(self) -> frozenset[tuple[Place, str, tuple[Shape, Place] | None]]:
-        """The keys the stage has been lost by from here more than once, everything having stood as it does."""
-        now, in_hand = self.state(self.picture), self._in_hand(self.at)
-        return frozenset((self.at, key, in_hand) for key in self.keys if self.lost[now, Act(key)] > 1)
+    def _lost_by(self) -> frozenset[str]:
+        """The keys the stage has been lost by from here, everything having stood as it does."""
+        now = self.state(self.picture)
+        return frozenset(key for key in self.keys if self.lost[now, Act(key)] > 0)
 
     def _will_have_gone_on(self, numbers: list[int]) -> list[int]:
         """What goes about by itself, does her no harm and is on its way somewhere is in her way only where she would come against it

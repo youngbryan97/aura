@@ -10,7 +10,7 @@ import numpy as np
 from core.agency.how_a_waiting_world_goes import World
 from core.agency.how_another_goes import HowAnotherGoes, When
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Shape, Standing, square_of
-from core.agency.what_an_act_swings import AS_SHE_DOES, INTO, OFF, ONTO
+from core.agency.what_an_act_swings import AS_SHE_DOES, INTO, LAID, OFF, ONTO
 from core.agency.what_goes_on_there import TRIED_AT
 from core.agency.what_her_act_did import LearnsFromHerActs
 from core.agency.what_is_there import Act
@@ -68,8 +68,9 @@ class TriesWhatIsNew(LearnsFromHerActs):
             return None
         world, now, _numbers = self._world()
         done = self.tried.get(self.state(self.picture), {})
-        return self._take(world.way(now, self._keys_that_go(), lambda was, _then, key, sure: not sure and not (was == now and Act(key) in done)
-                                    and which(world, was, key)), why)
+        # Past what goes before her, where there is a way past it: she only wants to see what is there.
+        return self._take(world.way_there(now, self._keys_that_go(), lambda was, _then, key, sure: not sure and not (was == now and Act(key) in done)
+                                          and which(world, was, key), somewhere=False), why)
 
     def _try_what_is_only_likely(self) -> Act | None:
         """Go into the nearest thing that she takes to keep her out for no more than its colours, those of others that did."""
@@ -137,7 +138,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         keys = {key: step for key in self.keys if (step := self.rules.step(key))}
         room = {(number, key) for number, (kind, at) in enumerate(self.things) for key, step in keys.items()
                 if kind in self.rules.solid and kind not in self.rules.pushed and by(kind, key)
-                and max(kind.tall, kind.wide) <= most and self._has_room_behind(kind, at, step)}
+                and max(kind.tall, kind.wide) <= most and self._has_room_behind(kind, at, step, but_for=self.rules.alive)}
         if not room:
             return None
         world, now, _numbers = self._world()
@@ -146,9 +147,14 @@ class TriesWhatIsNew(LearnsFromHerActs):
             if key not in keys or was.at != then.at:
                 return False
             met = self._on_the_way(self.hers, was.at, keys[key])
-            return len(met) == 1 and (met[0], key) in room
+            if len(met) != 1 or (met[0], key) not in room:
+                return False
+            # What goes about may stand behind it at one act and not at the next.
+            (kind, at), (down, across) = self.things[met[0]], keys[key]
+            return world.where_others_are(was).isdisjoint(kind.squares((at[0] + down, at[1] + across)))
 
-        way = world.way(now, list(keys), against)
+        # It hangs on where the others are by then, so they are not left out at first.
+        way = world.way(now, list(keys), against, leads=True)
         return self._take(way, "what kept her out, from where it has room to go") if way else None
 
     def _bring_what_comes_with_her(self) -> Act | None:
@@ -186,7 +192,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         world, now, numbers = self._world()
         spared_for_later = self.running_down.fills - {what for onto in self.ended_on for what in onto} if spared else set()
         spots = {place for kind, at in self.things if wanted(kind) and kind not in spared_for_later and (but or at not in self.been) and not kind.colours <= self.clock.harms
-                 and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done for place in kind.squares(at)}
+                 and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done and not (swings and self._is_held_down(kind, at)) for place in kind.squares(at)}
         spots |= {(int(down), int(across)) for colour in np.unique(self.still) if colour != self.ground and wanted(int(colour))
                   for down, across in zip(*np.nonzero(self.still == colour), strict=True) if but or (int(down), int(across)) not in self.stood}
         if not spots:
@@ -199,6 +205,12 @@ class TriesWhatIsNew(LearnsFromHerActs):
         # What she stands on already she comes onto by leaving it first.
         way = world.way_there(now, moving, lambda was, then, _key, _sure: then.at != was.at and not spots.isdisjoint(self._hers_then(then)), somewhere=not but)
         return None if way and but and self._as_things_would_be(way[-1][1], numbers) in but else self._take(way, why)
+
+    def _is_held_down(self, kind: Shape, at: Place) -> bool:
+        """Whether what swings something by a thing lying on it has one on it already: to come onto it now would only take that off."""
+        return (LAID, kind) in self.swings.kinds and any(
+            (other in self.rules.pushed or other in self.rules.carried) and not kind.squares(at).keys().isdisjoint(other.squares(where))
+            for other, where in self.things if (other, where) != (kind, at))
 
     def _look_as_it_lets_her_in(self) -> Act | None:
         """Where something keeps her out as she looks: onto what makes her look as she did when the same let her in."""
@@ -397,7 +409,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         spots = [(piece, swung.get(piece)) for piece in self.changed_elsewhere.news]
         done = self.tried.get(self.state(self.picture), {})
 
-        def into(was: Standing, _then: Standing, key: str, _sure: bool) -> bool:
+        def into(was: Standing, then: Standing, key: str, _sure: bool) -> bool:
             step = self.rules.step(key)
             if step is None or (was == now and Act(key) in done):
                 return False

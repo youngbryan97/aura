@@ -183,7 +183,7 @@ class GoesOnThere(ReckonsWithAnAct):
                 by = {(down + one, across + two) for down, across in kind.squares(at) for one, two in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1))}
                 self.rules.takes_off |= {other for other, where in self.things if other in self.rules.alive and other != kind and not by.isdisjoint(other.squares(where))}
             self.went_whole.add(kind)
-            if at in self.been:
+            if at in self.been and (kind, at) not in self.not_as_it_was:
                 self.rules.taken.add(kind)
                 self.took[kind] += 1
             self.held = None if self.held == number else self.held - (number < self.held) if self.held is not None else None
@@ -355,18 +355,26 @@ class GoesOnThere(ReckonsWithAnAct):
                     self.things_first[number:number + 1] = [(kind, where), *map(Shape.of, self._pieces_of(rest, whole.colours, there.shape))]
                     return self._part_what_lay_there_first()
 
+    def _again_once_if(self, could: Callable[[], bool]) -> Act | None:
+        """The same, but not a second time from where it has been begun again before: what was to be otherwise has not come out otherwise."""
+        stands = self.state(self.picture)
+        act = None if stands in self.begun_from else self._again_if(could)
+        if act is not None:
+            self.begun_from.add(stands)
+        return act
+
     def _again_if(self, could: Callable[[], bool]) -> Act | None:
         """The stage begun again, if what cannot be done from here could be done from its beginning."""
         if self.first is None or self.state(self.picture) == self.began or not self.things_first or self.begun_again >= TRIED_AT:
             return None
         self._part_what_lay_there_first()
-        now = self.things, self.at, self.held, self.facing, self.still, self.given_up, self.walked
+        now = self.things, self.at, self.held, self.facing, self.still, self.given_up, self.walked, self.been
         try:
             self.things, self.at, self.held, self.facing = list(self.things_first), self.first, None, ""
-            self.still, self.given_up, self.walked = self.still_first, set(), []
+            self.still, self.given_up, self.walked, self.been = self.still_first, set(), [], set()
             can = could()
         finally:
-            self.things, self.at, self.held, self.facing, self.still, self.given_up, self.walked = now
+            self.things, self.at, self.held, self.facing, self.still, self.given_up, self.walked, self.been = now
             self.plan.clear()
             self.foreseen = None
         if not can:

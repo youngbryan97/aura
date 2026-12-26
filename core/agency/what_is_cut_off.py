@@ -46,15 +46,22 @@ class CutOff:
     runs_from: dict[int, frozenset[Shape]] = field(default_factory=dict)
 
     def saw(self, before: np.ndarray, after: np.ndarray, laid: Iterable[Thing], things: list[Thing]) -> None:
-        """Something has come to lie where it did not. ``things`` is what stands there now."""
+        """Something has come to lie where it did not. ``things`` is what stands there now. What it cut off hung together with the place
+        where it lies: a gate that goes from somewhere else as a plate is laid on was swung, and runs from nothing."""
+        from scipy import ndimage
+
         squares = {place for kind, at in laid for place in kind.squares(at)}
         over = _covered(before, squares)
         for colour in np.unique(before[over]).tolist():
             was, now = before == colour, after == colour
-            if not (was & ~now & ~over).any() or not now.any() or (now & ~was).any():
+            gone = was & ~now & ~over
+            if not gone.any() or not now.any() or (now & ~was).any():
+                continue
+            parts, _many = ndimage.label(was)
+            if not np.isin(parts[gone], np.unique(parts[was & over])).all():
                 continue
             from_there = frozenset(kind for kind, at in things if squares.isdisjoint(kind.squares(at)) and (_beside(now) & _covered(after, kind.squares(at))).any()
-                                   and not (_beside(was & ~now & ~over) & _covered(after, kind.squares(at))).any())
+                                   and not (_beside(gone) & _covered(after, kind.squares(at))).any())
             if from_there:
                 self.runs_from[colour] = self.runs_from.get(colour, from_there) & from_there or from_there
 

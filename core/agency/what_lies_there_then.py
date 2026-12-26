@@ -165,6 +165,14 @@ class LiesThere:
     lie_now: tuple[Place, ...] = ()
     #: The squares of what is worth more to her later: she steps round it where that takes her little longer.
     spares: frozenset[Place] = frozenset()
+    #: By which keys she has not come against each kind that has kept her out, where that is to be an open question.
+    not_tried: dict[Shape, frozenset[str]] = field(default_factory=dict)
+    #: The keys that the stage has been lost by, all standing as it does now: that is no way of staying where she is.
+    ends_it: frozenset[str] = frozenset()
+    stands_at: Place | None = None
+    #: Whether she keeps from going at what may keep her out where staying would be the end of her, and whether that has come up.
+    wary: bool = True
+    _was_wary: bool = field(default=False, repr=False)
     _alone: World | None = None
     #: The same with nothing in it that can be moved.
     _bare: World | None = None
@@ -224,6 +232,11 @@ class LiesThere:
         in_time = any(way is not None and way.every > 1 for way in (self.rules.ways[kind].way for kind in self.movers))
         return then._replace(others=tuple(others), beat=(now.beat + 1) % BEATS if in_time else now.beat)
 
+    def where_others_are(self, now: Standing) -> set[Place]:
+        """The squares that what goes about by itself fills then, as far as she knows how it goes."""
+        filled = set(self.perils[now.moment]) if now.moment < len(self.perils) else set()
+        return filled.union(*(kind.squares(at) for kind, at in zip(self.movers, now.others, strict=True)))
+
     def _go_together(self, now: Standing, number: int, step: Place, own: tuple[int, ...], key: str = "") -> list[int] | None:
         """What goes when this one is run against: it alone, or the row it stands in. Nothing does where one of them has no room."""
         row: list[int] = []
@@ -267,7 +280,15 @@ class LiesThere:
             return self.rules.by_way[how].get(key)
         if looks is not None and any(self.came_onto.get((to, other)) == looks for other in WAYS if other != key):
             return True
-        return self.floor.opens(to)
+        opens = self.floor.opens(to)
+        if opens is None and looks is not None and self.rules.onto.get((self.floor.shape, looks)) and not self._opens_by_something(to):
+            # A place that looked just so has let her in, here or in another stage: a gate that something holds open.
+            return True
+        return None if opens is False and self.not_tried and self._may_open_by(to, key) else opens
+
+    def _may_open_by(self, to: Place, key: str) -> bool:
+        """Whether nothing there has kept her out by that key, but only by others."""
+        return all(self.floor.lets_in(what) is not False or key in self.not_tried.get(self.floor.kinds.get(what), ()) for what in self.floor.met(to))
 
     def _has_let_her_in(self, to: Place) -> bool:
         """Whether she has come to that very place with it looking as it does, by whatever key."""

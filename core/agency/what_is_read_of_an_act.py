@@ -67,6 +67,7 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         if row:
             self.rules.in_a_row = True
             in_the_way = [*in_the_way, *row]
+        self._was_no_shove([self.things[number][0] for number in in_the_way if number not in along and number != self.held])
         for number in along if not self.presses else ():
             self._leave_there_what_it_lay_against(number, went, after)
         left = [self.things[number] for number in along]
@@ -86,6 +87,7 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                     self.rules.of_one_piece.add(kind)
                 self.rules.pushed.add(kind)
                 self.rules.solid.discard(kind)
+                self.rules.went_before_her[kind] += 1
             elif self.held not in along and self._comes_along_every_way(kind, went, against.isdisjoint(kind.squares(at))):
                 use = next((act.key for act in reversed(self._last_keys) if act.key != "restart" and self.rules.step(act.key) is None), None)
                 if use is not None:
@@ -105,6 +107,14 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                 self.rules.came_in_hand[kind].add(went)
             self.rules.supposed.discard(kind)
         return along
+
+    def _was_no_shove(self, stood_there: list[Shape]) -> None:
+        """What goes about by itself and stood where she went, and did not go before her: when it once did, that was its own way."""
+        for kind in stood_there:
+            if kind in self.rules.alive and kind in self.rules.pushed:
+                self.rules.went_before_her[kind] -= 1
+                if self.rules.went_before_her[kind] <= 0:
+                    self.rules.pushed.discard(kind)
 
     def _comes_along_every_way(self, kind: Shape, went: Place, apart: bool) -> bool:
         """Whether that it came with her tells that she has hold of it. What goes about by itself, or is taken along somewhere else by one

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -61,8 +62,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         return does
 
     def _what_changed_elsewhere(self, act: Act, does: dict[str, tuple[Place, frozenset[Any]]], hers: tuple[Shape | None, Place], moved: set[Place],
-                                before: np.ndarray, picture: np.ndarray, change: Change) -> None:
-        """What the act changed that is not of her own going, nor of a thing that went. Where she has gone, or tried to, is no news."""
+                                before: np.ndarray, picture: np.ndarray, change: Change, took: Counter[Shape]) -> None:
+        """What the act changed that is not of her own going, nor of a thing that went. Where she has gone, or tried to, is no news.
+        She had so many of each kind before it as ``took`` says."""
         body, was = hers
         if body is None or self.body is None:
             return
@@ -82,9 +84,24 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         hers_first = [OFF, ONTO] if (ONTO, was) in self.swings.brings and (ONTO, self.at) not in self.swings.brings else [ONTO, OFF]
         ways = [act.key] if act.key in does else [INTO] if was == self.at else [LAID, LIFTED, *hers_first] if self.brought else hers_first
         how = next((way for way in ways if way in does and (does[way][1] or way == act.key)), None)
+        known = self.swings.brings.keys() | set()
         self.swings.saw(pieces, before, picture, None if how is None else (how, does[how][0]), () if how is None else does[how][1])
+        if self.swings.brings.keys() - known:
+            # It was not reckoned with as she set out: the gate she was going to may have shut behind her first step.
+            self.plan.clear()
+        for kind in Counter(self.took) - took:
+            beyond = kind.squares(self.gone_from[kind][-1]).keys() - own if self.gone_from[kind] else set()
+            if beyond and any(self._is_one_place(beyond.union(piece)) for piece in pieces):
+                # A lever and the wall right against it were read as one thing. She came onto the lever, and the wall opened: she has nothing by that.
+                self.rules.taken.discard(kind)
+                self.took[kind] -= 1
         if to and was != self.at and self.held is None and not self.brought and all(way in does and not does[way][1] for way in (ONTO, OFF)):
             self._these_only_count(self.her_steps.at_a_bare_step(self.strips, picture) & ~self.counts)
+
+    def _is_one_place(self, squares: set[Place]) -> bool:
+        """Whether they lie no further apart than the squares of what is hers do."""
+        down, across = zip(*squares, strict=True)
+        return max(down) - min(down) < self.hers.tall and max(across) - min(across) < self.hers.wide
 
     def _keep_the_way(self, act: Act, before: np.ndarray, picture: np.ndarray, over: bool) -> None:
         """Which state led to which by the act. Where the stage was lost nothing is left to do."""
@@ -118,8 +135,10 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             self.things += [one for one in self.things_first if one not in self.things and one[0].shows(picture, one[1]) >= STILL_KNOWN]
 
     def _fell_in(self, numbers: list[int], went: Place, before: np.ndarray, after: np.ndarray) -> bool:
-        """Whether a thing she pushed went into what lay beyond it, and there is ground there now."""
+        """Whether a thing she pushed went into what lay beyond it, and there is ground there now, or she stands there herself, having
+        slid on over it."""
         rows, columns = after.shape
+        hers = self.hers.squares(self.at).keys()
         for number in numbers:
             kind, at = self.things[number]
             if kind not in self.rules.pushed:
@@ -127,7 +146,10 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             to = [place for place in kind.squares((at[0] + went[0], at[1] + went[1])) if 0 <= place[0] < rows and 0 <= place[1] < columns]
             lay = {int(before[place]) for place in to} - {self.ground}
             self.rules.pushed_against |= lay
-            if not lay or any(after[place] != self.ground for place in to):
+            if not lay or any(after[place] != self.ground and place not in hers for place in to):
+                continue
+            if not hers.isdisjoint(to) and (at in kind.found(after) or any(place not in kind.found(before) for place in kind.found(after))):
+                # It is seen elsewhere, so it is not what lies under her.
                 continue
             logger.info("a thing of %d squares went into colours %s and made ground of them", len(kind.drawn), sorted(lay))
             self.rules.filled |= lay
@@ -136,6 +158,7 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             where = np.zeros(after.shape, bool)
             for place in to:
                 where[place] = True
+                self.still[place] = self.ground
             self._look_afresh(after, where)
             self.given_up.clear()
             return True

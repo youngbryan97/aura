@@ -65,6 +65,18 @@ class MeetsWhatGoes(StandsThere):
         self._was_met_where_it_was(step)
         return found
 
+    def _may_have_met_her(self, key: str) -> tuple[bool, bool]:
+        """Whether a step of something that goes about by itself, on or back the way it went last, would have brought it to where she stood,
+        and whether one would have to where she was going."""
+        step, reached = self.rules.step(key) or (0, 0), set()
+        for kind, at in self.things:
+            gait = self.came_by.get((kind, at)) or self.rules.gaits.get(kind)
+            if gait is not None and kind in self.rules.alive and kind not in self.harmless:
+                for way in (1, -1):
+                    reached |= kind.squares((at[0] + gait[0] * way, at[1] + gait[1] * way)).keys()
+        stood, going = (self.hers.squares(at).keys() for at in (self.at, (self.at[0] + step[0], self.at[1] + step[1])))
+        return not reached.isdisjoint(stood), not reached.isdisjoint(going)
+
     def _has_met_unharmed(self) -> None:
         """What was taken for what the stage is lost on, and has her on it: it was something else that lost it."""
         if self.body is not None and (met := {kind for kind in self.rules.deadly if isinstance(kind, Shape) and self._is_on(kind)}):
@@ -144,12 +156,14 @@ class MeetsWhatGoes(StandsThere):
                 # It came to where she was as she came to where it was.
                 self.rules.passes_them = False
 
-    def _foreseen_of_what_goes(self) -> tuple[tuple[frozenset[Place], ...], int]:
+    def _foreseen_of_what_goes(self, told: tuple[tuple[frozenset[Place], ...], int, np.ndarray] | None = None) -> tuple[tuple[frozenset[Place], ...], int]:
         """Where what the stage is lost on will be, act by act: on by its step until something stops it, and back, and from which of
-        those it begins again. Where it is not known which way it goes, only what it may come to by the next act."""
-        ways = []
+        those it begins again. Where it is not known which way it goes, only what it may come to by the next act. With what the clock
+        has ``told``, that, and of the things only those that stand where it says nothing: something holds them there."""
+        ways = [] if told is None else [(list(told[0]), told[1])]
         for kind, at in self.things:
-            if kind in self.rules.alive and kind in self.rules.deadly and self.rules.ways[kind].way is None:
+            if kind in self.rules.alive and kind in self.rules.deadly and self.rules.ways[kind].way is None and (
+                    told is None or not all(told[2][place] for place in kind.squares(at))):
                 ways.append(self._its_way(kind, at))
         if not ways:
             return (), 0

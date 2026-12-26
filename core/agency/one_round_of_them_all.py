@@ -24,7 +24,7 @@ Way = list[tuple[str, Any]]
 
 
 class Round(NamedTuple):
-    """The first way of it, how many acts all of it takes, and whether all of it was reckoned to its end."""
+    """The first way of it, how many acts all of it takes, and whether the end can still be come to after it."""
 
     first: Way
     acts: int
@@ -36,12 +36,13 @@ def the_shortest_round(start: Any, places: Sequence[Hashable], fills: Sequence[H
                        left: int | None = None, full: int | None = None, by: Sequence[Hashable] = ()) -> Round | None:
     """From ``start`` to every one of ``places``, and to as many of ``fills`` as it takes, ``by`` others where that serves. ``way`` leads from how things stand to a place, ``comes_by`` says
     which places lie on a way, ``as_it_is`` tells what of a standing matters for what comes, ``last`` how many acts it is from there to the end, or nothing
-    where there is none to come to. ``left`` is the act at which there is nothing left to go on with, and ``full`` the same with it full."""
+    where it can no more be come to: a round after which it can goes before every one after which it cannot. ``left`` is the act at which there is nothing left to go on with, and ``full`` the same with it full."""
     if not places or len(places) + len(fills) + len(by) > MOST_IN_A_ROUND:
         return None
     turn, all_of_them, ways = count(), frozenset(places), 0
     known: dict[tuple[Hashable, Hashable], Way | None] = {}
     best: dict[tuple[frozenset[Hashable], Hashable], list[tuple[int, int]]] = {}
+    cut_off: Round | None = None
     rounds: list[tuple[int, int, Any, frozenset[Hashable], int, Way, bool]] = [(0, next(turn), start, frozenset(), left or 0, [], False)]
     while rounds:
         acts, _turn, stands, been, still, first, ended = heappop(rounds)
@@ -52,8 +53,9 @@ def the_shortest_round(start: Any, places: Sequence[Hashable], fills: Sequence[H
             continue
         best.setdefault(here, []).append((acts, still))
         if all_of_them <= been:
-            to_the_end = last(stands) or 0
-            if left is None or to_the_end <= still:
+            if (to_the_end := last(stands)) is None:
+                cut_off = cut_off or Round(first, acts, False)
+            elif left is None or to_the_end <= still:
                 heappush(rounds, (acts + to_the_end, next(turn), stands, been, still, first, True))
         for place in (*places, *by, *(fills if left is not None else ())):
             if place in been:
@@ -61,7 +63,7 @@ def the_shortest_round(start: Any, places: Sequence[Hashable], fills: Sequence[H
             if (key := (here[1], place)) not in known:
                 ways += 1
                 if ways > MOST_WAYS:
-                    return None
+                    return cut_off
                 known[key] = way(stands, place)
             leg = known[key]
             if not leg or (left is not None and (len(leg) > still or (len(leg) == still and place not in fills))):
@@ -69,4 +71,4 @@ def the_shortest_round(start: Any, places: Sequence[Hashable], fills: Sequence[H
             came_by = comes_by(leg)
             after = still - len(leg) if place not in fills else (full or 0) - 1
             heappush(rounds, (acts + len(leg), next(turn), leg[-1][1], been | {place} | came_by, after, first or leg, False))
-    return None
+    return cut_off

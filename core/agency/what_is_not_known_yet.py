@@ -335,7 +335,8 @@ class FindsOut(TriesWhatIsNew):
             return bool(ways)
 
         act = self._again_if(could) if left else None
-        if act is not None:
+        if act is not None and not any(kind in self.rules.alive for kind, _at in self.things_first):
+            # What goes about stands elsewhere as the stage begins than it does now: there she looks for the way when she is there.
             self.begins_with = tuple(Act(key) for key, _then in min(ways, key=len))
         return act
 

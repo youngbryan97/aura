@@ -284,6 +284,11 @@ class Rules:
     entered: set[Shape] = field(default_factory=set)
     #: The kinds that have gone another way than the key goes that was pressed as they went.
     goes_its_own_way: set[Shape] = field(default_factory=set)
+    #: How much oftener each of those has gone before her than stood in her way and not done so.
+    went_before_her: Counter[Shape] = field(default_factory=Counter)
+    #: By how she looked, how a place looked that she came onto with nothing going before her: whether such a place has let her in
+    #: every time.
+    onto: dict[tuple[Shape, bytes], bool] = field(default_factory=dict)
     #: The kinds of thing she was sent from to another like it, and where she lay from its place both times.
     sends: dict[Shape, Place] = field(default_factory=dict)
     #: The keys that take her off one side of the picture and in at the other, whether that has been seen of the key, and how far it is where
@@ -409,6 +414,8 @@ class Rules:
     def went_by(self, how: tuple[Shape, bytes, bytes], key: str, came: bool) -> None:
         """Whether the key took her onto what looks so from what looks so."""
         self.by_way[how][key] = came
+        if not came:
+            self.onto[how[:2]] = False
         (self.gates.add if len(set(self.by_way[how].values())) > 1 else self.gates.discard)(how)
 
     def closes_behind(self, ground: int) -> bool:

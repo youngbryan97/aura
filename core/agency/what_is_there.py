@@ -113,6 +113,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: What she has brought where since the stage began, in order, and in which orders that has come to nothing at this stage.
     brought_there: list[tuple[Shape, Place]] = field(default_factory=list)
     came_to_nothing: set[tuple[tuple[Shape, Place], ...]] = field(default_factory=set)
+    #: Where what goes by her doing has lain since the stage began: what she set out to bring somewhere may never have come there.
+    has_lain: set[tuple[Shape, Place]] = field(default_factory=set)
     #: What the stage might have been for, and was not: all of it lay in the one place there is for it, and the stage went on.
     came_about: set[End] = field(default_factory=set)
     still_first: np.ndarray = field(default_factory=lambda: np.empty((0, 0), np.int16))
@@ -205,6 +207,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     stayed_put: dict[tuple[Shape, Shape], set[str]] = field(default_factory=lambda: defaultdict(set))
     #: What she has done, and how things stood, since the stage was last begun.
     this_time: set[tuple[bytes, Act]] = field(default_factory=set)
+    #: The states of this stage she has begun it again from, as something could be done from its beginning and not from there.
+    begun_from: set[bytes] = field(default_factory=set)
     #: How often she has set out from a state to do the same acts, on this stage.
     often_from: Counter[Any] = field(default_factory=Counter)
     ended: list[End] = field(default_factory=list)
@@ -233,6 +237,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     buttons_at: set[Place] = field(default_factory=set)
     #: What she has been on since the stage last began, by where it is.
     been: set[Place] = field(default_factory=set)
+    #: What looked otherwise by then, as she came over it: what an act of hers had opened, and she has not taken it by going through.
+    not_as_it_was: set[tuple[Shape, Place]] = field(default_factory=set)
     #: The same by the colours she had then, where she has others now, and those she had as the stage began.
     been_as: dict[frozenset[int], set[Place]] = field(default_factory=dict)
     came_as: frozenset[int] = frozenset()
@@ -351,6 +357,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.shown_before = {int(colour) for colour in np.unique(picture)}
         self.plan.clear()
         self.been = set()
+        self.not_as_it_was = set()
         self.been_as.clear()
         self.rounds = 0
         self.taken = None
@@ -373,6 +380,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.ran_at = None
         self.handed_on.clear()
         self.brought_there.clear()
+        self.has_lain.clear()
         self.gone_from.clear()
         self.came_at.clear()
         self.not_enough.clear()
@@ -517,7 +525,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
             for at in kind.alone(picture):
                 for place in kind.squares(at):
                     picture[place] = self.ground
-        left, inside = whole_things(self._but_for_other_floors(picture), self.ground), _inside_the_frame(picture)
+        places = self._her_places()
+        left, inside = whole_things(self._but_for_other_floors(picture), self.ground, places), _inside_the_frame(picture)
         while left:
             squares = left.pop()
             kind, at = Shape.of(squares)
@@ -528,10 +537,18 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
             if kind.tall * kind.wide <= A_THING * inside:
                 found.append((kind, at))
             elif len(kind.colours) > 1:
-                parts = whole_things(_but_for_the_wall(squares, picture.shape), EDGE)
+                parts = whole_things(_but_for_the_wall(squares, picture.shape), EDGE, places)
                 # Where nothing came off, what most of it is lies shut in by the rest: a floor with its walls round it.
-                left += parts if len(parts) != 1 or len(parts[0]) < len(squares) else whole_things(_of_other_colours(squares, picture.shape), EDGE)
+                left += parts if len(parts) != 1 or len(parts[0]) < len(squares) else whole_things(_of_other_colours(squares, picture.shape), EDGE, places)
         return found
+
+    def _her_places(self) -> tuple[Place, Place] | None:
+        """Where the places lie that she goes to, and how large they are, where each step of hers takes her on by just her own size."""
+        if self.body is None or not self.rules.steps:
+            return None
+        size = self.body.tall, self.body.wide
+        steps = [step for key in self.keys if (step := self.rules.step(key)) is not None and step != (0, 0)]
+        return (self.at, size) if steps and all(abs(one) in (0, whole) for step in steps for one, whole in zip(step, size, strict=True)) else None
 
     def _other_floors(self) -> set[int]:
         """The colours besides the ground that have let her in and never kept her out, and that nothing has which goes somewhere."""

@@ -182,9 +182,10 @@ def the_place(picture: np.ndarray) -> tuple[int, int, int, int]:
     return 0, 0, tall, wide
 
 
-def whole_things(picture: np.ndarray, ground: int) -> list[dict[tuple[int, int], int]]:
+def whole_things(picture: np.ndarray, ground: int, places: tuple[tuple[int, int], tuple[int, int]] | None = None) -> list[dict[tuple[int, int], int]]:
     """What stands on the ground, each thing whole: squares of any colour that touch by a side, and of one colour that touch by a
-    corner. Two things of different colours that meet at a corner alone are two."""
+    corner. Two things of different colours that meet at a corner alone are two, and so are two that meet alone where four of her
+    ``places`` do: each fills a place of its own."""
     from scipy import ndimage
 
     numbered, many = ndimage.label(picture != ground)
@@ -195,8 +196,12 @@ def whole_things(picture: np.ndarray, ground: int) -> list[dict[tuple[int, int],
             number = one[number]
         return number
 
+    joined = np.ones((max(picture.shape[0] - 1, 0), max(picture.shape[1] - 1, 0)), bool)
+    if places is not None:
+        (top, left), (tall, wide) = places
+        joined[(top - 1) % tall::tall, (left - 1) % wide::wide] = False
     for here, there in ((np.s_[:-1, :-1], np.s_[1:, 1:]), (np.s_[:-1, 1:], np.s_[1:, :-1])):
-        meet = (picture[here] == picture[there]) & (picture[here] != ground) & (numbered[here] != numbered[there])
+        meet = (picture[here] == picture[there]) & (picture[here] != ground) & (numbered[here] != numbered[there]) & joined
         for first, second in zip(numbered[here][meet].tolist(), numbered[there][meet].tolist(), strict=True):
             one[whose(second)] = whose(first)
     down, across = np.nonzero(numbered)

@@ -35,10 +35,13 @@ class RowThatRunsDown:
     fills: set[Hashable] = field(default_factory=set)
     #: Whether it has once run out and nothing came of it.
     harmless: bool = False
+    #: The acts of this stage from before she knew that it counts: what showed before and after each, and what she took by it or came onto.
+    earlier: list[tuple[np.ndarray, np.ndarray, tuple[Hashable, ...]]] = field(default_factory=list)
 
     def begin(self) -> None:
         """Another stage, or the same again."""
         self.most, self.filled = 0, False
+        self.earlier.clear()
 
     def there(self, picture: np.ndarray, counts: np.ndarray) -> int:
         """How many squares of it are still there."""
@@ -47,14 +50,30 @@ class RowThatRunsDown:
     def saw(self, before: np.ndarray, after: np.ndarray, counts: np.ndarray) -> None:
         """One act that did not lose the stage."""
         self.filled = self.kept = False
-        if counts.shape != before.shape or not counts.any():
-            return
         if self.way is None:
-            changed = counts & (before != after)
+            changed = counts & (before != after) if counts.shape == before.shape else np.zeros(before.shape, bool)
             ways = set(zip(before[changed].tolist(), after[changed].tolist(), strict=True))
             if len(ways) != 1:
+                self.earlier.append((before, after, ()))
                 return
             self.way = ways.pop()
+            self._look_back(counts)
+        if counts.shape == before.shape and counts.any():
+            self._count(before, after, counts)
+
+    def _look_back(self, counts: np.ndarray) -> None:
+        """What the acts before this one tell, now that she knows what counts. Where it went down at each act by which she took nothing,
+        what she took at one that left it as it was had filled it."""
+        kept, self.earlier = self.earlier, []
+        kept = [one for one in kept if one[0].shape == counts.shape]
+        went_down = all(taken or self.there(after, counts) < self.there(before, counts) for before, after, taken in kept)
+        for before, after, taken in kept:
+            self._count(before, after, counts)
+            if went_down:
+                self.was_kept_up_by(taken)
+        self.filled = self.kept = False
+
+    def _count(self, before: np.ndarray, after: np.ndarray, counts: np.ndarray) -> None:
         was, now = self.there(before, counts), self.there(after, counts)
         self.most = max(self.most, was, now)
         self.filled = now > was
@@ -81,7 +100,10 @@ class RowThatRunsDown:
         self.fills |= set(what)
 
     def was_kept_up_by(self, taken: Iterable[Hashable]) -> None:
-        """What she took as it stayed as it was, which it had never done: that filled it, and it had been all but full."""
-        if self.kept and (these := set(taken)):
+        """What she took, or came onto, as it stayed as it was, which it had never done: that filled it, and it had been all but full."""
+        if self.way is None and self.earlier:
+            before, after, _none = self.earlier[-1]
+            self.earlier[-1] = before, after, tuple(taken)
+        elif self.kept and (these := set(taken)):
             self.fills |= these
             self.acts -= 1
