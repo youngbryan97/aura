@@ -7,10 +7,13 @@ from __future__ import annotations
 
 from collections import Counter
 
+import numpy as np
 import pytest
 
+from core.agency.how_a_waiting_world_goes import World
 from core.agency.how_she_looks_by_then import makes_her_look, the_looks_of_hers
-from core.agency.the_rules_of_a_waiting_world import Rules, Shape
+from core.agency.the_rules_of_a_waiting_world import Rules, Shape, Standing
+from core.agency.what_lies_there_then import Floor
 from core.agency.what_opens_it import Taken, WhatOpensThem
 from tests.fixtures.worlds_that_wait_and_grow import GROWING
 from tests.test_worlds_that_grow_with_every_stage import _of, _played
@@ -70,6 +73,21 @@ def test_a_thing_that_makes_her_look_otherwise_does_so_wherever_she_comes_onto_i
     assert looks[0].kept_out[GATE] and not looks[1].kept_out[GATE] and looks[1].let_in[GATE]
     there = makes_her_look(rules, looks, [(PAD, (10, 10)), (COIN, (20, 20))])
     assert there[10, 10] == there[8, 12] == 1 and (20, 20) not in there and (13, 10) not in there
+
+
+def test_a_box_stays_in_her_way_once_she_is_painted():
+    """She looks first whether she could come there were there nothing to shove. What she worked out so, painted, was then used with the box there."""
+    rules = Rules(let_in=Counter({5: 9}), pushed={COIN})
+    rules.changes_her[PAD] = PAINTED
+    for key, step in {"left": (0, -3), "right": (0, 3)}.items():
+        rules.steps[key][step] = 5
+    picture = np.full((3, 21), 5)
+    looks = the_looks_of_hers(rules, PLAIN, {}, {}, {}, [PAD])
+    world = World(rules, Floor(picture, PLAIN, 5, rules), (COIN,), wears=looks, puts_on=makes_her_look(rules, looks, [(PAD, (0, 3))]))
+    now = Standing((0, 0), "right", None, ((0, 9),))
+    way = world.way_there(now, ("left", "right"), lambda _was, then, _key, _sure: then.at == (0, 12))
+    assert way is not None and [then.things for _key, then in way] == [((0, 9),), ((0, 9),), ((0, 12),), ((0, 15),)]
+    assert all(then.worn == 1 for _key, then in way)
 
 
 def test_where_nothing_there_changes_her_there_is_but_the_look_she_has():

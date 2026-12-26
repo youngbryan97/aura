@@ -9,7 +9,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -30,7 +30,7 @@ from core.agency.what_opens_it import Taken
 if TYPE_CHECKING:
     from core.agency.how_a_waiting_world_goes import World
 
-__all__ = ["THING", "Floor", "Held", "LiesThere"]
+__all__ = ["THING", "Floor", "Held", "LiesThere", "nothing_worked_out"]
 
 #: In a floor's picture, a square of the thing with this number and its own added together.
 THING = 1000
@@ -115,6 +115,11 @@ class Floor:
         for place, colour in kind.squares((int(down.min()), int(across.min()))).items():
             if colour not in against and not self.rules.kept_out[colour] and there[place]:
                 one[place] = 1
+
+
+def nothing_worked_out() -> dict[str, Any]:
+    """What a world is given that is like another but for something in it: nothing the other has worked out holds in it."""
+    return {"_alone": None, "_bare": None, "_root": None, "_swung": {}, "_worn": {}, "_look": {}, "_fills": {}, "_floors": {}, "_steps": {}}
 
 
 @dataclass

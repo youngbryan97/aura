@@ -24,7 +24,7 @@ from core.agency.the_rules_of_a_waiting_world import (
     Standing,
 )
 from core.agency.what_an_act_swings import INTO, LAID, LIFTED, OFF, ONTO
-from core.agency.what_lies_there_then import THING, Held, LiesThere
+from core.agency.what_lies_there_then import THING, Held, LiesThere, nothing_worked_out
 
 __all__ = ["World"]
 
@@ -132,7 +132,7 @@ class World(LiesThere):
             if (shows, has, look) not in self._swung:
                 one = self._with(shows, has, self.look)
                 self._swung[shows, has, look] = replace(one, floor=replace(one.floor, shape=self.rules.by_look.looks[look], _met={}, _answers=None), look=look,
-                                                        stopped=frozenset(), has_gone={}, _root=self, _bare=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+                                                        stopped=frozenset(), has_gone={}, _root=self, _bare=None, _swung={}, _worn={}, _look={}, _fills={}, _floors={}, _steps={})
             return self._swung[shows, has, look]
         if (shows, has, look) not in self._swung:
             floor, looks = (self.floor, self.looks) if shows == self.shows or self.redrawn is None else self.redrawn(shows)
@@ -144,7 +144,7 @@ class World(LiesThere):
             stopped = frozenset(one for one in self.stopped if (step := self.rules.step(one[1])) is None
                                 or others.isdisjoint(self.floor.shape.squares((one[0][0] + step[0], one[0][1] + step[1]))))
             self._swung[shows, has, look] = replace(self, floor=floor, looks=looks, stopped=stopped, shows=shows, has_gone={},
-                                                    _root=self, _bare=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+                                                    _root=self, _bare=None, _swung={}, _worn={}, _look={}, _fills={}, _floors={}, _steps={})
         return self._swung[shows, has, look]
 
     def _swings(self, now: Standing, then: Standing, key: str) -> Standing:
@@ -310,7 +310,7 @@ class World(LiesThere):
     def _without_others(self) -> World:
         """The same with nothing in it that goes about by itself."""
         if self._alone is None:
-            self._alone = replace(self, movers=(), perils=(), ends_it=frozenset(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+            self._alone = replace(self, movers=(), perils=(), ends_it=frozenset(), **nothing_worked_out())
         return self._alone
 
     def asking(self, not_tried: dict[Shape, frozenset[str]]) -> World:
@@ -319,7 +319,7 @@ class World(LiesThere):
 
     def afresh(self) -> World:
         """The same with nothing worked out of it yet, for when what she takes to keep her out has changed."""
-        return replace(self, floor=replace(self.floor, _met={}, _answers=None), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+        return replace(self, floor=replace(self.floor, _met={}, _answers=None), **nothing_worked_out())
 
     def _as_it_goes(self, start: Standing, way: list[tuple[str, Standing]], may_be: bool = False) -> list[tuple[str, Standing]] | None:
         """How things stand along a way found without what goes about by itself, or nothing where that is in the way."""
@@ -356,7 +356,7 @@ class World(LiesThere):
         if not start.things or start.held is not None or start.shows or start.trail or self.closes_behind or self.opens_by or self.rules.filled:
             return False
         if self._bare is None:
-            self._bare = replace(self, kinds=(), movers=(), perils=(), stopped=frozenset(), _alone=None, _bare=None, _root=None, _swung={}, _look={}, _fills={}, _floors={}, _steps={})
+            self._bare = replace(self, kinds=(), movers=(), perils=(), stopped=frozenset(), **nothing_worked_out())
         lie = start.things
         return self._bare.way(start._replace(things=(), others=(), beat=0, moment=0), keys,
                               lambda was, then, key, sure: there(was._replace(things=lie), then._replace(things=lie), key, sure)) is None
@@ -383,7 +383,7 @@ class World(LiesThere):
         something keep her out that is only like what lets her in."""
         keys, self._was_wary = tuple(keys), False
         way = self._way(start, keys, there, most, left, leads, stays, past, may_be)
-        return replace(self, wary=False)._way(start, keys, there, most, left, leads, stays, past, may_be) if way is None and self._was_wary else way
+        return replace(self, wary=False, _swung={}, _worn={})._way(start, keys, there, most, left, leads, stays, past, may_be) if way is None and self._was_wary else way
 
     def _way(self, start: Standing, keys: Iterable[str], there: Callable[[Standing, Standing, str, bool], bool],
             most: int = MOST_LOOKED_AT, left: Callable[[Standing], float] | None = None, leads: bool = False,
