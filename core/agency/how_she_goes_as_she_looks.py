@@ -112,11 +112,15 @@ class GoesAsSheLooks:
     def _shows_once(self, picture: np.ndarray) -> tuple[int, Place] | None:
         """Where one of her looks shows, if that is only one place."""
         shows = [(number, at) for number, look in enumerate(self.looks) if self.looks.index(look) == number for at in look.found(picture)]
-        whole = [one for one in shows if not any(other != one and set(self.looks[one[0]].squares(one[1])) < set(self.looks[other[0]].squares(other[1])) for other in shows)]
-        if len(whole) != 1:
+        if not shows:
             return None
-        number = self._number(self.looks[whole[0][0]], self._sign(picture))
-        return None if number is None else (number, whole[0][1])
+        # What shows within another is a part of it. One alone is left if all the rest lie within the largest.
+        look, at = largest = max(shows, key=lambda one: len(self.looks[one[0]].drawn))
+        hers = self.looks[look].squares(at).keys()
+        if not all(one == largest or self.looks[one[0]].squares(one[1]).keys() < hers for one in shows):
+            return None
+        number = self._number(self.looks[look], self._sign(picture))
+        return None if number is None else (number, at)
 
     def saw(self, key: str, before: np.ndarray, after: np.ndarray, counts: np.ndarray | None, ground: int, things: Iterable[tuple[Shape, Place]] | None,
             things_after: Iterable[tuple[Shape, Place]] | None, others: Iterable[Shape] = ()) -> bool:
@@ -181,13 +185,16 @@ class GoesAsSheLooks:
     def _as_a_known_look(self, was: tuple[int, Place], changed: set[Place], after: np.ndarray) -> tuple[int, Place] | None:
         """Where she is in a look she has had, if that and where she was are all that changed."""
         old = self.looks[was[0]].squares(was[1]).keys()
+        # What changed where she was not, and what is not again as it was before she came there, has to be she now.
+        hers = (changed - old) | {place for place in old if place in self.under and int(after[place]) != self.under[place]}
+        first = min(hers, default=None)
         fits = []
         for number, look in enumerate(self.looks):
-            for at in look.found(after) if self.signs[number] == self._sign(after) else ():
-                new = look.squares(at).keys()
-                if (number, at) != was and changed <= old | new and not changed.isdisjoint(new | old) and all(
-                        int(after[place]) == self.under.get(place, int(after[place])) for place in old - new):
-                    fits.append((len(new), number, at))
+            if self.signs[number] != self._sign(after) or len(look.drawn) < len(hers):
+                continue
+            own = look.squares((0, 0))
+            fits += [(len(own), number, at) for at in look.found(after) if (number, at) != was and (
+                first is None or ((first[0] - at[0], first[1] - at[1]) in own and all((down - at[0], across - at[1]) in own for down, across in hers)))]
         if not fits:
             return None
         most = max(fits)

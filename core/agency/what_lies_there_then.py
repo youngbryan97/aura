@@ -103,10 +103,7 @@ class Floor:
         rows, columns = one.shape[0] - self.shape.tall + 1, one.shape[1] - self.shape.wide + 1
         if rows < 1 or columns < 1:
             return [[0]]
-        worst = np.full((rows, columns), 2, np.int8)
-        for (down, across), _colour in self.shape.drawn:
-            np.minimum(worst, one[down:down + rows, across:across + columns], out=worst)
-        return [[int(one) for one in row] for row in worst.tolist()]
+        return self.shape.least_under(one).tolist()
 
     def _what_she_has_not_come_against(self, kind: Shape, there: np.ndarray, one: np.ndarray) -> None:
         """What may be two things that lie against each other, a goal beside water, is shut where it has the colours that have kept her

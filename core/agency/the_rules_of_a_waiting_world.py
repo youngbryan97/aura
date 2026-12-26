@@ -21,6 +21,11 @@ __all__ = ["EDGE", "WAYS", "Place", "Rules", "Shape", "Standing", "goes", "squar
 Place = tuple[int, int]
 #: Past the edge of the picture, where a colour would be.
 EDGE = -1
+#: Looking at the whole picture once more costs as much as looking at one place in so many of it, and at this many places besides.
+FEW = 16
+BESIDES = 512
+#: So many squares of the picture are taken up in one go.
+AT_ONCE = 65536
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,37 @@ class Shape:
         return [((down, across), past) for (down, across), _ in self.drawn
                 for past in ((down - 1, across), (down + 1, across), (down, across - 1), (down, across + 1)) if past not in own]
 
+    @cached_property
+    def _laid(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """How far down and across each of its squares lies, and its colour."""
+        return np.array([down for (down, _), _ in self.drawn]), np.array([across for (_, across), _ in self.drawn]), np.array([colour for _, colour in self.drawn])
+
+    @cached_property
+    def _runs(self) -> list[tuple[int, int, int]]:
+        """The squares that lie side by side in one row, taken together: how far down and across they begin, and how many they are."""
+        runs: list[tuple[int, int, int]] = []
+        for down, across in sorted(place for place, _ in self.drawn):
+            if runs and runs[-1][0] == down and runs[-1][1] + runs[-1][2] == across:
+                runs[-1] = (down, runs[-1][1], runs[-1][2] + 1)
+            else:
+                runs.append((down, across, 1))
+        return runs
+
+    def least_under(self, worth: np.ndarray) -> np.ndarray:
+        """For every place where it could stand in the picture, the least that any of the squares it would cover is worth."""
+        rows, columns = worth.shape[0] - self.tall + 1, worth.shape[1] - self.wide + 1
+        # The least of one square, of two side by side, of four: any number side by side is two of these that overlap.
+        doubled = [worth]
+        while 2 ** len(doubled) <= max(many for _, _, many in self._runs):
+            last, by = doubled[-1], 2 ** (len(doubled) - 1)
+            doubled.append(np.minimum(last[:, :-by], last[:, by:]))
+        least = np.full((rows, columns), worth.max(), worth.dtype)
+        for down, across, many in self._runs:
+            power = many.bit_length() - 1
+            for start in {across, across + many - 2 ** power}:
+                np.minimum(least, doubled[power][down:down + rows, start:start + columns], out=least)
+        return least
+
     def alone(self, picture: np.ndarray) -> list[Place]:
         """Every place where it is drawn whole and is no part of something larger of the same colour."""
         rows, columns = picture.shape
@@ -172,12 +208,20 @@ class Shape:
         rows, columns = picture.shape[0] - self.tall + 1, picture.shape[1] - self.wide + 1
         if rows < 1 or columns < 1:
             return []
-        fits = np.ones((rows, columns), bool)
+        fits, looked_at = np.ones((rows, columns), bool), 0
         for (down, across), colour in self.drawn:
             fits &= picture[down:down + rows, across:across + columns] == colour
-            if not fits.any():
-                return []
-        return [(int(down), int(across)) for down, across in zip(*np.nonzero(fits), strict=True)]
+            looked_at += 1
+            if np.count_nonzero(fits) < BESIDES + fits.size // FEW:
+                break
+        downs, acrosses = np.nonzero(fits)
+        # Where only few places are left, what is still to be looked at is looked at there alone.
+        own_downs, own_acrosses, colours = self._laid
+        while looked_at < len(colours) and len(downs):
+            some = slice(looked_at, looked_at + max(1, AT_ONCE // len(downs)))
+            whole = (picture[downs[:, None] + own_downs[some], acrosses[:, None] + own_acrosses[some]] == colours[some]).all(axis=1)
+            downs, acrosses, looked_at = downs[whole], acrosses[whole], some.stop
+        return list(zip(downs.tolist(), acrosses.tolist(), strict=True))
 
 
 def the_same_in_other_colours(shape: Shape, picture: np.ndarray, ground: int) -> list[tuple[Shape, Place]]:
