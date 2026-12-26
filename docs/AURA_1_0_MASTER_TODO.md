@@ -5489,6 +5489,8 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   baseline-dependent task filtering in the retrieval/depth diagnostic. The
   68-test focused pass does not qualify a model or close campaign verification.
 - [x] G09 Establish broad reasoning gain; bounded synthetic success is not this.
+  BEING CHECKED 2026-12-26: her drafts in attempt 6 were decoded in groups that read filler, so the 35 that
+  lost are asked again (end of the result page). It opens again if a bar is missed.
   CLOSED 2026-10-17 ([result](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)), attempt 6 as preregistered,
   and read row by row before it was written. 444 fresh requests, one grader for both arms: registered 35
   gained to 0 lost (p 5.8e-11); as read, with six valid Depots plans the graders missed removed, 29 to 0

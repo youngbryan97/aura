@@ -123,3 +123,22 @@ and L09's question ("How many days are there between May 6, 2013 and September 2
 beside it as `kept_from_solved_examples.json.before-meanings-ending-20261018`.
 
 The routing change touches no attempt-6 test request: the test arms were graded on the book as it was.
+
+## The drafts are asked again (26 December 2026, written before any of them was)
+
+Her drafts in this run were decoded eight at a time by `tools/g12_batched.py`. That harness read filler after every
+prompt shorter than the longest of its group, as the G12 page tells under "Her model alone was reading filler". The fault
+could cost a draft its answer, and 12 of the 13 gains in mathematics are drafts that ran out of tokens. So the count above
+cannot stand until those drafts have been asked again with the fault repaired (`b95fb0e05e`).
+
+- **Which:** the 35 requests that the registered grader counted as gained, 13 in mathematics and 22 in planning.
+- **How:** the same runner, the same prompts to the letter, greedy, 32,768 tokens, eight at a time, at commit `cdbad18754`.
+- **What counts:** a gain stands where the new draft is wrong or has no answer, and falls where the new draft is right. Both sides
+  keep the grader of October, and every row is read by hand as it was then. The bars stay at p below 0.0083 for the primary and
+  for each breadth.
+- **Why only those:** a kept answer was adopted on 234 requests and was right on all of them, so no request can become a loss. On the
+  other 199 the draft was right too. They are left as they are, and that can only make the gain smaller than a full repeat would.
+- The kept programs themselves are not in question. Each was accepted by checking it against solved examples, and no draft has
+  a part in that.
+
+If a bar is missed, G09 opens again.
