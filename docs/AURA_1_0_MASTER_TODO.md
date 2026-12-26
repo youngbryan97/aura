@@ -268,6 +268,12 @@ element and that the complete label matches the requested name.
 An unlinked heading, a hidden label or several matching tables
 leave the read open.
 
+Declared row and column counts and positions must agree with the
+visible table before its measurements can enter learning. A browser
+trial can follow a visible control to a complete view and reproduce
+that reading in an independent session.
+[ARIA table properties](https://www.w3.org/WAI/ARIA/apg/practices/grid-and-table-properties/)
+
 ### December 24 Boolean arguments in unfamiliar tools
 
 For a registered pure computation, the description can identify each

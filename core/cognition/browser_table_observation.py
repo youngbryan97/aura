@@ -52,6 +52,17 @@ READ_TABLE = page_script(r"""({caption, maxRows, maxColumns}) => {
     if (dataRows.length < 4 || dataRows.length + 1 !== table.rows.length) return null;
     const size = header.rows[0].cells.length;
     if (size < 2 || size > maxColumns) return null;
+    const agrees = (element, attribute, expected) => {
+        const declared = element.getAttribute(attribute);
+        return declared === null || (/^\+?\d+$/.test(declared.trim()) && Number(declared) === expected);
+    };
+    // A rendered window onto a larger table is insufficient for this observation.
+    if (!agrees(table, 'aria-rowcount', table.rows.length) || !agrees(table, 'aria-colcount', size)
+            || Array.from(table.rows).some((row, index) =>
+                !agrees(row, 'aria-rowindex', index + 1) || !agrees(row, 'aria-colindex', 1)
+                || Array.from(row.cells).some((cell, column) =>
+                    !agrees(cell, 'aria-rowindex', index + 1) || !agrees(cell, 'aria-colindex', column + 1)
+                    || !agrees(cell, 'aria-rowspan', 1) || !agrees(cell, 'aria-colspan', 1)))) return null;
     const generated = element => ['::before', '::after'].some(pseudo => {
         const content = getComputedStyle(element, pseudo).content;
         return content && !['none', 'normal', '""', "''"].includes(content);

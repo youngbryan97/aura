@@ -85,11 +85,33 @@ def test_visible_labels_explicitly_associated_with_a_table_supply_its_name(docum
     LINKED.replace('id="station"', 'id="station" style="text-transform:uppercase"'),
     LINKED.replace('aria-labelledby="station"', 'aria-labelledby="station missing"'),
     LINKED.replace('aria-labelledby="station"', 'aria-labelledby="station station"'),
+    DOCUMENT.replace("<table>", '<table aria-rowcount="30">'),
+    DOCUMENT.replace("<table>", '<table aria-rowcount="-1">'),
+    DOCUMENT.replace("<table>", '<table aria-colcount="5">'),
+    DOCUMENT.replace("<tr><td>13", '<tr aria-rowindex="7"><td>13'),
+    DOCUMENT.replace("<tr><td>13", '<tr aria-colindex="2"><td>13'),
+    DOCUMENT.replace("<td>-2", '<td aria-colindex="4">-2'),
+    DOCUMENT.replace("<td>-2", '<td aria-colspan="2">-2'),
 ])
 def test_browser_measurement_learning_rejects_ambiguous_or_incomplete_sources(document):
     result = asyncio.run(learn(document))
     assert not result["ok"] and result["effect_verified"] is False and "receipt" not in result, result
     assert "unavailable" not in result["error"] and "time limit" not in result["error"], result
+
+
+def test_reading_can_follow_a_control_from_a_partial_view_to_complete_measurements():
+    partial = DOCUMENT.replace("<table>", '<table aria-rowcount="6" aria-colcount="3">')
+    document = partial + """
+    <button onclick="document.querySelector('tbody').insertRow().innerHTML =
+      '<td>6</td><td>5</td><td>11</td>'; this.hidden = true">Show all</button>
+    """
+    before = asyncio.run(learn(document))
+    assert not before["ok"] and "receipt" not in before
+    result = asyncio.run(learn_browser_measurements(document, CAPTION, "remainder", discover=True))
+    assert result["ok"] and result["effect_verified"], result
+    observation = result["receipt"]["observation"]
+    assert len(observation["rows"]) == 5 and observation["rows"][-1] == ["6", "5", "11"]
+    assert verified_browser_rule(result["receipt"], document, CAPTION, "remainder", discover=True)
 
 
 def _rehash(record):
