@@ -12,6 +12,7 @@ on:
       - core/cognition/finite_state_abstraction.py
       - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
+      - core/cognition/finite_transition_answer.py
       - core/cognition/transition_account.py
       - core/learning/parallel_wording.py
       - core/learning/constrained_wording.py
@@ -21,6 +22,10 @@ on:
       - tests/test_parallel_wording.py
       - tests/test_constrained_wording.py
       - tests/test_transition_account.py
+      - tests/test_trial_note_layout.py
+      - tests/test_trial_outcome_wording.py
+      - tests/test_transfer_trial_syntax.py
+      - tests/test_finite_outcome_memory.py
       - core/cognition/observed_task_learning.py
       - core/cognition/observed_route_memory.py
       - core/cognition/visual_probes.py
@@ -154,7 +159,8 @@ jobs:
             tests/test_observed_task_learning.py::test_learns_transaction_rules_and_replays_a_verified_commit \
             tests/test_observed_task_learning.py::test_projection_requires_support_and_checks_each_training_trace \
             tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task \
-            tests/test_observed_task_learning.py::test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world
+            tests/test_observed_task_learning.py::test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world \
+            tests/test_finite_outcome_memory.py::test_a_cheap_source_that_only_matches_shallowly_does_not_hide_an_exact_source
       - name: Learn and check procedures from prose in a clean runtime
         shell: bash
         run: |
@@ -162,7 +168,8 @@ jobs:
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
             tests/test_prose_observations.py tests/test_passage_procedure.py tests/test_count_relations.py tests/test_procedure_connections.py \
             tests/test_a_rule_can_be_about_all_of_a_rows_measurements.py \
-            tests/test_transition_account.py tests/test_paired_wording.py tests/test_parallel_wording.py tests/test_constrained_wording.py tests/test_number_wording.py tests/test_unique_correspondence.py
+            tests/test_transition_account.py tests/test_paired_wording.py tests/test_parallel_wording.py tests/test_constrained_wording.py tests/test_number_wording.py tests/test_unique_correspondence.py \
+            tests/test_trial_note_layout.py tests/test_trial_outcome_wording.py tests/test_transfer_trial_syntax.py
       - name: Read unfamiliar measurements and replay their computations
         shell: bash
         run: |

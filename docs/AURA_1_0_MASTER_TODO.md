@@ -474,6 +474,14 @@ builds above predate the changes.
   applicable class and produced the same policy as fresh computation.
   [Source coverage checks](../tests/test_finite_outcome_memory.py)
 
+  A second local sweep with seeds 900 through 1,027 reproduced all
+  5,632 state checks and the same coverage before and after the change.
+  Median retained computation was 4.16 ms before and 4.25 ms after.
+  Fresh computation for these small worlds took about 0.35 ms.
+  The sweep measured correctness and coverage within the constructed
+  worlds. The outcome replay workflow also runs the missed-source
+  regression on its Ubuntu runner. [Replay workflow](../.github/workflows/outcome-replay.yml)
+
 - A 128-world composition sweep matched the oracle in 5,632 state
   checks, including variants that changed one decision owner. The
   worker reused all 1,747 eligible classes in the original worlds
