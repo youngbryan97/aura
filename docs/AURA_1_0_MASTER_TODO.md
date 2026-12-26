@@ -63,6 +63,13 @@ a different turn cannot settle the saved request.
 
 ### December 24 linked calculations in ordinary requests
 
+Composition can retain a rule that takes several measurements as
+one list. The compiler builds the list in the parent rule's input
+order, including values calculated by earlier steps. The Floor
+rechecks the combined program on separate observations. The
+resulting procedure can serve as a parent in another composition.
+[Aggregate and composition checks](../tests/test_a_rule_can_be_about_all_of_a_rows_measurements.py)
+
 An owner can use a previous or numbered result as a named input to
 another registered calculation. Several results can feed the same step.
 The reader checks the complete request against the current descriptions

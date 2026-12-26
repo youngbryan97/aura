@@ -205,12 +205,25 @@ def _embed(program: Program, registers: list[int], inputs: int, steps: list[Inst
 
 def _compose_checked(ordered: tuple[CheckedParent, ...], fields: tuple[str, ...]) -> Program:
     steps: list[Instruction] = []
+    n_inputs = len(fields)
     registers = {name: slot for slot, name in enumerate(fields)}
+    packed: dict[tuple[int, ...], int] = {}
     for part in ordered:
-        registers[part.outcome] = _embed(
-            part.program, [registers[name] for name in part.fields], len(fields), steps,
-        )
-    return Program(len(fields), tuple(steps))
+        operands = tuple(registers[name] for name in part.fields)
+        arguments = list(operands)
+        if part.program.n_inputs == len(operands) + 1:
+            # The parent derives the list in its own input order. Either
+            # external inputs or earlier results can supply those registers.
+            if operands not in packed:
+                sequence = n_inputs + len(steps)
+                steps.append(Instruction("pair_integers", operands[-2:]))
+                for register in reversed(operands[:-2]):
+                    steps.append(Instruction("prepend_integer", (register, sequence)))
+                    sequence += 1
+                packed[operands] = sequence
+            arguments.append(packed[operands])
+        registers[part.outcome] = _embed(part.program, arguments, n_inputs, steps)
+    return Program(n_inputs, tuple(steps))
 
 
 def composition_steps(chain: Any, fields: tuple[str, ...], outcome: str) -> tuple[tuple[str, str], ...]:
@@ -244,15 +257,20 @@ def composition_candidate(
                     outcome, type(support[0].output))
     found = None
     found_key = None
-    # A rule over measurements taken together needs them as a list, which a chain of instructions cannot make on the way.
     usable = {i: parent for i, parent in enumerate(prior)
-              if parent.program.instructions and parent.program.n_inputs == len(parent.fields)}
+              if parent.program.instructions and (
+                  parent.program.n_inputs == len(parent.fields)
+                  or (parent.program.n_inputs == len(parent.fields) + 1 and len(parent.fields) >= 2
+                      and all(parent.types[field] is int for field in parent.fields))
+              )}
     for path in _connections(usable, target) or ():
         ordered = tuple(usable[i] for i in path)
         if (len({part.receipt for part in ordered}) != len(ordered)
                 or sum(part.program.depth for part in ordered) > MAX_SEMANTIC_PROGRAM_STEPS):
             continue
         program = _compose_checked(ordered, fields)
+        if program.depth > MAX_SEMANTIC_PROGRAM_STEPS:
+            continue
         key = semantic_program_structural_key(program)
         if key is None or any(program.run(row.inputs) != row.output for row in support):
             continue

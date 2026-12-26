@@ -46,7 +46,7 @@ from core.cognition.the_floor_she_stands_on import (
     run,
     written_down,
 )
-from core.learning.procedure_induction import PRIMITIVES_BY_NAME, Program
+from core.learning.procedure_induction import EXECUTION_PRIMITIVES_BY_NAME, Program
 from core.learning.semantic_program_ir import (
     SemanticProgramIR,
     SemanticValue,
@@ -83,6 +83,8 @@ _TYPE_SIGNATURES: Final = {
     "unique": ((_SEQUENCE,), _SEQUENCE),
     "at": ((_SEQUENCE, _INT), _INT),
     "count_of": ((_SEQUENCE, _INT), _INT),
+    "pair_integers": ((_INT, _INT), _SEQUENCE),
+    "prepend_integer": ((_INT, _SEQUENCE), _SEQUENCE),
 }
 
 
@@ -510,6 +512,10 @@ def _count_of(values: Any, wanted: Any) -> Any:
 
 
 def _primitive(op: str, args: Sequence[Any]) -> Any:
+    if op == "pair_integers":
+        return PAIR(args[0], PAIR(args[1], NIL))
+    if op == "prepend_integer":
+        return PAIR(args[0], args[1])
     if op == "add":
         return PLUS(args[0], args[1])
     if op == "sub":
@@ -587,7 +593,7 @@ def _compile_body(program: Program, input_types: tuple[str, ...]) -> Any:
     register_types = list(input_types)
     bindings: list[tuple[str, Any]] = []
     for ordinal, instruction in enumerate(program.instructions):
-        primitive = PRIMITIVES_BY_NAME.get(instruction.op)
+        primitive = EXECUTION_PRIMITIVES_BY_NAME.get(instruction.op)
         signature = _TYPE_SIGNATURES.get(instruction.op)
         output = program.n_inputs + ordinal
         if (
@@ -762,8 +768,8 @@ def compile_source_independent_program_to_floor(
 
 
 def _require_complete_floor() -> None:
-    missing = set(PRIMITIVES_BY_NAME) - _FLOOR_PRIMITIVES
-    missing_types = set(PRIMITIVES_BY_NAME) - set(_TYPE_SIGNATURES)
+    missing = set(EXECUTION_PRIMITIVES_BY_NAME) - _FLOOR_PRIMITIVES
+    missing_types = set(EXECUTION_PRIMITIVES_BY_NAME) - set(_TYPE_SIGNATURES)
     if missing or missing_types:
         uncovered = missing | missing_types
         raise RuntimeError(f"semantic primitive floor coverage is incomplete: {sorted(uncovered)}")
@@ -802,7 +808,7 @@ def execute_semantic_floor_program(
 def semantic_floor_primitive_coverage() -> dict[str, Any]:
     """Name any declared primitive lacking floor code or a type signature."""
 
-    declared = set(PRIMITIVES_BY_NAME)
+    declared = set(EXECUTION_PRIMITIVES_BY_NAME)
     missing_semantics = sorted(declared - _FLOOR_PRIMITIVES)
     missing_types = sorted(declared - set(_TYPE_SIGNATURES))
     extra_semantics = sorted(_FLOOR_PRIMITIVES - declared)
@@ -839,6 +845,8 @@ _FLOOR_PRIMITIVES: Final = frozenset(
         "unique",
         "at",
         "count_of",
+        "pair_integers",
+        "prepend_integer",
     }
 )
 

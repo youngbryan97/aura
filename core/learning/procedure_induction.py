@@ -57,6 +57,7 @@ import itertools
 import json
 import logging
 import random
+from collections import ChainMap
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -154,6 +155,19 @@ PRIMITIVES: tuple[Primitive, ...] = (
 
 PRIMITIVES_BY_NAME = {p.name: p for p in PRIMITIVES}
 
+# The composer adds these operations when a checked rule takes several
+# measured inputs as one list. Keep the induction vocabulary unchanged.
+EXECUTION_PRIMITIVES_BY_NAME = ChainMap(PRIMITIVES_BY_NAME, {
+    "pair_integers": Primitive(
+        "pair_integers", 2, lambda a, b: (a, b) if type(a) is int and type(b) is int else _UNDEFINED,
+    ),
+    "prepend_integer": Primitive(
+        "prepend_integer", 2, lambda a, b: (a, *b)
+        if type(a) is int and isinstance(b, tuple) and all(type(value) is int for value in b)
+        else _UNDEFINED,
+    ),
+})
+
 
 def _primitive_set_sha() -> str:
     payload = json.dumps([[p.name, p.arity] for p in PRIMITIVES], sort_keys=True)
@@ -197,7 +211,7 @@ class Program:
     def run(self, inputs: Sequence[Any]) -> Any:
         registers: list[Any] = list(inputs)
         for instruction in self.instructions:
-            primitive = PRIMITIVES_BY_NAME[instruction.op]
+            primitive = EXECUTION_PRIMITIVES_BY_NAME[instruction.op]
             args = [registers[i] for i in instruction.args]
             if any(isinstance(a, _Undefined) for a in args):
                 return _UNDEFINED
@@ -461,6 +475,7 @@ def accuracy(program: Program, instances: Sequence[TaskInstance]) -> float:
 
 
 __all__ = [
+    "EXECUTION_PRIMITIVES_BY_NAME",
     "PRIMITIVES",
     "PRIMITIVES_BY_NAME",
     "PRIMITIVE_SET_SHA",
