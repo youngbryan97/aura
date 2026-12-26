@@ -146,6 +146,26 @@ def test_simultaneous_withdrawal_is_independent_of_input_order():
         assert not borrowed_readings("the dam", order, before=100)
 
 
+def test_reinstatement_requires_order_within_a_turn_or_a_later_clock():
+    undo = "I no longer use the dam for the queue."
+    restore = "By the dam I mean the queue."
+    assert read(undo + " " + restore)[0]["status"] == "candidate"
+    assert not read(restore + " " + undo)
+    together = PriorStatement("x", "a", 1, undo + " " + restore)
+    separate = PriorStatement("y", "a", 1, undo)
+    for rows in ([together, separate], [separate, together]):
+        assert not borrowed_readings("the dam", rows, before=2)
+
+
+def test_simultaneous_corrections_do_not_choose_the_last_database_row():
+    left = PriorStatement("x", "a", 1, "By the dam I mean the queue. No, by the dam I mean the release.")
+    right = PriorStatement("y", "a", 1, "Correction: by the dam I mean the build.")
+    for rows in ([left, right], [right, left]):
+        result, = borrowed_readings("the dam", rows, before=2)
+        assert result["status"] == "disputed"
+        assert {link["meaning"] for link in result["links"]} == {"the release", "the build"}
+
+
 def test_explicit_reference_recovers_an_old_chain_and_its_withdrawal_after_restart(tmp_path, monkeypatch):
     import sqlite3
     import time
@@ -207,3 +227,62 @@ def test_a_bounded_reference_read_cannot_discard_a_later_correction():
     question = 'What does “the dam” mean?'
     assert recall_explicit_reference(question, lambda _: [old], before=10, limit=1) == ()
     assert recall_explicit_reference(question, lambda _: [old, withdrawn], before=10, limit=3) == ()
+
+
+def test_distinct_correspondences_in_one_turn_keep_their_speaker_and_order():
+    passage = 'By “the dam” I mean “the queue”. We call “the rollout” “the queue”.'
+    reading, = read(passage)
+    assert [(link["meaning"], link["turn"]) for link in reading["links"]] == [
+        ("the queue", "1"), ("the rollout", "1"),
+    ]
+    cue = "By the dam I mean the queue. By the queue I mean the release."
+    assert not read("By the dam I mean the backlog.", cue=cue)
+    assert read(cue)[0]["links"][-1]["meaning"] == "the release"
+
+
+def test_same_turn_revision_only_supersedes_the_earlier_sense_of_its_label():
+    opening = 'By “the dam” I mean “the queue”.'
+    other = 'By “the dam” I mean “the build”.'
+    separate = 'By “the build” I mean “the release”.'
+    assert read(opening + " " + other)[0]["status"] == "disputed"
+    fixed, = read(separate + " " + opening + " Actually, " + other)
+    assert fixed["status"] == "candidate"
+    assert [link["meaning"] for link in fixed["links"]] == ["the build", "the release"]
+    assert fixed["links"][0]["revised"]
+    assert not read(opening, 'I no longer use “the dam” for “the queue”. ' + separate)
+
+
+@pytest.mark.parametrize("tail", [
+    "Just kidding.", "Or maybe tomorrow.", "By the queue I mean", 'He said “By the queue I mean the build.”',
+    'By “the queue” I mean “the release', 'By “the queue” I mean “the release”.' + " " * 400,
+    "By the queue I mean the build. Don't take either literally.", "\nBy the queue I mean the build.",
+])
+def test_a_fragment_relay_or_qualification_keeps_the_whole_turn_out_of_recall(tail):
+    assert not read('We call “the queue” “the dam”. ' + tail)
+
+
+def test_reopened_shared_vocabulary_checks_the_middle_of_a_chain_in_one_turn(tmp_path, monkeypatch):
+    from core.conversation import persistence
+    from core.conversation.our_shared_past import SharedPastScope, read_our_shared_past
+
+    path = tmp_path / "shared.db"
+    writer = persistence.ConversationPersistence(path)
+    owner = dict(session_id="a", principal_id="me", principal_surface="owner")
+    first, _ = writer.record_exchange(
+        'By “red lamp” I mean “the meeting”; “the meeting” is our inside joke for “the walk”.',
+        'By “the meeting” I mean “the alarm”.', **owner,
+    )
+    writer.record_exchange('By “the meeting” I mean “the bell”.', "yes", **{**owner, "session_id": "b"})
+    reader = persistence.ConversationPersistence(path)
+    monkeypatch.setattr(persistence, "get_persistence", lambda: reader)
+
+    def meanings():
+        past = read_our_shared_past(SharedPastScope("a", "me", "owner"), cue='What did we mean by “red lamp”?')
+        entry, = past.reference_candidates
+        return [(link["meaning"], link["turn"]) for link in entry["links"]]
+
+    assert meanings() == [("the meeting", first), ("the walk", first)]
+    second, _ = writer.record_exchange('Correction: By “the meeting” I mean “the trip”.', "yes", **owner)
+    assert meanings() == [("the meeting", first), ("the trip", second)]
+    writer.record_exchange('I no longer use “the meeting” for “the trip”.', "yes", **owner)
+    assert meanings() == [("the meeting", first)]

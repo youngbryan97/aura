@@ -60,15 +60,37 @@ def _operand(slot: str, quotes: list[str]) -> str:
     return slot if proves_nominal_operand(slot, parsers=(PARSER,)) else ""
 
 
-def _parse(turn: PriorStatement) -> Link | None:
+def _relations(turn: PriorStatement) -> tuple[Link, ...]:
+    """Accept a whole turn of complete declarations, including any repairs."""
     text = turn.passage.strip()
     # The recent-turn query requests 401 characters to detect truncation.
-    if is_relayed_message(text) or len(turn.passage) > 400 or "…" in text or "□" in text or "\n" in text:
+    if len(turn.passage) > 400 or is_relayed_message(text) or any(mark in text for mark in ("…", "□", "\n", "\r")):
+        return ()
+    spans = quotation_spans(text, include_unclosed=True)
+    start = 0
+    parts = []
+    for mark in re.finditer(r"[.;](?=\s)", text):
+        if any(a <= mark.start() < b for a, b in spans):
+            continue
+        parts.append(text[start:mark.start()].strip())
+        start = mark.end()
+    parts.append(text[start:].removesuffix(".").strip())
+    links = []
+    for part in parts:
+        # Even a well-formed prefix may be disowned by the next sentence.
+        edge = _parse(turn, part)
+        if edge is None:
+            return ()
+        links.append(edge)
+    return tuple(links)
+
+
+def _parse(turn: PriorStatement, text: str) -> Link | None:
+    if not text or is_relayed_message(text):
         return None
     repair = _REPAIR.match(text)
     if repair:
         text = text[repair.end():]
-    text = text.removesuffix(".")
     quotes = []
     spans = quotation_spans(text, include_unclosed=True)
     if len(spans) > 2:
@@ -129,7 +151,7 @@ def _explicit_name(cue: str) -> tuple[int, int] | None:
 
 
 def _mention_surface(cue: str) -> str:
-    if is_relayed_message(cue) or _parse(PriorStatement("", "", 0, cue)) is not None:
+    if is_relayed_message(cue) or _relations(PriorStatement("", "", 0, cue)):
         return ""
     return speaker_framing(cue)
 
@@ -154,7 +176,9 @@ def recall_explicit_reference(
         if len(matched) >= limit:
             return ()
         rows.update((row.turn_id, row) for row in matched)
-        readings = borrowed_readings(cue, list(rows.values()), before=before)
+        # A single passage may include several steps of the chain. Each
+        # name needs its own search for later corrections or withdrawals.
+        readings = _readings(cue, list(rows.values()), before=before, checked=seen)
         if not readings or readings[0]["status"] != "candidate":
             return readings
         edge = readings[0]["links"][-1]
@@ -166,31 +190,42 @@ def recall_explicit_reference(
 
 def borrowed_readings(cue: str, rows: list[PriorStatement], *, before: float) -> tuple[dict, ...]:
     """Recover explicit links. Preserve rival readings, cycles and source IDs."""
+    return _readings(cue, rows, before=before, checked=None)
+
+
+def _readings(cue: str, rows: list[PriorStatement], *, before: float, checked: set[str] | None) -> tuple[dict, ...]:
     if not cue or len(cue) > 4096:
         return ()
     links: dict[str, list[Link]] = {}
-    withdrawn: dict[tuple[str, str], float] = {}
-    for row in sorted(rows, key=lambda x: x.created_at):
-        if not row.turn_id or not 0 < row.created_at < before:
-            continue
-        edge = _parse(row)
-        if edge is None:
-            continue
+    withdrawn: dict[tuple[str, str], set[str]] = {}
+    instant = None
+    edges = (edge for row in sorted(rows, key=lambda x: x.created_at)
+             if row.turn_id and 0 < row.created_at < before for edge in _relations(row))
+    for edge in edges:
+        row = edge.turn
         name, meaning = edge.label.casefold(), edge.sense.casefold()
+        if checked is not None and name not in checked:
+            continue
+        if row.created_at != instant:
+            instant = row.created_at
+            withdrawn.clear()
         if edge.kind == "withdrawal":
             # Remove only this correspondence, including simultaneous
             # claims of the same meaning when their order is unknowable.
-            withdrawn[name, meaning] = row.created_at
+            withdrawn.setdefault((name, meaning), set()).add(row.turn_id)
             if name in links:
                 links[name] = [old for old in links[name] if old.sense.casefold() != meaning]
                 if not links[name]:
                     del links[name]
             continue
-        if withdrawn.get((name, meaning)) == row.created_at:
+        if withdrawn.get((name, meaning), set()) - {row.turn_id}:
             continue
         values = links.setdefault(name, [])
         if edge.revision:
-            values[:] = [old for old in values if old.turn.created_at == row.created_at]
+            # Equal clocks on different turns give no order. Within one
+            # turn the speaker's own sentence order is available.
+            values[:] = [old for old in values if old.turn.created_at == row.created_at
+                         and old.turn.turn_id != row.turn_id]
         values.append(edge)
     if not links:
         return ()

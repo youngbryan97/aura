@@ -467,6 +467,12 @@ builds above predate the changes.
   the old correspondence.
   A direct question with an unquoted noun phrase can recover the same
   scoped chain when the grammar identifies the whole phrase.
+  Multiple complete declarations in one turn retain sentence order.
+  Each intermediate name is checked for later changes even if all the
+  links came from one passage. Simultaneous revisions from separate
+  turns can remain disputed. A fragment or qualification in the same
+  passage prevents extracting a partial definition. These readings
+  provide possible meanings only and carry no permission to act.
   [Reference tests](../tests/test_borrowed_meaning.py)
 
 - At `2e5204f5c`, a direct question about the local calendar used one
