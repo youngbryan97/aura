@@ -205,6 +205,19 @@ async def test_registered_governed_chat(installed, series):
 
 
 @pytest.mark.asyncio
+async def test_standalone_calculation_ignores_unchecked_message_text(installed):
+    request, _, changes = installed
+    changes.update(message="The result is 999.")
+    result, turn = await request(REQUEST)
+    assert result["status"] == "bound_operation_observed" and result["response"] == "22"
+    assert any(item["kind"] == "operation_calculation_observed" for item in turn.receipts())
+    changes.update(value=999)
+    invalid, _ = await request(REQUEST)
+    assert invalid["status"] == "operation_unverified"
+    assert "999" not in invalid.get("response", "")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("change", [{"effect_verified": False}, {"value": True}, {"value": "22"}, {"value": 999},
                                     {"value_truncated": True}, {"ok": False}, {"value": -1}])
 async def test_unverified_invalid_or_out_of_range_result_never_reaches_consumer(installed, change):

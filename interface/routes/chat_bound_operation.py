@@ -117,7 +117,7 @@ async def execute_bound_operation(
     observe_file_text: bool = False,
 ) -> OperationOutput:
     """Execute and serialize one already admitted member, without closing the turn."""
-    from core.cognition.documented_composition import LinkedReading, capture_computation, check_invocation
+    from core.cognition.documented_composition import capture_computation, check_invocation, checked_calculation
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
     from core.skills.catalog_policy import DESK_COMPANY_TOOLS
@@ -134,8 +134,12 @@ async def execute_bound_operation(
     name, operation, effect_scope, arguments = reading.name, reading.operation, reading.effect_scope, reading.arguments
     if effect_scope is None or arguments is None:
         raise ValueError("the operation has no complete execution contract")
-    if isinstance(reading, LinkedReading):
-        check_invocation(reading, said)
+    try:
+        calculation = checked_calculation(reading, said)
+        if calculation is not None:
+            check_invocation(calculation, said)
+    except (TypeError, ValueError):
+        return OperationOutput("The calculation's declared contract changed.", status="operation_registration_changed")
     if observe_http_text and (
         (name, operation, effect_scope) != (HttpRequestSkill.name, "get", "read_only")
         or reading.observation is not None or not isinstance(arguments.get("url"), str)
@@ -181,14 +185,14 @@ async def execute_bound_operation(
             approval=approval if status == "approval_required" and isinstance(approval, dict) else None,
         )
 
-    if isinstance(reading, LinkedReading):
+    if calculation is not None:
         try:
-            check_invocation(reading, said)
-            value, evidence = capture_computation(reading, result)
+            check_invocation(calculation, said)
+            value, evidence = capture_computation(calculation, result)
         except (TypeError, ValueError):
             return OperationOutput("I couldn't verify the returned value against its declared result.",
                                    status="operation_unverified")
-        return OperationOutput(str(value), True, computation_evidence=(evidence,), calculation_outputs={reading.output: value})
+        return OperationOutput(str(value), True, computation_evidence=(evidence,), calculation_outputs={calculation.output: value})
     if name == EmailAdapterSkill.name:
         if operation == "check":
             return _inbox_output(arguments, result, body_limit=body_limit)
@@ -331,6 +335,10 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     if output.status not in RETURNED:
         control = {"approval": output.approval} if output.approval is not None else {}
         return await notice(output.text, output.status, **control)
+    if output.computation_evidence:
+        turn.record_receipt("operation_calculation_observed", {
+            "capability": name, "computation_evidence": output.computation_evidence,
+        }, once=True)
     record_response_path(output.status, model_generation=False)
     images = image_metadata([output.generated_image])
     await chat_preflight._log_exchange(said, output.text, session_id=scope.session_id, record_experience=False,

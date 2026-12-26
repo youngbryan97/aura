@@ -284,8 +284,11 @@ The shipped tools can compute differences between readings, sum
 prefixes and weight a series. A [chat test](../tests/test_integer_series_chat.py)
 discovers all three from their source and checks each receipt from
 the first execution. The same conversation supplies the input
-series once and passes each result to the next tool. Signed
-verification remains open.
+series once and passes each result to the next tool. The same test
+file checks a standalone calculation over three messages. The first
+two turns collect inputs. The third produces the checked value and
+the delivery journal returns it again without a second calculation.
+Signed verification remains open.
 
 ### December 26 references without an input label
 

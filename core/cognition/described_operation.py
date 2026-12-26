@@ -195,13 +195,17 @@ def _defined_roles(sentence: str, fields: dict) -> dict[str, str] | None:
     return definitions
 
 
+def _role_phrase(words: str) -> str:
+    # Both catalog labels and replies can begin with a capital. Each
+    # parse must still identify a single complete nominal role.
+    return noun_phrase_role(words) or noun_phrase_role(words.casefold())
+
+
 def _field_role(description: str, info: Any) -> str:
     counted = _COUNT.fullmatch(description.strip().rstrip("."))
     if counted and info.annotation is int:
         description = counted[1]
-    # Published field labels often begin with a capital letter. The second
-    # parse still requires the entire label to denote a single nominal role.
-    return noun_phrase_role(description) or noun_phrase_role(description.casefold())
+    return _role_phrase(description)
 
 
 def _documented_contract(form: type, description: str) -> tuple[tuple[str, str], dict[str, str]] | None:
@@ -315,7 +319,7 @@ def _read_operands(
         lead = _JOIN.sub("", said[cursor:start], count=1).strip()
         cursor = end
         if lead:
-            role = noun_phrase_role(_OF.sub("", lead.rstrip(":=").strip()))
+            role = _role_phrase(_OF.sub("", lead.rstrip(":=").strip()))
         else:
             # With a value before its role, the designation is compulsory.
             boundary = exact[index + 1].at[0] if index + 1 < len(exact) else terminal
@@ -326,7 +330,7 @@ def _read_operands(
             begin = as_role.end() if as_role is not None else 0
             next_edge = _NEXT.search(tail, begin)
             stop = next_edge.start() if next_edge else len(tail)
-            role = noun_phrase_role(tail[begin:stop].rstrip(" .?!"))
+            role = _role_phrase(tail[begin:stop].rstrip(" .?!"))
             cursor = end + stop
         if role not in roles or (name := roles[role]) in given:
             return None

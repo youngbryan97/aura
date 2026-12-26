@@ -9,8 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from core.agency.calculation_values import calculation_input, calculation_port, calculation_type, checked_value
-from core.cognition.described_operation import _NEXT, _intent, registered_description_contract
-from core.cognition.explicit_role_addresses import noun_phrase_role
+from core.cognition.described_operation import _NEXT, _intent, _role_phrase, registered_description_contract
 from core.cognition.invoking_herself import _the_class, _validated_skill_arguments, result_form_of
 from core.cognition.operation_requests import (
     OperationClauses,
@@ -96,7 +95,7 @@ def _split(part: str, index: int) -> tuple[str, tuple[tuple[str | None, int], ..
             raise ValueError("A link must point to an earlier result.")
         role = None
         if match["address"]:
-            role = noun_phrase_role(label)
+            role = _role_phrase(label)
             if not role or role in named_roles or not re.fullmatch(r"[\w ’'-]+", label):
                 raise ValueError("An addressed link must name a distinct input role.")
             named_roles.add(role)
@@ -176,6 +175,37 @@ def _bind_links(
     return tuple((assignment[str(i)], source, steps[source].output) for i, (_, source) in enumerate(links))
 
 
+def _declared_output(registration: Any) -> str | None:
+    form = result_form_of(registration)
+    if form is None or len(outputs := form.model_fields.keys() - _META) != 1:
+        return None
+    output, = outputs
+    field = form.model_fields[output]
+    if not field.is_required() or field.alias or field.validation_alias:
+        return None
+    try:
+        calculation_type(field.annotation)
+    except ValueError:
+        return None
+    return output
+
+
+def checked_calculation(reading: OperationReading, words: str) -> LinkedReading | None:
+    """Use the same value contract when a documented calculation stands alone."""
+    if isinstance(reading, LinkedReading):
+        return reading
+    if (reading.effect_scope != "pure_compute" or reading.name != reading.operation
+            or reading.observation is not None or reading.inquiry_source or reading.arguments is None
+            or registered_description_contract(reading.registration, reading.name) is None
+            or not (output := _declared_output(reading.registration))):
+        return None
+    identity = _identity(reading.name, reading.registration, reading.arguments, words)
+    return LinkedReading(
+        reading.name, reading.registration, reading.operation, reading.effect_scope, reading.arguments, reading.gap,
+        prerequisites=reading.prerequisites, inputs=(), output=output, identity=identity, resolved_identity=identity,
+    )
+
+
 def linked_computations(
     clauses: OperationClauses, catalog: Mapping[str, Any],
 ) -> tuple[LinkedReading, ...] | None:
@@ -188,13 +218,7 @@ def linked_computations(
             request, links = _split(part, i) or (part, ())
             name, args, roles = _documented_request(request, catalog, links)
             registration = catalog[name]
-            fields = result_form_of(registration)
-            if fields is None or len(outputs := fields.model_fields.keys() - _META) != 1:
-                return None
-            output, = outputs
-            field = fields.model_fields[output]
-            calculation_type(field.annotation)
-            if not field.is_required() or field.alias or field.validation_alias:
+            if not (output := _declared_output(registration)):
                 return None
             inputs = _bind_links(registration, roles, args, links, steps)
             dependencies = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
