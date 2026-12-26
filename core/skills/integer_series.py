@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from itertools import accumulate, pairwise
-from typing import Self
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -54,7 +54,7 @@ class ConsecutiveDifferences(BaseSkill):
     result_model = SeriesResult
     result_schema = SeriesResult.model_json_schema()
 
-    async def execute(self, params, context):
+    async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         readings = self.given(params).readings
         changes = [after - before for before, after in pairwise(readings)]
         verified = list(accumulate(changes, initial=readings[0])) == readings
@@ -71,7 +71,7 @@ class CumulativeTotals(BaseSkill):
     result_model = SeriesResult
     result_schema = SeriesResult.model_json_schema()
 
-    async def execute(self, params, context):
+    async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         readings = self.given(params).readings
         totals = list(accumulate(readings))
         verified = [b - a for a, b in pairwise([0, *totals])] == readings
@@ -88,7 +88,7 @@ class WeightedSum(BaseSkill):
     result_model = SumResult
     result_schema = SumResult.model_json_schema()
 
-    async def execute(self, params, context):
+    async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
         data = self.given(params)
         pairs = list(zip(data.readings, data.weights, strict=True))
         total = sum(x * w for x, w in pairs)
