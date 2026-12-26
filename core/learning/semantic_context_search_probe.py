@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from core.learning.procedure_induction import PRIMITIVES_BY_NAME
 from core.learning.semantic_argument_chart import select_operation_argument_graph
 from core.learning.semantic_argument_optimization import ArgumentOptimizationIncompleteError
 from core.learning.semantic_graph_counterexamples import argument_graph_program
@@ -21,7 +22,6 @@ from core.learning.semantic_operation_search import (
     OperationChartSearch,
     OperationSearchIncompleteError,
 )
-from core.learning.semantic_program_floor import PRIMITIVES_BY_NAME
 from core.learning.semantic_program_ir import TokenSpan, normalize_semantic_value
 from core.learning.semantic_program_transducer import _hidden_array
 from core.learning.semantic_program_transducer_fitting import (

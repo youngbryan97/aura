@@ -15,11 +15,8 @@ from typing import TYPE_CHECKING
 import torch
 from torch import nn
 
-from core.learning.procedure_induction import Instruction, Program
-from core.learning.semantic_program_floor import (
-    PRIMITIVES_BY_NAME,
-    semantic_primitive_type_signature,
-)
+from core.learning.procedure_induction import PRIMITIVES_BY_NAME, Instruction, Program
+from core.learning.semantic_program_floor import semantic_primitive_type_signature
 
 if TYPE_CHECKING:
     from core.learning.semantic_program_ir import TokenSpan
