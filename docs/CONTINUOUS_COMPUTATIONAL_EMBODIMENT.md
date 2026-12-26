@@ -147,6 +147,16 @@ or a related test never credits the row by itself.
   representation or its observations cannot decide an outcome. Memory and
   checkpoint ownership remain scoped, including while programs or workers change.
 
+### Sensory inputs to the heartbeat
+
+The heartbeat reads novelty, uncertainty and contact from the
+running perception service when a fresh ambient frame supports
+them. The reader keeps missing and contradictory evidence in the
+uncertainty estimate. It skips stale frames and those from a
+stopped or device-only pump. The [integration checks](../tests/test_operational_policy_readers.py)
+trace these inputs into the body state used by the experience
+engine. Signed runtime verification remains open.
+
 ### Digital sound observations
 
 The microphone capture paths measure sample count, rate, peak and RMS from

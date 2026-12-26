@@ -66,6 +66,47 @@ def test_heartbeat_reaches_actual_readers_without_orchestrator_stubs(monkeypatch
     assert current_influence() is None
 
 
+def test_heartbeat_imports_fresh_observed_sensory_values(monkeypatch):
+    from core.perception.perceptual_pump import AudioState, PerceptualFrame, PerceptualPump, UserState
+
+    stamp = time.monotonic_ns()
+    audio = AudioState(available=True, confidence=0.95, source="test_playback_meter",
+                       voice_activity=True, rms_energy=0.4, monotonic_ns=stamp)
+    user = UserState(available=True, presence=0.8, idle_seconds=15.0, monotonic_ns=stamp)
+    pump = PerceptualPump()
+    pump.running = True
+    pump._ingest_audio_state(audio)
+    fusion = pump._synchronizer.fuse("heartbeat-test", anchor_monotonic_ns=stamp, emitted_at=time.time())
+    frame = PerceptualFrame(audio=audio, user=user, fusion=fusion, monotonic_ns=stamp)
+    pump._latest_frame = frame
+    assert frame.observed_voice_activity is True
+
+    integrator = PhenomenalIntegrator()
+    runtime = SimpleNamespace(perceptual_pump=pump)
+    captured = []
+    step = integrator.engine.step
+
+    def observe(body, *args, **kwargs):
+        captured.append(body)
+        return step(body, *args, **kwargs)
+
+    monkeypatch.setattr(integrator.engine, "step", observe)
+    assert integrator._pulse_blocking(orchestrator=runtime) is not None
+    actual = captured[-1]
+    assert actual.novelty == frame.novelty_score()
+    assert actual.uncertainty == frame.epistemic_uncertainty()
+    assert actual.social_contact == frame.social_signal()
+
+    for older, ambient, running in [(True, True, True), (False, False, True), (False, True, False)]:
+        pump._latest_frame = replace(frame, monotonic_ns=stamp - (3_000_000_000 if older else 0))
+        pump._collect_ambient = ambient
+        pump.running = running
+        assert pump.heartbeat_sensory_observations() == {}
+        assert integrator._pulse_blocking(orchestrator=runtime) is not None
+        held = captured[-1]
+        assert (held.novelty, held.uncertainty, held.social_contact) == (0.20, 0.25, 0.50)
+
+
 @pytest.mark.asyncio
 async def test_bound_heartbeat_reads_only_the_matching_bond(monkeypatch):
     from core.agency.agency_core import AgencyCore

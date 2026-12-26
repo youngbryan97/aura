@@ -509,21 +509,19 @@ class PhenomenalIntegrator:
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect social observation: %s", exc)
 
-            # Novelty: Newness in current perception
+            # The sensory boot path publishes the running pump. Its frame
+            # already accounts for missing or contradictory observations.
             try:
-                perception = orchestrator.perception if hasattr(orchestrator, 'perception') else None
-                if perception and hasattr(perception, 'novelty_score'):
-                    observations["novelty"] = perception.novelty_score()
+                pump = getattr(orchestrator, "perceptual_pump", None)
+                read = getattr(pump, "heartbeat_sensory_observations", None)
+                if callable(read):
+                    sensory = read()
+                    for key in ("novelty", "uncertainty", "social_contact"):
+                        value = sensory.get(key)
+                        if type(value) in (float, int) and 0 <= value <= 1:
+                            observations[key] = float(value)
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect novelty observation: %s", exc)
-
-            # Uncertainty: Model uncertainty about next state
-            try:
-                world_model = orchestrator.world_model if hasattr(orchestrator, 'world_model') else None
-                if world_model and hasattr(world_model, 'prediction_uncertainty'):
-                    observations["uncertainty"] = world_model.prediction_uncertainty()
-            except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
-                logger.debug("Failed to collect uncertainty observation: %s", exc)
+                logger.debug("Failed to read the heartbeat's sensory observations: %s", exc)
 
             # The body already samples both pressures and records acquisition
             # time. Consume that shared observation without sampling again.

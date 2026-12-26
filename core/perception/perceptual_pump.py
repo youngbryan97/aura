@@ -834,6 +834,21 @@ class PerceptualPump:
         """The most recent perceptual frame."""
         return self._latest_frame
 
+    def heartbeat_sensory_observations(self) -> dict[str, float]:
+        """Offer the heartbeat current readings from the running ambient pump."""
+        frame = self.latest_frame
+        now = time.monotonic_ns()
+        freshness_ns = 2_000_000_000
+        if (not self.running or not self._collect_ambient or frame is None or frame.fusion is None
+                or not 0 <= now - frame.monotonic_ns <= freshness_ns):
+            return {}
+        readings = {"uncertainty": frame.epistemic_uncertainty()}
+        if frame.observed_screen_novelty is not None or frame.observed_voice_activity is not None:
+            readings["novelty"] = frame.novelty_score()
+        if frame.user.available and 0 <= now - frame.user.monotonic_ns <= freshness_ns:
+            readings["social_contact"] = frame.social_signal()
+        return {name: value for name, value in readings.items() if 0 <= value <= 1}
+
     def get_status(self) -> dict[str, Any]:
         """Pump status for dashboards."""
         synchronizer_status = dict(self._synchronizer.get_status())
