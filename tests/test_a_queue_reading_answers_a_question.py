@@ -70,3 +70,24 @@ def test_the_past_is_still_excluded():
 )
 def test_queues_owned_by_other_systems_are_not_her_pending_work(message):
     assert _matches_queued_work(message) is False
+
+
+@pytest.mark.parametrize("message", [
+    "Solve the equation and check your work.", "What is 12 times 12? Show your work.", "Your task is to sort the list. Which item comes first?",
+    "Your job is to pick the odd one out: cat, dog, brick.", "You are given a riddle. Your task: name the animal.", "Rate your work on a scale of 1 to 5.",
+    "Can you tell me when the next train to Leeds goes?", "Could you say what comes next in 2, 4, 8?", "What comes next in your sequence?",
+    "The pending jobs take 4 minutes each and the first starts at 9. When does the last one end?", "Which task runs next, the red one or the blue one?",
+    "Here is your schedule for the exam. Which day is free?", "What happens next in the story?",
+    "Which statement is sincere?\nOptions:\n(A) You just wait at the gate. Smile and you'll get a seat\n(B) You just wait. Shout and you'll get a seat",
+])
+def test_a_problem_given_to_her_is_no_question_about_her_queue(message):
+    # What it cost: her finished answer, for a list of maintenance jobs.
+    assert _matches_queued_work(message) is False
+
+
+@pytest.mark.parametrize("message", [
+    "Can you tell me what you are going to do next?", "Could you show me your task queue?", "List your tasks.", "What are your plans for tonight?",
+    "What is your current task?", "I would like to see your backlog.", "Not in principle - what's queued right now?", "Let me see your schedule.", "Any jobs pending?", "What happens next on your side?", "Will you be doing anything later?", "What will you do afterwards?",
+])
+def test_what_she_has_waiting_is_still_asked_for_in_many_ways(message):
+    assert _matches_queued_work(message) is True

@@ -642,10 +642,12 @@ _PENDING_MARKER = (
     r"waiting|next|later|afterwards?|going\s+to|about\s+to|"
     r"will\s+you|you'?ll)"
 )
-_HER_ACTIVITY = (
-    r"(?:\byou\b|\byour\b|\bwork\b|\btasks?\b|\bjobs?\b|"
-    r"\bmaintenance\b|\bhappens?\b|\brunning\b)"
-)
+#: "You" is her as the one it belongs to. "Your" alone is not: "what comes next in your sequence?" asks about a sequence.
+_HER_ACTIVITY = r"(?:\byou\b|\b(?:happen(?:s|ing)?|running|going\s+on)\b[^.?!]{0,30}?\b(?:on|at)\s+your\s+(?:side|end)\b)"
+#: A dash with space round it begins another clause: "not in principle - what's queued right now".
+_ASIDE = re.compile(r"\s+[-\u2013\u2014]+\s+")
+#: The "you" of a polite request is who is asked, and says nothing of her plans: "can you tell me when the next train goes?"
+_POLITELY = re.compile(r"\b(?:can|could|would)\s+you\b", re.IGNORECASE)
 _PAST_TENSE = re.compile(
     r"\b(?:did|was|were|had|used\s+to|earlier|yesterday|last\s+(?:time|night|week))\b",
     re.IGNORECASE,
@@ -655,9 +657,12 @@ _PAST_TENSE = re.compile(
 #: it to Aura, names work as its contents, or is an unambiguous elliptical
 #: question. Bare ``queue`` once replaced a complete Dijkstra answer with the
 #: dream coordinator's maintenance list.
+#: One piece of work of hers is no list of what is waiting. "Check your work" and "your task is to sort these" are said to
+#: whoever is given a problem, and until 26 December 2026 the finished answer was replaced with her maintenance jobs.
 _NAMES_PENDING_WORK = re.compile(
     r"\b(?:your|aura(?:'s|s))\s+(?:(?:current|own|pending|work|task|job)\s+){0,3}"
-    r"(?:queue|backlog|schedule|plans?|work|tasks?|jobs?|maintenance|reminders?)\b"
+    r"(?:queue|backlog|schedule|plans?|tasks|jobs|maintenance|reminders?)\b"
+    r"|\b(?:your|aura(?:'s|s))\s+(?:current|pending)\s+(?:work|task|job)\b"
     r"|\b(?:queued|scheduled|pending|deferred)\s+(?:background\s+)?"
     r"(?:work|tasks?|jobs?|maintenance|reminders?)\b"
     r"|\b(?:work|tasks?|jobs?|maintenance|reminders?)\s+"
@@ -671,6 +676,7 @@ _NAMES_PENDING_WORK = re.compile(
     re.IGNORECASE,
 )
 _ASKS_QUEUED_WORK = re.compile(
+    rf"\bwhat\b[^.?!]{{0,20}}?\b(?:happens?|happening)\b[^.?!]{{0,20}}?{_PENDING_MARKER}[^.?!]{{0,20}}?\b(?:on|at)\s+your\s+(?:side|end)\b|"
     rf"{_PENDING_MARKER}[^.?!]{{0,60}}?{_HER_ACTIVITY}"
     rf"|{_HER_ACTIVITY}[^.?!]{{0,60}}?{_PENDING_MARKER}",
     re.IGNORECASE,
@@ -705,8 +711,10 @@ _ASKING_CLAUSE = re.compile(
 )
 
 
-def _asking_part(text: str) -> str:
-    """The sentences that ask something, with the ones that describe removed.
+def _asked_in(text: str) -> tuple[str, str]:
+    """What a message asks, and that with what it tells her to do; without what it only tells.
+
+    Where nothing in it asks, both are all of it: "I would like to see your backlog."
 
     LIVE, 2026-08-21. Someone explained the rules of a game they had invented
     and asked who wins. The reply was her maintenance queue: "2 jobs waiting
@@ -718,10 +726,16 @@ def _asking_part(text: str) -> str:
     tested against the whole message and what it is about was tested against
     the whole message, so a question at the end licensed a match anywhere.
     Topic and question have to be found in the same breath to mean anything.
-    """
-    from core.language.asking_clauses import asking_part
 
-    return asking_part(text)
+    LIVE, 2026-12-24: a name for work was still looked for in the whole message. "Your task is to ..." opened a puzzle, and her
+    finished answer to it was replaced with the same list.
+    """
+    from core.language.asking_clauses import asking_clauses
+    from core.language.what_she_is_asked_to_do import the_sentences_that_ask_her
+
+    asked = dict.fromkeys((*asking_clauses(text), *asking_clauses(_ASIDE.sub(". ", text))))
+    told = dict.fromkeys((*asked, *the_sentences_that_ask_her(text)))
+    return " ".join(asked) or text, " ".join(told) or text
 
 
 def _matches_queued_work(prompt: str) -> bool:
@@ -732,11 +746,10 @@ def _matches_queued_work(prompt: str) -> bool:
     text = str(prompt or "")
     if _PAST_TENSE.search(text):
         return False
-    if _NAMES_PENDING_WORK.search(text):
+    asked, asked_or_told = _asked_in(text)
+    if _NAMES_PENDING_WORK.search(asked_or_told):
         return True
-    if not _IS_A_QUESTION.search(text):
-        return False
-    return bool(_ASKS_QUEUED_WORK.search(_asking_part(text)))
+    return bool(_IS_A_QUESTION.search(text) and _ASKS_QUEUED_WORK.search(_POLITELY.sub(" ", asked)))
 
 
 async def _read_reminder_lines() -> list[str]:
