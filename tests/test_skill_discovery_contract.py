@@ -284,7 +284,9 @@ def test_live_repo_catalog_matches_rust_and_dry_runs_every_skill():
     # work for her apart from her own running (Bryan: "so that its less computational/event load"). On 29 November
     # arrange_windows, because nothing but her watching could place a window (Bryan: "adjust her own window and the
     # window of the thing to fit").
-    assert len(catalog.accepted) == 102
+    # Browser workflow acquisition and board practice bring the catalog to 104.
+    # Three integer series operations bring it to 107.
+    assert len(catalog.accepted) == 107
     assert len(catalog.excluded) == 10
     assert python_catalog.backend == "python"
     assert python_catalog.parity_status == "python_only"

@@ -278,8 +278,14 @@ after reopening under the original owner. A changed element, order,
 recorded observation or output contract stops both steps.
 [Type and validation checks](../tests/test_calculation_series.py)
 also cover a validator that sorts its input in place. These checks
-exercise the routes and task engine in isolation. Signed verification
-remains open.
+exercise the routes and task engine in isolation.
+
+The shipped tools can compute differences between readings, sum
+prefixes and weight a series. A [chat test](../tests/test_integer_series_chat.py)
+discovers all three from their source and checks each receipt from
+the first execution. The same conversation supplies the input
+series once and passes each result to the next tool. Signed
+verification remains open.
 
 ### December 26 references without an input label
 

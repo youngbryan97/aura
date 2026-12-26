@@ -199,7 +199,9 @@ def _field_role(description: str, info: Any) -> str:
     counted = _COUNT.fullmatch(description.strip().rstrip("."))
     if counted and info.annotation is int:
         description = counted[1]
-    return noun_phrase_role(description)
+    # Published field labels often begin with a capital letter. The second
+    # parse still requires the entire label to denote a single nominal role.
+    return noun_phrase_role(description) or noun_phrase_role(description.casefold())
 
 
 def _documented_contract(form: type, description: str) -> tuple[tuple[str, str], dict[str, str]] | None:
