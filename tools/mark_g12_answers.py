@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools import gpqa_diamond  # noqa: E402 - the folder above has to be on the path first
+
 #: The question files and their keys, by where the runners look for them.
 FILES: dict[str, dict[str, str]] = {
     "math500": {"math500/test.jsonl": "35dc41080a3680858b27fa7e0533d2d547825316fc5dafe5d316f4ccc5a06132"},
@@ -41,6 +43,7 @@ FILES: dict[str, dict[str, str]] = {
                     "8dd4ce10bf082b580720a91001ae77b4cdc611e79122760fa6673186b28a3e21"},
     "mystery_blocksworld": {"g09/planbench/src/plan-bench/prompts/mystery_blocksworld/task_1_plan_generation.json":
                             "11fc76918332cce89be6211475bc4afd100334f3777f66ca7b2c60c7b34825ed"},
+    "gpqa": {gpqa_diamond.WHERE: gpqa_diamond.SHA256},
 }
 
 
@@ -72,6 +75,8 @@ def marks_for(benchmark: str, reply: str, truth: Any, grade_answer: Any = None) 
 
         return {"right": bool(grade_bbeh(reply, str(truth))[0]),
                 "right_strict": _bbeh_answer(reply) == str(truth).strip().lower().replace(", ", ",")}
+    if benchmark == "gpqa":
+        return gpqa_diamond.right(reply, str(truth))
     return asked.earlier_right(benchmark, reply, truth)
 
 
@@ -110,6 +115,8 @@ def keys_of(names: Iterable[str]) -> dict[tuple[str, str], Any]:
     for name in names & set(asked.EARLIER):
         for part in ("test", "development"):
             keys.update({(name, case["id"]): case["truth"] for case in asked.earlier_requests([name], part)})
+    if "gpqa" in names:
+        keys.update({("gpqa", case["id"]): case["truth"] for case in gpqa_diamond.tasks(asked.BENCHMARKS)})
     return keys
 
 

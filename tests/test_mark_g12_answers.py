@@ -1,12 +1,15 @@
 """The tool that marks G12's published answers again."""
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
+import random
 import sys
 
 import pytest
 
+from tools import gpqa_diamond
 from tools import mark_g12_answers as marker
 from tools import run_g12_whole as asked
 
@@ -57,3 +60,27 @@ def test_a_published_mark_that_does_not_come_out_again_is_named(monkeypatch, tmp
     told = json.loads(capsys.readouterr().out)
     assert told["counts"] == {"bbeh, drawn": {"answers": 1, "right": 1, "right_strict": 1}}
     assert told["marks_that_differ_from_the_published_ones"] == differs
+
+
+@pytest.mark.parametrize(("said", "right", "second"), [
+    ("It melts first.\n\nAnswer: B", True, True), ("answer: $b$", True, True), ("**Answer: B**", True, True), ("Answer: **B**", False, True),
+    ("Answer: C", False, False), ("B", False, False),
+])
+def test_gpqa_is_marked_by_its_published_rule_and_by_a_looser_one_beside_it(said, right, second):
+    assert marker.marks_for("gpqa", said, "B") == {"right": right, "right_on_a_second_reading": second}
+
+
+def test_gpqas_keys_follow_the_published_order_of_the_options(monkeypatch, tmp_path):
+    rows = [{"Record ID": f"r{n}", "Question": f"Which of these is {n}?", "Correct Answer": f"the {n} itself", "Incorrect Answer 1": "more",
+             "Incorrect Answer 2": "less", "Incorrect Answer 3": "none", "High-level domain": "Physics"} for n in range(3)]
+    (tmp_path / "gpqa").mkdir()
+    with (tmp_path / gpqa_diamond.WHERE).open("w", encoding="utf-8", newline="") as out:
+        writer = csv.DictWriter(out, rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    monkeypatch.setattr(asked, "BENCHMARKS", tmp_path)
+    keys = marker.keys_of(["gpqa"])
+    draw = random.Random(0)
+    assert keys == {("gpqa", f"gpqa:r{n}"): "ABCD"[draw.sample(range(4), 4).index(0)] for n in range(3)}
+    for case, row in zip(gpqa_diamond.tasks(tmp_path), rows, strict=True):
+        assert f"{case['truth']}) {row['Correct Answer']}" in case["request"].splitlines()
