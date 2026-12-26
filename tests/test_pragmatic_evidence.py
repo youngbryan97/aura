@@ -65,6 +65,23 @@ def test_a_report_of_a_sensor_reading_needs_the_sensors_own_record_to_establish_
     assert verified.observations == (("sensor", False, 11, "closed"),)
 
 
+def test_the_same_relations_bundled_and_delivered_again_cannot_change_the_comparison():
+    claim = _relation("speaker", "open", at=10)
+    contradicted = _relation("sensor", "closed", at=10, kind="observation")
+    agreed = _relation("second-sensor", "open", at=11, kind="observation")
+    withheld = _relation("archive", "door-status", at=11, kind="withholding")
+    focal = _event("bundle", "The door is open", at=10, relations=(claim, contradicted))
+    observed = _event("sensor", "Door status", at=10, relations=(contradicted,))
+    echoed_bundle = _event("relay", "The same records", at=11, relations=(contradicted, claim))
+    other = _event("second-sensor", "New reading", at=11, relations=(agreed,))
+    archive = _event("archive", "Door status withheld", at=11, relations=(withheld,))
+    separate = compare_pragmatic_context(focal, (other, archive), as_of=11)
+    copied = compare_pragmatic_context(focal, (observed, other, echoed_bundle, archive, archive), as_of=11)
+    assert copied == separate
+    assert copied["incongruent"] == 2 and copied["aligned"] == 1
+    assert len(copied["explicit_withholding"]) == 1
+
+
 def test_nonexclusive_or_different_scope_does_not_forge_contradiction():
     focal = _event("speaker", "A blue light", at=10,
                    relations=(_relation("speaker", "blue", at=10,

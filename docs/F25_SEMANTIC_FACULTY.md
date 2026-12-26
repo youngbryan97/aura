@@ -249,6 +249,11 @@ The finding exposes a candidate for interpretation. Speaker attitude and
 intent remain open. The same evidence can support other readings, including
 a sincere repetition or a correction. [Wilson and Sperber](https://www.phon.ucl.ac.uk/home/PUB/WPL/02papers/wilson_sperber.pdf).
 
+A comparison keeps one entry for the same two attributed readings even
+when each appears in multiple messages. A later observation from a
+different source can still agree or disagree. Explicit withholding stays
+separate from both. [Attribution checks](../tests/test_pragmatic_evidence.py)
+
 Keep the audience's evidence, the speaker's stance toward an attributed
 claim, and the consequences of the situation available independently. The
 benign-violation experiments found that amusement can coexist with disgust

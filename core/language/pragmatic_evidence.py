@@ -119,24 +119,31 @@ def compare_pragmatic_context(
     if not math.isfinite(as_of) or as_of < focal.observed_at:
         raise ValueError("pragmatic context cannot precede the focal event")
     rows = []
-    withheld = []
+    compared: set[frozenset[UsageRelation]] = set()
+    withheld: dict[tuple[str, str, str, str], dict[str, str]] = {}
     focal_relations = tuple(relation for relation in focal.relations
                             if relation.observed_at <= as_of)
 
     def retain(left: UsageRelation, right: UsageRelation) -> None:
         fit = _relation_fit(left, right)
-        if fit is not None:
-            rows.append({"status": fit, "focal_source_id": left.source_id,
-                         "context_source_id": right.source_id,
-                         "subject": left.subject, "predicate": left.predicate,
-                         "scope": left.scope, "context_kind": right.kind})
+        if fit is None:
+            return
+        pair = frozenset((left, right))
+        if pair in compared:
+            return
+        compared.add(pair)
+        rows.append({"status": fit, "focal_source_id": left.source_id,
+                     "context_source_id": right.source_id,
+                     "subject": left.subject, "predicate": left.predicate,
+                     "scope": left.scope, "context_kind": right.kind})
+
+    def remember_withholding(relation: UsageRelation) -> None:
+        if relation.kind == "withholding":
+            key = relation.source_id, relation.subject, relation.predicate, relation.scope
+            withheld.setdefault(key, dict(zip(("source_id", "subject", "predicate", "scope"), key, strict=True)))
 
     for index, relation in enumerate(focal_relations):
-        if relation.kind == "withholding":
-            withheld.append({"source_id": relation.source_id,
-                             "subject": relation.subject,
-                             "predicate": relation.predicate,
-                             "scope": relation.scope})
+        remember_withholding(relation)
         for other in focal_relations[index + 1:]:
             retain(relation, other)
     for event in context:
@@ -146,11 +153,7 @@ def compare_pragmatic_context(
         for relation in event.relations:
             if relation.observed_at > as_of:
                 continue
-            if relation.kind == "withholding":
-                withheld.append({"source_id": relation.source_id,
-                                 "subject": relation.subject,
-                                 "predicate": relation.predicate,
-                                 "scope": relation.scope})
+            remember_withholding(relation)
             for claim in focal_relations:
                 retain(claim, relation)
     aligned = sum(row["status"] == "aligned" for row in rows)
@@ -160,7 +163,7 @@ def compare_pragmatic_context(
             "incongruent": incongruent,
             "congruence": aligned / len(rows) if rows else None,
             "comparisons": tuple(rows),
-            "explicit_withholding": tuple(withheld),
+            "explicit_withholding": tuple(withheld.values()),
             "intent": "unmeasured", "serving_authority": False}
 
 
