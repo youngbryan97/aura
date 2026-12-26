@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import permutations
 from types import MappingProxyType
 
-from core.learning.paired_wording import LearnedWording, _parts, _reading, recheck_wording
+from core.learning.paired_wording import LearnedWording, _parts, _reading, _require_assertion, recheck_wording
 
 
 _Table = tuple[tuple[str, ...], frozenset[tuple[str, ...]]]
@@ -173,21 +173,11 @@ def _unique_orders(
     return solution
 
 
-def infer_record_wordings(
+def _constraints(
     domains: Mapping[str, Collection[str]],
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
-    records: Sequence[str], *, conditional_fields: Sequence[ConditionalField] = (),
-    adjacent_fields: Sequence[_Link] = (),
-    translations: Mapping[int, Mapping[str, str]] | None = None,
-) -> RecordWordings:
-    """Infer each field order from its first two records, then try to falsify it.
-
-    Each name occupies an unambiguous or quoted span, each role occurs once, and
-    everything else must repeat verbatim. The constraints originate outside
-    the records. Each adjacent pair names a field on the previous record
-    and the matching field on the next. A third record checks consistency only. It is
-    neither evidence for choosing an order nor independent proof of meaning.
-    """
+    records: Sequence[str], conditional_fields: Sequence[ConditionalField], adjacent_fields: Sequence[_Link],
+) -> tuple[frozenset[str], tuple[_Table, ...], tuple[ConditionalField, ...]]:
     if (not 2 <= len(domains) <= 6 or not 3 <= len(records) <= 48 or len(relations) > 16
             or any(not role or not 1 <= len(values) <= 256 for role, values in domains.items())):
         raise ValueError("Expected bounded fields, vocabulary and at least three records.")
@@ -225,23 +215,91 @@ def infer_record_wordings(
                 raise ValueError("Each conditional case needs values from its declared roles.")
             cases[values] = frozenset(allowed)
         checked.append(ConditionalField(rule.when, rule.field, MappingProxyType(cases)))
-    conditions = tuple(checked)
+    return known, constraints, tuple(checked)
 
-    def split(phrase: str) -> tuple[tuple[str | None, ...], tuple[str, ...]]:
-        words: list[str | None] = []
-        values = []
-        for token in _parts(phrase, known):
-            if token[0] in {'"', '“'} or token in known:
-                _, value = _reading(token)
-                if value not in known:
-                    raise ValueError("The record has an unknown name.")
-                values.append(value)
-                words.append(None)
-            else:
-                words.append(token)
-        if len(values) != len(fields):
-            raise ValueError("The record must name each field exactly once.")
-        return tuple(words), tuple(values)
+
+def _split_record(
+    phrase: str, known: frozenset[str], width: int,
+) -> tuple[tuple[str | None, ...], tuple[str, ...]]:
+    words: list[str | None] = []
+    values = []
+    for token in _parts(phrase, known):
+        if token[0] in {'"', '“'} or token in known:
+            _, value = _reading(token)
+            if value not in known:
+                raise ValueError("The record has an unknown name.")
+            values.append(value)
+            words.append(None)
+        else:
+            words.append(token)
+    if len(values) != width:
+        raise ValueError("The record must name each field exactly once.")
+    return tuple(words), tuple(values)
+
+
+def read_anchored_records(
+    domains: Mapping[str, Collection[str]],
+    relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
+    records: Sequence[str], *, anchor: Mapping[str, str], link: _Link,
+    conditional_fields: Sequence[ConditionalField] = (),
+) -> tuple[dict[str, str], ...]:
+    """Recover one omitted field in a continuous run that begins with a full record.
+
+    The caller supplies the direction of the link independently of the query.
+    Return only complete rows. The short form has no meaning outside the run.
+    """
+    known, tables, conditions = _constraints(domains, relations, records, conditional_fields, (link,))
+    source, inherited = link
+    initial = dict(anchor)
+    if source == inherited or set(anchor) != domains.keys() or not _fits(initial, tables, conditions):
+        raise ValueError("The link needs two distinct roles and a complete, consistent first record.")
+    visible = tuple(key for key in domains if key != inherited)
+    rows = [_split_record(phrase, known, len(visible)) for phrase in records]
+    frame = rows[0][0]
+    if len({values for _, values in rows[:3]}) < 3 or any(words != frame for words, _ in rows):
+        raise ValueError("The shortened form needs two distinct reports and a separate check.")
+    _require_assertion(" ".join(word if word is not None else "label" for word in frame))
+
+    def extend(previous: dict[str, str], order: _Order, values: tuple[str, ...]) -> dict[str, str] | None:
+        event = dict(zip(order, values, strict=True))
+        event[inherited] = previous[source]
+        return event if _fits(event, tables, conditions) else None
+
+    candidates = []
+    for order in permutations(visible):
+        first = extend(initial, order, rows[0][1])
+        if first is not None and extend(first, order, rows[1][1]) is not None:
+            candidates.append(order)
+    if len(candidates) != 1:
+        raise ValueError("The first two abbreviated records must establish one field order.")
+    chain = [initial]
+    for _, values in rows:
+        if chain[-1][source] in values:
+            raise ValueError("The previous result could already be a named field in the next entry.")
+        row = extend(chain[-1], candidates[0], values)
+        if row is None or row == initial:
+            raise ValueError("A later record breaks the link or repeats the anchor.")
+        chain.append(row)
+    return tuple(chain)
+
+
+def infer_record_wordings(
+    domains: Mapping[str, Collection[str]],
+    relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
+    records: Sequence[str], *, conditional_fields: Sequence[ConditionalField] = (),
+    adjacent_fields: Sequence[_Link] = (),
+    translations: Mapping[int, Mapping[str, str]] | None = None,
+) -> RecordWordings:
+    """Infer each field order from its first two records, then try to falsify it.
+
+    Each name occupies an unambiguous or quoted span, each role occurs once, and
+    everything else must repeat verbatim. The constraints originate outside
+    the records. Each adjacent pair names a field on the previous record
+    and the matching field on the next. A third record checks consistency only. It is
+    neither evidence for choosing an order nor independent proof of meaning.
+    """
+    known, constraints, conditions = _constraints(domains, relations, records, conditional_fields, adjacent_fields)
+    fields = tuple(domains)
 
     # Partition by the literal surface alone. No labels, position in the log,
     # outcome or fit to a proposed order can decide group membership.
@@ -249,7 +307,7 @@ def infer_record_wordings(
     groups: list[list[tuple[str, ...]]] = []
     positions = []
     for phrase in records:
-        literals, values = split(phrase)
+        literals, values = _split_record(phrase, known, len(fields))
         if literals not in indices:
             indices[literals] = len(groups)
             groups.append([])
@@ -259,9 +317,9 @@ def infer_record_wordings(
     if any(len(rows) < 3 or len(set(rows[:3])) != 3 for rows in groups):
         raise ValueError("Each wording needs two distinct records and a separate check.")
     orders = _unique_orders([rows[:2] for rows in groups], positions, adjacent_fields,
-                            tuple(fields), constraints, conditions, translations or {})
+                            fields, constraints, conditions, translations or {})
     forms = []
-    earlier = set()
+    earlier: set[tuple[str, ...]] = set()
     for literals, rows, order in zip(indices, groups, orders, strict=True):
         # With independently named values, quotes mark a boundary only.
         # Paired induction without inventories still preserves the notation.

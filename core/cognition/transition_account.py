@@ -18,7 +18,7 @@ from core.cognition.finite_trace_model import (
 from core.language.typography import quotation_spans
 
 if TYPE_CHECKING:
-    from core.learning.constrained_wording import RecordWordings
+    from core.learning.constrained_wording import ConditionalField, RecordWordings
     from core.learning.paired_wording import LearnedWording
 
     TrialReading = LearnedWording | RecordWordings
@@ -264,12 +264,9 @@ def _sentences(text: str, *, layout: bool = False) -> tuple[str, ...]:
     return tuple(sentences)
 
 
-def _logged_wording(
-    inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
-    outcomes: list[OutcomeInventoryObservation], *, continuous: bool, translations: dict[int, dict[str, str]],
-) -> RecordWordings:
-    from core.learning.constrained_wording import ConditionalField, infer_record_wordings
-
+def _log_domains(
+    inventories: list[ActionInventoryObservation], stopped: set[str],
+) -> tuple[dict[str, set[str]], set[tuple[str, str]]]:
     choices: dict[str, set[str]] = {}
     for inventory in inventories:
         state, actions = inventory.state, set(inventory.actions)
@@ -277,13 +274,14 @@ def _logged_wording(
             raise ValueError("The control inventories disagree.")
     legal = {(place, action) for place, actions in choices.items() for action in actions}
     fields = {"before": set(choices), "action": {action for _, action in legal}, "after": choices.keys() | stopped}
-    relations = {("before", "action"): legal}
-    links = (("after", "before"),) if continuous else ()
-    try:
-        return infer_record_wordings(fields, relations, records, adjacent_fields=links, translations=translations)
-    except ValueError:
-        if not outcomes:
-            raise
+    return fields, legal
+
+
+def _outcome_limits(
+    outcomes: list[OutcomeInventoryObservation], legal: set[tuple[str, str]],
+) -> ConditionalField:
+    from core.learning.constrained_wording import ConditionalField
+
     # A listed set can rule out an interpretation. A choice with no
     # outcome inventory gives no information about its target.
     cases: dict[tuple[str, ...], frozenset[str]] = {}
@@ -292,7 +290,24 @@ def _logged_wording(
         labels = frozenset(outcome.successors)
         if pair not in legal or cases.setdefault(pair, labels) != labels:
             raise ValueError("The outcome inventories disagree with each other or with the controls.")
-    guard = ConditionalField(("before", "action"), "after", cases)
+    return ConditionalField(("before", "action"), "after", cases)
+
+
+def _logged_wording(
+    inventories: list[ActionInventoryObservation], stopped: set[str], records: list[str],
+    outcomes: list[OutcomeInventoryObservation], *, continuous: bool, translations: dict[int, dict[str, str]],
+) -> RecordWordings:
+    from core.learning.constrained_wording import infer_record_wordings
+
+    fields, legal = _log_domains(inventories, stopped)
+    relations: dict[tuple[str, ...], set[tuple[str, str]]] = {("before", "action"): legal}
+    links = (("after", "before"),) if continuous else ()
+    try:
+        return infer_record_wordings(fields, relations, records, adjacent_fields=links, translations=translations)
+    except ValueError:
+        if not outcomes:
+            raise
+    guard = _outcome_limits(outcomes, legal)
     return infer_record_wordings(fields, relations, records, conditional_fields=(guard,),
                                  adjacent_fields=links, translations=translations)
 
@@ -306,30 +321,38 @@ class TranslationNeeded:
 
 
 def _read_trials(
-    sentences: tuple[str, ...], *, start: str, goal: str, earlier: TrialReading | None = None,
+    sentences: tuple[str, ...], *, start: str, goal: str, question_at: int, earlier: TrialReading | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
-    from core.learning.paired_wording import learn_wording
+    from core.learning.paired_wording import LearnedWording, learn_wording
 
     names = set()
-    observed = []
+    observed: list[TransitionObservation] = []
     stopped = set()
     inventories = []
     outcomes = []
-    examples = []
-    unknown = []
+    examples: list[tuple[tuple[str, ...], str]] = []
+    unknown: list[str] = []
     log = False
     continuous = False
+    anchor = None
+    anchor_index = -1
     separate: list[str] = []
     translations: dict[int, dict[str, str]] = {}
     explanation = ""
-    wording = None
-    for sentence in sentences:
+    wording: TrialReading | None = None
+    for position, sentence in enumerate(sentences):
         if header := _TRIAL_LOG.match(sentence):
             if log or observed or unknown or not sentence.endswith("."):
                 return None
             log = True
             continuous = bool(header["continuous"])
-            unknown.append(sentence[header.end():-1])
+            first = sentence[header.end():]
+            if continuous and (event := next((m for form in _ATTEMPT if (m := form.fullmatch(first))), None)):
+                anchor = {"before": _label(event["state"]), "action": _label(event["action"]),
+                          "after": _label(event["after"])}
+                anchor_index = position
+            else:
+                unknown.append(first[:-1])
         elif continuous and sentence.startswith(_SEPARATE) and sentence.endswith("."):
             separate.append(sentence[len(_SEPARATE):])
         elif log and (reference := _TRANSLATION.fullmatch(sentence)):
@@ -366,11 +389,14 @@ def _read_trials(
             observed.append(TransitionObservation(before=state, action=action, after=after))
             names.update((state, after))
         elif sentence.endswith("."):
-            if separate:
+            if separate or (anchor and (position != anchor_index + 1 + len(unknown)
+                                        or anchor_index < question_at <= position)):
                 return None
             unknown.append(sentence[:-1])
         else:
             return None
+    if anchor and not unknown:
+        return None
     if earlier is not None:
         # The earlier account provides syntax alone. Require an independent
         # local translation and at least one additional record to read.
@@ -404,7 +430,24 @@ def _read_trials(
     elif examples or unknown:
         controls = {item for reading in inventories for item in reading.actions}
         controls.update(trial.action for trial in observed)
-        if log:
+        if anchor:
+            from core.learning.constrained_wording import read_anchored_records
+
+            if observed or examples or translations:
+                return None
+            fields, legal = _log_domains(inventories, stopped)
+            if start not in fields["after"]:
+                return None
+            limits = (_outcome_limits(outcomes, legal),) if outcomes else ()
+            chain = read_anchored_records(fields, {("before", "action"): legal}, unknown, anchor=anchor,
+                                          link=("after", "before"), conditional_fields=limits)
+            observed.extend(TransitionObservation.model_validate(row) for row in chain)
+            unknown.clear()
+            order = ", ".join(role for role in chain[1] if role != "before")
+            explanation = (f"I read each short entry as {order}. I assumed the continuous run carried each "
+                           "result forward as the next starting state, beginning with the full trial. "
+                           "I inferred the order from two short entries and checked the rest separately. ")
+        elif log:
             # Later, fully worded answers to a gap are observations only.
             # They cannot participate in choosing the log's field order.
             if examples or start not in stopped | {item.state for item in inventories}:
@@ -468,6 +511,8 @@ def _read_trials(
             explanation = (f"I matched {len(aligned.matches)} records by their labels and checked the wording on "
                            "one held apart. This assumes the same wording reports the same kind of trial throughout. ")
         for phrase in unknown:
+            if wording is None:
+                return None
             trial = TransitionObservation.model_validate(wording.read(phrase))
             if trial.before not in names or trial.after not in names or trial.action not in controls:
                 return None
@@ -475,6 +520,8 @@ def _read_trials(
         for report in separate:
             attempt = next((one for form in _ATTEMPT if (one := form.fullmatch(report))), None)
             if attempt is None:
+                if wording is None:
+                    return None
                 trial = TransitionObservation.model_validate(wording.read(report[:-1]))
             else:
                 trial = TransitionObservation(before=_label(attempt["state"]), action=_label(attempt["action"]),
@@ -484,6 +531,8 @@ def _read_trials(
             names.add(trial.after)
             observed.append(trial)
         if not log:
+            if not isinstance(wording, LearnedWording):
+                return None
             order = ", ".join(role for _, role, _ in wording.bindings)
             explanation = f"The changing words give {order}, in that order. " + explanation
     if not observed:
@@ -566,7 +615,7 @@ def _read_account_sentences(
     try:
         return _read_trials(
             sentences[:index] + sentences[index + 1:],
-            start=_label(question["start"]), goal=_label(question["goal"]), earlier=earlier,
+            start=_label(question["start"]), goal=_label(question["goal"]), question_at=index, earlier=earlier,
         )
     except ValueError:
         return None
