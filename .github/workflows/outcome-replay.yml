@@ -9,6 +9,12 @@ on:
       - tools/check_worlds_inside_a_world.py
       - core/cognition/finite_outcome_memory.py
       - core/cognition/floor_policy_memory.py
+      - core/cognition/floor_execution.py
+      - core/cognition/floor_minimax.py
+      - core/cognition/floor_problem.py
+      - core/cognition/factored_floor_game.py
+      - tests/test_compound_floor_transport.py
+      - tests/test_factored_floor_game.py
       - core/cognition/finite_state_abstraction.py
       - core/cognition/finite_trace_acquisition.py
       - core/cognition/finite_trace_model.py
@@ -163,6 +169,16 @@ jobs:
             tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task \
             tests/test_observed_task_learning.py::test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world \
             tests/test_finite_outcome_memory.py::test_a_cheap_source_that_only_matches_shallowly_does_not_hide_an_exact_source
+      - name: Recheck the outcome and policy of transported proofs
+        shell: bash
+        run: |
+          export AURA_STATE_ROOT="$RUNNER_TEMP/compound-proof-state"
+          export AURA_LOG_DIR="$RUNNER_TEMP/compound-proof-logs"
+          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-compound.xml \
+            tests/test_compound_floor_transport.py \
+            tests/test_factored_floor_game.py::test_additive_rounds_are_discovered_from_the_payoff_term \
+            tests/test_factored_floor_game.py::test_component_reuse_is_bound_to_exact_domains_and_objectives \
+            tests/test_factored_floor_game.py::test_same_component_cannot_be_reused_after_a_new_interaction
       - name: Learn and check procedures from prose in a clean runtime
         shell: bash
         run: |
@@ -199,6 +215,7 @@ jobs:
             outcome-replay.json
             worlds-inside-a-world.json
             outcome-sqlite.xml
+            outcome-compound.xml
             outcome-prose.xml
             outcome-measurements.xml
             outcome-browser.xml

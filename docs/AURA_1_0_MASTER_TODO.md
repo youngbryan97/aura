@@ -306,12 +306,13 @@ sealed receipt and action names. Its receipt identifies the source
 proof and records the renaming. The verifier can still replay older
 receipts that solved the components separately.
 
-The [compound tests](../tests/test_floor_problem_runtime.py) compare
+The [compound tests](../tests/test_compound_floor_transport.py) compare
 the transported receipt with a separate solve, check that it takes
 less metered work and reject a changed action even after resealing.
 Changing an objective forces a separate proof. The reuse is within
 a compound request. Cross-request retention and interacting
-components remain open.
+components remain open. The Ubuntu replay workflow runs these proof
+checks without starting the app.
 
 ### December 24 questions with several outcomes
 
