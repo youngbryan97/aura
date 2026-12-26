@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 _FLOOR_ADDRESS = "program:floor/"
 _CALCULATION_ADDRESS = "program:exact-rational-calculation"
 _SPECIALIST_ADDRESS = "program:registered-specialist/"
+_RETAINED_FACT_SCHEMA = "aura.retained_fact_reading.v1"
 _PASSAGE_LIMIT = 9_000
 
 
@@ -160,6 +161,11 @@ class AnswerEvidence:
             return computed is not None and self == _arithmetic_answer(
                 question, computed.quote, supported=computed.verdict == SUPPORTED,
             )
+        if any(isinstance(reading.artifact, dict) and reading.artifact.get("schema") == _RETAINED_FACT_SCHEMA
+               for reading in self.readings):
+            return self == _answer_from_retained_fact(question) and all(
+                reading.supports(question) for reading in self.readings
+            )
         return all(reading.supports(question) for reading in self.readings)
 
     def _project_floor_answer(self) -> AnswerEvidence | None:
@@ -270,18 +276,19 @@ def answer_from_calculation(question: str) -> AnswerEvidence | None:
 def checked_answer(question: str) -> AnswerEvidence | None:
     """Read an exact computation or the deciding readings for the same retained claim."""
     from core.epistemics.epistemic_reach import check_arithmetic_claim
-    from core.epistemics.what_she_has_verified import (
-        REFUTED,
-        SUPPORTED,
-        VERIFIED,
-        her_verified_facts,
-    )
+    from core.epistemics.what_she_has_verified import SUPPORTED
 
     if (calculated := answer_from_calculation(question)) is not None:
         return calculated
     computation = check_arithmetic_claim(question)
     if computation is not None:
         return _arithmetic_answer(question, computation.evidence_excerpt, supported=computation.verdict == SUPPORTED)
+    return _answer_from_retained_fact(question)
+
+
+def _answer_from_retained_fact(question: str) -> AnswerEvidence | None:
+    """Rebuild a retained answer from today's deciding evidence without doing any work on the claim."""
+    from core.epistemics.what_she_has_verified import REFUTED, VERIFIED, her_verified_facts
 
     fact = her_verified_facts().get(question)
     if fact is None:
@@ -290,7 +297,8 @@ def checked_answer(question: str) -> AnswerEvidence | None:
     assessment = fact.assessment(today)
     if assessment.status not in (VERIFIED, REFUTED):
         return None
-    readings = tuple(Reading(a.url, a.source_digest, a.quote, a.read_at) for a in assessment.basis)
+    readings = tuple(Reading(a.url, a.source_digest, a.quote, a.read_at, artifact={"schema": _RETAINED_FACT_SCHEMA})
+                     for a in assessment.basis)
     result = "Independent sources support this claim." if assessment.status == VERIFIED else "Independent sources refute this claim."
     excerpts = " ".join(r.excerpt for r in readings if r.excerpt)
     claim_value = "holds" if assessment.status == VERIFIED else "refuted"

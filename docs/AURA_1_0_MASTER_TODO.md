@@ -12356,6 +12356,12 @@ needs her 27B free (her app down, or her app's own influence trials).
     order and defer two updates until the event loop yields. Separate
     processes writing one file are outside this check.
     [Concurrent fact checks](../tests/test_checked_fact_publication_order.py)
+    A new answer built from retained facts replays against that claim's
+    current deciding sources before it can be counted as checked again.
+    Changing the verdict, explanation, source list or excerpts fails
+    replay. A later credible contradiction leaves the original record
+    available and removes its authority to settle the claim.
+    [Retained answer replay](../tests/test_retained_fact_answer_receipt.py)
     Chat follow-ups take source passages from the latest delivered answer's verified receipt. A lookup from an
     interrupted turn or a different answer supplies no passages to that follow-up.
     Prepared recall is bound to the authenticated conversation and the exact delivered reply revision. When a
