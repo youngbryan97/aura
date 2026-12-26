@@ -12,7 +12,7 @@ from typing import Any
 
 from core.language import what_a_word_names as wordnet
 
-__all__ = ["picks_an_answer", "names_a_part_of"]
+__all__ = ["is_the_copy_asked_for", "names_a_part_of", "picks_an_answer"]
 
 #: These ask for an account of something, and a name is none.
 _FOR_AN_ACCOUNT = frozenset({"how", "why"})
@@ -23,6 +23,8 @@ _LEADS_UP_TO = frozenset({":", ",", ";", "-", "\u2013", "\u2014"})
 #: What is done to a text that leaves a piece of it for an answer, each as a verb and which of its senses, the most often met first: it is
 #: changed, put right, cut, taken from, written again, said again, or something in it is chosen or found.
 _DONE_TO_A_TEXT = (("change", 0), ("change", 1), ("cut", 0), ("remove", 0), ("write", 1), ("repeat", 0), ("choose", 0), ("find", 0))
+#: The same for giving words again as they stand.
+_GIVEN_AGAIN = (("copy", 0), ("repeat", 0))
 _POINT_BACK = frozenset({"it", "this", "that", "these", "those", "them"})
 
 
@@ -151,6 +153,28 @@ def names_a_part_of(request: str, reply: str) -> bool:
     return len(named) < len(_said(document)) and any(True for _ in _where_it_stands(document, named))
 
 
+def is_the_copy_asked_for(request: str, reply: str) -> bool:
+    """Whether ``request`` orders words copied or said again, and ``reply`` is words of it as they stand there, one after the other: "The dog
+    barked at" to "The dog barked at the cat. Copy the first four words." Not one of them is new, and a copy ends where it was told to end.
+
+    LIVE 24 and 25 December 2026: told to copy a stretch of the request, her copy was refused as nothing new and then taken for a reply cut off."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    document, answer = parse(request), parse(reply)
+    if document is None or answer is None or not (copied := [word.lower_ for word in _said(answer)]):
+        return False
+    own: set[int] = set()  # the order itself, which is not what it is to be done to
+    for order in (document[at] for at in requested_predicates(document)):
+        if any(wordnet.an_act_of(str(order.lemma_).lower(), usually=True, most=3, **{act: sense}) is True for act, sense in _GIVEN_AGAIN) and any(
+                word.pos_ == "NOUN" and wordnet.can_name_a_text(word.lemma_.lower()) is True for word in order.subtree):
+            ends = next((word.i for word in document[order.i:order.sent.end] if word.text == ":" or word.is_quote), order.sent.end)
+            own.update(range(order.sent.start, ends))
+    words = [word for word in document if not (word.is_punct or word.is_space)]
+    return bool(own) and any(words[at].i not in own and [one.lower_ for one in words[at:at + len(copied)]] == copied
+                             for at in range(len(words) - len(copied) + 1))
+
+
 def picks_an_answer(request: str, reply: str) -> bool:
     """Whether ``reply`` names one of the things ``request`` offers or tells of, in answer to it. False while the grammar is loading."""
     from core.language.english_grammar import parse
@@ -177,4 +201,5 @@ def picks_an_answer(request: str, reply: str) -> bool:
         thing = next((one for one in span.root.children if one.dep_ == "pobj"), span.root)
         if openly and thing.pos_ in ("NOUN", "PROPN", "NUM") and thing.lemma_.lower() not in in_question:
             return True
-    return _is_out_of_the_text(document, named, orders, asking) or _is_the_text_made_over(document, named, orders, asking)
+    return (_is_out_of_the_text(document, named, orders, asking) or _is_the_text_made_over(document, named, orders, asking)
+            or is_the_copy_asked_for(request, reply))

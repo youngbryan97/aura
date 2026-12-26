@@ -117,3 +117,37 @@ async def test_an_answer_she_gives_again_stands(monkeypatch, request_, first, ag
     assert (reply == again) is stands
     assert (REFUSED not in assess_user_facing_reply(request_, again).reasons) is stands, "the later checks of this turn read it the same way"
     assert REFUSED in assess_user_facing_reply("Which of copper and wood did you mean by it?", "Did you mean.").reasons
+
+
+HARBOUR = "The harbour lights are lit at dusk by the old keeper. Some boats come home after the tide has turned. "
+
+
+@pytest.mark.parametrize("request_, reply", [
+    (HARBOUR + "Copy the first four words of the text.", "The harbour lights are"),
+    (HARBOUR + "Copy the words from the second to the tenth.", "harbour lights are lit at dusk by the old"),
+    # Out of the end of one sentence and the beginning of the next.
+    (HARBOUR + "Copy the stretch of words that lies between the eighth and the twelfth, the words are counted from one.", "the old keeper. Some boats"),
+    (HARBOUR + "Copy the second sentence.", "Some boats come home after the tide has turned."),
+    ("Repeat this sentence: The ferry leaves at noon.", "The ferry leaves at noon."),
+    ("Copy the first five words of \"The gulls follow the boats in\".", "The gulls follow the boats"),
+])
+def test_a_copy_that_was_asked_for_is_the_answer_and_ends_where_it_was_told_to(request_, reply):
+    """LIVE 24 and 25 December 2026: her copy was refused as nothing new, then taken for a reply that was cut off."""
+    assert assess_user_facing_reply(request_, reply, generation_stop_reason="eos").reasons == ()
+
+
+@pytest.mark.parametrize("request_, reply", [
+    (HARBOUR + "Copy the first four words of the text.", "Copy the first four words of the text."),  # the order handed back
+    (HARBOUR + "Copy the first four words of the text.", "The boats are home"),  # her own words for it
+    (HARBOUR + "Explain what the keeper does.", "The harbour lights are"),  # nothing is to be copied
+    (HARBOUR + "Copy the keeper and light a lamp.", "Some boats come home."),
+])
+def test_what_is_no_copy_or_was_not_to_be_one_is_judged_as_before(request_, reply):
+    from core.language.picks_an_answer import is_the_copy_asked_for
+
+    assert not is_the_copy_asked_for(request_, reply)
+
+
+def test_a_copy_cut_from_outside_is_still_cut():
+    reasons = assess_user_facing_reply(HARBOUR + "Copy the first ten words of the text.", "The harbour lights are lit at dusk by the", generation_stop_reason="max_tokens").reasons
+    assert "truncated_tail" in reasons

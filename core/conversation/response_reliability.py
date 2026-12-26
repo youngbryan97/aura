@@ -50,7 +50,7 @@ from core.brain.llm.latent_cortex.output_quality import (
     evaluate_facet_coverage,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.conversation.a_piece_asked_for import said_beside_the_piece
-from core.conversation.adds_no_answer import gives_no_answer_of_its_own
+from core.conversation.adds_no_answer import ends_where_it_was_told_to, gives_no_answer_of_its_own
 from core.conversation.arithmetic_check import (
     ARITHMETIC_NUMBER_RE,
     arithmetic_answer_matches,
@@ -6646,7 +6646,7 @@ def _model_text_integrity_reasons(
         reasons.append("verbatim_statement_repeat")
     if internal_task_reason := _internal_task_surface_reason(raw, prompt):
         reasons.append(internal_task_reason)
-    if _has_truncated_tail(raw, generation_stop_reason=generation_stop_reason):
+    if _has_truncated_tail(raw, generation_stop_reason=generation_stop_reason) and not ends_where_it_was_told_to(prompt, raw, generation_stop_reason):
         reasons.append("truncated_tail")
     if is_status_check_turn(prompt) and _VAGUE_STATUS_DERAILMENT_RE.search(raw):
         reasons.append("vague_status_derailment")
