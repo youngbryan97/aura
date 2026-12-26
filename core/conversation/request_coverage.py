@@ -1071,7 +1071,10 @@ def _minimum_quantity_is_covered(segment: Any, body: Any) -> bool | None:
     This does not infer that mentioning a plural noun satisfies a cardinality.
     Domain readers can supply exact structured counts; graph edges are the first
     such reader because their endpoint/weight syntax is independently parsable.
-    ``None`` means no minimum quantity was requested.
+    ``None`` means no minimum quantity was requested, or one of things that
+    nothing here can count. Until 25 December 2026 those were told short: a
+    whole reply was asked four more times for ten words of a kind, because
+    nowhere did it say that it held ten.
     """
 
     request = _MINIMUM_QUANTITY_RE.search(str(segment or ""))
@@ -1079,7 +1082,7 @@ def _minimum_quantity_is_covered(segment: Any, body: Any) -> bool | None:
         return None
     minimum = _count_value(request.group("count"))
     if minimum is None:
-        return False
+        return None
     if _addresses_measured_minimum(request, minimum, str(body or "")):
         return True
     label_tokens = coverage_tokens(request.group("label"))
@@ -1100,7 +1103,15 @@ def _minimum_quantity_is_covered(segment: Any, body: Any) -> bool | None:
     if "edge" in label_tokens or "edges" in str(request.group("label")).lower():
         unique_edges = {match.group(0).casefold() for match in _GRAPH_EDGE_RE.finditer(text)}
         return len(unique_edges) >= minimum
-    return False
+    return False if _is_a_measure(request.group("label")) else None
+
+
+def _is_a_measure(label: str) -> bool:
+    """Whether what a number is asked of is a unit, whose amounts can be read in a reply."""
+    try:
+        return not _measured_quantity(1, label.split()[0]).dimension.dimensionless
+    except ValueError:
+        return False
 
 
 def _strong_segment_obligations_are_covered(segment: Any, body: Any) -> bool:

@@ -144,3 +144,25 @@ def test_a_corrected_reply_that_went_on_is_one_answer_of_hers(pieces, correction
                     "foreground_model_generation_transaction_count": answers, "foreground_model_generation_transaction_id": "one-turn",
                     "completion_retry_count": pieces, "repair_retry_attempt_count": corrections, "response_path": "cognitive_engine_repair_retry"})
     assert contract["single_owner_model_generation_proven"] is whose
+
+
+@pytest.mark.asyncio
+async def test_words_that_were_set_aside_leave_the_record_of_the_reply_that_stands(monkeypatch):
+    """25 December 2026, e387d3919: a reply she had ended went out marked as cut for room, which was so of a try at a part of it that was
+    not joined on. She was asked for that part four times, and each was set aside."""
+    whole = "The walk goes past the mill, where the path turns left. It ends at the ferry."
+    engine = _Writes([whole] + ["Past the mill the path turns left, and then it goes on and"] * 4, ["eos"] + ["max_tokens"] * 4)
+    patch_chat_lane(monkeypatch, "_merge_obligation_completion", lambda reply, _words, _part: str(reply))
+    reply, trace = await _asked(monkeypatch, engine, "Describe the walk past the mill. What does the timetable say about the last bus? Which coat is best?")
+    assert reply == whole
+    assert len(engine.contexts) == 2, "a part whose words were set aside is not asked for again"
+    assert trace["live_mind_surface_control_receipt"]["generation_stop_reason"] == "eos"
+    assert trace["completion_retry_count"] == 1 and trace["completion_incumbent_preserved"] is True
+
+
+@pytest.mark.asyncio
+async def test_words_that_were_joined_on_bring_their_record(monkeypatch):
+    whole = "The walk goes past the mill, where the path turns left."
+    engine = _Writes([whole, "The timetable says the last bus leaves at ten, and the coat to take is the"] + ["The timetable says"] * 4, ["eos"] + ["max_tokens"] * 5)
+    _reply, trace = await _asked(monkeypatch, engine, "Describe the walk past the mill. What does the timetable say about the last bus?")
+    assert trace["live_mind_surface_control_receipt"]["generation_stop_reason"] == "max_tokens"

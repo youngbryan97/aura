@@ -4057,8 +4057,10 @@ async def _run_cognitive_engine_chat_turn(
         # supersede the semantic state of the complete merged answer. A model
         # can satisfy the final outstanding obligation on the same token that
         # exhausts a deadline. Conversely, a clean EOS cannot rescue a merged
-        # answer that still omits a requested part.
-        ran_out_of_room = completion_only_retry and stopped_for_room(retry_stop_reason)
+        # answer that still omits a requested part. Words written for a part and
+        # not joined on say nothing of the reply: not its end, nor its record.
+        set_aside = targeted_obligation_retry and retry_text.strip() == str(rejected_reply or "").strip()
+        ran_out_of_room = completion_only_retry and not set_aside and stopped_for_room(retry_stop_reason)
         retry_still_incomplete = bool(
             ran_out_of_room
             or retry_requires_repair
@@ -4067,13 +4069,11 @@ async def _run_cognitive_engine_chat_turn(
         if completion_only_retry:
             if turn_trace is not None:
                 turn_trace["completion_retry_count"] = int(turn_trace.get("completion_retry_count") or 0) + 1
-            _adopt_generation_metadata(
-                retry_metadata,
-                source_label="desktop_chat_completion_live_mind_controls",
-                adopt_response_path=False,
-                inherit_turn_context=False,
-                count_foreground_generation=False,
-            )
+            if not set_aside:
+                _adopt_generation_metadata(
+                    retry_metadata, source_label="desktop_chat_completion_live_mind_controls",
+                    adopt_response_path=False, inherit_turn_context=False, count_foreground_generation=False,
+                )
         if retry_still_incomplete:
             if ran_out_of_room and goes_on(rejected_reply, retry_text, completion_attempt + went_on + 1):
                 return await _attempt_repair_retry(
@@ -4088,12 +4088,10 @@ async def _run_cognitive_engine_chat_turn(
             physical_failure = _reply_has_physical_completion_failure(
                 (*retry_failure_reasons, *retry_assessment.blocking_reasons)
             )
-            if completion_attempt + 1 < continuation_attempt_budget and (
+            if completion_attempt + 1 < continuation_attempt_budget and not set_aside and (
                 made_progress or (remaining and not physical_failure)
             ):
-                next_obligation = (
-                    remaining[0] if remaining and not physical_failure else None
-                )
+                next_obligation = remaining[0] if remaining and not physical_failure else None
                 next_reasons = (
                     ("unanswered_question_part",)
                     if next_obligation is not None

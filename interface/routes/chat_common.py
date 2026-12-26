@@ -399,10 +399,12 @@ def _merge_obligation_completion(
         return merge_numbered_answer_section(head, label, tail)
     if not head:
         return tail
-    # Two replies written apart are not one reply. Where the first answers the part by what it means, it is the reply.
+    # Two replies written apart are not one reply. Where the first answers the part by what it means, it is the reply,
+    # unless the part names something that can be looked for and is not there.
     from core.conversation.left_unanswered import left_out
+    from core.conversation.request_coverage import _strong_segment_obligations_are_covered
 
-    if left_out(obligation.segment, head) is False:
+    if left_out(obligation.segment, head) is False and _strong_segment_obligations_are_covered(obligation.segment, head):
         return head
     return f"{head}\n\n{tail}"
 

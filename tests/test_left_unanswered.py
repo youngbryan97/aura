@@ -84,3 +84,44 @@ def test_a_worker_is_not_made_to_load_an_encoder_to_judge_by():
 
     assert "vectors_if_ready" in inspect.getsource(left_unanswered._vectors)
     assert "acquire_shared_embedding_engine" not in inspect.getsource(left_unanswered)
+
+
+#: A request of two parts, one of them for a number of things that nothing here can count.
+COUNTED = "Did you enjoy playing it? Then name at least eight one-word river colours."
+
+
+def test_a_number_of_things_nobody_can_count_is_not_told_short(by_meaning):
+    """25 December 2026: a whole reply was asked four more times for ten words of a kind, for it never said that it held ten."""
+    from core.conversation.request_coverage import _minimum_quantity_is_covered
+
+    held = "Yeah, more than I expected. The river ran grey, jade, umber, slate, amber, teal, rust and pearl: every one of its colours."
+    shape = analyze_prompt_shape(COUNTED)
+    assert len(shape.question_segments) == 2 and shape.requires_single_reply_coverage
+    assert _minimum_quantity_is_covered(shape.question_segments[1], held) is None
+    assert unanswered_question_parts(held, shape) == []
+    assert unanswered_question_parts("Yeah, more than I expected.", shape) == [shape.question_segments[1]], "one that is not there is still missed"
+
+
+@pytest.mark.parametrize(("asked", "said", "covered"), [
+    ("a graph with at least four weighted edges", "Take A-B: 1, B-C: 2.", False),
+    ("a graph with at least four weighted edges", "Take A-B: 1, B-C: 2, C-D: 3, A-D: 9.", True),
+    ("leave at least 9 metres of rope", "Leave some rope.", False),
+    ("name at least three harbours", "Here are three harbours: Dover, Oban and Whitby.", True),
+    ("name at least three harbours", "Dover, Oban and Whitby.", None),
+    ("name the harbours", "Dover.", None),
+])
+def test_what_can_be_counted_still_is(asked, said, covered):
+    from core.conversation.request_coverage import _minimum_quantity_is_covered
+
+    assert _minimum_quantity_is_covered(asked, said) is covered
+
+
+def test_words_for_a_part_that_can_be_seen_to_be_missing_are_joined_on(monkeypatch):
+    """The encoder finds the talk of edges near enough to the part, and two edges are still not four."""
+    from interface.routes.chat_common import _merge_obligation_completion, _UserSurfaceObligation
+
+    monkeypatch.setattr(left_unanswered, "left_out", lambda *_args, **_kwargs: False)
+    part = _UserSurfaceObligation(segment_index=1, segment="give a graph with at least four weighted edges", numbered_label=None)
+    two, four = "Take the edges A-B: 1, B-C: 2.", "A-B: 1, B-C: 2, C-D: 3, A-D: 9."
+    assert _merge_obligation_completion(two, four, part) == f"{two}\n\n{four}"
+    assert _merge_obligation_completion(f"Take the edges {four}", four, part) == f"Take the edges {four}"
