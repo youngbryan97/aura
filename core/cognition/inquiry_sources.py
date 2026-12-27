@@ -1234,6 +1234,13 @@ def _default_inquiry(
     if not identity or contract.qualified_source_identity != identity:
         return None, ""
     topic = _instruction_topic(request, observations)
+    if not topic and identity == "public_web":
+        from core.language.action_authority import action_source
+        from core.language.stated_window import public_edition
+
+        edition = public_edition(request, question=True)
+        if edition and action_source(request).allows(0, len(request)):
+            topic = edition[0]
     if not topic:
         return None, ""
     sources = {source for source in registered_inquiry_sources(owner)

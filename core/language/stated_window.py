@@ -143,6 +143,36 @@ def describe_window(seconds: float | None) -> str:
 DEFAULT_RECENT_WINDOW_DAYS = 7
 
 
+# An elliptical request for a public edition can omit the search verb.
+# Restrict the implicit network read to a whole question with a closed
+# subject. A free complement might name a private project or a person.
+_EDITION = re.compile(
+    r"(?:(?:any|is there any|are there any|what are|what(?: is|['’]s)(?: in)?) +)?"
+    r"(?P<edition>(?:the +)?"
+    r"(?:(?P<before>today['’]s|latest|recent|newest) +)?"
+    r"(?:(?:top|world|international|national|science|business|sports|technology) +){0,2}"
+    r"(?:headlines|news)(?: +(?P<after>today))?)", re.IGNORECASE | re.ASCII,
+)
+
+
+def public_edition(text: str, *, question: bool) -> tuple[str, int] | None:
+    """Return the original edition phrase and the publication window it names."""
+    if not isinstance(text, str) or len(text) > 180:
+        return None
+    phrase = text.strip()
+    if question:
+        if not phrase.endswith("?"):
+            return None
+        phrase = phrase[:-1].rstrip()
+    match = _EDITION.fullmatch(phrase)
+    if not match or not (match["before"] or match["after"]):
+        return None
+    if match["after"] and match["before"]:
+        return None
+    today = bool(match["after"]) or (match["before"] or "").casefold().startswith("today")
+    return match["edition"], 1 if today else DEFAULT_RECENT_WINDOW_DAYS
+
+
 def requests_recent_subject(topic: str) -> bool:
     """Identify a recency qualifier on the requested subject itself."""
     from core.language.english_grammar import parse

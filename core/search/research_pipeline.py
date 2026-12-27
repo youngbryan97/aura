@@ -26,6 +26,7 @@ from core.runtime.lockdep import checked_lock
 from core.runtime.network_gateway import get_network_gateway
 from core.runtime.state_ownership import state_root
 from core.search.how_near import nothing_about
+from core.search.inquiry_evidence import observed_inquiry_entries
 from core.search.page_text import observed_page_passages
 from core.search.publication_listings import PublicationListings
 from core.search.recent_pages import ddg_within, ddgs_timelimit, recency_key
@@ -359,6 +360,9 @@ class SearchPage:
     listed_on: str = ""
     publisher_date: str = ""
 
+    def inquiry_document(self) -> dict[str, Any]:
+        return {**self.observed_document(), "url": self.resolved_url or self.url, "text": self.text[:600]}
+
     def observed_document(self) -> dict[str, Any]:
         """Describe the full reading even when a consumer keeps only an excerpt."""
         return {
@@ -579,6 +583,11 @@ class ResearchSearchPipeline:
         admitted_queries = [cleaned_query]
         source_reading = query_requires_source_reading(cleaned_query)
         candidate_count = num_results if evidence_only and source_reading else max(num_results, 5)
+        dated_read = bool(recent_days and evidence_only and ctx.get("read_result_pages") is True)
+        if dated_read:
+            # A requested result count is a count of qualifying articles.
+            # Leave room for unavailable pages, indexes and undated hits.
+            candidate_count = max(candidate_count, 5)
         if deep and not evidence_only:
             candidate_count = self.MAX_PAGES
         stage_started = time.perf_counter()
@@ -615,9 +624,10 @@ class ResearchSearchPipeline:
         current = _query_is_current(query)
         budget_ended = False
         deadline = asyncio.get_running_loop().time() + self.PAGE_READ_BUDGET_S
-        while len(opened) < wanted_pages:
+        obtained = 0
+        while obtained < wanted_pages:
             first = len(attempted)
-            group = hits[first:first + wanted_pages - len(opened)]
+            group = hits[first:first + wanted_pages - obtained]
             if not group:
                 break
             attempted.extend(group)
@@ -648,6 +658,14 @@ class ResearchSearchPipeline:
                 opened.setdefault(page.resolved_url or page.url, page)
             if budget_ended:
                 break
+            obtained = len(opened)
+            if dated_read:
+                # Apply the same document and publisher checks as delivery.
+                # Retain collection pages for resolving their article links.
+                obtained = len(observed_inquiry_entries(
+                    {"observed_documents": [page.inquiry_document() for page in opened.values()]},
+                    "public_web", wanted_pages, publication_days=recent_days,
+                ))
         pages = list(opened.values())
 
         # Record what is in hand BEFORE the summary is attempted.
@@ -728,10 +746,7 @@ class ResearchSearchPipeline:
             "content": "\n\n".join(item["text"] for item in synthesized["evidence"][:3]),
         }
         if ctx.get("read_result_pages") is True:
-            result["observed_documents"] = [
-                {**page.observed_document(), "url": page.resolved_url or page.url, "text": page.text[:600]}
-                for page in pages
-            ]
+            result["observed_documents"] = [page.inquiry_document() for page in pages]
         result["result"] = result["answer"] or result["content"] or self._format_hits(hits[:num_results])
         result["message"] = self._format_message(cleaned_query, result)
         timing_ms["total"] = round(

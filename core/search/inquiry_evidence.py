@@ -46,6 +46,18 @@ def _web_address(value: Any) -> tuple[str, str] | None:
     return None
 
 
+def within_publication_window(value: str, days: int, now: datetime) -> bool:
+    """For today's edition use the host calendar, even across a change of UTC offset."""
+    if days != 1:
+        return publication_is_recent(value, days=days, now=now)
+    try:
+        published = datetime.fromisoformat(value)
+        return (published.utcoffset() is not None and published <= now
+                and published.astimezone().date() == now.astimezone().date())
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
 def observed_inquiry_entries(
     result: Mapping[str, Any], identity: str, limit: int, collection: str = "", *, require_read_pages: bool = False,
     publication_days: int = 0, observed_at: datetime | None = None,
@@ -60,7 +72,7 @@ def observed_inquiry_entries(
     if publication_days and identity == "public_web":
         now = observed_at or datetime.now(UTC)
         rows = [row for row in rows if not row.get("publication_collection")
-                and publication_is_recent(row.get("publisher_date", ""), days=publication_days, now=now)]
+                and within_publication_window(row.get("publisher_date", ""), publication_days, now)]
         rows.sort(key=lambda row: datetime.fromisoformat(row["publisher_date"]), reverse=True)
     found: dict[tuple[str, str | int], InquiryEntry] = {}
     for row in rows:

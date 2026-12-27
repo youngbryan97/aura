@@ -44,13 +44,18 @@ def inquiry_query_field(registration: Any, annotation: str) -> tuple[str, str] |
 
 
 def inquiry_publication_days(registration: Any, identity: str, arguments: Mapping[str, Any]) -> int:
-    from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS, requests_recent_subject
+    from core.language.stated_window import DEFAULT_RECENT_WINDOW_DAYS, public_edition, requests_recent_subject
 
     if identity != "public_web":
         return 0
     for annotation in ("auraInquirySource", "auraOptionalInquirySource"):
         query = inquiry_query_field(registration, annotation)
-        if query is not None and query[1] == identity and requests_recent_subject(arguments.get(query[0], "")):
+        if query is None or query[1] != identity:
+            continue
+        topic = arguments.get(query[0], "")
+        if edition := public_edition(topic, question=False):
+            return edition[1]
+        if requests_recent_subject(topic):
             return DEFAULT_RECENT_WINDOW_DAYS
     return 0
 

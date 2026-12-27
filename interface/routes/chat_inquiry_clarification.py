@@ -635,11 +635,17 @@ async def execute_bound_inquiry(
     complete = observation.complete and not truncated
     if requested is not None and not observation.complete:
         heading = f"{heading} · {len(entries)} of {requested} requested entries found"
-    if days:
+    if days == 1:
+        heading += " · published today, newest observed first"
+    elif days:
         heading += f" · publisher-dated within the past {days} days, newest observed first"
-    text = "\n\n".join([heading, *displayed]) if entries or requested is not None else (
-        f"No publication in the past {days} days could be verified." if days else "The requested source returned no usable entries."
-    )
+    if entries or requested is not None:
+        text = "\n\n".join([heading, *displayed])
+    elif days:
+        period = "today" if days == 1 else f"in the past {days} days"
+        text = f"No publication {period} could be verified."
+    else:
+        text = "The requested source returned no usable entries."
     if truncated:
         text += "\n\nSome observed entries exceed the display budget."
     status = "bound_inquiry_observed" if complete else "bound_inquiry_partial"
