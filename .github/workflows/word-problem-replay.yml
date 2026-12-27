@@ -10,6 +10,8 @@ on:
       - core/cognition/polynomial_explanation.py
       - core/cognition/floor_polynomial.py
       - core/reasoning/polynomial_consequence.py
+      - core/reasoning/defined_quotient.py
+      - tests/test_defined_quotient.py
       - core/reasoning/arithmetic_on_the_floor.py
       - tests/test_polynomial_consequence.py
       - core/cognition/stated_inequalities.py
@@ -61,7 +63,7 @@ jobs:
             --junitxml=word-problem-replay.xml \
             tests/test_stated_quantities.py tests/test_stated_inequalities.py tests/test_stated_routes.py \
             tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
-            tests/test_polynomial_consequence.py \
+            tests/test_polynomial_consequence.py tests/test_defined_quotient.py \
             tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py
       - uses: actions/upload-artifact@v4
         if: always()

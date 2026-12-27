@@ -38,6 +38,18 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 defined ratios
+
+For a quotient of polynomial expressions, the solver first checks that
+multiplying the denominator by a fresh variable and setting that product
+to zero forces the variable to be zero. A vanishing denominator would
+allow the variable to equal one. The second calculation sets the product
+equal to the numerator and proves the value. Both checks require a
+solution and a replayable polynomial identity. This covers some written
+ratios, grouped expressions and typeset fractions with one division.
+[Independent finite choices and proof replay](../tests/test_defined_quotient.py)
+include cases where cancellation would hide a division by zero.
+
 ### December 27 follow-up questions about the same premises
 
 A new expression can reuse the equations the speaker supplied. A new

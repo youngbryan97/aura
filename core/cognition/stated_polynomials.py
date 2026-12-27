@@ -17,6 +17,7 @@ from core.cognition.polynomial_explanation import explain_identity
 from core.cognition.stated_quantities import _at_surface, _expression, _number
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter
 from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
+from core.reasoning.defined_quotient import prove_quotient_value, quotient_system
 from core.reasoning.polynomial_consequence import Polynomial, prove_polynomial_value
 
 _CLAUSE = re.compile(r"(?:[^\n.!?;]|\.(?=\d))+[.!?;]?")
@@ -86,6 +87,8 @@ class _Chart:
         out = []
         prev = ""
         for token in _SYMBOL.findall(written):
+            if prev == "^" and (not token.isdigit() or not 1 <= int(token) <= 8):
+                raise ValueError("unbound or unsupported exponent")
             if token.isdigit() and len(token) > 10:
                 raise ValueError("literal too long")
             if prev.isalpha() and token.isalpha() and not typeset:
@@ -214,6 +217,47 @@ def _record(row: Polynomial) -> list[list[Any]]:
     return [[list(p), c] for p, c in sorted(row.items())]
 
 
+def _ratio(phrase: str) -> tuple[str, str] | None:
+    """Read one quotient only where both operand boundaries are explicit."""
+    if match := re.fullmatch(r"(?:the )?ratio of (.+?) to (.+)", phrase, re.I):
+        return match[1], match[2]
+    math = phrase.startswith("$") and phrase.endswith("$") and phrase.count("$") == 2
+    raw = phrase[1:-1].strip() if math else phrase
+    if math and (fraction := re.fullmatch(r"\\(?:d|t)?frac\{((?:[^{}]|\{\d+\})+)\}\{((?:[^{}]|\{\d+\})+)\}", raw)):
+        return f"$ {fraction[1]} $", f"$ {fraction[2]} $"
+    if raw.count("/") != 1 or not re.search("[a-zA-Z]", raw):
+        return None
+    left, right = (part.strip() for part in raw.split("/"))
+    for operand in (left, right):
+        if not (re.fullmatch(r"(?:[a-zA-Z](?:\^[1-8])?|\d+)", operand) or
+                operand.startswith("(") and operand.endswith(")") and _at_surface(operand) == {0}):
+            return None
+    return (f"$ {left} $", f"$ {right} $") if math else (left, right)
+
+
+def _quotient_reading(chart: _Chart, span: tuple[int, int], premises: tuple[Polynomial, ...],
+                      target: Polynomial, divisor: int, bottom: frozenset[_Term],
+                      certificate: dict[str, Any]) -> PolynomialReading | None:
+    denominator, scale = chart.normalize(bottom)
+    upper = {p: c * scale for p, c in target.items()}
+    lower = {p: c * divisor for p, c in denominator.items()}
+    width = len(chart.labels)
+    proof = prove_quotient_value(premises, upper, lower, width)
+    if proof is None:
+        return None
+    base, kernel, equation, coordinate = quotient_system(premises, upper, lower, width)
+    auxiliary = next(name for name in ("z", "t", "u", "v", "w", "k", "j", "b", "c", "d") if name not in chart.labels)
+    labels = (*chart.labels, auxiliary)
+    defined = explain_identity(labels, (*base, kernel), coordinate, 1, proof.defined)
+    value = explain_identity(labels, (*base, equation), coordinate, 1, proof.result)
+    how = (f"First, suppose the denominator times {auxiliary} is zero. The equations force {auxiliary} to be zero. "
+           f"If the denominator could vanish, {auxiliary} could instead be 1. " + defined +
+           f"\n\nNow set the product equal to the numerator. Then {auxiliary} is the requested ratio. " + value)
+    certificate.update(denominator=_record(denominator), denominator_divisor=scale,
+                       defined=proof.defined.as_dict(), quotient=proof.result.as_dict())
+    return PolynomialReading(((span, str(proof.result.value)),), how, certificate)
+
+
 def _clauses(text: str) -> list[tuple[str, tuple[int, int]]]:
     """Split coordinated relations only between complete predicates."""
     result = []
@@ -225,6 +269,8 @@ def _clauses(text: str) -> list[tuple[str, tuple[int, int]]]:
         raw = clause[0]
         words = raw.strip().rstrip(".!?;")
         if not words:
+            if raw.strip():
+                raise ValueError("unattached punctuation")
             continue
         start = clause.start() + len(raw) - len(raw.lstrip())
         intro = _INTRO.match(words)
@@ -252,6 +298,7 @@ def asked_about_polynomials(text: str) -> PolynomialReading | None:
         return None
     statements, spans = [], []
     query = None
+    bottom = None
     try:
         clauses = _clauses(text)
         if not 2 <= len(clauses) <= 17 or sum(bool(_REQUEST.fullmatch(words)) for words, _ in clauses) != 1:
@@ -259,7 +306,11 @@ def asked_about_polynomials(text: str) -> PolynomialReading | None:
         chart = _Chart()
         for words, span in clauses:
             if ask := _REQUEST.fullmatch(words):
-                query = span, chart.read(ask[1])
+                if ratio := _ratio(ask[1]):
+                    query = span, chart.read(ratio[0])
+                    bottom = chart.read(ratio[1])
+                else:
+                    query = span, chart.read(ask[1])
             else:
                 statements.append(chart.equation(words))
                 spans.append(span)
@@ -269,20 +320,23 @@ def asked_about_polynomials(text: str) -> PolynomialReading | None:
         target, divisor = chart.normalize(query[1])
         if not target or not chart.labels:
             return None
-        if all(sum(p) <= 1 for row in (*premises, target) for p in row) and "=" not in text:
+        if bottom is None and all(sum(p) <= 1 for row in (*premises, target) for p in row) and "=" not in text:
             return None
         if any(not any(p[i] for row in premises for p in row) for i in range(len(chart.labels))):
             return None
+        certificate = {
+            "variables": list(chart.labels), "premise_spans": [list(pair) for pair in spans],
+            "equations": [_record(row) for row in premises], "target": _record(target),
+            "divisor": divisor,
+        }
+        if bottom is not None:
+            return _quotient_reading(chart, query[0], premises, target, divisor, bottom, certificate)
         proof = prove_polynomial_value(premises, target, len(chart.labels))
     except (ValueError, ArithmeticError, FloorResourceLimit, OutOfFuel, Stuck, RecursionError):
         return None
     if proof is None:
         return None
-    certificate = {
-        "variables": list(chart.labels), "premise_spans": [list(pair) for pair in spans],
-        "equations": [_record(row) for row in premises], "target": _record(target),
-        "divisor": divisor, **proof.as_dict(),
-    }
+    certificate.update(proof.as_dict())
     return PolynomialReading(
         ((query[0], str(proof.value / divisor)),),
         explain_identity(tuple(chart.labels), premises, target, divisor, proof),
