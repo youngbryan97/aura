@@ -9,7 +9,14 @@ from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from typing import Any
 
-from core.agency.calculation_values import calculation_input, calculation_port, calculation_type, checked_value
+from core.agency.calculation_values import (
+    CalculationOutput,
+    calculation_input,
+    calculation_output_names,
+    calculation_port,
+    calculation_type,
+    checked_value,
+)
 from core.cognition.described_operation import _NEXT, _intent, _role_phrase, registered_description_contract
 from core.cognition.invoking_herself import _the_class, _validated_skill_arguments, result_form_of
 from core.cognition.operation_requests import (
@@ -37,7 +44,7 @@ class LinkedReading(OperationReading):
     """The raw result of a step is never reparsed as a request."""
 
     inputs: tuple[tuple[str, int, str], ...]
-    output: str
+    output: CalculationOutput
     identity: str
     resolved_identity: str = ""
     requested_ordinal: int | None = None
@@ -155,7 +162,7 @@ def _documented_request(
 
 def _bind_links(
     registration: Any, roles: dict[str, str], args: dict[str, Any],
-    links: tuple[tuple[str | None, int], ...], ports: list[tuple[str, Any]],
+    links: tuple[tuple[str | None, int], ...], ports: list[dict[str, Any]],
 ) -> tuple[tuple[str, int, str], ...]:
     missing = set(roles.values()) - args.keys()
     if args.keys() - set(roles.values()) or len(missing) != len(links):
@@ -163,32 +170,40 @@ def _bind_links(
     if not links:
         return ()
     types = {field: calculation_input(registration, field) for field in missing}
-    eligible = {}
+    compatible = {}
     for index, (role, source) in enumerate(links):
-        _, annotation = ports[source]
-        eligible[str(index)] = {
-            field for field, kind in types.items()
-            if kind == annotation and (role is None or roles.get(role) == field)
+        compatible[str(index)] = {
+            field: tuple(name for name, annotation in ports[source].items() if kind == annotation)
+            for field, kind in types.items() if role is None or roles.get(role) == field
         }
+    eligible = {index: {field for field, outputs in choices.items() if outputs}
+                for index, choices in compatible.items()}
     assignment = unique_correspondence(missing, eligible)
     if assignment is None:
         raise ValueError("The result references do not identify a unique set of receiving fields.")
-    return tuple((assignment[str(i)], source, ports[source][0]) for i, (_, source) in enumerate(links))
+    bindings = []
+    for i, (_, source) in enumerate(links):
+        field = assignment[str(i)]
+        outputs = compatible[str(i)][field]
+        if len(outputs) != 1:
+            raise ValueError("More than one output can supply the referenced result.")
+        bindings.append((field, source, outputs[0]))
+    return tuple(bindings)
 
 
-def _declared_output(registration: Any) -> str | None:
+def _declared_output(registration: Any) -> CalculationOutput | None:
     form = result_form_of(registration)
-    if form is None or len(outputs := form.model_fields.keys() - _META) != 1:
+    if form is None or not (outputs := sorted(form.model_fields.keys() - _META)) or len(outputs) > 8:
         return None
-    output, = outputs
-    field = form.model_fields[output]
-    if not field.is_required() or field.alias or field.validation_alias:
-        return None
-    try:
-        calculation_type(field.annotation)
-    except ValueError:
-        return None
-    return output
+    for output in outputs:
+        field = form.model_fields[output]
+        if not field.is_required() or field.alias or field.validation_alias:
+            return None
+        try:
+            calculation_type(field.annotation)
+        except ValueError:
+            return None
+    return outputs[0] if len(outputs) == 1 else tuple(outputs)
 
 
 def checked_calculation(reading: OperationReading, words: str) -> LinkedReading | None:
@@ -213,7 +228,7 @@ class _CalculationDeclaration:
     arguments: dict[str, Any]
     roles: dict[str, str]
     links: tuple[tuple[str | None, int], ...]
-    output: str
+    output: CalculationOutput
 
 
 def _compile_linked_computations(
@@ -222,7 +237,7 @@ def _compile_linked_computations(
     if clauses.denied or not 2 <= len(clauses.parts) <= 12 or not any(_REFERENCE.search(p) for p in clauses.parts):
         return None
     steps: list[tuple[str, LinkedReading]] = []
-    ports: list[tuple[str, Any]] = []
+    ports: list[dict[str, Any]] = []
     declarations: dict[int, _CalculationDeclaration] = {}
     dependencies: dict[int, tuple[int, ...]] = {}
     size = len(clauses.parts)
@@ -231,7 +246,7 @@ def _compile_linked_computations(
         if initial_type is not None:
             if clauses.dependencies(0):
                 return None
-            ports.append(("value", calculation_type(initial_type)))
+            ports.append({"value": calculation_type(initial_type)})
             dependencies[0] = ()
         for i in range(len(ports), size):
             part = clauses.parts[i]
@@ -242,7 +257,9 @@ def _compile_linked_computations(
             registration = catalog[name]
             if not (output := _declared_output(registration)):
                 return None
-            ports.append((output, calculation_port(registration, output).annotation))
+            ports.append({
+                field: calculation_port(registration, field).annotation for field in calculation_output_names(output)
+            })
             dependencies[i] = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
             if any(not 0 <= prior < size or prior == i for prior in dependencies[i]):
                 return None
@@ -322,26 +339,32 @@ def check_invocation(step: LinkedReading, part: str) -> None:
         raise ValueError("The proposed invocation no longer matches its registration.")
 
 
-def verified_calculation(registration: Any, output: str, result: Mapping[str, Any]) -> Any:
+def verified_calculation(
+    registration: Any, output: CalculationOutput, result: Mapping[str, Any],
+) -> dict[str, Any]:
     """Check the result against the producer's actual field and model constraints."""
     if (not isinstance(result, Mapping) or result.get("ok") is not True or result.get("effect_verified") is not True
             or result.get("truncated") or result.get("simulated") or result.get("success", True) is not True
             or tool_execution_outcome(result) != "ok"):
         raise ValueError("The calculation was not verified.")
-    port = calculation_port(registration, output)
     model = result_form_of(registration)
-    if model is None:
+    if model is None or output != _declared_output(registration):
         raise ValueError("The output declaration changed.")
-    value = port.capture(result, max_bytes=1024)
+    values = {field: calculation_port(registration, field).capture(result, max_bytes=1024)
+              for field in calculation_output_names(output)}
     checked = model.model_validate(deepcopy({k: result[k] for k in model.model_fields if k in result}), strict=True)
-    if not _same_constant(getattr(checked, output), value):
+    if any(not _same_constant(getattr(checked, field), value) for field, value in values.items()):
         raise ValueError("The returned value failed the declared constraints.")
-    return value
+    return values
 
 
-def capture_computation(step: LinkedReading, result: Mapping[str, Any]) -> tuple[Any, str]:
+def capture_computation(step: LinkedReading, result: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     """Take a typed observation directly from the governed execution."""
-    value = verified_calculation(step.registration, step.output, result)
-    port = calculation_port(step.registration, step.output)
-    evidence = canonical_request_hash([step.identity, step.arguments, step.inputs, port.identity(), value])
-    return value, evidence
+    values = verified_calculation(step.registration, step.output, result)
+    ports = {field: calculation_port(step.registration, field).identity() for field in values}
+    prefix = [step.identity, step.arguments, step.inputs]
+    if isinstance(step.output, str):
+        evidence = canonical_request_hash([*prefix, ports[step.output], values[step.output]])
+    else:
+        evidence = canonical_request_hash([*prefix, ports, values])
+    return values, evidence

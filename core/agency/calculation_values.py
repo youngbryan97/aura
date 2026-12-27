@@ -11,6 +11,19 @@ from core.agency.task_result_bindings import ResultPort, registered_result_port
 
 _NUMERIC = (int, bool, float)
 _MAX_VALUES = 64
+CalculationOutput = str | tuple[str, ...]
+
+
+def calculation_output_names(output: CalculationOutput) -> tuple[str, ...]:
+    if isinstance(output, str):
+        return (output,) if output else ()
+    return output
+
+
+def calculation_result_text(values: Mapping[str, Any]) -> str:
+    if len(values) == 1:
+        return str(next(iter(values.values())))
+    return "\n".join(f"{name}: {values[name]}" for name in sorted(values))
 
 
 def calculation_type(annotation: Any) -> Any:

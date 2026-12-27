@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from core.agency.calculation_values import calculation_port
+from core.agency.calculation_values import calculation_port, calculation_result_text
 from core.agency.task_result_bindings import output_digest
 from core.cognition.documented_composition import _identity, verified_calculation
 from core.cognition.invoking_herself import _validated_skill_arguments, result_form_of
@@ -46,22 +46,21 @@ def check_calculation(plan: TaskPlan, step: TaskStep, registration: Any, argumen
 
 def _observation(plan: TaskPlan, step: TaskStep, registration: Any, result: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
     """Make the display and follower read from exactly the same constrained value."""
-    output = step.calculation_output
-    value = verified_calculation(registration, output, result)
+    values = verified_calculation(registration, step.calculation_output, result)
     model = result_form_of(registration)
     if model is None:
         raise ValueError("The result declaration is missing.")
     fields = deepcopy({key: result[key] for key in model.model_fields if key in result})
     fields.update(ok=True, effect_verified=True)
-    ports = {output: calculation_port(registration, output).identity()}
+    ports = {output: calculation_port(registration, output).identity() for output in values}
     observed = output_digest(plan.plan_id, step.step_id, step.tool, step.attempts, arguments=step.args,
                              inputs=step.result_bindings, parents=step.observed_input_digests,
-                             outputs={output: value}, ports=ports)
-    if (step.observed_output_digest != observed or not _same_constant(step.observed_outputs, {output: value})
+                             outputs=values, ports=ports)
+    if (step.observed_output_digest != observed or not _same_constant(step.observed_outputs, values)
             or step.observed_output_ports != ports):
         raise ValueError("The observed calculation disagrees with its retained output.")
     receipt = canonical_request_hash([step.bound_operation_digest, observed, fields])
-    return {"ok": True, "effect_verified": True, "calculation_receipt": receipt, "observation": fields}, str(value)
+    return {"ok": True, "effect_verified": True, "calculation_receipt": receipt, "observation": fields}, calculation_result_text(values)
 
 
 def retain_calculation(

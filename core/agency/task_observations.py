@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from core.agency.calculation_values import calculation_input, calculation_port, checked_value
+from core.agency.calculation_values import calculation_input, calculation_output_names, calculation_port, checked_value
 from core.agency.task_result_bindings import (
     ObservedFileText,
     ResultBinding,
@@ -108,7 +108,7 @@ class _TaskObservations:
         def declared_port(owner: TaskStep, field: str, binding: ResultBinding) -> tuple[TaskStep, ResultPort]:
             source = steps.get(binding.source_step) if binding.source_step in owner.depends_on else None
             if owner.calculation_output:
-                if (source is None or source is owner or source.calculation_output != binding.output
+                if (source is None or source is owner or binding.output not in calculation_output_names(source.calculation_output)
                         or binding.put_in or source.tool in registry or owner.tool in registry
                         or source.tool in self.NON_EXECUTING_TOOLS):
                     raise ValueError("A calculation needs a direct result of an admitted earlier calculation.")
@@ -302,9 +302,10 @@ class _TaskObservations:
         }
         if step.calculation_output:
             self._verify_bound_operation(plan, step, step.args)
-            if uses - {step.calculation_output}:
+            admitted = set(calculation_output_names(step.calculation_output))
+            if uses - admitted:
                 raise ValueError("A dependent requested an unadmitted output.")
-            uses.add(step.calculation_output)
+            uses = admitted
         if not uses:
             return
         declared = getattr(self._tool_registry[step.tool], "result_ports", {}) if step.tool in self._tool_registry else None
@@ -315,7 +316,7 @@ class _TaskObservations:
             catalog = discoverable_skills()
             registration = catalog.get(step.tool)
         if step.calculation_output:
-            ports = {step.calculation_output: calculation_port(registration, step.calculation_output)}
+            ports = {key: calculation_port(registration, key) for key in uses}
         else:
             ports = {
                 key: port for key in uses
@@ -333,7 +334,7 @@ class _TaskObservations:
                     first_failure = exc
                 continue
             values[key], contracts[key] = value, contract
-        if first_failure is not None and (not values or step.read_only_at_dispatch is not True):
+        if first_failure is not None and (step.calculation_output or not values or step.read_only_at_dispatch is not True):
             raise first_failure
         step.observed_output_digest = output_digest(
             plan.plan_id, step.step_id, step.tool, step.attempts,

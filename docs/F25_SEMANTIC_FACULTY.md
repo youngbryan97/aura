@@ -135,6 +135,14 @@ delivery operation. A plain draft, a replaced reply, and stale delivery
 records leave the substrate unchanged. Action feedback treats a success
 without independent verification as provisional.
 
+The registered calculation planner can connect several result fields from
+one observation to later pure computations. Each link must have a unique
+source and destination under the declared types and requested roles. Chat
+and durable Work verify the complete output against the producer's model
+before using it. A change profile, for example, returns adjacent changes
+and a scalar net change together. The vector can feed a subsequent series
+calculation even when the scalar travels in the same result.
+
 For the request-to-operation path and its outside assessment, see the
 [semantic binder guide](SEMANTIC_BINDER.md). The [December Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results)
 and [checked transfer guide](STRUCTURAL_ROSETTA_STONE.md) describe the

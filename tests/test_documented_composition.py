@@ -15,6 +15,7 @@ from core.cognition.documented_composition import (
 )
 from core.cognition.operation_requests import operation_clauses
 from core.skills.base_skill import BaseSkill
+from core.skills.integer_series import ChangeProfile, CumulativeTotals
 from tests.test_documented_input_definitions import REQUEST, TYPE_DESCRIPTION, Measure
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
@@ -79,6 +80,21 @@ class Total(Tally):
         return {"ok": True, "amount": value, "effect_verified": value == sum(x * data.q for x in data.p)}
 
 
+class IndexProfile(BaseModel):
+    balance: int
+    adjusted: list[int] = Field(min_length=3, max_length=4)
+
+
+class Profile(Adjusted):
+    result_model = IndexProfile
+
+    async def execute(self, params, context):
+        result = await super().execute(params, context)
+        adjusted = result["value"]
+        return {"ok": True, "effect_verified": result["effect_verified"],
+                "balance": sum(adjusted), "adjusted": adjusted}
+
+
 def catalog(*classes):
     return {cls.name: SimpleNamespace(name=cls.name, enabled=True, skill_class=cls, description=cls.description,
             effect_scope=cls.effect_scope, input_model=cls.input_model, schema_def=cls.input_model.model_json_schema())
@@ -87,6 +103,7 @@ def catalog(*classes):
 
 PAIR = REQUEST + " Then compute a parcel tally with a group count of 3 and the previous result as the base reading."
 JOIN = PAIR + " Then compute a parcel tally with the first result as the base reading and the second result as the group count."
+PROFILE = REQUEST + " Then compute a parcel tally with the first result as the base reading and the first result as the group count."
 LINK_FIRST = PAIR.replace("a group count of 3 and the previous result as the base reading",
                           "the previous result as the base reading and a group count of 3")
 
@@ -133,6 +150,43 @@ def test_three_step_join():
     assert steps[2].prerequisites == (0, 1)
     ready = resolve_computation(steps[2], clauses.parts[2], [{"value": 22}, {"amount": 66}])
     assert ready.arguments == {"p": 22, "q": 66}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("installed", [(Profile, Total)], indirect=True)
+async def test_one_governed_observation_supplies_multiple_typed_result_fields(installed):
+    request, calls, _ = installed
+    content, turn = await request(PROFILE)
+    assert content["status"] == "bound_operation_group_observed", content
+    assert content["live_turn_contract"]["model_generation_used"] is False
+    assert calls == [{"y0": [29, 8, 5], "z1": 7}, {"p": [22, 1, -2], "q": 21}]
+    assert content["response"].endswith("441")
+    bound, = [r["payload"] for r in turn.receipts() if r["kind"] == "operation_group_bound"]
+    assert {link["output"] for link in bound["members"][1]["linked_inputs"]} == {"adjusted", "balance"}
+
+
+def test_a_result_with_two_compatible_output_ports_needs_more_information():
+    class AmbiguousProfile(IndexProfile):
+        another_balance: int
+
+    class Ambiguous(Profile):
+        result_model = AmbiguousProfile
+
+    assert not linked_computations(operation_clauses(PROFILE), catalog(Ambiguous, Total))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("installed", [(ChangeProfile, CumulativeTotals)], indirect=True)
+async def test_registered_series_profile_preserves_scalar_and_vector_outputs(installed):
+    request, calls, _ = installed
+    content, _ = await request(
+        "Compute a change profile with readings [11, 6, 13, 10]. "
+        "Then compute cumulative totals with the first result as the readings."
+    )
+    assert content["status"] == "bound_operation_group_observed", content
+    assert content["live_turn_contract"]["model_generation_used"] is False
+    assert calls == [{"readings": [11, 6, 13, 10]}, {"readings": [-5, 7, -3]}]
+    assert "net_change: -1" in content["response"] and content["response"].endswith("[-5, 2, -1]")
 
 
 OUT_OF_ORDER = "Compute a parcel tally with a group count of 3 and the second result as the base reading. " + REQUEST
@@ -231,8 +285,8 @@ def installed(tmp_path, monkeypatch, request):
             return await super().execute(params, context)
 
     engine = CapabilityEngine()
-    assert engine.register_skill(Producer)
-    assert engine.register_skill(Consumer)
+    assert engine.register_skill(Producer, replace=True)
+    assert engine.register_skill(Consumer, replace=True)
     peek = ServiceContainer.peek
     monkeypatch.setattr(ServiceContainer, "peek", lambda name, *args, **kwargs:
                         engine if name == "capability_engine" else peek(name, *args, **kwargs))

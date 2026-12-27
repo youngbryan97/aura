@@ -44,6 +44,29 @@ class SumResult(BaseModel):
     total: int
 
 
+class ChangeProfileResult(BaseModel):
+    changes: list[int] = Field(min_length=1, max_length=63)
+    net_change: int
+
+
+class ChangeProfile(BaseSkill):
+    """Adjacent changes and the net change across the same readings."""
+
+    name = "change_profile"
+    description = "Compute a change profile."
+    effect_scope = "pure_compute"
+    input_model = Adjacent
+    result_model = ChangeProfileResult
+    result_schema = ChangeProfileResult.model_json_schema()
+
+    async def execute(self, params: Any, context: dict[str, Any]) -> dict[str, Any]:
+        readings = self.given(params).readings
+        changes = [after - before for before, after in pairwise(readings)]
+        net = readings[-1] - readings[0]
+        verified = sum(changes) == net and list(accumulate(changes, initial=readings[0])) == readings
+        return {"ok": verified, "effect_verified": verified, "changes": changes, "net_change": net}
+
+
 class ConsecutiveDifferences(BaseSkill):
     """Each change runs from the preceding reading to the following one."""
 

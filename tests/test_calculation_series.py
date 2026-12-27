@@ -19,11 +19,11 @@ def test_capture_and_fork_without_mutable_aliases():
     emitted = [7, -2, 7]
     observed, evidence = capture_computation(source, {"ok": True, "effect_verified": True, "value": emitted})
     emitted[0] = 99
-    assert len(evidence) == 64 and observed == [7, -2, 7]
-    ready = resolve_computation(end, clauses.parts[1], [{"value": observed}])
+    assert len(evidence) == 64 and observed == {"value": [7, -2, 7]}
+    ready = resolve_computation(end, clauses.parts[1], [observed])
     assert ready.arguments == {"p": [7, -2, 7], "q": 3}
     ready.arguments["p"].clear()
-    assert observed == [7, -2, 7]
+    assert observed == {"value": [7, -2, 7]}
     # The ordinary text and action paths still do not accept vectors.
     assert registered_result_port(source.registration, "value").annotation != list[int]
     assert calculation_port(source.registration, "value").annotation == list[int]
@@ -62,7 +62,7 @@ def test_receiver_constraints_are_checked_after_capture():
     source, end = linked_computations(clauses, catalog(Adjusted, Total))
     observed, _ = capture_computation(source, {"ok": True, "effect_verified": True, "value": [7, -2]})
     with pytest.raises(ValueError):
-        resolve_computation(end, clauses.parts[1], [{"value": observed}])
+        resolve_computation(end, clauses.parts[1], [observed])
 
 
 def test_a_before_validator_cannot_silently_reorder_the_source():

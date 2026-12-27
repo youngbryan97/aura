@@ -16,6 +16,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
+from core.agency.calculation_values import CalculationOutput
 from core.agency.capability_system import get_capability_manager
 from core.agency.safety_registry import get_safety_registry
 from core.agency.task_recovery import current_task_scope
@@ -170,7 +171,7 @@ class TaskStep:
     #: The ability ran, and what was asked is still not known: it failed at it, ran out of time, or found nothing. A step
     #: that was refused, or never reached its ability, has not come to nothing, and nothing is tried in its place.
     came_to_nothing: bool = False
-    calculation_output: str = ""
+    calculation_output: CalculationOutput = ""
 
     def to_dict(self) -> dict:
         return {
@@ -223,6 +224,7 @@ class TaskStep:
             status = StepStatus(raw_status)
         except (RuntimeError, AttributeError, TypeError, ValueError):
             status = StepStatus.PENDING
+        output = payload.get("calculation_output")
         return cls(
             step_id=str(payload.get("step_id", "") or ""),
             description=str(payload.get("description", "") or ""),
@@ -239,7 +241,7 @@ class TaskStep:
             observed_output_digest=str(payload.get("observed_output_digest") or ""),
             observed_input_digests=dict(payload.get("observed_input_digests") or {}),
             bound_operation_digest=str(payload.get("bound_operation_digest") or ""),
-            calculation_output=str(payload.get("calculation_output") or ""),
+            calculation_output=tuple(output) if isinstance(output, (list, tuple)) else str(output or ""),
             inquiry_source=str(payload.get("inquiry_source") or ""),
             bound_transform_digest=str(payload.get("bound_transform_digest") or ""),
             asked=str(payload.get("asked") or ""),

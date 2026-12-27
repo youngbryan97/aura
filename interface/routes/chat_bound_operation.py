@@ -117,6 +117,7 @@ async def execute_bound_operation(
     observe_file_text: bool = False,
 ) -> OperationOutput:
     """Execute and serialize one already admitted member, without closing the turn."""
+    from core.agency.calculation_values import calculation_result_text
     from core.cognition.documented_composition import capture_computation, check_invocation, checked_calculation
     from core.runtime.tool_result_contracts import tool_requires_reconciliation
     from core.runtime.turn_outcome import current_turn
@@ -188,11 +189,12 @@ async def execute_bound_operation(
     if calculation is not None:
         try:
             check_invocation(calculation, said)
-            value, evidence = capture_computation(calculation, result)
+            values, evidence = capture_computation(calculation, result)
         except (TypeError, ValueError):
             return OperationOutput("I couldn't verify the returned value against its declared result.",
                                    status="operation_unverified")
-        return OperationOutput(str(value), True, computation_evidence=(evidence,), calculation_outputs={calculation.output: value})
+        return OperationOutput(calculation_result_text(values), True,
+                               computation_evidence=(evidence,), calculation_outputs=values)
     if name == EmailAdapterSkill.name:
         if operation == "check":
             return _inbox_output(arguments, result, body_limit=body_limit)

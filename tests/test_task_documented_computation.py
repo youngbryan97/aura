@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan
-from tests.test_documented_composition import JOIN, OUT_OF_ORDER, PAIR, Adjusted, Index, Tally, Total, catalog
+from tests.test_documented_composition import JOIN, OUT_OF_ORDER, PAIR, PROFILE, Adjusted, Index, Profile, Tally, Total, catalog
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -47,6 +47,29 @@ def runner(tmp_path, monkeypatch):
         return plan
 
     return engine, planned, calls, changes, tools
+
+
+@pytest.mark.asyncio
+async def test_restored_calculation_keeps_all_declared_result_ports(runner):
+    engine, _, calls, _, tools = runner
+    tools.update(catalog(Profile, Total))
+    plan = await engine._decompose_goal(PROFILE, "measure", {"origin": "user"})
+    assert plan is not None and len(plan.steps) == 2
+    assert plan.steps[0].calculation_output == ("adjusted", "balance")
+    plan.token_id = engine._capability_manager.generate_token([step.tool for step in plan.steps]).token_id
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    assert plan.steps[0].observed_outputs == {"adjusted": [22, 1, -2], "balance": 21}
+
+    recovered = restored(plan)
+    await engine._execute_plan(recovered, None)
+    assert recovered.steps[1].result_summary == "441"
+    assert calls == [(Profile.name, {"y0": [29, 8, 5], "z1": 7}),
+                     (Total.name, {"p": [22, 1, -2], "q": 21})]
+
+    tampered = restored(plan)
+    tampered.steps[0].observed_outputs["balance"] = 40
+    await engine._execute_plan(tampered, None)
+    assert tampered.status == "failed" and len(calls) == 2
 
 
 @pytest.mark.asyncio
