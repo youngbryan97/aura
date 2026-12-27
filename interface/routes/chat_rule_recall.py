@@ -169,8 +169,10 @@ async def _compute_kept_chain(
 
 
 def _question(said: str) -> tuple[str, str] | None:
-    if len(said) > 4096 or not said.rstrip().endswith("?") or said.count("?") != 1:
+    if len(said) > 4096 or said.count("?") != 1:
         return None
+    if not said.rstrip().endswith("?"):
+        return read_note_question(said, MAX_SEMANTIC_PROGRAM_INPUTS, forecast=True)
     try:
         require_point_observations(said)
         condition, label = named_question(said, forecast=True)

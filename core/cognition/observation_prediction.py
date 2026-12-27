@@ -954,7 +954,8 @@ def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, st
 
     if not 2 <= len(notes) < _MAX_ROWS or question.count("?") != 1 or len(question) + sum(map(len, notes)) > _TEXT_LIMIT:
         return None
-    separate = bool(observation_periods(question, allow_sequences=True))
+    separate = (bool(observation_periods(question, allow_sequences=True))
+                and not note_question(question, MAX_SEMANTIC_PROGRAM_INPUTS))
     valid_note = assignment_note if separate else is_observation_note
     if not all(valid_note(note) for note in notes):
         return None

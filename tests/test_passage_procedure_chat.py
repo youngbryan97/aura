@@ -54,6 +54,9 @@ async def test_owner_can_reopen_a_named_rule_from_reordered_notes(ask):
     repaired = "goes in: fourteen, spills=8 — sorry, five, what is the kept?"
     assert "computes 9 " in await ask(repaired, other)
     assert "computes -2 " in await ask("Same with goes in=3.", other)
+    session = uuid4().hex
+    assert "computes 8 " in await ask("Kept? Three spills, goes in eleven.", session)
+    assert "computes 4 " in await ask("What if the spills were seven?", session)
 
 
 @pytest.mark.asyncio
