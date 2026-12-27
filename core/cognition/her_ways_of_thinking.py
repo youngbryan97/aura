@@ -608,7 +608,7 @@ async def find_fastest_route(concern: Concern) -> Worked | None:
     return await _read_and_settled(ROUTED, concern)
 
 
-@a_way_she_can(RELATED_QUANTITIES.producer, "computes a quantity implied by exact sums, differences and multiples",
+@a_way_she_can(RELATED_QUANTITIES.producer, "checks what exact linear or polynomial relations imply about a quantity",
                available=lambda concern: bool(RELATED_QUANTITIES.parts(concern.what)), exact_input=True)
 async def solve_related_quantities(concern: Concern) -> Worked | None:
     return await _read_and_settled(RELATED_QUANTITIES, concern)

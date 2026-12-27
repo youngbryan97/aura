@@ -40,6 +40,18 @@ def _render(cases: dict[str, str]) -> dict[str, str]:
     return json.loads(done.stdout)
 
 
+def test_a_checked_polynomial_identity_renders_in_the_chat() -> None:
+    from core.cognition.stated_polynomials import asked_about_polynomials
+
+    read = asked_about_polynomials(
+        "The sum of input and reserve is ten. The product of input and reserve is sixteen. "
+        "What is the sum of the squares of input and reserve?"
+    )
+    shown = _render({"proof": read.how})["proof"]
+    assert "katex-display" in shown and "msg-equation-scroll" in shown and "68" in shown
+    assert "input" in shown and "reserve" in shown and "$$" not in shown
+
+
 def test_the_maths_she_writes_is_typeset() -> None:
     out = _render({
         "inline": "Therefore, the speed of light ($c$) is fixed at that precise value.",

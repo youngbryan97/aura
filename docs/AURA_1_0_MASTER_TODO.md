@@ -50,6 +50,25 @@ Changing a measurement reopens the competing rules. In the
 rules agree at zero allowance and disagree at five. Agreement at zero
 settles the requested value there while leaving the choice of rule open.
 
+### December 27 polynomial quantities and finite choices
+
+Named quantities, written algebra and two-way numeric choices can now share
+one proof. For a choice between a and b the reader sets the product
+(x − a)(x − b) equal to zero. Floor normalizes the equations and the
+requested expression. The search combines monomial multiples of the
+premises. A separate check multiplies them back out and checks a simultaneous
+rational solution. This can establish the sum of two cubes even when the
+two inputs can exchange places. A squared residual can establish a repeated
+root. The chat explanation uses the actual witness and identity.
+
+This is a bounded search over ten or fewer variables through degree eight.
+Lack of a witness or identity leaves the question open. The grammar does
+not cover arbitrary mathematical prose. The development cases use original
+wording and include randomly generated finite choices compared with
+enumeration. They give no new score on the 410 questions.
+[Polynomial checks](../tests/test_polynomial_consequence.py)
+· [Beame on polynomial proof systems](https://mathweb.ucsd.edu/~sbuss/CourseWeb/Math268_2014W/Beame_IAS_proofcomplexity.pdf)
+
 ### December 26 reading and replay
 
 Ordinary chat can send stated alphabets, routes, quantity relations, event

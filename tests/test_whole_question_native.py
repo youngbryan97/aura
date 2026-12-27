@@ -23,6 +23,9 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "What is linen?", "exact quantity relations", "93/7"),
     ("Reserve plus buffer is at most twelve. Reserve is at least seven. Must buffer be at most five?",
      "exact linear bounds", "Yes."),
+    ("The sum of intake and reserve is ten. The product of intake and reserve is sixteen. "
+     "What is the sum of the squares of intake and reserve?", "polynomial consequences", "68"),
+    ("If $p+q=12$ and $pq=27$, what is $p^3+q^3$?", "polynomial consequences", "756"),
     ("After the dog barked, the phone buzzed. Before the dog barked, the door opened. "
      "What happened first?", "event precedences", "the door opened"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
