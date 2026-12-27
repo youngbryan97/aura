@@ -152,7 +152,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
     hold_ways(None)
     if skip or not str(said or "").strip():
         return None
-    from core.runtime.what_this_turn_asks import not_read
+    from core.runtime.what_this_turn_asks import hold_what_is_due, not_read
     from core.understanding.what_of_hers import get_what_of_hers
     from interface.routes.her_own_time import somebody_spoke
 
@@ -167,7 +167,7 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
         return reading
     asked: Asked | None = None
     try:
-        from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+        from core.language.what_she_is_asked_to_do import says_what_is_due, the_acts_asked_of_her
         from core.making.which_kind import requested_program_types
         from core.understanding.examples import attached
         from core.understanding.fitted_on_her_model import share_transcript_observations
@@ -177,6 +177,8 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
             async with asyncio.timeout(READ_WITHIN_S):
                 own_words = said if typed is None else typed
                 acts = await asyncio.to_thread(the_acts_asked_of_her, own_words)
+                if await asyncio.to_thread(says_what_is_due, own_words):
+                    hold_what_is_due(said)
                 if not acts:
                     not_read(said)
                     if typed is not None and not typed.strip():

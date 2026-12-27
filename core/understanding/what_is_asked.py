@@ -30,7 +30,7 @@ from core.understanding.fitted_on_her_model import FittedOnHerModel
 
 logger = logging.getLogger("Aura.Understanding")
 
-__all__ = ["WhatIsAsked", "decide", "get_what_is_asked"]
+__all__ = ["WhatIsAsked", "decide", "get_what_is_asked", "left_to_the_reply"]
 
 
 def decide(p: dict[str, float]) -> tuple[str, str, float]:
@@ -63,6 +63,16 @@ def decide(p: dict[str, float]) -> tuple[str, str, float]:
     return (TALK if decision == "talk" else likeliest), decision, asking
 
 
+def left_to_the_reply(p: dict[str, float], effect: str, decision: str) -> bool:
+    """Whether something is asked for, likelier than not, and the reply has to be it.
+
+    That is so where nothing is done about the turn but answering it, and where a reply is some of what was asked for
+    (``unmet`` below 1 in core/understanding/effects.py). A program or a message sent is not made by a reply, so where one
+    of those is acted on, the reply only says what came of it.
+    """
+    return p.get(TALK, 0.0) < 0.5 and (decision != "act" or (effect in BY_NAME and BY_NAME[effect].unmet < 1.0))
+
+
 class WhatIsAsked(FittedOnHerModel):
     """What a turn asks for, of the thirteen kinds in core/understanding/effects.py."""
 
@@ -84,7 +94,7 @@ class WhatIsAsked(FittedOnHerModel):
         logger.info("Read as %s (%.2f), asking %.2f: %s, in %.2f s over %d characters.", effect, p.get(effect, 0.0),
                     asking, decision, time.monotonic() - began, len(said))
         return Asked(said=str(said), effect=effect, decision=decision, sure=p.get(effect, 0.0), asking=asking,
-                     by_effect=p, at=time.time())
+                     by_effect=p, at=time.time(), left_to_the_reply=left_to_the_reply(p, effect, decision))
 
 
 _READS: WhatIsAsked | None = None

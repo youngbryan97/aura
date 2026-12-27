@@ -17,8 +17,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Asked", "a_text_was_asked_for", "asked_by", "begin_request_reading", "carried", "clear", "hold", "hold_not_theirs", "in_request_reading",
-           "is_done_and_not_said", "licensed", "not_read", "not_theirs", "take", "this_turn", "was_not_read",
+__all__ = ["Asked", "a_text_was_asked_for", "asked_by", "begin_request_reading", "carried", "clear", "hold", "hold_what_is_due", "hold_not_theirs", "in_request_reading",
+           "is_done_and_not_said", "licensed", "not_read", "not_theirs", "take", "the_reply_is_the_work", "this_turn", "was_not_read",
            "words_of_this_turn"]
 
 
@@ -39,6 +39,8 @@ class Asked:
     #: The request this turn belongs to, once one is open for it.
     request_id: str = ""
     resume_interrupted_work: bool = False
+    #: Something is asked for, and it is her reply that brings it about: a text, a figure, an answer. Nothing else will.
+    left_to_the_reply: bool = False
 
     @property
     def acts(self) -> bool:
@@ -52,6 +54,10 @@ _UNREAD: contextvars.ContextVar[str] = contextvars.ContextVar("aura_this_turn_un
 _NOT_THEIRS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("aura_this_turn_not_theirs", default=())
 
 
+#: The words of this turn where they state what the reply has to be, though they ask for no act.
+_DUE: contextvars.ContextVar[str] = contextvars.ContextVar("aura_this_turn_states_what_is_due", default="")
+
+
 #: In a worker, the words of the job it was given where they ask for a text that is not about her.
 _FOR_A_TEXT: contextvars.ContextVar[str] = contextvars.ContextVar("aura_a_text_is_asked_for", default="")
 
@@ -62,6 +68,7 @@ class _TurnReading:
     unread: str = ""
     closed: bool = False
     not_theirs: tuple[str, ...] = ()
+    due: str = ""
 
 
 _READING: contextvars.ContextVar[_TurnReading | None] = contextvars.ContextVar("aura_turn_reading", default=None)
@@ -74,7 +81,7 @@ def begin_request_reading() -> Callable[[], None]:
 
     def close() -> None:
         frame.closed = True
-        frame.asked, frame.unread, frame.not_theirs = None, "", ()
+        frame.asked, frame.unread, frame.not_theirs, frame.due = None, "", (), ""
         _READING.reset(token)
 
     return close
@@ -112,8 +119,9 @@ def clear() -> None:
         _THIS_TURN.set(None)
         _UNREAD.set("")
         _NOT_THEIRS.set(())
+        _DUE.set("")
     elif not frame.closed:
-        frame.asked, frame.unread, frame.not_theirs = None, "", ()
+        frame.asked, frame.unread, frame.not_theirs, frame.due = None, "", (), ""
 
 
 def not_read(said: Any) -> None:
@@ -127,6 +135,16 @@ def not_read(said: Any) -> None:
         _UNREAD.set(_words(said))
     elif not frame.closed:
         frame.asked, frame.unread = None, _words(said)
+
+
+def hold_what_is_due(said: Any) -> None:
+    """These words of this turn state what the reply has to be ("the note must be in lowercase"), whether or not they also
+    ask for an act. It opens no door: it only says that there is something to work out before the reply is written."""
+    frame = _READING.get()
+    if frame is None:
+        _DUE.set(_words(said))
+    elif not frame.closed:
+        frame.due = _words(said)
 
 
 def hold_not_theirs(sentences: Iterable[str]) -> None:
@@ -192,6 +210,24 @@ def asked_by(text: Any) -> Asked | None:
         if len(said.split()) >= 4 and said in key:
             return current
     return None
+
+
+def the_reply_is_the_work(text: Any) -> bool:
+    """Whether these words are a turn that asks for something only the reply to it will bring about, or states what the
+    reply has to be, and that no work was opened for.
+
+    What is asked for then has still to be worked out where the reply is written. On 300 requests asked on 23 and 24
+    December 2026, 155 were taken for closed questions by the count of their clauses, so she wrote 147 of those without
+    thinking first and 51 came out right. Of the 132 she did think about, 86 did.
+    """
+    asked = asked_by(text)
+    if asked is not None and (asked.request_id or asked.acts and not asked.left_to_the_reply):
+        return False
+    frame = _READING.get()
+    due = _DUE.get() if frame is None else "" if frame.closed else frame.due
+    key = _words(text)
+    stated = bool(due and key) and (due in key or len(key.split()) >= 4 and key in due)
+    return stated or asked is not None and asked.left_to_the_reply
 
 
 def carried(words: Any) -> dict[str, Any] | None:

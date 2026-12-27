@@ -7,6 +7,7 @@ from itertools import takewhile
 
 # Depends on nothing, so it can be imported here though core.conversation imports this module.
 from core.conversation.closed_answer import asks_for_a_closed_answer
+from core.runtime.what_this_turn_asks import the_reply_is_the_work
 
 logger = logging.getLogger(__name__)
 
@@ -507,11 +508,13 @@ def answer_surface_token_floor(text: str) -> int:
     # accounting this function already does.
     if _the_answer_is_somewhere_else(text):
         obligations += 1
+    # What the turn was read to ask for comes before what its clauses count up to: one clause can ask for a whole text.
     if not (
         shape.prefers_extended_answer
         or shape.requires_single_reply_coverage
         or obligations >= 2
         or single_obligation_needs_room
+        or the_reply_is_the_work(text)
     ):
         return A_CLOSED_QUESTIONS_FLOOR
 

@@ -32,7 +32,7 @@ from core.language.typography import quotation_spans
 logger = logging.getLogger("Aura.WhatSheIsAsked")
 
 __all__ = ["JointActionQuestion", "act_named_in", "asks_her_of_an_act", "her_act_named_by_a_noun", "puts_a_question", "sentences_of", "words_asked_in", "words_of_the_act", "asked_clause", "asks_only_to_be_in", "asks_to_end", "asks_to_go_on_with", "grammatical_move", "joint_action_questions", "referential_action_predicate",
-           "a_yes_or_no_answers", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
+           "a_yes_or_no_answers", "says_what_is_due", "the_acts_asked_of_her", "the_parts_that_ask_her", "the_sentences_that_ask_her",
            "the_verbs_asked_of_her"]
 
 
@@ -816,6 +816,40 @@ def joint_action_questions(text: str) -> tuple[JointActionQuestion, ...]:
                 (speaker.idx, speaker.idx + len(speaker.text)),
             ))
     return tuple(found)
+
+
+def _is_due(verb: Any) -> bool:
+    """Whether a finite verb says that something has to be so: "the lines must rhyme", "it needs to be short". What must
+    already have been ("it must have rained") is a guess about the past, and nothing is owed for it."""
+    said_as_due = any(c.tag_ == "MD" and c.lemma_.lower() in {"must", "shall", "should", "ought"} for c in verb.children)
+    if said_as_due:
+        return not any(c.dep_ == "aux" and c.lemma_ == "have" for c in verb.children)
+    return (verb.lemma_ in {"have", "need"} and "Fin" in verb.morph.get("VerbForm")
+            and any(c.dep_ == "xcomp" and any(t.tag_ == "TO" for t in c.children) for c in verb.children))
+
+
+def says_what_is_due(text: str) -> bool | None:
+    """Whether ``text`` states a requirement of some thing: "the note must be in lowercase", "it should have three parts".
+
+    The same demand put as a command ("write it in lowercase") is an act asked of her, and ``the_acts_asked_of_her`` finds
+    it. Put as a statement it asks for no act, and until 27 December 2026 nothing noticed it: a question with two such
+    sentences after it was given the room of a question alone. What the speaker has to do, or somebody else, is news of
+    them and asks nothing of a reply. None where it cannot be read."""
+    words = str(text or "").strip()
+    doc = _parse(words) if words else None
+    if doc is None:
+        return None if words else False
+    quoted = quotation_spans(words)
+    for sentence in doc.sents:
+        if _a_question(sentence):
+            continue
+        for verb in sentence:
+            if verb.pos_ not in {"VERB", "AUX"} or any(start <= verb.idx < stop for start, stop in quoted) or not _is_due(verb):
+                continue
+            who = _subject(verb)
+            if who is None or not (who.pos_ == "PROPN" or _person(who) in {"1", "2"} or who.morph.get("Gender") in (["Masc"], ["Fem"])):
+                return True
+    return False
 
 
 def the_questions_put_to_her(text: str, *, separate_clauses: bool = False) -> list[str] | None:
