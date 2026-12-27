@@ -7,10 +7,13 @@ its opposite ("younger") is the same order turned round, as WordNet gives opposi
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from core.reasoning.partial_order import InconsistentOrder, OrderPosition, order_position
 
 
 class StrictComparison(BaseModel):
@@ -26,6 +29,44 @@ class StrictComparisonProblem(BaseModel):
     dimension: str = Field(min_length=1, max_length=128)
     comparisons: list[StrictComparison] = Field(min_length=1, max_length=128)
     find: Literal["maximum", "minimum"] = "maximum"
+
+
+class OrderPositionProblem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    items: list[str] = Field(min_length=1, max_length=128)
+    comparisons: list[StrictComparison] = Field(max_length=512)
+    item: str
+
+
+def position_certificate(ranks: OrderPosition) -> dict[str, Any]:
+    return {
+        "first": ranks.first, "last": ranks.last,
+        "must_precede": sorted(ranks.ancestors), "must_follow": sorted(ranks.descendants),
+        "earliest_order": list(ranks.at(ranks.first)), "latest_order": list(ranks.at(ranks.last)),
+    }
+
+
+def settle_order_position(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    request = OrderPositionProblem.model_validate({k: value for k, value in given.items() if k != "within_s"})
+    graph: dict[str, set[str]] = {item: set() for item in request.items}
+    if len(graph) != len(request.items) or any(not item for item in graph):
+        raise ValueError("An order must list each named member once.")
+    for pair in request.comparisons:
+        if pair.greater not in graph or pair.lesser not in graph:
+            raise ValueError("A comparison refers to a member outside the stated order.")
+        graph[pair.greater].add(pair.lesser)
+    try:
+        ranks = order_position(graph, request.item)
+    except InconsistentOrder as error:
+        return request.item, "The stated constraints form a cycle.", "The cycle replays through the stated precedences.", {
+            "status": "unresolved", "cycle": list(error.cycle),
+        }
+    answer = (f"{request.item} must be at position {ranks.first}." if ranks.first == ranks.last else
+              f"{request.item} can occupy any position from {ranks.first} through {ranks.last}.")
+    return request.item, answer, "Every required predecessor comes before it and every required successor comes after it.", {
+        "status": "proved", **position_certificate(ranks),
+    }
 
 
 def prove_comparison_order(problem: StrictComparisonProblem) -> dict[str, Any]:

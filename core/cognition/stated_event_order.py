@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from graphlib import CycleError, TopologicalSorter
+from typing import Any
 
-from core.cognition.strict_comparisons import StrictComparison, StrictComparisonProblem, prove_comparison_order
+from core.cognition.strict_comparisons import (
+    StrictComparison, StrictComparisonProblem, position_certificate, prove_comparison_order,
+)
 from core.language.action_authority import action_source
 from core.language.english_grammar import parse
+from core.language.fronted_object_question import fronted_object_question
+from core.reasoning.partial_order import InconsistentOrder, order_position, total_order
 
 _SENTENCE = re.compile(r"[^.?!;\n]+[.?!]?")
 _CONNECTIVE = re.compile(r"\b(before|after|then)\b", re.I)
@@ -30,6 +34,7 @@ class EventOrder:
     answers: tuple[tuple[tuple[int, int], str], ...]
     how: str
     resolved: bool = True
+    certificate: dict[str, Any] | None = None
 
 
 def _event(text: str, *, assertion: bool = False) -> tuple[str, str] | None:
@@ -78,17 +83,21 @@ def _read_pair(statement: str) -> tuple[tuple[str, str], tuple[str, str]] | None
     return (earlier, later) if earlier and later else None
 
 
-def _possible(graph: dict[str, set[str]], first: str, second: str) -> bool:
-    trial = TopologicalSorter(graph)
-    trial.add(second, first)
+def _try_before(graph: dict[str, set[str]], first: str, second: str) -> dict[str, list[str]]:
+    trial = {**graph, second: graph[second] | {first}}
     try:
-        order = tuple(trial.static_order())
-    except CycleError:
-        return False
-    position = {event: index for index, event in enumerate(order)}
-    return position[first] < position[second] and all(
-        position[prior] < position[event] for event, before in graph.items() for prior in before
-    )
+        return {"order": list(total_order(trial))}
+    except InconsistentOrder as error:
+        return {"cycle": list(error.cycle)}
+
+
+def _asked_rank(text: str) -> tuple[str, str] | None:
+    frame = fronted_object_question(text)
+    if (frame is None or frame.aspect or frame.verb not in {"take", "occupy", "have"}
+            or frame.modal not in {"can", "could", "must"} or frame.object_lemmas not in {("position",), ("rank",)}):
+        return None
+    event = _event(frame.subject)
+    return (event[0], frame.modal) if event else None
 
 
 def asked_of_event_order(text: str) -> EventOrder | None:
@@ -106,10 +115,11 @@ def asked_of_event_order(text: str) -> EventOrder | None:
     asked = question[0].strip()
     global_order = _SEQUENCE.fullmatch(asked)
     relative = _BETWEEN.fullmatch(asked)
-    if not global_order and not relative:
+    ranked = _asked_rank(asked) if not global_order and not relative else None
+    if not global_order and not relative and not ranked:
         return None
 
-    names, graph, comparisons = {}, {}, []
+    names, graph, comparisons, premises = {}, {}, [], []
     for clause in clauses:
         statement = clause[0].strip().rstrip(".")
         pair = _read_pair(statement)
@@ -122,6 +132,7 @@ def asked_of_event_order(text: str) -> EventOrder | None:
             key, name = occurrence
             names[key] = name
             graph.setdefault(key, set())
+            premises.append({"event": key, "span": list(clause.span())})
             continue
         (first, name), (second, other_name) = pair
         names.setdefault(first, name)
@@ -129,6 +140,29 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         graph.setdefault(first, set())
         graph.setdefault(second, set()).add(first)
         comparisons.append(StrictComparison(lesser=first, greater=second))
+        premises.append({"before": first, "after": second, "span": list(clause.span())})
+
+    span = question.start() + len(question[0]) - len(question[0].lstrip()), question.end()
+    if ranked:
+        item, modal = ranked
+        if item not in graph:
+            return None
+        try:
+            bounds = order_position(graph, item)
+        except InconsistentOrder as error:
+            return EventOrder(((span, "The stated order is inconsistent."),), "The stated precedences form a cycle.",
+                              False, {"cycle": list(error.cycle), "premises": premises})
+        how = "I checked the earliest and latest orders against every stated precedence."
+        name = names[item]
+        name = name[:1].upper() + name[1:]
+        fixed = bounds.first == bounds.last
+        if fixed:
+            answer = f"{name} must occupy position {bounds.first}."
+        elif modal == "must":
+            answer = f"No single position is required. {name} can occupy positions {bounds.first} through {bounds.last}."
+        else:
+            answer = f"{name} can occupy any position from {bounds.first} through {bounds.last}."
+        return EventOrder(((span, answer),), how, True, {**position_certificate(bounds), "premises": premises})
 
     endpoints = None
     if relative:
@@ -144,11 +178,15 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         dimension="time", comparisons=comparisons, find="minimum" if direction == "first" else "maximum",
     ))
     resolved = False
+    certificate: dict[str, Any] = {"premises": premises}
     if "cycle" in proof:
         answer, how = "The stated order is inconsistent.", "The stated precedences form a cycle."
+        certificate["cycle"] = proof["cycle"] if direction == "first" else proof["cycle"][::-1]
     elif endpoints:
         first, second = endpoints
-        ways = [(a, b) for a, b in ((first, second), (second, first)) if _possible(graph, a, b)]
+        trials = [{"before": a, "after": b, **_try_before(graph, a, b)} for a, b in ((first, second), (second, first))]
+        certificate["trials"] = trials
+        ways = [(trial["before"], trial["after"]) for trial in trials if "order" in trial]
         if len(ways) == 1:
             answer = names[ways[0][direction == "last"]]
             how = "The reverse order conflicts with the stated precedences."
@@ -161,8 +199,11 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         answer = names[proof["answer"]]
         how = "The stated precedences connect this event to all the others in the requested direction."
         resolved = True
+        certificate.update(position_certificate(order_position(graph, proof["answer"])))
     else:
         answer = f"The stated order does not determine which event happened {direction}."
         how = "Several listed events can occupy that position."
-    span = question.start() + len(question[0]) - len(question[0].lstrip()), question.end()
-    return EventOrder(((span, answer),), how, resolved)
+        blocked = ({prior for requirements in graph.values() for prior in requirements}
+                   if direction == "last" else {item for item, requirements in graph.items() if requirements})
+        certificate["possible"] = sorted(names.keys() - blocked)
+    return EventOrder(((span, answer),), how, resolved, certificate)

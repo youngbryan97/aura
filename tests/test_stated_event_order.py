@@ -52,3 +52,39 @@ def test_the_whole_reader_keeps_the_precedence_premises():
 
     reading, = settled_parts(THREAD + " What happened first?", [EVENT_ORDER])
     assert reading.answer == "the door opened" and len(reading.premises) == 3
+
+
+@pytest.mark.parametrize("wording", [
+    "The reset occurred after the power check. The handoff happened after the reset. The briefing happened. "
+    "Which positions could the reset occupy?",
+    "What ranks can the reset have? The briefing happened. Before the handoff, the reset occurred. "
+    "The power check happened before the reset.",
+])
+def test_a_grammatical_rank_question_preserves_unordered_events(wording):
+    reading = asked_of_event_order(wording)
+    assert reading is not None and reading.resolved and "2 through 3" in reading.answers[0][1]
+    evidence = reading.certificate
+    assert evidence["must_precede"] == ["power check"] and evidence["must_follow"] == ["handoff"]
+    assert evidence["earliest_order"][1] == "reset" and evidence["latest_order"][2] == "reset"
+
+
+def test_a_partial_order_keeps_two_source_backed_counterfactuals():
+    wording = "The drum sounded before the light dimmed. The door opened. Which happened first, the drum sounded or the door opened?"
+    reading = asked_of_event_order(wording)
+    assert reading is not None and not reading.resolved
+    trials = reading.certificate["trials"]
+    assert all(trial["order"].index(trial["before"]) < trial["order"].index(trial["after"]) for trial in trials)
+    assert all(trial["order"].index("drum sound") < trial["order"].index("light dim") for trial in trials)
+    assert len(reading.certificate["premises"]) == 2
+
+
+@pytest.mark.parametrize("text, subject, verb, obj", [
+    ("Which documents can the clerk inspect?", "the clerk", "inspect", ("document",)),
+    ("What materials could the painter mix?", "the painter", "mix", ("material",)),
+    ("Which frequency bands can the detector compare?", "the detector", "compare", ("frequency", "band")),
+])
+def test_fronted_roles_are_reusable_beyond_temporal_questions(text, subject, verb, obj):
+    from core.language.fronted_object_question import fronted_object_question
+
+    frame = fronted_object_question(text)
+    assert frame is not None and (frame.subject, frame.verb, frame.object_lemmas) == (subject, verb, obj)
