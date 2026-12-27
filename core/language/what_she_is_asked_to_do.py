@@ -71,6 +71,50 @@ def _told_not_to(verb: Any) -> bool:
     return before is not None and _told_not_to(before)
 
 
+def _bare(verb: Any) -> bool:
+    """Whether a verb stands with no doer and no time. Her grammar can take the middle of a list for the present: "count" in "she would
+    lock the shed, count the money, and go home"."""
+    return bool(verb.tag_ == "VB" or (verb.tag_ == "VBP" and verb.dep_ == "conj" and _subject(verb) is None))
+
+
+def _of_another(told: Any) -> bool:
+    """Whether a clause tells what some other person did: "Ruth made a list". It names neither the one who speaks nor the one spoken to."""
+    doer = _subject(told)
+    if told.tag_ != "VBD" or doer is None or not (doer.pos_ == "PROPN" or (_person(doer) == "3" and doer.lemma_.lower() != "it")):
+        return False
+    return not any(_person(word) in ("1", "2") for word in told.sent if word.pos_ == "PRON")
+
+
+def _is_told(verb: Any) -> bool:
+    """Whether a bare verb is part of what is told, though it has nobody to do it.
+
+    "Ruth made a list: find the key, ask Lena" gives what was on her list. "Open the door too fast, and the bell rang" says what
+    came of it, and what came of an order is not known yet: "open the door, and I'll come in" is one."""
+    doc, start = verb.doc, verb.sent.start
+    colon = next((at for at in range(verb.i - 1, start, -1) if doc[at].text == ":"), None)
+    if colon is not None and any(_of_another(doc[at]) for at in range(start, colon)):
+        return True
+    return any(c.dep_ == "conj" and c.tag_ == "VBD" and _came_of_it(c) for c in verb.children)
+
+
+def _came_of_it(told: Any) -> bool:
+    """Whether a clause opens with an "and" and has a named thing for its doer, as "and the bell rang" does. A "he" there can be somebody
+    the order is about: "write a song about a man who rents a room, and he hated it"."""
+    before = told.left_edge.i - 1
+    doer = _subject(told)
+    return doer is not None and doer.pos_ in ("NOUN", "PROPN") and before > told.head.i and told.doc[before].lemma_.lower() == "and"
+
+
+def _begins_its_list(verb: Any, told: Any) -> Any | None:
+    """The first of a list of acts that this one stands in: "write" for "send" in "he decided to write a note, send it to Oscar, and go
+    home". Her grammar hangs "send" on "decided" there, which it cannot go on from, since one is told and the other is bare.
+
+    None after what somebody says of himself now: "I need to leave, set an alarm and close the door" ends in two orders."""
+    if not _bare(verb) or told.tag_ not in ("VBD", "VBZ", "VBP") or (told.tag_ != "VBD" and _person(_subject(told)) == "1"):
+        return None
+    return next((word for word in told.children if word.dep_ in ("xcomp", "ccomp") and _bare(word) and told.i < word.i < verb.i), None)
+
+
 def _goes_on_from(verb: Any) -> Any | None:
     """The verb whose doer and helper this one shares: "close" goes on from "open" in "he could open it and close it". None where it has a
     doer or a helper of its own, or only a comma or a "but" before it."""
@@ -82,7 +126,7 @@ def _goes_on_from(verb: Any) -> Any | None:
     at = verb.head
     while at.pos_ not in ("VERB", "AUX") and at.head.i != at.i and at.dep_ not in _HANGING:
         at = at.head
-    return at
+    return _begins_its_list(verb, at) or at
 
 
 def _puts_to_her(verb: Any, *, include_denied: bool = False) -> bool:
@@ -91,8 +135,10 @@ def _puts_to_her(verb: Any, *, include_denied: bool = False) -> bool:
     A bare verb after "and" looks like an order: "leave the key" in "he could open the shed and leave the key". It has the
     doer and the helper of the verb before it, so it is asked where that one is, or something that one hangs from. Until
     26 December 2026 the second half of every such sentence in a story was an order."""
+    if _bare(verb) and _is_told(verb):
+        return False
     before = _goes_on_from(verb)
-    if before is None or verb.tag_ != "VB" or before.tag_ != "VB":
+    if before is None or not _bare(verb) or not _bare(before):
         head = verb
         while head.dep_ == "conj" and head.head is not head:
             head = head.head

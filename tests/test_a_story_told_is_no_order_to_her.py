@@ -121,3 +121,28 @@ def test_the_second_half_of_an_order_is_still_one(said, last) -> None:
     from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
 
     assert the_acts_asked_of_her(said)[-1] == last
+
+
+@pytest.mark.parametrize("told", [
+    "Oscar decided to bake a cake, hide it in the pantry, and wait.", "Nobody noticed Oscar fill the kettle, light the stove, and leave.",
+    "Oscar hoped to paint the fence, sweep it, and show it to Ruth.", "Ruth had to choose: wake Oscar, or bury the coin and keep quiet.",
+    "Ruth wrote a list: water the fern, sweep the yard, ring Oscar.", "Pull the rope too hard, and the lamp over the stairs fell.",
+    "Ruth would sweep the yard, feed the goats, and shut the gate.", "I wanted to bake a cake, hide it in the pantry, and wait.",
+])
+def test_a_list_of_what_somebody_did_is_no_order(told) -> None:
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her, the_parts_that_ask_her
+
+    assert the_acts_asked_of_her(told) == [] == the_parts_that_ask_her(told)
+
+
+@pytest.mark.parametrize(("said", "last"), [
+    ("My sister gave me this task: write a poem about snow.", "Write a poem about snow"),
+    ("I want you to bake a cake, hide it, and wait there.", "Wait there"), ("Open the shed, and I'll come in.", "Open the shed"),
+    ("Write a tale about a man who buys a boat, and he hated it.", "Write a tale about a man who buys a boat"),
+    ("I finished the letter, send it to Oscar.", "Send it to Oscar"), ("Here is what I need: open the shed, sweep it, and shut the gate.", "Shut the gate"),
+    ("I need to leave, set the table and close the gate.", "Close the gate"), ("Pull the rope, and the lamp can come down.", "Pull the rope"),
+])
+def test_a_list_put_to_her_is_still_one(said, last) -> None:
+    from core.language.what_she_is_asked_to_do import the_acts_asked_of_her
+
+    assert the_acts_asked_of_her(said)[-1] == last
