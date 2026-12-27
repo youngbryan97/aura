@@ -13,6 +13,7 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
+from core.cognition.interpretation_inquiry_policy import minimum_inquiry_plan
 from core.cognition.relational_generalization import (
     Interpretation,
     Proposition,
@@ -512,6 +513,9 @@ def assess_indirect_meaning(
         available_readings, observations=stable_observed,
     ) if len(available_readings) > 1 else ()
     reading_ids = {row.interpretation.hypothesis: row.identity for row in readings}
+    possible = tuple(row["hypothesis"] for row in results
+                     if not row["missing_basis_at_cutoff"] and not row["observed_contradictions"])
+    policy = minimum_inquiry_plan(possible, tuple(item for item in inquiries if item.proposition in scoped))
     audience_echo_contrasts = []
     for audience in episode.audiences:
         heard_at, receipts_at_hearing, _ = hearings[audience.identity]
@@ -543,6 +547,13 @@ def assess_indirect_meaning(
         "readings": tuple(results),
         "discriminating_inquiries": tuple((_render_proposition(item.proposition), item.decisive)
                                          for item in inquiries),
+        "inquiry_policy": {
+            "status": policy.status,
+            "first_proposition": (_render_proposition(policy.first_proposition)
+                                  if policy.first_proposition is not None else None),
+            "worst_case_observations": policy.worst_case_observations,
+            "subsets_checked": policy.subsets_checked,
+        },
         "retained_inquiry_evidence": tuple({
             **scoped[item.proposition].to_dict(),
             "decisive": item.decisive,

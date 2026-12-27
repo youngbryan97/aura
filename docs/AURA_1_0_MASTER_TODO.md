@@ -853,6 +853,13 @@ builds above predate the changes.
   worlds. The outcome replay workflow also runs the missed-source
   regression on its Ubuntu runner. [Replay workflow](../.github/workflows/outcome-replay.yml)
 
+  At 4640e24441, hosted Ubuntu replay passed 779 checks across SQLite
+  transactions, proof composition, prose, and measurement processing,
+  plus 98 browser and sensor checks. A separate hosted macOS job passed
+  36 sandboxed browser measurement checks. The workflow artifacts retain
+  the reports for these repository-authored cases.
+  [Hosted replay](https://github.com/youngbryan97/aura/actions/runs/52169489890)
+
 - A 128-world composition sweep matched the oracle in 5,632 state
   checks, including variants that changed one decision owner. The
   worker reused all 1,747 eligible classes in the original worlds

@@ -173,6 +173,12 @@ the planner counts which readings would survive each measured value and
 prefers the probe with the fewest possible survivors in the worse
 outcome. A reading without a prediction survives either outcome. The
 counts describe how a measurement can narrow the proposed readings.
+For a bounded set of scoped Boolean propositions, the planner also searches
+the possible sequences. It finds the smallest number of observations that
+would separate the supplied readings in the worst case, when such a
+strategy exists. The first observation can differ from the one that
+immediately leaves the fewest candidates. The strategy remains conditional
+on the supplied readings and on the availability of measured answers.
 
 The inquiry scheduler checkpoints a library observation before asking
 the publication checker to judge the claim. Restart resumes that check

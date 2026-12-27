@@ -538,11 +538,15 @@ def test_observed_exclusion_changes_both_interpretation_and_inquiry(subject, pre
                        assess(replace(record, scope="different")), assess(replace(record, exclusive=False))):
         assert unresolved["discriminating_inquiries"] == ((focal.proposition.to_dict(), True),)
         assert unresolved["retained_inquiry_evidence"][0]["status"] == "reported_only"
+        assert unresolved["inquiry_policy"]["first_proposition"] == focal.proposition.to_dict()
+        assert unresolved["inquiry_policy"]["worst_case_observations"] == 1
 
     assessed = assess(record)
     assert assessed["readings"][0]["observed_support"] == ((focal.proposition.to_dict(), "record"),)
     assert assessed["readings"][1]["observed_contradictions"] == ((focal.proposition.to_dict(), "record"),)
     assert assessed["discriminating_inquiries"] == assessed["retained_inquiry_evidence"] == ()
+    assert assessed["inquiry_policy"]["status"] == "one_reading_remains"
+    assert assessed["inquiry_policy"]["worst_case_observations"] == 0
     assert assessed["serving_authority"] is False
 
 
