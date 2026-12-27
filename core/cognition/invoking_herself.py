@@ -162,6 +162,7 @@ class AWay:
     input_form: type[BaseModel] | None = None
     backend: str = ""
     observed_inputs: bool = False
+    of_a_whole_field: bool = False
 
 
 @dataclass
@@ -197,13 +198,13 @@ def close_undertaking_outcomes(task: str, instance: str) -> None:
 
 def a_way_she_can(name: str, what_for: str, *, in_tasks: tuple[str, ...] | None = None,
                   available: Callable[[Concern], bool] | None = None, exact_input: bool = False,
-                  input_form: type[BaseModel] | None = None, backend: str = "",
+                  input_form: type[BaseModel] | None = None, backend: str = "", of_a_whole_field: bool = False,
                   ) -> Callable[[Callable[[Concern], Awaitable[Any]]], Callable[[Concern], Awaitable[Any]]]:
     """Register a way a part of her has of addressing a concern."""
 
     def register(invoke: Callable[[Concern], Awaitable[Any]]) -> Callable[[Concern], Awaitable[Any]]:
         _WAYS[name] = AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks is not None else None,
-                          available, exact_input, input_form, backend)
+                          available, exact_input, input_form, backend, of_a_whole_field=of_a_whole_field)
         return invoke
 
     return register
@@ -1072,10 +1073,11 @@ async def considered(concern: Concern, offered: tuple[AWay, ...] = (), *,
     """Which of her ways her whole mind turns to for ``concern``, and what it heard; no way where it leaves it open,
     and she goes on as she is. ``leaving_out`` are those already turned to for it, to no end."""
     from core.cognition.a_decision_asked_of_her_mind import ask_her_mind
+    from core.cognition.which_way_goes_first import made_for_it
 
     def prepare() -> tuple[list[AWay], dict[str, str], dict[str, list[tuple[float, bool]]]]:
         ready, purposes = available_ways(concern, offered)
-        ways = [way for way in ready if way.name not in leaving_out]
+        ways = made_for_it([way for way in ready if way.name not in leaving_out])
         if concern.skill_arguments:
             # One undertaking step owns one call. Another ready capability
             # cannot replace it, and competing bindings need another step.
