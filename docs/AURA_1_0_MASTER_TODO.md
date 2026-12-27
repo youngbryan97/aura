@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 exact proofs from ordinary algebra
+
+The ordinary grammar can now submit its typed equations and requested
+expression directly to the polynomial verifier. The program carries the
+variable identities and rational coefficients into Floor before proving a
+value. For a quotient, the verifier also requires a proof that its
+denominator cannot vanish. The [bridge test](../tests/test_math_program_bridge.py)
+checks that an ordinary wording reaches the verifier with its bound
+operands.
+
 ### December 27 mathematical phrases as typed operands
 
 A caller can submit an addressed number phrase to the binder. The reader

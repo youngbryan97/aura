@@ -9,7 +9,7 @@ from typing import Any
 
 from core.cognition.stated_polynomials import _Chart, _Term
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
-from core.reasoning.defined_quotient import quotient_system
+from core.reasoning.defined_quotient import prove_quotient_value, quotient_system
 from core.reasoning.polynomial_consequence import prove_polynomial_value
 
 
@@ -49,6 +49,36 @@ class PolynomialFrame:
 
     def normalize(self, term: _Term) -> tuple[dict[tuple[int, ...], int], int]:
         return self.chart.normalize(frozenset((term,)))
+
+
+def proved_value_of_expression(expression: Any, relations: tuple[Any, ...]) -> Any | None:
+    """Use the exact polynomial verifier on the ordinary reader's typed operands."""
+    import sympy as sp
+
+    if not 1 <= len(relations) <= 15 or not all(isinstance(row, sp.Eq) for row in relations):
+        return None
+    if not isinstance(expression, sp.Expr) or not expression.free_symbols or expression.count_ops() > 64:
+        return None
+    frame = PolynomialFrame()
+    try:
+        equations = [frame.term(row.lhs).combine("-", frame.term(row.rhs)) for row in relations]
+        numerator, denominator = expression.as_numer_denom()
+        top_term = frame.term(numerator)
+        bottom_term = frame.term(denominator)
+        premises = tuple(frame.normalize(term)[0] for term in equations)
+        top, top_scale = frame.normalize(top_term)
+        bottom, bottom_scale = frame.normalize(bottom_term)
+        width = len(frame.symbols)
+        constant = (0,) * width
+        if bottom.keys() == {constant}:
+            proof = prove_polynomial_value(premises, top, width)
+            return sp.Rational(proof.value * bottom_scale / (top_scale * bottom[constant])) if proof else None
+        upper = {powers: value * bottom_scale for powers, value in top.items()}
+        lower = {powers: value * top_scale for powers, value in bottom.items()}
+        ratio = prove_quotient_value(premises, upper, lower, width)
+        return sp.Rational(ratio.result.value) if ratio is not None else None
+    except (ValueError, ArithmeticError, FloorResourceLimit, OutOfFuel, Stuck, RecursionError):
+        return None
 
 
 def defined_on_every_solution(divisors: tuple[Any, ...], relations: tuple[Any, ...]) -> bool:

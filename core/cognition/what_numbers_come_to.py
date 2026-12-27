@@ -176,6 +176,13 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if isinstance(what, tuple):
         came = tuple(settled(one, told) for one in what)
         return ", ".join(_written(one, state) for one in came)
+    if (kind == "value" and isinstance(what, sp.Expr) and what.free_symbols and told.relations
+            and not (told.things or told.tests) and not what.free_symbols <= known_outright(told).keys()):
+        from core.cognition.polynomial_domain import proved_value_of_expression
+
+        premises = tuple(told.with_functions_worked(row) for row in told.relations)
+        if (proved := proved_value_of_expression(told.with_functions_worked(what), premises)) is not None:
+            return _written(proved, state)
     if getattr(what, "free_symbols", None) and not told.relations and not told.tests and not {*told.things} & what.free_symbols:
         # Nothing is said of its letters, so what it comes to is said with them.
         came = _written(_simplest(told.with_functions_worked(what)), state)

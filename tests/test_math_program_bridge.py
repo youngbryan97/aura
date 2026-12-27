@@ -64,3 +64,21 @@ def test_the_shape_can_use_new_values_and_different_operator_word_order():
     assert semantic_program_structural_key(Program(2, (Instruction("sub", (1, 0)), Instruction("mul", (2, 2))))) != (
         semantic_program_structural_key(compiled.program)
     )
+
+
+def test_an_ordinary_wording_passes_its_bound_algebra_to_the_actual_verifier(monkeypatch):
+    from core.cognition import polynomial_domain
+
+    prove = polynomial_domain.prove_polynomial_value
+    checked = []
+
+    def trace(premises, target, width):
+        answer = prove(premises, target, width)
+        checked.append(answer)
+        return answer
+
+    monkeypatch.setattr(polynomial_domain, "prove_polynomial_value", trace)
+    text = "Let $p+q=11$. Suppose $pq=18$. Determine the sum of the squares of $p$ and $q$."
+    outcome = come_to(asked_in_numbers(words_of(text), text))
+    assert outcome and outcome[0] == "85"
+    assert any(proof and proof.value == 85 for proof in checked)
