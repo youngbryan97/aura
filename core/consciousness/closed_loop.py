@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 
 from core.runtime.errors import FallbackClassification, record_degradation
+from core.runtime.lockdep import checked_lock
 from core.runtime.service_access import resolve_inference_gate
 from core.runtime.state_ownership import state_root
 from core.utils.task_tracker import get_task_tracker
@@ -724,7 +725,7 @@ class ClosedCausalLoop:
         self._phi_witness = PhiWitness()
         self._loop_state = LoopState()
         self._feedback_exchanges: dict[str, float] = {}
-        self._feedback_lock = threading.Lock()
+        self._feedback_lock = checked_lock("closed_loop.feedback")
 
         # Initialize simulated expectations with current sensor telemetry
         try:
