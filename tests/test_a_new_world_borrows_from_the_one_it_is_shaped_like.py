@@ -246,3 +246,29 @@ def test_a_page_of_cards_is_not_a_board_of_tiles():
     assert any(relation.predicate == "said in words" for relation in cards.relations)
     assert not any(relation.predicate == "said in words" for relation in shape_of(NUMBERS).relations)
     assert most_like(cards, {"tiles": shape_of(NUMBERS)}) is None
+
+
+def test_only_worlds_that_could_come_level_are_lined_up(monkeypatch) -> None:
+    """She keeps thousands of worlds. LIVE 2026-12-27: she stood still for 80 seconds at a new game, lining up every one of them."""
+    from core.agency import the_world_it_is_most_like as likeness
+    from core.cognition.structure_mapping import Graph, Relation
+
+    def world(name: str, beside: int, sizes: int) -> Graph:
+        said = [Relation("beside", (f"thing {n}", f"thing {n + 1}")) for n in range(beside)]
+        return Graph(name=name, relations=tuple([*said, *(Relation("next size up", (f"thing {n + 1}", f"thing {n}")) for n in range(sizes))]))
+
+    here = world("here", 5, 4)
+    kept = {"the one": world("the one", 5, 4), "its twin": world("its twin", 5, 4)}
+    kept |= {f"another {n}": world(f"another {n}", 1, 1 + n % 2) for n in range(200)}
+    lined_up, shared = [], likeness._shared
+
+    def counted(one: Graph, other: Graph):
+        lined_up.append(other.name)
+        return shared(one, other)
+
+    monkeypatch.setattr(likeness, "_shared", counted)
+    found = likeness.most_like(here, kept, copies=0, teaches=dict.fromkeys(kept, "the same rule"))
+    assert len(lined_up) == 1
+    assert found is None or found.world == "its twin"
+    # Two that come level and taught different things still lend nothing.
+    assert likeness.most_like(here, kept, copies=0, teaches={"the one": "slides", "its twin": "falls"}) is None

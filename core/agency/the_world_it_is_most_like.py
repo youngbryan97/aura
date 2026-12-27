@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import random
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -201,6 +202,12 @@ def _shared(here: Graph, there: Graph) -> tuple[float, dict[str, str]]:
     return 2.0 * len(alignment.matched) / total, dict(alignment.mapping)
 
 
+def _at_most(kinds: Counter[str], there: Graph) -> float:
+    """The most two graphs could share: of each kind of relation, no more than the one with fewer of them has."""
+    theirs = Counter(relation.predicate for relation in there.relations)
+    return 2.0 * sum(min(many, theirs[kind]) for kind, many in kinds.items()) / (sum(kinds.values()) + len(there.relations))
+
+
 def _upper_tail(scores: Sequence[float], at: float) -> float:
     ordered = sorted(scores)
     if not ordered:
@@ -241,19 +248,33 @@ def most_like(
     different things: which one this is like is exactly what is not known.
     ``teaches`` names what each world taught — the rule she settled on there —
     so a tie between two that taught the same is no tie at all.
+
+    Worlds are lined up in the order of the most they could share, and no further than one could still come level with the best.
+    LIVE 2026-12-27: every one of 728 was, on the loop she plays on, and she stood still for 80 seconds at a new game.
     """
     if not here.relations:
         return None
     scored: list[tuple[float, str, dict[str, str]]] = []
-    here_in_words = _share_in_words(here)
-    for world, there in sorted(solved.items()):
+    here_in_words, kinds = _share_in_words(here), Counter(relation.predicate for relation in here.relations)
+    could: list[tuple[float, str]] = []
+    for world, there in solved.items():
         if not there.relations:
             continue
         # Worlds made of different stuff share no rules, however their things are laid out: most of one's things
         # said in words and most of the other's not.
         if (here_in_words > 0.5) != (_share_in_words(there) > 0.5):
             continue
-        score, mapping = _shared(here, there)
+        could.append((_at_most(kinds, there), world))
+    lined_up: dict[tuple[Relation, ...], tuple[float, dict[str, str]]] = {}
+    best = 0.0
+    for ceiling, world in sorted(could, key=lambda item: (-item[0], item[1])):
+        if ceiling < best and not math.isclose(ceiling, best):
+            break
+        shape = solved[world].relations
+        if shape not in lined_up:
+            lined_up[shape] = _shared(here, solved[world])
+        score, mapping = lined_up[shape]
+        best = max(best, score)
         scored.append((score, world, mapping))
     if not scored:
         return None

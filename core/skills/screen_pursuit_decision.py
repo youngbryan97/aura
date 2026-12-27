@@ -1180,8 +1180,9 @@ async def decide_the_next_move(
             )
         # And, where nothing of its kind was there to carry, the world she
         # solved that is shaped most like this one.
-        _borrow_from_the_world_it_is_most_like(
-            knows=knows, laid_out=laid_out, like_it=like_it, world=world,
+        # Every world she has kept may be read for it, so it is not done on the loop that everything else of hers runs on.
+        await asyncio.to_thread(
+            _borrow_from_the_world_it_is_most_like, knows=knows, laid_out=laid_out, like_it=like_it, world=world,
         )
 
         # Where each move would lead, when she has worked out how this
