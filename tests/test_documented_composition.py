@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from core.cognition.documented_composition import (
     capture_computation,
+    linked_computation_plan,
     linked_computations,
     resolve_computation,
 )
@@ -132,6 +133,73 @@ def test_three_step_join():
     assert steps[2].prerequisites == (0, 1)
     ready = resolve_computation(steps[2], clauses.parts[2], [{"value": 22}, {"amount": 66}])
     assert ready.arguments == {"p": 22, "q": 66}
+
+
+OUT_OF_ORDER = "Compute a parcel tally with a group count of 3 and the second result as the base reading. " + REQUEST
+
+
+def test_repeated_complete_operations_keep_their_independent_sentence_boundaries():
+    first = "Compute cumulative totals with readings [2, 5, -1]."
+    second = "Compute cumulative totals with readings [8, -4, 1]."
+    plan = operation_clauses(first + " " + second)
+    assert plan is not None and plan.parts == (first, second)
+    assert plan.dependencies(1) == ()
+    quoted = first + ' She said, "' + second + '"'
+    assert operation_clauses(quoted) is None
+    assert operation_clauses(first + " She said to " + second[0].lower() + second[1:]) is None
+
+
+def test_forward_dataflow_schedules_the_producer_with_the_original_clause_identity():
+    clauses = operation_clauses(OUT_OF_ORDER)
+    assert clauses and len(clauses.parts) == 2
+    plan = linked_computation_plan(clauses, catalog())
+    assert plan is not None
+    (first_text, producer), (second_text, consumer) = plan
+    assert first_text == clauses.parts[1] and second_text == clauses.parts[0]
+    assert (producer.requested_ordinal, consumer.requested_ordinal) == (2, 1)
+    assert consumer.inputs == (("p", 0, "value"),) and consumer.prerequisites == (0,)
+    assert resolve_computation(consumer, second_text, [{"value": 22}]).arguments == {"p": 22, "q": 3}
+    assert linked_computations(clauses, catalog()) is None
+
+
+def test_explicit_order_overrides_a_forward_dependency_and_exposes_the_cycle():
+    before = OUT_OF_ORDER.removesuffix(REQUEST) + "Then " + REQUEST[0].lower() + REQUEST[1:]
+    clauses = operation_clauses(before)
+    assert clauses is not None and clauses.dependencies(1) == (0,)
+    assert linked_computation_plan(clauses, catalog()) is None
+
+
+def test_a_chain_with_multiple_forward_references_uses_the_declared_clause_positions():
+    words = (
+        "Compute a parcel tally with the third result as the base reading and the second result as the group count. "
+        "Compute a parcel tally with a group count of 3 and the third result as the base reading. " + REQUEST
+    )
+    clauses = operation_clauses(words)
+    plan = linked_computation_plan(clauses, catalog())
+    assert plan is not None and [step.requested_ordinal for _, step in plan] == [3, 2, 1]
+    text, last = plan[-1]
+    assert last.prerequisites == (0, 1)
+    assert resolve_computation(last, text, [{"value": 22}, {"amount": 66}]).arguments == {"p": 22, "q": 66}
+
+
+@pytest.mark.asyncio
+async def test_an_unordered_chat_request_executes_in_data_dependency_order(installed):
+    request, calls, _ = installed
+    content, _ = await request(OUT_OF_ORDER)
+    assert content["status"] == "bound_operation_group_observed"
+    assert calls == [{"y0": [29, 8, 5], "z1": 7}, {"p": 22, "q": 3}]
+    assert content["response"].endswith("66")
+    assert content["live_turn_contract"]["model_generation_used"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_failed_forward_producer_holds_its_consumer_but_keeps_independent_work(installed):
+    request, calls, changes = installed
+    changes.update({"effect_verified": False})
+    words = OUT_OF_ORDER + " Compute a parcel tally with a group count of 2 and a base reading of 7."
+    content, _ = await request(words)
+    assert calls == [{"y0": [29, 8, 5], "z1": 7}, {"p": 7, "q": 2}]
+    assert "14" in content["response"] and "required earlier operation did not finish" in content["response"]
 
 
 @pytest.fixture

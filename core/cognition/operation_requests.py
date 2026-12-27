@@ -78,10 +78,14 @@ def _operation_clauses(said: str, *, recover_order: bool, allow_single: bool = F
             if not part:
                 return None
             if sentence.root.i not in requested:
-                # Repetition can retag a leading imperative as a proper noun.
-                # Reparse that entire sentence alone, requiring the same
-                # verb as an earlier directive and no other reading.
-                if (first != sentence.root or first.pos_ not in {"NOUN", "PROPN"}
+                # Repetition can retag the leading imperative as a nominal
+                # root or as a modifier of the following noun. Require an
+                # independently complete reading of the original sentence.
+                if (first.pos_ not in {"NOUN", "PROPN"}
+                        or sentence.root.pos_ not in {"NOUN", "PROPN"}
+                        or first != sentence.root and (
+                            first.head != sentence.root or first.dep_ not in {"compound", "nmod"}
+                        )
                         or not any(s.root.i in requested and s.root.lower_ == first.lower_ for s in sentences[:index])
                         or requested.intersection(range(sentence.start, sentence.end))):
                     return None

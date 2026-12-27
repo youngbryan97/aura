@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
-from core.cognition.documented_composition import LinkedReading, linked_computations, references_result, resolve_computation
+from core.cognition.documented_composition import LinkedReading, linked_computation_plan, references_result, resolve_computation
 from core.cognition.inquiry_sources import share_inquiry_sources
 from core.cognition.invoking_herself import share_registered_argument_schemas
 from core.cognition.what_each_input_is import (
@@ -214,8 +214,8 @@ def _read_operation_group(
     readings: list[GroupMember] = []
     member_indices: list[int] = []
     if not clauses.denied and references_result(said):
-        if len(clauses.parts) <= _MAX_GROUP_MEMBERS and (steps := linked_computations(clauses, catalog)):
-            return False, tuple(zip(clauses.parts, steps, strict=True))
+        if len(clauses.parts) <= _MAX_GROUP_MEMBERS and (steps := linked_computation_plan(clauses, catalog)):
+            return False, steps
         if any(item.effect_scope == "pure_compute" for item in _read_operations(clauses.parts[0], catalog)):
             return "Which earlier numeric or Boolean result supplies each input? I couldn't match the complete request."
     for index, part in enumerate(clauses.parts[:_MAX_GROUP_MEMBERS + 1]):
@@ -479,7 +479,7 @@ async def _execute_operation_group(
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
                      **({"replay_digest": operation.replay_digest} if isinstance(operation, ReplayedCalculation) else {}),
-                     **({"contract_digest": reading.identity, "linked_inputs": [
+                     **({"contract_digest": reading.identity, "requested_ordinal": reading.requested_ordinal, "linked_inputs": [
                          {"input": key, "source": source + 1, "output": port} for key, source, port in reading.inputs
                      ]} if isinstance(reading, LinkedReading) else {}),
                      **({"prerequisites": [index + 1 for index in reading.prerequisites]} if reading.prerequisites else {}),

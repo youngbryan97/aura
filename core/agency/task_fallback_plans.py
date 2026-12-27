@@ -877,7 +877,7 @@ class _BuildsAPlanWithoutTheModel:
     def _build_bound_operation_plan(self, goal: str, plan_id: str, context: dict[str, Any] | None) -> TaskPlan | None:
         """Compile complete registered clauses against current declared operation contracts."""
         from core.agency.task_documented_computation import calculation_contract
-        from core.cognition.documented_composition import LinkedReading, linked_computations, references_result
+        from core.cognition.documented_composition import LinkedReading, linked_computation_plan, references_result
         from core.cognition.inquiry_sources import share_inquiry_sources
         from core.cognition.invoking_herself import discoverable_skills, share_registered_argument_schemas
         from core.cognition.operation_requests import (
@@ -919,8 +919,10 @@ class _BuildsAPlanWithoutTheModel:
             parts = clauses.parts if clauses is not None else (goal,)
             if len(parts) > self.MAX_STEPS:
                 groups = ()
-            elif clauses is not None and references_result(goal) and (linked := linked_computations(clauses, catalog)):
-                groups = tuple([item] for item in linked)
+            elif clauses is not None and references_result(goal) and (linked := linked_computation_plan(clauses, catalog)):
+                parts = tuple(part for part, _ in linked)
+                groups = tuple([item] for _, item in linked)
+                clauses = None  # Linked computations already carry execution indices.
             else:
                 groups = tuple(read_part(part) for part in parts)
                 if references_result(goal) and any(item.effect_scope == "pure_compute" for item in groups[0]):

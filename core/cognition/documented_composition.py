@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from graphlib import TopologicalSorter
 from typing import Any
 
 from core.agency.calculation_values import calculation_input, calculation_port, calculation_type, checked_value
@@ -39,6 +40,7 @@ class LinkedReading(OperationReading):
     output: str
     identity: str
     resolved_identity: str = ""
+    requested_ordinal: int | None = None
 
 
 def _identity(name: str, registration: Any, arguments: dict[str, Any], words: str) -> str:
@@ -66,7 +68,7 @@ def _identity(name: str, registration: Any, arguments: dict[str, Any], words: st
                                    getattr(declared, "description", "")])
 
 
-def _split(part: str, index: int) -> tuple[str, tuple[tuple[str | None, int], ...]] | None:
+def _split(part: str, index: int, terminal: int) -> tuple[str, tuple[tuple[str | None, int], ...]] | None:
     """Take out only complete references, leaving all literal clauses for the ordinary reader."""
     scope = action_source(part)
     if not scope.allows(0, len(part)):
@@ -91,8 +93,8 @@ def _split(part: str, index: int) -> tuple[str, tuple[tuple[str | None, int], ..
         label = part[match.end():end].strip()
         if end == len(part):
             label = label.removesuffix(".")
-        if not ordinal or not 1 <= ordinal <= index:
-            raise ValueError("A link must point to an earlier result.")
+        if not ordinal or not 1 <= ordinal <= terminal or ordinal == index + 1:
+            raise ValueError("A link must point to another supplied result.")
         role = None
         if match["address"]:
             role = _role_phrase(label)
@@ -205,41 +207,88 @@ def checked_calculation(reading: OperationReading, words: str) -> LinkedReading 
     )
 
 
-def linked_computations(
-    clauses: OperationClauses, catalog: Mapping[str, Any], *, initial_type: Any = None,
-) -> tuple[LinkedReading, ...] | None:
-    """Check every requested consumer. A replayed first result supplies data only."""
+@dataclass(frozen=True, slots=True)
+class _CalculationDeclaration:
+    name: str
+    arguments: dict[str, Any]
+    roles: dict[str, str]
+    links: tuple[tuple[str | None, int], ...]
+    output: str
+
+
+def _compile_linked_computations(
+    clauses: OperationClauses, catalog: Mapping[str, Any], *, initial_type: Any = None, reorder: bool = False,
+) -> tuple[tuple[str, LinkedReading], ...] | None:
     if clauses.denied or not 2 <= len(clauses.parts) <= 12 or not any(_REFERENCE.search(p) for p in clauses.parts):
         return None
-    steps: list[LinkedReading] = []
+    steps: list[tuple[str, LinkedReading]] = []
     ports: list[tuple[str, Any]] = []
+    declarations: dict[int, _CalculationDeclaration] = {}
+    dependencies: dict[int, tuple[int, ...]] = {}
+    size = len(clauses.parts)
+    reorder = reorder and initial_type is None and not clauses.normalized
     try:
         if initial_type is not None:
             if clauses.dependencies(0):
                 return None
             ports.append(("value", calculation_type(initial_type)))
-        for i in range(len(ports), len(clauses.parts)):
+            dependencies[0] = ()
+        for i in range(len(ports), size):
             part = clauses.parts[i]
-            request, links = _split(part, i) or (part, ())
+            request, links = _split(part, i, size if reorder else i) or (part, ())
             if initial_type is not None and not links:
                 return None
             name, args, roles = _documented_request(request, catalog, links)
             registration = catalog[name]
             if not (output := _declared_output(registration)):
                 return None
-            inputs = _bind_links(registration, roles, args, links, ports)
             ports.append((output, calculation_port(registration, output).annotation))
-            dependencies = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
-            if any(not 0 <= prior_index < i for prior_index in dependencies):
+            dependencies[i] = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
+            if any(not 0 <= prior < size or prior == i for prior in dependencies[i]):
                 return None
-            steps.append(LinkedReading(
+            declarations[i] = _CalculationDeclaration(name, args, roles, links, output)
+
+        order = tuple(range(size))
+        if any(prior > index for index, parents in dependencies.items() for prior in parents):
+            if not reorder:
+                return None
+            order = tuple(TopologicalSorter(dependencies).static_order())
+        positions = {source: index for index, source in enumerate(order)}
+        for i in order:
+            if i not in declarations:
+                continue
+            declaration = declarations[i]
+            part = clauses.parts[i]
+            name, args, output = declaration.name, declaration.arguments, declaration.output
+            registration = catalog[name]
+            bound = _bind_links(registration, declaration.roles, args, declaration.links, ports)
+            inputs = tuple((key, positions[source], port) for key, source, port in bound)
+            parents = tuple(sorted(positions[prior] for prior in dependencies[i]))
+            step = LinkedReading(
                 name, registration, name, "pure_compute", args, "", inputs=inputs, output=output,
-                prerequisites=dependencies,
-                identity=canonical_request_hash([_identity(name, registration, args, part), inputs, output, dependencies]),
-            ))
+                prerequisites=parents,
+                identity=canonical_request_hash([_identity(name, registration, args, part), inputs, output, parents, i + 1]),
+                requested_ordinal=i + 1,
+            )
+            steps.append((part, step))
     except (TypeError, ValueError):
         return None
-    return tuple(steps) if any(step.inputs for step in steps) else None
+    return tuple(steps) if any(step.inputs for _, step in steps) else None
+
+
+def linked_computations(
+    clauses: OperationClauses, catalog: Mapping[str, Any], *, initial_type: Any = None,
+) -> tuple[LinkedReading, ...] | None:
+    """Check consumers against the existing sequence and any replayed first value."""
+    plan = _compile_linked_computations(clauses, catalog, initial_type=initial_type)
+    return tuple(step for _, step in plan) if plan is not None else None
+
+
+def linked_computation_plan(
+    clauses: OperationClauses, catalog: Mapping[str, Any],
+) -> tuple[tuple[str, LinkedReading], ...] | None:
+    """Schedule the complete pure dataflow, keeping references to the stated clauses."""
+    return _compile_linked_computations(clauses, catalog, reorder=True)
 
 
 def resolve_computation(
@@ -248,6 +297,7 @@ def resolve_computation(
     """Validate the observed values after substitution and before ordinary authorization."""
     if step.arguments is None or step.resolved_identity or step.identity != canonical_request_hash([
         _identity(step.name, step.registration, step.arguments, part), step.inputs, step.output, step.prerequisites,
+        step.requested_ordinal,
     ]):
         raise ValueError("The admitted computation changed.")
     given = dict(step.arguments)

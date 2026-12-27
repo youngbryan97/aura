@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from core.agency.autonomous_task_engine import AutonomousTaskEngine, StepStatus, TaskPlan
-from tests.test_documented_composition import JOIN, PAIR, Adjusted, Index, Tally, Total, catalog
+from tests.test_documented_composition import JOIN, OUT_OF_ORDER, PAIR, Adjusted, Index, Tally, Total, catalog
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -118,6 +118,19 @@ async def test_missing_source_cannot_become_an_independent_task(runner):
     plan = await engine._decompose_goal(PAIR.replace("previous", "third"), "bad", {"origin": "user"})
     assert not plan.steps and plan.context.get("unbound_result")
     assert not calls
+
+
+@pytest.mark.asyncio
+async def test_requirement_driven_plan_preserves_the_forward_reference_after_reload(runner):
+    engine, planned, calls, _, _ = runner
+    plan = await planned(OUT_OF_ORDER)
+    assert plan.steps[0].asked in OUT_OF_ORDER and plan.steps[1].asked.startswith("Compute a parcel tally")
+    await engine._execute_step_with_retry(plan.steps[0], plan)
+    assert plan.steps[0].verified
+    recovered = restored(plan)
+    await engine._execute_plan(recovered, None)
+    assert calls == [(Index.name, {"y0": [29, 8, 5], "z1": 7}), (Tally.name, {"p": 22, "q": 3})]
+    assert recovered.steps[1].observed_input_digests == {"p": recovered.steps[0].observed_output_digest}
 
 
 @pytest.mark.asyncio
