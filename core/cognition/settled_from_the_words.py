@@ -220,8 +220,9 @@ def _in_marks(request: str) -> ReadThrough | None:
 
 def _on_the_calendar(request: str) -> ReadThrough | None:
     from core.cognition.which_day_it_comes_to import asked_of_days
+    from core.cognition.worked_out_in_time import asked_in_time
 
-    return asked_of_days(request)
+    return asked_of_days(request) or asked_in_time(request)
 
 
 def _of_free_time(request: str) -> ReadThrough | None:

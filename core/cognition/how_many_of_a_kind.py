@@ -14,16 +14,15 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
 
-from core.language.which_kind_it_is import NEITHER, CannotTellError, the_one_it_is
-
-if TYPE_CHECKING:
-    from core.knowledge.what_sort_of_thing import Sort
+from core.cognition.which_of_the_kinds_it_is import _as_told, _by_its_company, _placed, one_of
+from core.language.which_kind_it_is import NEITHER, CannotTellError
 
 __all__ = ["Asked", "Counted", "Tallied", "come_to", "one_of", "what_each_has", "worked_out"]
+
 
 #: What may stand beside a count or a having without changing it.
 _BESIDE = frozenset({"also", "now", "currently", "got", "exactly", "and", "too", "still"})
@@ -31,6 +30,10 @@ _BESIDE = frozenset({"also", "now", "currently", "got", "exactly", "and", "too",
 _TIES = frozenset({"of", "that", "which", "who", "whose", "in", "on", "from", "for", "with", "without", "but", "to", "than", "or", "not", "per"})
 #: The words a question of this sort is put in, beside the kinds and whoever has them.
 _ASKING = frozenset({"what", "is", "are", "the", "total", "number", "absolute", "combined", "overall", "count", "tell", "me", "find", "a"})
+#: What a place is told with.
+_WHERE = frozenset({"in", "on", "at", "inside", "under", "near", "by"})
+#: A word for one of what comes in no ones: "pieces of furniture".
+_ONE_OF = frozenset({"piece", "pieces", "item", "items", "kind", "kinds", "type", "types", "article", "articles"})
 _AT_THE_END = frozenset({"in", "total", "all", "altogether", "together", "combined", "now", "right", "currently"})
 
 
@@ -43,11 +46,15 @@ class Asked:
     who: str
     kinds: tuple[tuple[str, ...], ...]
     how: str
+    #: The word for one of what comes in no ones, where it was asked with one: "pieces" of fruit.
+    ones: str = ""
 
     def answered(self, came: Counted) -> str:
         """The answer in words, or, where something could not be placed, what has been counted and what has not."""
         counts = came.counts
         each = [f"{count} {'/'.join(map(one_of, kind) if count == 1 else kind)}" for count, kind in zip(counts, self.kinds, strict=True)]
+        if self.ones and len(each) == 1:
+            each = [f"{counts[0]} {one_of(self.ones) if counts[0] == 1 else self.ones} of {'/'.join(self.kinds[0])}"]
         said = each[0] if len(each) == 1 else f"{', '.join(each[:-1])} and {each[-1]}"
         said = f"{_told_back(self.who)} {said}" if self.who else f"There are {said}"
         if came.left:
@@ -61,6 +68,8 @@ class Asked:
 
 def _told_back(who: str) -> str:
     """Whoever it is, as said to the one who asked: "I" is "You have", "my aunt" is "Your aunt has"."""
+    if who == "there":
+        return "There are"
     if who in ("i", "we", "you"):
         return {"i": "You have", "we": "You have", "you": "I have"}[who]
     first, _, rest = who.partition(" ")
@@ -97,9 +106,9 @@ def come_to(given: Mapping[str, Any], meanings: Mapping[str, str] | None = None)
             if asked["who"] and one["who"] != asked["who"] or not one["count"]:
                 continue
             try:
-                at = _placed(one["what"], kinds)
-            except CannotTellError:
-                if (said := _as_told(one["what"], meanings or {}, kinds)) is None:
+                at = _placed(one["what"], kinds, asked.setdefault("by_its_article", {}))
+            except CannotTellError as why:
+                if (said := _as_told(one["what"], meanings or {}, kinds) or (_by_its_company(one["what"], kinds, given["held"]) if why.doubtful else None)) is None:
                     came.left.append((one["count"], one["what"]))
                     continue
                 at, meant = said
@@ -108,116 +117,6 @@ def come_to(given: Mapping[str, Any], meanings: Mapping[str, str] | None = None)
                 came.counts[at] += one["count"]
         answers.append(came)
     return answers
-
-
-def one_of(things: str) -> str:
-    """The word for one of ``things``: "kiwi" for "kiwis"."""
-    from core.language.what_a_word_names import one_of_them
-
-    return one_of_them(things) or (things[:-1] if things.endswith("s") and not things.endswith("ss") else things)
-
-
-def _as_told(thing: str, meanings: Mapping[str, str], kinds: tuple[tuple[str, ...], ...]) -> tuple[int, str] | None:
-    """Where the thing belongs by what ``meanings`` says it is, and the word that put it there."""
-    from core.knowledge.what_sort_of_thing import Sort
-    from core.language.what_a_word_names import things_called
-
-    words = re.findall(r"[a-z]+", meanings.get(one_of(thing), "").lower())
-    words = words[1:] if words[:1] in (["a"], ["an"], ["the"]) else words
-    if not words or not (head := _head_of(" ".join(words))) or not things_called(head):
-        return None
-    at = _placed_by(head, Sort(" ".join(words), True, frozenset(words)), kinds)
-    return None if at is None else (at, " ".join(words))
-
-
-def _placed(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
-    """Where in ``kinds`` the thing belongs, by WordNet, and by her encyclopedia where WordNet has not the word."""
-    if "," in thing:
-        # "5 violins, cellos": however they are shared out, all five are of the one kind both are of.
-        if len(at := {_placed(one.strip(), kinds) for one in thing.split(",")}) == 1:
-            return at.pop()
-        raise CannotTellError(thing)
-    try:
-        return the_one_it_is(thing, kinds)
-    except CannotTellError as why:
-        if not (why.unknown or why.doubtful):
-            raise
-        return _by_its_article(thing, kinds, doubtful=why.doubtful)
-
-
-def _by_its_article(thing: str, kinds: tuple[tuple[str, ...], ...], *, doubtful: bool) -> int:
-    """The kind an article of that name puts it in. The article of just that name is heard first, and only it, or one that gives its
-    own subject the name, may say none of them: what else goes by the name says nothing of what was meant. Where the word is known to mean two things, no other article is heard."""
-    from core.knowledge.what_sort_of_thing import sorts_of
-    from core.language.what_a_word_names import first_sense_is_a, things_called
-    from core.language.which_kind_it_is import two_run_together
-
-    *before, last = thing.split()
-    endings = dict.fromkeys(last[:len(last) - cut] for cut, ending in ((1, "s"), (2, "es"), (0, "")) if last.endswith(ending))
-    if len(last) > 5 and last.endswith("es") and last[-3] == last[-4]:
-        endings[last[:-3]] = None
-    apart = two_run_together(last)
-    names = tuple(" ".join((*before, one)) for one in (*endings, *((" ".join(apart),) if apart else ())))
-    # "Autumn royal grapes" has its article under "Autumn Royal", which says it is a grape.
-    called = (" ".join(before),) if before else ()
-    if doubtful and before:
-        # What a drum is says what an electric drum is.
-        names += tuple(endings)
-    own, others, given = [], [], []
-    for name, sorts in zip((*names, *called), sorts_of((*names, *called)), strict=True):
-        for sort in sorts:
-            if name in called and sort.said.split()[-1] not in endings:
-                continue
-            # Nobody has eleven of a liquid, a town or a singer, so an article that says so is not about these.
-            if (head := _head_of(sort.said)) and things_called(head) and not first_sense_is_a(head, "person"):
-                # "Violins" is the title of something else than a violin. A garlic has no other name to have its article under.
-                if sort.own and (name != thing or len(endings) == 1):
-                    own.append(_placed_by(head, sort, kinds))
-                elif not sort.a_group:
-                    (given if sort.given else others).append(_placed_by(head, sort, kinds))
-    for heard in (own,) if doubtful else (own, [*others, *given]):
-        if len(found := {at for at in heard if at not in (None, NEITHER)}) == 1:
-            return found.pop()
-        if found:
-            break
-        # An oil painting called "Garlic" is no vegetable, and says nothing of the garlic whose own article left it open.
-        if (sure := own if heard is own else given if not own else []) and None not in [*sure, *heard]:
-            return NEITHER
-    # Two words run together that are the name of nothing else are what the last one is.
-    if apart and not before and not own and not others and not given:
-        return the_one_it_is(apart[1], kinds)
-    raise CannotTellError(thing)
-
-
-def _head_of(said: str) -> str:
-    """The thing an article says its subject is, by the longest name WordNet has for it: "bass drum", "drum"."""
-    from core.language.what_a_word_names import one_of_them, whole_names_ending_in
-
-    parts = said.split()
-    head = next((one for at in range(len(parts)) if (one := one_of_them(" ".join(parts[at:])))), "")
-    if head and len(head.split()) == 1 and len(parts) > 1 and len(parts[-2]) > 3:
-        # "A string instrument" is written "stringed instrument" in WordNet, and that is a musical one.
-        head = next((one for one in whole_names_ending_in(head) if len(one.split()) == 2 and one.startswith(parts[-2][:-1])), head)
-    return head
-
-
-def _placed_by(head: str, sort: Sort, kinds: tuple[tuple[str, ...], ...]) -> int | None:
-    """Where ``head``, what an article says a thing is, stands among ``kinds``; None where that is not told."""
-    from core.language.what_a_word_names import one_of_them
-
-    # "A plucked instrument" is a musical one where the article speaks of music.
-    fits = [at for at, kind in enumerate(kinds) for name in kind if len(named := name.split()) == 2 and one_of_them(named[1]) == head
-            and any(named[0].startswith(word) and 2 * len(word) > len(named[0]) for word in sort.words)]
-    if len(fits) == 1:
-        return fits[0]
-    try:
-        return the_one_it_is(head, kinds)
-    except CannotTellError as why:
-        # An article that says "drum" does not mean the fish.
-        return NEITHER if why.doubtful else None
-
-
-# ── reading ──────────────────────────────────────────────────────────────────
 
 
 def _past_brackets(text: str) -> tuple[str, list[tuple[int, str]]] | None:
@@ -257,21 +156,56 @@ def _leaves_the_count(aside: str, count: int) -> bool:
     return not any(_parted_with(one.lemma_.lower()) and not (mine and one.lemma_.lower() in ("give", "lend")) for one in said if one.pos_ in ("VERB", "AUX"))
 
 
-def _having(tokens: Sequence[Any]) -> int | None:
-    """Where the verb of having stands, after whoever has: "my aunt also has"."""
+def _having(tokens: Sequence[Any], asked_by: Collection[str] = ()) -> int | None:
+    """Where the verb of having stands, after whoever has: "my aunt also has". A verb the question itself asks by does as well: "she bought two
+    lemons" where the question is how many she bought."""
     from core.language.what_a_word_names import an_act_of
 
     at = next((at for at, one in enumerate(tokens[:7]) if at and one.pos_ in ("VERB", "AUX")), None)
+    if at is not None and tokens[at].lemma_.lower() in asked_by:
+        return at
     if at is None or "Past" in tokens[at].morph.get("Tense"):
         return None
-    return at if an_act_of(tokens[at].lemma_.lower(), most=0, have=0, own=0, hold=1) else None
+    return at if tokens[at].lemma_.lower() == "keep" or an_act_of(tokens[at].lemma_.lower(), most=0, have=0, own=0, hold=1) else None
+
+
+def _when_asked(tokens: Sequence[Any]) -> bool | None:
+    """Whether a question asks what somebody had or did, True, or what they have, False; None where it asks what there is."""
+    low = [one.lower_ for one in tokens]
+    return True if "did" in low else False if "do" in low or "does" in low else None
+
+
+def _asked_by(tokens: Sequence[Any]) -> str | None:
+    """The verb a question asks by, after whoever does it: "buy" of "how many lemons did she buy?"."""
+    said = [one for one in tokens if one.is_alpha and one.lower_ not in _AT_THE_END]
+    does = next((at for at, one in enumerate(said) if one.lower_ in ("do", "does", "did") and at > 2), None)
+    if [one.lower_ for one in said[:2]] != ["how", "many"] or does is None or len(said) < does + 3 or said[-1].tag_ not in ("VB", "VBP", "NN"):
+        return None
+    return said[-1].lemma_.lower()
+
+
+def _what_is_there(tokens: Sequence[Any], *, past: bool = False) -> Sequence[Any] | None:
+    """What a sentence says there is, wherever that is: "on the table there are ...", "there's ... in the room", "in my bag I've got ..."."""
+    low = [one.lower_ for one in tokens]
+    if tokens and tokens[0].dep_ == "prep" and tokens[0].lower_ in _WHERE:
+        # Where it is comes first; what is said of it follows.
+        begins = next((at for at, one in enumerate(tokens) if at and (one.lower_ == "there" or one.dep_ in ("nsubj", "expl"))), None)
+        if begins is None or any(one.pos_ == "NUM" for one in tokens[:begins]):
+            return None
+        tokens, low = tokens[begins:], low[begins:]
+        if tokens[0].lower_ != "there" and "Past" not in tokens[0].head.morph.get("Tense"):
+            return tokens
+    if low[:1] != ["there"] or len(tokens) < 3 or tokens[1].lemma_ not in ("be", "'s", "’s") or not past and "Past" in tokens[1].morph.get("Tense"):
+        return None
+    last = max((at for at, one in enumerate(tokens) if one.dep_ == "prep" and one.lower_ in _WHERE and not any(other.pos_ == "NUM" or other.lower_ in ("and", ",") for other in tokens[at:])), default=len(tokens))
+    return tokens[:last]
 
 
 def _whoever(tokens: Sequence[Any]) -> str | None:
     """Whoever has it, in small letters: "i", "my aunt", "ana". None for one that is nobody in particular."""
     said = [one for one in tokens if one.lower_ not in _BESIDE]
     if len(said) == 1 and said[0].pos_ == "PRON":
-        return said[0].lower_ if said[0].lower_ in ("i", "we", "you") else None
+        return said[0].lower_ if said[0].tag_ == "PRP" else None
     first, *rest = said or [None]
     if first is None or len(said) > 4:
         return None
@@ -301,6 +235,13 @@ def _things(tokens: Sequence[Any]) -> list[tuple[int, str, int]] | None:
         ends = what[-1].idx + len(what[-1].text)
         if len(what) > 2 and what[1].lower_ == "of" and _grows_as(what[0].lower_, what[2].lower_):
             what = [*what[2:], what[0]]
+        if len(what) > 2 and what[1].lower_ == "of" and what[0].lemma_.lower() in ("pair", "set") and not any(one.lower_ in _TIES for one in what[2:]):
+            # Three pairs of shoes are three or six, so what is counted there is only ever what is not asked about.
+            found.append((int(count), f"{what[0].lower_} of {' '.join(one.lower_ for one in what[2:])}", ends))
+            continue
+        if len(what) > 2 and what[1].lower_ == "of" and what[-1].tag_ == "NN" and not any(one.lower_ in _TIES or one.text in ";:" for one in what[2:]):
+            found.append((int(count), f"{one_of(what[0].lower_)} of {' '.join(one.lower_ for one in what[2:])}", ends))  # so much of what is not counted: "a loaf of bread"
+            continue
         if any(one.lower_ in _TIES or one.text in ";:" for one in what):
             return None
         found.append((int(count), " ".join(one.lower_ for one in what), ends))
@@ -324,16 +265,21 @@ def _kinds(said: str) -> tuple[tuple[str, ...], ...] | None:
 def _question(tokens: Sequence[Any], span: tuple[int, int]) -> Asked | None:
     low = [one.lower_ for one in tokens if one.text not in "?."]
     if low[:2] == ["how", "many"]:
-        verb = next((at for at, one in enumerate(low) if one in ("do", "does", "are") and at > 2), None)
+        verb = next((at for at, one in enumerate(low) if one in ("do", "does", "did", "are", "is", "were", "was") and at > 2), None)
         if verb is None:
             return None
-        kinds, how, rest = _said_of(tokens, low, 2, verb), "together", low[verb + 1:]
+        if low[2:4] in (["of", "them"], ["of", "these"], ["of", "those"]) and verb == 4 and low[verb] in ("are", "were"):
+            kinds = _said_of(tokens, low, verb + 1, len(low))
+            return Asked(span, "", kinds, "together") if kinds else None
+        begins = 4 if low[2] in _ONE_OF and low[3] == "of" else 2
+        ones = low[2] if begins == 4 else ""
+        kinds, how, rest = _said_of(tokens, low, begins, verb), "together", low[verb + 1:]
         while rest and rest[-1] in _AT_THE_END:
             rest.pop()
-        if low[verb] == "are":
-            return Asked(span, "", kinds, how) if kinds and rest == ["there"] else None
-        who = " ".join(rest[:-1]) if rest and rest[-1] in ("have", "own") else ""
-        return Asked(span, who, kinds, how) if kinds and who else None
+        if low[verb] in ("are", "is", "were", "was"):
+            return Asked(span, "", kinds, how, ones) if kinds and (rest in (["there"], ["that"], ["those"], ["these"]) or rest[:2] == ["there", rest[1] if len(rest) > 1 else ""] and rest[1] in _WHERE) else None
+        who = " ".join(rest[:-1]) if rest and (rest[-1] in ("have", "own", "got") or low[verb] == "did" or _having(tokens[verb:]) == len(rest)) else ""
+        return Asked(span, who, kinds, how, ones) if kinds and who else None
     of = max((at for at, one in enumerate(low) if one in ("of", "between") and set(low[:at]) <= _ASKING | {"sum", "difference", "of", "between"}), default=0)
     if not of or not set(low[:of]) & {"sum", "difference", "number", "total"}:
         return None
@@ -365,6 +311,10 @@ def what_each_has(request: str) -> Tallied | None:
     if (document := parse(plain)) is None:
         return None
     told, seen, unread = Tallied(), set(), set()
+    questions = [sentence for sentence in sentences_by_their_marks(document) if sentence.text.rstrip().endswith("?")]
+    asked_by = {verb for one in questions if (verb := _asked_by([each for each in one if not each.is_space])) is not None}
+    whens = {when for one in questions if (when := _when_asked([each for each in one])) is not None}
+    past = all(any("Past" in one.morph.get("Tense") for one in question) or "of them" in question.text.lower() for question in questions)
     for sentence in sentences_by_their_marks(document):
         tokens = [one for one in sentence if not one.is_space]
         start, stop = tokens[0].idx, tokens[-1].idx + len(tokens[-1].text)
@@ -378,8 +328,15 @@ def what_each_has(request: str) -> Tallied | None:
             tokens.pop()
         if told.asked and {one.lower_ for one in tokens} & {"answer", "reply", "respond"} and not any(one.pos_ == "NUM" for one in tokens):
             continue
-        if not tokens or (at := _having(tokens)) is None or (who := _whoever(tokens[:at])) is None:
+        there = _what_is_there(tokens, past=past)
+        if there is not None:
+            tokens = there
+        if there is not None and tokens[0].lower_ == "there":
+            at, who = 1, "there"
+        elif not tokens or (at := _having(tokens, asked_by)) is None or (who := _whoever(tokens[:at])) is None:
             return None
+        elif whens and whens != {"Past" in tokens[at].morph.get("Tense")}:
+            return None  # what somebody had says nothing of what they have
         rest = tokens[at + 1:]
         while rest and rest[0].lower_ in _BESIDE:
             rest = rest[1:]
@@ -394,6 +351,11 @@ def what_each_has(request: str) -> Tallied | None:
             unread.add(who)
         told.premises.append(request[start:stop].strip())
     whose = {one["who"] for one in told.held}
+    if len(whose | unread) > 1 and {"he", "she", "it", "they"} & (whose | unread | {one.who for one in told.asked}):
+        return None
+    if len(whose) == 1 and not unread:
+        # Where one alone is spoken of, "it", "he" and "she" are that one.
+        told.asked = [replace(one, who=next(iter(whose))) if one.who in ("he", "she", "it", "they") else one for one in told.asked]
     if not told.held or not told.asked or any(one.who and one.who not in whose or one.who == "i" and "we" in whose | unread
                                                    or unread & ({one.who} if one.who else unread) for one in told.asked):
         return None
