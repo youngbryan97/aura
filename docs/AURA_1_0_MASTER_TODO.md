@@ -101,6 +101,17 @@ solver, which can apply it to another inventory. A verdict stays open if
 necessary search still exceeds its bound.
 [Ten Cate and Dalmau on product homomorphisms](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ICDT.2015.161)
 
+The order solver computes every rank a member can occupy in a finite
+precedence graph. It keeps unconstrained members and checks complete orders
+realizing both bounds. A pairwise question with two possible orders keeps
+both witnesses. Prose and typed requests share the solver. The prose receipt
+links each precedence and independent event to its original span.
+
+The effect ledger keeps independently admitted dispatches separate even
+when their tool names and actions are identical. A successful dispatch
+and an unconfirmed dispatch leave a partially verified turn. Repeated
+observations of the same dispatch do not create another required effect.
+
 The isolated chat endpoint and pure readers have local regression coverage.
 The Ubuntu workflow runs the mathematical readers with the app closed.
 The signed app and the 410-question practice run still need verification on

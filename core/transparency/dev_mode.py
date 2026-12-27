@@ -15,11 +15,11 @@ security boundaries.
 import asyncio
 import logging
 import time
-from uuid import uuid4
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from typing import Any
+from uuid import uuid4
 
 from core.runtime.errors import record_degradation
 from core.runtime.turn_progress import ToolActivity

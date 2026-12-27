@@ -15,6 +15,7 @@ on:
       - core/reasoning/linear_arithmetic.py
       - core/reasoning/linear_modal.py
       - core/reasoning/relational_induction.py
+      - core/reasoning/partial_order.py
       - core/reasoning/artifact_synthesis.py
       - core/utils/english_cardinals.py
       - tests/test_stated_quantities.py
@@ -23,6 +24,7 @@ on:
       - tests/test_stated_samples.py
       - tests/test_relational_query.py
       - tests/test_relational_induction.py
+      - tests/test_partial_order.py
 permissions:
   contents: read
 jobs:
@@ -43,10 +45,11 @@ jobs:
           AURA_LOG_DIR: ${{ runner.temp }}/word-problem-logs
         run: |
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
-            -k 'not test_real_reader and not test_the_ordinary_reader and not test_registered and not from_passages' \
+            -k 'not test_real_reader and not test_the_ordinary_reader and not test_registered and not from_passages and not native_dispatch' \
             --junitxml=word-problem-replay.xml \
             tests/test_stated_quantities.py tests/test_stated_inequalities.py tests/test_stated_routes.py \
-            tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py
+            tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
+            tests/test_partial_order.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

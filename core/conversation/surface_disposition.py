@@ -293,8 +293,6 @@ def record_tool_receipt(
         **({"as_made": dict(as_made)} if isinstance(as_made, dict) else {}),
         **({"not_so": [" ".join(str(x).split())[:300] for x in list(not_so)[:12] if str(x).strip()]} if not_so else {}),
     }
-    if not custody.append_receipt(row):
-        return False
     if mirror_to_turn:
         effect_key = f"tool:{row['tool']}:{row['action'][:64]}"
         if dispatch_id:
@@ -306,7 +304,7 @@ def record_tool_receipt(
             evidence=row["evidence"],
             unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
-    return True
+    return custody.append_receipt(row)
 
 
 def fenced_tool_observation(receipt: Mapping[str, Any]) -> bool:
