@@ -73,3 +73,36 @@ def test_other_ways_of_asking(words, expected):
 ])
 def test_what_is_not_about_how_they_are_written_is_left_alone(words):
     assert answer(words) is None
+
+
+@pytest.mark.parametrize(("question", "expected"), [
+    ("The alphabet is qmxz. Sort the words alphabetically: zz, mq, q, qm, xq", "q, qm, mq, xq, zz"),
+    ("Our alphabet order: m < z < a. Which word comes last alphabetically: az, aam, mza?", "aam"),
+    ("Using this alphabet: z, g, n; Put the words in reverse alphabetical order: gg, zz, gn, nz", "nz, gn, gg, zz"),
+    ("This alphabet: [β, η, α]\nSort these words alphabetically: ηβ, α, ββ, βα", "ββ, βα, ηβ, α"),
+    ("The alphabet is ÉCD. Sort these words alphabetically: C, e\u0301d, É, éC", "É, éC, e\u0301d, C"),
+    ("The alphabet is bca. Sort the words alphabetically: ab, A, ba, bA, a", "ba, bA, A, a, ab"),
+])
+def test_a_stated_alphabet_is_used_for_every_letter_and_preserves_spelling(question, expected):
+    assert answer(question) == expected
+
+
+@pytest.mark.parametrize("question", [
+    "The alphabet is Bbc. Sort these words alphabetically: b, c",
+    "The alphabet is b c. Sort these words alphabetically: ba, bc",
+    "The alphabet is ch, a, b. Sort these words alphabetically: ch, b",
+    "The alphabet is bca. Sort the words by length: a, ab, ba",
+    "The alphabet is bca. Sort the words alphabetically and remove duplicates: a, ba, a",
+    "The alphabet is bca. Sort the words alphabetically: ba, a. Then send them.",
+    "The alphabet is bca. Sort these words alphabetically: ba, a. The alphabet is acb.",
+])
+def test_unresolved_symbols_and_unread_instructions_leave_the_question_open(question):
+    assert answer(question) is None
+
+
+def test_the_full_reader_uses_the_alphabet_statement():
+    from core.cognition.settled_from_the_words import settled_parts
+
+    request = "The alphabet is bac. Which word comes first alphabetically: aa, ab, bc?"
+    parts = settled_parts(request)
+    assert len(parts) == 1 and parts[0].answer == "bc"

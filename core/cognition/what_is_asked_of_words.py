@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
+from unicodedata import normalize
 
 from core.language.a_table_in_text import number_in
 from core.language.words_of_a_sentence import ARTICLES, Word, can_be_done, words_of
@@ -22,6 +23,13 @@ __all__ = ["Spelled", "asked_of_words"]
 _ORDINALS = {word: at for at, word in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split())}
 _VOWELS = frozenset("aeiou")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz"
+_STATED_ALPHABET = re.compile(
+    r"(?:using\s+(?:this|the following)\s+alphabet(?:\s+order)?|"
+    r"(?:the|this|our|an invented|a custom)\s+alphabet(?:\s+order)?"
+    r"(?:\s+(?:is|uses|reads|from\s+first\s+to\s+last))?)"
+    r"\s*:?\s*(?P<symbols>[^.!?;:\n]{1,256})(?:[.;]\s+|\n+)(?P<question>.+)",
+    re.IGNORECASE | re.DOTALL,
+)
 _QUOTED = re.compile(r"\"([^\"\n]+)\"|“([^”\n]+)”|`([^`\n]+)`|(?<!\w)'([^'\n]+)'(?!\w)|‘([^’\n]+)’")
 _ITEM = r"[^\s,;:?!]+(?: (?!and\b|or\b)[^\s,;:?!]+)?"
 _LISTED = re.compile(rf"(?<![\w']){_ITEM}(?:, {_ITEM})+(?:,? (?:and|or) [^\s,;:?!]+)?")
@@ -133,7 +141,19 @@ def _amount(said: str) -> Fraction | None:
     return read[0] if (read := number_in(said)) is not None else None
 
 
-def _in_order(items: Sequence[str], by: str, turned: bool) -> tuple[list[str], str] | None:
+def _symbols(text: str) -> str:
+    return normalize("NFC", text.casefold())
+
+
+def _in_order(items: Sequence[str], by: str, turned: bool,
+              alphabet: dict[str, int] | None = None) -> tuple[list[str], str] | None:
+    if alphabet is not None:
+        normalized = {one: _symbols(one) for one in items}
+        if by != "letters" or any(not one.isalpha() or not set(one) <= alphabet.keys() for one in normalized.values()):
+            return None
+        keys = {one: tuple(alphabet[symbol] for symbol in letters) for one, letters in normalized.items()}
+        ordered = sorted(items, key=keys.__getitem__, reverse=turned)
+        return ordered, "I compared each pair by the first letter that differs, using the letter order you supplied."
     if by == "amount":
         amounts = {one: much for one in items if (much := _amount(one)) is not None}
         if len(amounts) != len(set(items)):
@@ -188,7 +208,8 @@ def _called(words: Sequence[Word]) -> tuple[Sequence[Word], str]:
     return words[at:], named[-1] if named else ""
 
 
-def _put_in_order(given: _Given, words: Sequence[Word], at: int) -> tuple[str, str] | None:
+def _put_in_order(given: _Given, words: Sequence[Word], at: int,
+                  alphabet: dict[str, int] | None = None) -> tuple[str, str] | None:
     """ "Sort these words alphabetically: ...", "Put ... in order of length", "Which of these comes last in the alphabet: ...?" """
     if len(given.items) < 2:
         return None
@@ -207,7 +228,7 @@ def _put_in_order(given: _Given, words: Sequence[Word], at: int) -> tuple[str, s
         order = _order(rest[come + 2:], numbers)
         if end not in ("first", "last") or order is None:
             return None
-        line = _in_order(given.items, *order)
+        line = _in_order(given.items, *order, alphabet)
         return None if line is None else (line[0][0 if end == "first" else -1], f"In that order they are {', '.join(line[0])}.")
     if can_be_done(head.root) and (_sorts(head) or head.root in ("put", "list", "write", "give") and any(one.low == "order" for one in rest) or head.root in ("alphabetize", "alphabetise")):
         rest, named = _called(rest)
@@ -217,7 +238,7 @@ def _put_in_order(given: _Given, words: Sequence[Word], at: int) -> tuple[str, s
             order = _order(rest, numbers)
         if order is not None and order[0] == "length" and named not in _CALLED and not any(one.root == "letter" for one in rest):
             return None  # "these rivers, from shortest to longest" is about the rivers
-        line = _in_order(given.items, *order) if order is not None else None
+        line = _in_order(given.items, *order, alphabet) if order is not None else None
         return None if line is None else (given.apart.join(line[0]), line[1])
     return None
 
@@ -289,8 +310,41 @@ def _named_word(text: str) -> list[_Given]:
     return [_Given((found[1],), "", found.span(1))] if found else []
 
 
+def _stated_order(text: str, match: re.Match[str]) -> Spelled | None:
+    from core.language.action_authority import action_source
+
+    if not action_source(text).allows(0, len(text)):
+        return None
+    raw = match["symbols"].strip()
+    if raw[:1] == "[" and raw[-1:] == "]":
+        raw = raw[1:-1].strip()
+    # Either a compact alphabet or separators between individual letters.
+    # A multi-letter token next to another would require a tokenization rule.
+    parts = re.split(r"\s*(?:,|<|→)\s*|\s+", raw)
+    symbols = parts if len(parts) > 1 else normalize("NFC", raw)
+    letters = tuple(_symbols(one) for one in symbols)
+    if (not 2 <= len(letters) <= 64 or len(set(letters)) != len(letters)
+            or any(len(one) != 1 or not one.isalpha() for one in letters)):
+        return None
+    question = match["question"].strip()
+    if any(c in question.rstrip("?! .") for c in ".;?!"):
+        return None
+    alphabet = {letter: rank for rank, letter in enumerate(letters)}
+    results = set()
+    for given in _given(question):
+        spoken = _round(question, given.span)
+        if spoken is not None and (read := _put_in_order(given, *spoken, alphabet)):
+            results.add(read)
+    if len(results) == 1:
+        answer, how = results.pop()
+        return Spelled((((0, len(text)), answer),), how)
+    return None
+
+
 def asked_of_words(text: str) -> Spelled | None:
     """What is asked of the words ``text`` gives, where that is all it asks."""
+    if len(text) <= 4096 and (stated := _STATED_ALPHABET.fullmatch(text.strip())):
+        return _stated_order(text, stated)
     came = set()
     kept = None
     for given in _given(text):
