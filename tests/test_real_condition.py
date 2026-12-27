@@ -39,3 +39,33 @@ def test_unresolved_roots_and_nonpolynomial_or_multivariate_conditions_decline()
     assert real_region((sp.sin(x) < 0,), x) is None
     assert real_region((sp.Or(sp.Eq(x, 1), sp.Eq(z, 2)),), x) is None
     assert real_region(((1+(1+x)**12)**12 > 0,), x) is None
+
+
+def test_piecewise_range_and_domain_use_the_first_case_that_applies():
+    from core.reasoning.piecewise_image import piecewise_image
+
+    (form,) = read_tex(r"\begin{cases} 5 & x<2 \\ x+1 & x<4 \end{cases}").statements
+    checked = piecewise_image(form, x)
+    assert checked and checked.domain == sp.Interval.open(-sp.oo, 4)
+    assert checked.image == sp.Interval(3, 5)
+    for n in range(-8, 8):
+        assert (form.subs(x, n) is not sp.nan) == bool(checked.domain.contains(n))
+        if n < 4:
+            assert checked.image.contains(form.subs(x, n)) is sp.true
+
+
+def test_piecewise_image_preserves_unattained_endpoints_and_a_default_value():
+    from core.reasoning.piecewise_image import piecewise_image
+
+    (form,) = read_tex(r"\begin{cases} x^2 & \text{if } -2<x<2 \\ 8 & \text{otherwise} \end{cases}").statements
+    checked = piecewise_image(form, x)
+    assert checked and checked.domain == sp.S.Reals
+    assert checked.image == sp.Union(sp.Interval.Ropen(0, 4), sp.FiniteSet(8))
+    for source in (
+        r"\begin{cases} \frac{x-1}{x-1} & x<0 \\ 1 & \text{otherwise} \end{cases}",
+        r"\begin{cases} 1 & \text{otherwise} \\ 3 & x>0 \end{cases}",
+        r"\begin{cases} 1 & x<0 \\ 3 & x>0 \end{pmatrix}",
+        r"\begin{cases} 1 & x \\ 2 & x>0 \end{cases}",
+    ):
+        with pytest.raises(NotReadError):
+            read_tex(source)

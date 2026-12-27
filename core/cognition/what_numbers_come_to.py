@@ -320,6 +320,13 @@ def _reach(name: str, expression: Any) -> Any:
     from sympy.calculus.util import continuous_domain, function_range
 
     letter, = expression.free_symbols
+    if isinstance(expression, sp.Piecewise):
+        from core.reasoning.piecewise_image import piecewise_image
+
+        checked = piecewise_image(expression, letter, include_image=name == "range")
+        if checked is None:
+            raise NoOneValueError("the case regions could not be checked")
+        return checked.domain if name == "domain" else checked.image
     may = continuous_domain(expression, letter, sp.S.Reals)
     # A factor that was cancelled still may not be nought: where any part of it has no value, neither has the whole.
     for one in sp.preorder_traversal(expression):

@@ -48,6 +48,16 @@ The [geometry tests](../tests/test_stated_coordinates.py) cover both
 planar and higher-dimensional cases. The existing proof budget still
 limits the total number of coordinates admitted at once.
 
+### December 27 piecewise functions and exact regions
+
+TeX cases retain their original branch order in ordinary mathematics.
+Domain and range checks partition each polynomial branch at its stationary
+points and honor uncovered inputs and open endpoints. A later branch
+cannot take an input a prior case already owns. The
+[region tests](../tests/test_real_condition.py) cover overlaps,
+unattained endpoints and malformed cases. Branch expressions with
+unresolved symbolic denominators remain open.
+
 ### December 27 exact proofs from ordinary algebra
 
 The ordinary grammar can now submit its typed equations and requested

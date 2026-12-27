@@ -624,10 +624,12 @@ class _Reader:
         return sp.Sum(body, (index, first.rhs, last))  # worked out when it is asked for: a long one takes its time
 
     def set_out(self) -> Any:
-        """A matrix, or lines set out under each other."""
+        """A matrix or a function with cases written on separate lines."""
         import sympy as sp
 
         kind = self.raw_group().rstrip("*")
+        if kind == "cases":
+            return self.cases()
         if kind not in ("pmatrix", "bmatrix", "vmatrix", "matrix"):
             raise NotReadError(f"{kind} is not read")
         rows: list[list[Any]] = [[]]
@@ -644,12 +646,68 @@ class _Reader:
                 continue
             rows[-1].append(self.sum())
         self.take()
-        self.raw_group()
+        if self.raw_group().rstrip("*") != kind:
+            raise NotReadError("the matrix closes a different environment")
         rows = [one for one in rows if one]
         if len({len(one) for one in rows}) != 1:
             raise NotReadError("rows of different lengths")
         made = sp.Matrix(rows)
         return made.det() if kind == "vmatrix" else made
+
+    def cases(self) -> Any:
+        """Read expressions and ordered conditions in two separate columns."""
+        import sympy as sp
+
+        branches = []
+        outer = self.out
+        self.out = Written()
+        try:
+            while self.peek() != r"\end":
+                if len(branches) >= 12:
+                    raise NotReadError("too many cases")
+                value = self.sum()
+                self.need(r"\nextcell")
+                marker = re.fullmatch(r"\\(?:text|mbox|textrm)\s*\{\s*(if|otherwise)\s*\}", self.peek())
+                if marker is not None:
+                    self.take()
+                if marker is not None and marker[1] == "otherwise":
+                    condition = sp.true
+                    if self.peek() not in (r"\\", r"\end"):
+                        raise NotReadError("the default case has another condition")
+                else:
+                    groups = []
+                    current = []
+                    while True:
+                        part = self.chain()
+                        atoms = part if isinstance(part, tuple) else (part,)
+                        if not all(isinstance(row, sp.Rel) for row in atoms):
+                            raise NotReadError("a case has no complete condition")
+                        current.extend(atoms)
+                        connector = _connective(self.peek())
+                        if connector is None:
+                            break
+                        self.take()
+                        if connector == "or":
+                            groups.append(sp.And(*current))
+                            current = []
+                    condition = sp.Or(*groups, sp.And(*current))
+                if not isinstance(value, sp.Expr):
+                    raise NotReadError("a case must give one number")
+                branches.append((value, condition))
+                if self.peek() == r"\\":
+                    self.take()
+                elif self.peek() != r"\end":
+                    raise NotReadError("a case is missing its row separator")
+                if condition is sp.true and self.peek() != r"\end":
+                    raise NotReadError("the default case must be last")
+            self.take()
+            if self.raw_group() != "cases" or not branches:
+                raise NotReadError("the cases are incomplete")
+            if self.out.denominators:
+                raise NotReadError("a case has an unresolved domain restriction")
+        finally:
+            self.out = outer
+        return sp.Piecewise(*branches, evaluate=False)
 
 
 def _no_length() -> Any:
@@ -663,7 +721,8 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
     if re.search(r"[a-z]{2,}\s+[a-z]{2,}", re.sub(r"\\[A-Za-z]+(?:\s*\{[a-z]+\})?", " ", text)):
         raise NotReadError("words, and no mathematics")
     # What lines a matrix up stands between its cells; elsewhere it only lines things up.
-    text = re.sub(r"(\\begin\{[pbv]?matrix\})(.*?)(\\end\{[pbv]?matrix\})", lambda one: one[1] + one[2].replace("&", " \\nextcell ") + one[3], text, flags=re.DOTALL)
+    text = re.sub(r"(\\begin\{(?P<grid>[pbv]?matrix|cases)\})(.*?)(\\end\{(?P=grid)\})",
+                  lambda one: one[1] + one[3].replace("&", " \\nextcell ") + one[4], text, flags=re.DOTALL)
     text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray)\*?\}(?:\{[lcr|]*\})?", " ", text)
     try:
         return _Reader(text.replace("\\rm ", " "), functions, defined or {}).statements()

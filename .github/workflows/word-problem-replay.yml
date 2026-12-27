@@ -18,6 +18,8 @@ on:
       - core/cognition/polynomial_projections.py
       - core/reasoning/coefficient_identity.py
       - core/reasoning/real_condition.py
+      - core/reasoning/piecewise_image.py
+      - core/reasoning/mathematics_in_tex.py
       - core/reasoning/integer_polynomial_extreme.py
       - tests/test_integer_polynomial_extreme.py
       - tests/test_real_condition.py

@@ -82,3 +82,16 @@ def test_an_ordinary_wording_passes_its_bound_algebra_to_the_actual_verifier(mon
     outcome = come_to(asked_in_numbers(words_of(text), text))
     assert outcome and outcome[0] == "85"
     assert any(proof and proof.value == 85 for proof in checked)
+
+
+@pytest.mark.parametrize("asked, expected", [
+    ("Find the range of $f$.", r"[3,5]"),
+    ("Could you find the domain of $f$?", r"(-\infty,4)"),
+    ("What is $f(2)$?", "3"),
+    ("What is $f(4)$?", None),
+])
+def test_case_notation_reaches_the_ordinary_mathematical_reader(asked, expected):
+    text = r"Let $f(x)=\begin{cases}5 & x<2 \\ x+1 & x<4 \end{cases}$. " + asked
+    readings = asked_in_numbers(words_of(text), text)
+    result = readings and come_to(readings)
+    assert (result and result[0]) == expected
