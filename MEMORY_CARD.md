@@ -134,6 +134,9 @@ You can manage large batches of memories using terminal `make` commands. To brow
 | List memories | App memory panel (`GET /api/memory/recent`, `/episodic`, `/semantic`) | Browse stored memories by store |
 | Search / inspect | App memory panel | Find and open a specific memory |
 | Delete one | App memory panel (`POST /api/memory/delete`) | Remove a specific memory |
+| Correct one | App memory panel (`POST /api/memory/edit`) | Replace a memory's words |
+| Stop its recall | App memory panel (`POST /api/memory/contest`, `/mark_false`) | Keep the memory on the panel and out of what Aura recalls, until the mark is taken off |
+| Keep it as it is | App memory panel (`POST /api/memory/freeze`) | Not edited, merged, or pruned until it is let go |
 | Export all | `make memory-export` | JSON export of all memory |
 | Delete all | `make memory-purge` | Wipe all memories |
 | Backup | `make backup` | Full state backup |

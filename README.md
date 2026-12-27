@@ -38,7 +38,7 @@ building, work that can resume after a restart, and what Aura learned from play.
 
 [Semantic binder](docs/SEMANTIC_BINDER.md) · [Universal Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](docs/STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](docs/F_LEDGER_STATUS.md)
 
-[What the learning tests found](#knowledge-procedures-and-learning-in-use) · [ISC preprint on Zenodo](https://zenodo.org/records/24075466) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8)
+[What the learning tests found](#knowledge-procedures-and-learning-in-use) · [ISC preprint on Zenodo](https://zenodo.org/records/24075466) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8) · [Outside reviews](#outside-reviews)
 
 [![License: All Rights Reserved with Research-Use Grant](https://img.shields.io/badge/License-All_Rights_Reserved_(Research_Use)-red.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)
@@ -53,7 +53,7 @@ building, work that can resume after a restart, and what Aura learned from play.
 | **Understand the system** | [Why Aura is built this way](#why-aura-is-different) · [Architecture overview](#architecture-overview) · [Decision authority](#decision-authority) · [Inference-time steering](#inference-time-steering) |
 | **See how a subsystem works** | [Memory architecture](docs/MEMORY_ARCHITECTURE.md) · [Reasoning engines](docs/REASONING_ENGINES.md) · [Self-improvement architecture](docs/RSI_ARCHITECTURE.md) · [Personality training](#personality-training) · [Data layer](#data-layer) |
 | **Follow the research** | [Research overview](#research-overview) · [Recursive Latent Cortex](#recursive-latent-cortex) · [Intrinsic Subject Core](#intrinsic-subject-core) · [Language and generality](#language-substrate-and-generality) · [Knowledge, procedures and learning](#knowledge-procedures-and-learning-in-use) · [IIT-inspired estimates](#iit-inspired-integration-estimates) · [Consciousness modules](#consciousness-modules) |
-| **Check a claim** | [Evidence boundary](#evidence-boundary) · [Evidence artifacts](#production-evidence-surface) · [Decisive evidence runner](#decisive-evidence-runner) · [Long-run autonomy harness](#long-run-autonomy-harness) · [Independent Φ audit and fix](#independent-audit-and-fix) · [Benchmarks](#benchmarks) · [Testing](#testing) · [Limits and open claims](#what-this-isnt) · [Behavioral proof standard](docs/BEHAVIORAL_PROOF_STANDARD.md) · [Physical reach](docs/REALITY_REACH.md) |
+| **Check a claim** | [Evidence boundary](#evidence-boundary) · [Evidence artifacts](#production-evidence-surface) · [Decisive evidence runner](#decisive-evidence-runner) · [Long-run autonomy harness](#long-run-autonomy-harness) · [Independent Φ audit and fix](#independent-audit-and-fix) · [Outside reviews](#outside-reviews) · [Benchmarks](#benchmarks) · [Testing](#testing) · [Limits and open claims](#what-this-isnt) · [Behavioral proof standard](docs/BEHAVIORAL_PROOF_STANDARD.md) · [Physical reach](docs/REALITY_REACH.md) |
 | **Find or cite a document** | [Reading paths](#reading-paths) · [Documentation status map](docs/DOC_STATUS.md) · [Docs index](docs/README.md) · [Changelog](CHANGELOG.md) · [Agent guide](AGENTS.md) · [License and citation](#license) |
 
 <details>
@@ -144,6 +144,7 @@ building, work that can resume after a restart, and what Aura learned from play.
 - [Personality training](#personality-training)
 - [Data layer](#data-layer)
 - [What this isn't](#what-this-isnt)
+- [Outside reviews](#outside-reviews)
 - [License](#license)
 
 </details>
@@ -1737,6 +1738,34 @@ phenomenology. Here is what the corresponding code and measurements cover.
   serve the same role.
 - **The “phenomenal criterion” flag.** `phenomenal_criterion_met = True`
   means `opacity_index > 0.4`. The threshold is an engineering choice.
+
+---
+
+## Outside reviews
+
+Two reviews by people outside this project have looked at parts of Aura's
+code. Neither one tested the benchmarks, the demos, or the ISC results. Both
+found faults that Aura's own tests had missed.
+
+- **The Φ core.** Peter Chen, Ni Zhang, Ying Xu, and Siyuan Zhang of the
+  Shenyang Institute of Technology ran Aura's own criteria on it, in Section 8
+  of [*Real Computation or Merely Naming?*](https://arxiv.org/abs/2610.41604)
+  (preprint, October 30, 2026). They call the computation genuine. They also
+  found that the check against shuffled data worked by itself and was never
+  connected where Aura runs, so noise could pass for an integrated system.
+  That was fixed in November. [What was wrong, and the fix](#independent-audit-and-fix)
+- **The memory system.** The [Agent Memory Atlas](https://neoneye.github.io/agent-memory-atlas/systems/aura/)
+  read the code as it stood on November 16, 2026. The site says that its
+  reviewer is a language model. It ran 16 of Aura's tests on an earlier
+  version, those of the receipt chain, and all 16 passed. It credits Aura with
+  three of the seven safeguards it looks for, where most systems it covers
+  have one or none. It also found that Aura forgot at each restart which
+  beliefs it had come to trust, and that the memory panel's buttons, Delete
+  among them, did nothing. Both were fixed on December 27.
+  [Belief tests](tests/test_what_she_believes_outlasts_a_restart.py) ·
+  [Panel tests](tests/test_the_memory_panel_changes_the_memory.py)
+
+[More on both, and what they leave open](docs/DEMOS_AND_RELATED_WORK.md#outside-reviews)
 
 ---
 

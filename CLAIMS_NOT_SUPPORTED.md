@@ -67,7 +67,7 @@ this page, check the test and result behind the classification.
 
 ## 6. Real-World External Validation
 * **Status**: `not proven`
-* **Rationale**: Although local Aletheia benchmarks and automated simulation tests are run under strict isolation so tests cannot cheat or peek at answers, Aura's results have not been independently tested or reproduced by outside third parties on live production networks.
+* **Rationale**: Although local Aletheia benchmarks and automated simulation tests are run under strict isolation so tests cannot cheat or peek at answers, Aura's headline results have not been reproduced by outside third parties. Two outside reviews have looked at parts of the code. Chen et al. (arXiv:2610.41604, Section 8) ran Aura's criteria for its Φ core and found a check that was never connected. The Agent Memory Atlas ran 16 tests of the receipt chain, which passed, and found two faults in the memory system by reading. All three faults are fixed. Neither review tested a benchmark score, a demo, or an ISC result ([what they found](docs/DEMOS_AND_RELATED_WORK.md#outside-reviews)).
 
   **What would change this status**: Someone outside this project reproducing a headline result from the published files alone, on their own hardware, without help from the authors.
 

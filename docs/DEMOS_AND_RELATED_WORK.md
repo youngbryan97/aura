@@ -298,6 +298,12 @@ The [evidence standard](BEHAVIORAL_PROOF_STANDARD.md),
 A video, a unit test, a controlled experiment and independent replication
 supply different kinds of support.
 
+### Outside reviews
+
+Two outside reviews have looked at Aura's code, one at the Φ core and one at the
+memory system. Nobody outside the project has yet reproduced a benchmark score,
+a demo, or an ISC result.
+
 ### Independent audit of the Φ core
 
 Chen, Zhang, Xu, and Zhang ran Aura's Φ criteria as a second-system case
@@ -312,6 +318,36 @@ measured comparison before setting the complex flag. The regression suite
 checks noise, coupled dynamics, and unmeasured winners.
 [Repair commit](https://github.com/youngbryan97/aura/commit/864179c50c49fa3d9b9feb17bcf74b087ed3991f) ·
 [Regression tests](../tests/test_phi_null_reaches_every_winner.py)
+
+### Review of the memory code
+
+The Agent Memory Atlas describes how AI systems keep their memories, 1,092 of
+them by December 2026. Its page on Aura follows the code as it stood on
+November 16, 2026. The site calls its marks one language model's reading of the
+code. For Aura it also ran `tests/test_audit_chain.py` on an earlier version,
+and all 16 tests passed. The later version was read and not run.
+[Agent Memory Atlas: Aura](https://neoneye.github.io/agent-memory-atlas/systems/aura/)
+
+What it credits: receipts chained so that a changed one shows, writes that are
+refused when their check cannot run, and a public list of claims the project
+does not support. By its count Aura has three of the seven safeguards it looks
+for. Most systems it covers have one or none.
+
+What it found wrong, and where each point stands on December 27, 2026:
+
+| Finding | Now |
+|---|---|
+| The record of what Aura believes, and how firmly, was lost at each restart | Fixed. It is kept in a file. [Tests](../tests/test_what_she_believes_outlasts_a_restart.py) |
+| A trusted belief could not be contradicted by any amount of evidence | Fixed. As many references against it as it has for it reopen it. Same tests |
+| Edit, Delete, Freeze, Contest, and Mark False on the memory panel did nothing | Fixed. [Tests](../tests/test_the_memory_panel_changes_the_memory.py) |
+| Pruning does not weigh whether a memory is contested | Open. A memory that a person has frozen is now kept |
+| Search ignored the "contested" mark | Fixed where a person set it. Where Aura sets it herself, on a memory stored under strain, she still recalls that memory |
+| One command for setting a memory aside is never called | Open |
+
+### Other pages about Aura
+
+[Repo Explainer](https://repo-explainer.com/youngbryan97/aura) has a summary of
+the README from April 2026, marked as AI-assisted. It tested nothing.
 
 ## How to state an extension or comparison
 
