@@ -99,6 +99,7 @@ from core.cognition.settled_from_the_words import (
     DRAWN,
     EVENT_ORDER,
     GOT_TO,
+    KIN,
     FILLING_IN,
     FREED,
     GATHERED,
@@ -529,6 +530,12 @@ async def what_shape_it_is(concern: Concern) -> Worked | None:
     return await _read_and_settled(DRAWN, concern)
 
 
+@a_way_she_can(KIN.producer, "works out who is whose kin from who is told to be whose child, parent, sibling or spouse",
+               available=lambda concern: bool(KIN.parts(concern.what)), exact_input=True)
+async def who_is_kin_to_whom(concern: Concern) -> Worked | None:
+    return await _read_and_settled(KIN, concern)
+
+
 @a_way_she_can(GOT_TO.producer, "follows where each thing has got to",
                available=lambda concern: bool(GOT_TO.parts(concern.what)), exact_input=True)
 async def where_each_thing_is_now(concern: Concern) -> Worked | None:
@@ -615,7 +622,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
                 WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, GATHERED, HELD_LONGEST, PUT_RIGHT, MAPPED, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
-                EVENT_ORDER, GOT_TO):
+                EVENT_ORDER, GOT_TO, KIN):
     _reads_words(_reader)
 
 

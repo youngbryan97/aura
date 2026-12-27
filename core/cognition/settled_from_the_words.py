@@ -295,6 +295,12 @@ def _of_what_got_where(request: str) -> ReadThrough | None:
     return where_things_have_got_to(request) if len(request) <= LONGEST_READ_ONCE else None
 
 
+def _of_kin(request: str) -> ReadThrough | None:
+    from core.cognition.who_is_whose_kin import asked_who_is_kin
+
+    return asked_who_is_kin(request)
+
+
 def _of_event_order(request: str) -> ReadThrough | None:
     from core.cognition.events_in_time import asked_what_came_first
     from core.cognition.in_a_line import asked_of_a_line
@@ -664,3 +670,4 @@ ROUTED = _Whole("finding the fastest route through listed connections", _of_a_ro
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
 GOT_TO = _Whole("following where things have got to", _of_what_got_where)
+KIN = _Whole("working out who is whose kin", _of_kin)

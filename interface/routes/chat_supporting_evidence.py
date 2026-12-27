@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
@@ -115,6 +116,21 @@ def _marked_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _W
     return _WrittenSubproblems(tuple(observations), tuple(formal))
 
 
+def _rests_on_the_rest(clause: str, request: str) -> bool:
+    """Whether ``clause`` speaks of what another sentence of ``request`` tells of, and so is not worked out by itself."""
+    from core.language.what_a_question_rests_on import speaks_of_what_is_told, tells_something
+    from core.language.what_she_is_asked_to_do import the_questions_put_to_her
+    from core.runtime.structured_input import literal_sentence_segments
+
+    source = clause.strip().rstrip(" .!?")
+    others = [one for one in literal_sentence_segments(request) if source not in one]
+    # The letters are looked at first: reading what every sentence does takes the grammar.
+    if not speaks_of_what_is_told(clause, others):
+        return False
+    asked = [one.strip().rstrip(" .!?") for one in the_questions_put_to_her(request, separate_clauses=True) or ()]
+    return speaks_of_what_is_told(clause, [one for one in others if tells_something(one) or not any(each in one for each in asked)])
+
+
 def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _WrittenSubproblems:
     from core.brain.tool_augmented_reasoning import read_equation_request
     from core.cognition.operation_requests import operation_clauses
@@ -144,7 +160,8 @@ def _written_subproblems(request: str, quoted: tuple[tuple[int, int], ...]) -> _
         end = start + len(source)
         if (not source or start < 0 or plain.find(source, start + 1) >= 0
                 or request[start:end] != source
-                or any(start < right and left < end for left, right in (*quoted, *retained))):
+                or any(start < right and left < end for left, right in (*quoted, *retained))
+                or _rests_on_the_rest(clause, plain)):
             continue
         term = complete_arithmetic_term(clause)
         coordinated = complete_arithmetic_terms(clause) if term is None else ()
@@ -327,30 +344,70 @@ async def _prove_written_subproblem(request: str, problem: _FormalSubproblem) ->
         )
 
 
-def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
-    """Bind complete independent clauses without reading them out of quoted examples."""
-    from core.cognition.native_problem import read_native_request
+def _clauses_of_hers_to_read(request: str) -> Iterator[str]:
+    """The sentences of ``request`` that stand once in it, and in no quotation and no fenced block."""
     from core.conversation.request_coverage import markdown_fences
     from core.language.typography import quotation_spans
     from core.runtime.structured_input import literal_sentence_segments
 
     if len(request) > 4096:
-        return ()
+        return
     spans = (*quotation_spans(request, include_unclosed=True),
              *((fence.start, fence.end) for fence in markdown_fences(request)))
-    found = []
     for clause in literal_sentence_segments(request):
         start = request.find(clause)
         end = start + len(clause)
-        if start < 0 or request.find(clause, start + 1) >= 0 or any(
-            start < right and left < end for left, right in spans
-        ):
-            continue
-        if notation := read_native_request(clause):
+        if start >= 0 and request.find(clause, start + 1) < 0 and not any(start < right and left < end for left, right in spans):
+            yield clause
+
+
+def _named_specialist_inputs(request: str) -> tuple[_FormalSubproblem, ...]:
+    """Bind complete independent clauses without reading them out of quoted examples."""
+    from core.cognition.native_problem import read_native_request
+
+    found = []
+    for clause in _clauses_of_hers_to_read(request):
+        if (notation := read_native_request(clause)) and not _rests_on_the_rest(clause, request):
             found.append(_FormalSubproblem(clause.rstrip(" .!?"), notation, consumes_input=False))
             if len(found) == 4:
                 break
     return tuple(found)
+
+
+async def _keep_what_a_reader_of_the_field_works_out(request: str) -> None:
+    """Keep what a reader of a whole field makes of a request that nothing made for it has answered: of the whole of it, or else of
+    each sentence that stands by itself and is not answered yet. What it cannot finish is left to the rest of her, and nothing is noted
+    against the reply."""
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request, work_out_native_problem
+
+    read = partial(read_native_request, of_a_whole_field=True)
+    answered = {one["source_sha256"] for one in checked_specialist_observations() if one.get("clause_completed_by_specialist")}
+    try:
+        async with asyncio.timeout(time_for_supporting_read(6.0)):
+            whole = await asyncio.to_thread(read, request)
+            found = [(request.strip(), whole)] if whole else [
+                (clause, notation) for clause in _clauses_of_hers_to_read(request)
+                if sha256(clause.rstrip(" .!?").encode()).hexdigest() not in answered
+                and (notation := await asyncio.to_thread(read, clause))
+                and not await asyncio.to_thread(_rests_on_the_rest, clause, request)]
+            for clause, notation in found:
+                source, began = clause.rstrip(" .!?"), time.monotonic()
+                result = await work_out_native_problem(
+                    notation, within_s=time_for_supporting_read(6.0), source_roots=(sha256(source.encode()).hexdigest(),),
+                    max_chars=OBSERVED_PROBLEM_CHARS,
+                )
+                if result is None or not result.complete:
+                    continue
+                record_supporting_reply_evidence(
+                    request, producer=result.backend, source=source, observed=f"{result.receipt['answer']}.",
+                    scope=result.receipt["method"], evidence_roots=(result.receipt["receipt_sha256"],), completes_clause=True,
+                )
+                concern = Concern(source, result.receipt["way"], task="conversation", private=True, has_s=6.0, no_more_than="pure_compute")
+                await record_closed_invocation(concern, result.receipt["way"], result.receipt, time.monotonic() - began, verified=True)
+    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+        record_degradation("chat.reader_of_the_field", exc, severity="info", enforce_failure_policy=False,
+                           action="left the question to the rest of the turn")
 
 
 async def _keep_what_her_engines_settle(request: str) -> None:
@@ -406,6 +463,8 @@ async def record_computational_support(request: str, *, allow_named: bool = True
     """Carry what she can settle without her model into the reply: what she works out, and where she works nothing out, what her
     library says."""
     await _record_what_she_works_out(request, allow_named=allow_named)
+    if allow_named and not complete_supported_reply(request):
+        await _keep_what_a_reader_of_the_field_works_out(request)
     if allow_named and not complete_supported_reply(request):
         await _keep_what_her_procedures_answer(request)
     if allow_named and not checked_specialist_observations():
