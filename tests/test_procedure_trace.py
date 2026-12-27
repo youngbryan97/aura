@@ -17,7 +17,7 @@ def test_goal_measurement_reaches_back_to_an_observed_cross_backend_read(monkeyp
     from core.conversation.her_operational_self import _capability_record
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
 
-    registry, graph = ProcedureRegistry(), EventGraph(capacity=9)
+    registry, graph = ProcedureRegistry(), EventGraph(capacity=12)
     first = _step(registry, "collect measures", writes=(Effect("length", "integer"),))
     final = registry.register("compute capacity", Backend.FLOOR, Signature(
         (Precondition("length", "integer"),), (Effect("answer", "integer"),),
@@ -31,17 +31,18 @@ def test_goal_measurement_reaches_back_to_an_observed_cross_backend_read(monkeyp
         # The same typed goal can be satisfied without a backend reading the
         # earlier value. That run supplies no cross-backend evidence.
         for reading, compute in [(11, lambda s: 2 * s["length"]), (11, lambda _s: 22),
+                                 (11, lambda s: 22 if "length" in s else 0),
                                  (10, lambda s: 2 * s["length"])]:
             execute_procedure_plan(registry, plan, {}, event_graph=graph, backends={
                 Backend.TOOL: lambda _p, _s, _c: BackendResult({"length": reading}),
                 Backend.FLOOR: lambda _p, s, _c: BackendResult({"answer": compute(s)}),
             })
-        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(3, 2, 1, 0)
+        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(4, 3, 1, 0)
         description = " ".join(_capability_record({card.key: card for card in _methods()}))
-        assert "2 of 3 retained procedure attempts" in description and "Of those, 1 fed" in description
+        assert "3 of 4 retained procedure attempts" in description and "Of those, 1 fed" in description
 
         graph.record(Phase.RETRIEVE, "knowledge", "unrelated event")
-        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(3, 1, 0, 1)
+        assert retained_procedure_goals(graph=graph) == ProcedureGoalEvidence(4, 2, 0, 1)
 
     assert retained_procedure_goals(graph=graph) is None
     with bind_shared_past_scope(SharedPastScope("here", "owner-2", "owner")):
@@ -70,7 +71,9 @@ def test_data_dependencies_link_actual_reads_and_exclude_unused_state():
     a, b, c = (graph.get(item.event_id) for item in result.steps)
     assert c.parents == (source.seq, a.seq)
     assert b.seq not in {event.seq for event in graph.ancestors(c.seq)}
-    assert {item.key for item in c.reads} == {"procedure:state:x", "procedure:context:offset"}
+    assert {item.key for item in c.reads} == {
+        "procedure:presence:procedure:state:x", "procedure:state:x", "procedure:context:offset",
+    }
     assert c.produced == ("procedure:state:answer",)
     assert c.outcome == "executed" and c.detail["correctness_measured"] is False
     bundle = graph.bundle(c.seq)
@@ -96,6 +99,7 @@ def test_missing_binding_and_false_value_have_distinct_observation_status():
     procedure = _step(registry, "probe")
     def backend(p, state, context):
         assert state.get("missing") is None
+        assert "flag" in state and "missing" not in state
         assert state["flag"] is False
         return BackendResult({"answer": 0})
     result = execute_procedure(registry, procedure.procedure_id, {"flag": False},
@@ -103,6 +107,8 @@ def test_missing_binding_and_false_value_have_distinct_observation_status():
     deps = {d.key: d for d in graph.get(result.steps[0].event_id).reads}
     assert deps["procedure:state:missing"].status is Epistemic.OBSERVED_ABSENT
     assert deps["procedure:state:flag"].status is Epistemic.OBSERVED
+    assert deps["procedure:presence:procedure:state:flag"].status is Epistemic.OBSERVED
+    assert deps["procedure:presence:procedure:state:missing"].status is Epistemic.OBSERVED_ABSENT
 
 
 def test_failed_backend_records_reads_but_no_successful_writes():

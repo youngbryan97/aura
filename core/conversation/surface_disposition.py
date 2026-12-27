@@ -154,6 +154,7 @@ def _mirror_effect_onto_the_turn(
     name: str,
     action: str,
     *,
+    turn_id: str,
     ok: bool,
     effect_observed: bool,
     evidence: str,
@@ -180,7 +181,7 @@ def _mirror_effect_onto_the_turn(
     except (ImportError, AttributeError):
         return
     outcome = current_turn()
-    if outcome is None:
+    if outcome is None or outcome.turn_id != turn_id:
         return
     try:
         confirmed = ok and effect_observed and not unconfirmed
@@ -293,18 +294,20 @@ def record_tool_receipt(
         **({"as_made": dict(as_made)} if isinstance(as_made, dict) else {}),
         **({"not_so": [" ".join(str(x).split())[:300] for x in list(not_so)[:12] if str(x).strip()]} if not_so else {}),
     }
+    if not custody.append_receipt(row):
+        return False
     if mirror_to_turn:
         effect_key = f"tool:{row['tool']}:{row['action'][:64]}"
         if dispatch_id:
             effect_key = f"{effect_key}:{dispatch_id}"
         _mirror_effect_onto_the_turn(
-            effect_key, row["action"],
+            effect_key, row["action"], turn_id=custody.turn_id,
             ok=row["ok"] and input_dispatched is not False,
             effect_observed=row["effect_observed"],
             evidence=row["evidence"],
             unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
-    return custody.append_receipt(row)
+    return True
 
 
 def fenced_tool_observation(receipt: Mapping[str, Any]) -> bool:

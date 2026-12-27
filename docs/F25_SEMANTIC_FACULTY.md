@@ -66,6 +66,9 @@ reading another backend's result on the path to the goal. The paired test
 substitutes a backend that returns the same value without reading the
 upstream result. Both executions meet the typed goal, but only the first
 contributes a cross-backend read. An evicted trace loses evidence credit.
+Checking whether a state field exists records a dependency on its presence.
+A backend must obtain the value itself to receive credit for passing that
+value across backends.
 This measures retained procedure paths. It leaves independent semantic
 correctness, other faculties, and persistence across restarts open.
 
@@ -93,6 +96,11 @@ surface that admitted the look. They can inform a later turn in that
 sitting. A current camera claim requires the current turn's sensory
 receipt. The observation controls check both paths and read the runtime's
 camera state from an independent conversation.
+
+Chat effect ledgers accept an effect only after the receipt is admitted to
+the exchange that owns the ledger. The same check applies to direct tool
+calls and desktop steps. A refused receipt or a receipt attached to a
+different bound exchange cannot certify a turn outcome.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |

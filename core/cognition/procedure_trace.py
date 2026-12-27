@@ -86,12 +86,15 @@ class ObservedProcedureInputs(Mapping[str, Any]):
             self.errors.add("read_digest:" + type(exc).__name__)
             return ReadDependency(key, Epistemic.INACCESSIBLE, owner=self._owner)
 
-    def _record(self, key: str, value: Any, *, present: bool) -> None:
+    def _record(self, key: str, value: Any, *, present: bool, presence_only: bool = False) -> None:
         roots = self._source_roots.get(key) if present else None
         note_evidence(roots or frozenset({UNKNOWN_ROOT}))
-        if self._namespace + key in self.dependencies:
+        name = self._namespace + key
+        if presence_only:
+            name = "procedure:presence:" + name
+        if name in self.dependencies:
             return
-        dependency = self._dependency(self._namespace + key, value)
+        dependency = self._dependency(name, value)
         # False is an observed local value. The absence of a binding is separate.
         if present and dependency.status is not Epistemic.INACCESSIBLE:
             dependency = replace(dependency, status=Epistemic.OBSERVED)
@@ -109,6 +112,17 @@ class ObservedProcedureInputs(Mapping[str, Any]):
         value = self._values[key]
         self._record(key, value, present=True)
         return value
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        self.keys_read.add(key)
+        if self._allowed_keys is not None and key not in self._allowed_keys:
+            self._record(key, None, present=False, presence_only=True)
+            raise PermissionError(f"{self._owner}: an input is outside the delegated contract")
+        present = key in self._values
+        self._record(key, True if present else None, present=present, presence_only=True)
+        return present
 
     def __iter__(self) -> Iterator[str]:
         self._record_structure()

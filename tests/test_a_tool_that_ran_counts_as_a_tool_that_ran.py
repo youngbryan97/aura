@@ -88,6 +88,27 @@ def test_nothing_is_recorded_without_a_bound_turn(admitted_custody):
     assert turn_has_verified_effect() is False
 
 
+def test_evidence_from_a_different_admitted_exchange_cannot_confirm_this_outcome(bound_turn):
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.epistemics.turn_effects import record_verified_effects
+
+    with bind_turn_evidence_custody(session_id="other-session", turn_id="other-turn"):
+        assert record_tool_receipt("code_repl", ok=True, effect_observed=True)
+        assert record_verified_effects([{"action": "open_app", "ok": True, "effect_verified": True}]) == 0
+        assert len(turn_tool_receipts()) == 2
+    assert not bound_turn.effects()
+
+
+def test_a_refused_custody_write_cannot_confirm_an_effect(bound_turn, admitted_custody, monkeypatch):
+    from core.epistemics.turn_effects import record_verified_effects
+
+    custody = current_turn_evidence_custody()
+    monkeypatch.setattr(custody, "append_receipt", lambda _row: False)
+    assert not record_tool_receipt("code_repl", ok=True, effect_observed=True)
+    assert record_verified_effects([{"action": "open_app", "ok": True, "effect_verified": True}]) == 0
+    assert not bound_turn.effects()
+
+
 @pytest.mark.asyncio
 async def test_real_dispatch_identity_keeps_distinct_results_in_the_same_turn(bound_turn, admitted_custody):
     from core.conversation.surface_disposition import bounded_turn_tool_receipts

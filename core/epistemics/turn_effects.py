@@ -136,9 +136,14 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
     and left that turn's record with the skill's bare error in its place.
     """
 
-    outcome = current_turn()
+    from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+
     if not isinstance(receipts, list):
         return 0
+    outcome = current_turn()
+    custody = current_turn_evidence_custody()
+    if custody is not None and outcome is not None and custody.turn_id != outcome.turn_id:
+        outcome = None
     recorded = 0
     for index, receipt in enumerate(receipts):
         if not isinstance(receipt, dict):
@@ -153,16 +158,18 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
         unsettled = fields["verification"] == "unconfirmed"
         result = receipt.get("result") if isinstance(receipt.get("result"), dict) else {}
         evidence = fields["evidence"]
+        admitted = custody is None
         try:
             from core.conversation.surface_disposition import record_tool_receipt
 
             # The ledger below owns this effect. Custody supplies the same
             # account to chat even when the ledger is absent.
-            record_tool_receipt(lane, **fields, mirror_to_turn=False,
-                                dispatch_id=str(receipt.get("durable_receipt_id") or ""))
+            admitted = record_tool_receipt(
+                lane, **fields, mirror_to_turn=False, dispatch_id=str(receipt.get("durable_receipt_id") or ""),
+            ) or admitted
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("turn surface receipt unavailable for %s: %s", action, exc)
-        if outcome is None:
+        if outcome is None or not admitted:
             continue
         try:
             if verified:
