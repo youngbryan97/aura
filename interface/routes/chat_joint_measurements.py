@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from core.conversation.our_shared_past import current_shared_past_scope
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.quantity_relations import require_point_observations
-from core.learning.kept_procedure_goal import MAX_GOAL_RESULTS, compute_kept_goals
+from core.learning.kept_procedure_goal import MAX_GOAL_RESULTS, compute_kept_goals, kept_goal_rule_receipts
 from core.learning.measurement_role_transfer import transferred_measurement_question
 from core.learning.observed_procedure import read_application_inputs
 from core.learning.prose_observations import named_joint_question
@@ -115,10 +115,13 @@ def _render(
     if proof.get("ambiguous"):
         disputed = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["ambiguous"])
         text += f"\n\nSeveral combinations of kept rules could supply {disputed}."
+    if proof.get("agreeing_paths"):
+        agreed = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["agreeing_paths"])
+        text += f"\n\nEvery checked rule combination agreed on {agreed} for these inputs."
     if proof.get("unused_inputs"):
         unused = ", ".join(f"**{aliases.get(name, name)}**" for name in proof["unused_inputs"])
         text += f" The checked results did not use {unused}."
     complete = status == "checked"
-    evidence = (digest, proof["receipt_sha256"], *(step["rule_receipt"] for step in proof["steps"]))
+    evidence = (digest, proof["receipt_sha256"], *kept_goal_rule_receipts(proof))
     return OperationOutput(text, complete=complete, computation_evidence=evidence,
                            status="native_problem_checked" if complete else "native_problem_unresolved")

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from core.learning.kept_procedure_goal import compute_kept_goal, compute_kept_goals
+from core.learning.kept_procedure_goal import compute_kept_goal, compute_kept_goals, kept_goal_rule_receipts
 from core.learning.measurement_role_transfer import transferred_measurement_question
 from core.learning.observed_procedure import work_observed_procedure
 
@@ -106,6 +106,24 @@ def test_joint_goal_keeps_the_unambiguous_result_when_another_rule_is_disputed()
     assert status == "open" and not proof
 
 
+def test_separately_verified_rival_rules_can_agree_for_the_supplied_measurements():
+    pool = tuple(map(keep, (LENGTH, CHARGE, DUE, RIVAL)))
+    condition = CONDITION.replace("allowance=5", "allowance=0")
+    status, detail, proof = compute_kept_goal(condition, "balance", pool, "request")
+    assert status == "checked", detail
+    assert proof["result"] == 24
+    paths = proof["agreeing_paths"]["balance"]
+    assert len(paths) == 2 and all(path[-1]["value"] == 24 for path in paths)
+    assert {path[-1]["rule_receipt"] for path in paths} == {record["receipt_sha256"] for record in pool[-2:]}
+    assert set(kept_goal_rule_receipts(proof)) == {record["receipt_sha256"] for record in pool}
+    assert compute_kept_goal(condition, "balance", pool[::-1], "request")[2] == proof
+
+    status, _, joint = compute_kept_goals(condition, ("balance", "count"), pool, "request")
+    assert status == "checked", joint
+    assert joint["results"] == {"balance": 24, "count": 4}
+    assert not joint["ambiguous"] and not joint["unused_inputs"]
+
+
 def test_renaming_preserves_objects_between_steps_and_excludes_numeric_sorting():
     reversal, sorting, lookup = tuple(map(keep, (REVERSE, SORT, LOOKUP)))
     condition = "items=[oak, sage, oak, larch], slot=2"
@@ -147,9 +165,9 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
     monkeypatch.setattr("core.ethics.conscience.get_conscience",
                         lambda: SimpleNamespace(evaluate=lambda **_: SimpleNamespace(verdict=Verdict.APPROVE)))
 
-    async def ask(words):
+    async def ask(words, session=None):
         request = SimpleNamespace(headers={"X-Idempotency-Key": uuid4().hex}, client=SimpleNamespace(host="test"))
-        message = chat.ChatRequest(message=words, session_id="goal-" + uuid4().hex)
+        message = chat.ChatRequest(message=words, session_id=session or "goal-" + uuid4().hex)
         reply = json.loads((await chat.api_chat(message, request, None, None)).body)
         assert reply["live_turn_contract"]["model_generation_used"] is False
         return reply
@@ -181,6 +199,15 @@ async def test_owner_route_plans_a_new_result_across_sessions(tmp_path, monkeypa
         assert await chat_floor_analysis.run_explicit_native_problem(question) is None
         assert await chat_floor_analysis.run_explicit_native_problem(joint) is None
     await ask("Learn and keep a procedure from these observations:\n" + RIVAL)
+    for competing_question in (question, joint):
+        session = "agreement-" + uuid4().hex
+        checked = await ask(competing_question.replace("allowance is five", "allowance is zero"), session)
+        assert checked["status"] == "native_problem_checked", checked
+        assert "**balance** = 24" in checked["response"]
+        changed = await ask("What if the allowance were five?", session)
+        assert changed["status"] == "native_problem_unresolved", changed
+        assert "Several combinations" in changed["response"] or "earlier rules" in changed["response"]
+        assert "**balance** =" not in changed["response"]
     unresolved = await ask(question)
     assert unresolved["status"] == "native_problem_unresolved", unresolved
     assert "Several combinations" in unresolved["response"]

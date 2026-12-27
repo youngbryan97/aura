@@ -38,6 +38,18 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 agreement on a requested result
+
+Several retained rules can predict the same value for one set of
+measurements. The planner now runs each distinct dependency chain for
+that result through Floor and retains every contributing rule receipt.
+It reports the common value only when all candidate chains complete
+and agree on the typed value. The search must finish within its budget.
+Changing a measurement reopens the competing rules. In the
+[single and joint checks](../tests/test_kept_procedure_goal.py), two
+rules agree at zero allowance and disagree at five. Agreement at zero
+settles the requested value there while leaving the choice of rule open.
+
 ### December 26 reading and replay
 
 Ordinary chat can send stated alphabets, routes, quantity relations, event

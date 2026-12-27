@@ -111,7 +111,7 @@ def _kept_rules(owner: str, rules: tuple[str, ...]) -> tuple[dict[str, Any], ...
 async def _compute_kept_chain(
     said: str, owner: str, condition: str, label: str, chain: list[dict[str, Any]],
 ) -> OperationOutput | None:
-    from core.learning.kept_procedure_goal import compute_kept_goal
+    from core.learning.kept_procedure_goal import compute_kept_goal, kept_goal_rule_receipts
 
     rules = ()
     try:
@@ -150,7 +150,7 @@ async def _compute_kept_chain(
         return _open("The earlier rules cannot calculate this result from the revised inputs.") if rules else None
     if status != "checked":
         return _open(detail)
-    used = tuple(step["rule_receipt"] for step in proof["steps"])
+    used = kept_goal_rule_receipts(proof)
     if rules and used != rules:
         return _open("The same kept rules could not be applied to the revised inputs.")
     reference = _plan_id(owner, label, used) if rules else await _retain_plan(owner, label, used)
@@ -162,6 +162,8 @@ async def _compute_kept_chain(
     text = f"The kept rules predict **{label}** = {rendered}."
     if intermediate:
         text += f"\n\nThe intermediate results are {intermediate}."
+    if proof.get("agreeing_paths"):
+        text += " Every checked rule combination gave this result for these inputs."
     stamp = sha256(_chain_application(label, condition, used).encode()).hexdigest()
     evidence = (request_digest, proof["receipt_sha256"], "sha256:" + stamp, *((reference,) if reference else ()))
     return OperationOutput(text, complete=True, status="native_problem_checked", computation_evidence=evidence,

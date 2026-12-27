@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from typing import Any
 
@@ -16,6 +16,7 @@ from core.cognition.procedure import (
     ProcedureRegistry,
     Reversibility,
     Signature,
+    _same_constant,
 )
 from core.cognition.procedure_execution import BackendResult
 from core.cognition.procedure_planning import (
@@ -195,6 +196,27 @@ def _result_dependencies(plan: ProcedurePlan, registry: ProcedureRegistry, resul
     return frozenset(dependencies)
 
 
+def _result_plan(plan: ProcedurePlan, result: str, dependencies: frozenset[str]) -> ProcedurePlan:
+    selected = tuple(i for i, identity in enumerate(plan.procedure_ids) if identity in dependencies)
+    return replace(
+        plan,
+        requirements=tuple(item for item in plan.requirements if item.key == result),
+        procedure_ids=tuple(plan.procedure_ids[i] for i in selected),
+        value_obligations=tuple((identity, need) for identity, need in plan.value_obligations if identity in dependencies),
+        execution_bindings=(tuple(plan.execution_bindings[i] for i in selected)
+                            if plan.execution_bindings is not None else None),
+    )
+
+
+def kept_goal_rule_receipts(proof: Mapping[str, Any]) -> tuple[str, ...]:
+    """Include every rule whose checked result contributes to the answer."""
+    used = dict.fromkeys(step["rule_receipt"] for step in proof["steps"])
+    for paths in proof.get("agreeing_paths", {}).values():
+        for path in paths:
+            used.update(dict.fromkeys(step["rule_receipt"] for step in path))
+    return tuple(used)
+
+
 def compute_kept_goal(
     condition: str, target: str, artifacts: tuple[dict[str, Any], ...], source: str,
 ) -> tuple[str, str, dict[str, Any]]:
@@ -246,6 +268,16 @@ def compute_kept_goals(
             return _floor_step(procedure, state, source_sha)
 
         backends = {Backend.FLOOR: floor_step}
+        def replay(candidate: ProcedurePlan) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+            outcome = execute_procedure_plan(
+                registry, candidate, initial, backends=backends, state_sources=roots,
+                require_owned_inputs=True, closed_types=True, event_graph=EventGraph(),
+            )
+            if not outcome.completed or outcome.execution is None:
+                return None
+            steps = [step.evidence for step in outcome.execution.steps]
+            return steps, {step["outcome"]: step["value"] for step in steps}
+
         paths: dict[frozenset[str], tuple[ProcedurePlan, set[str]]] = {}
         budget = MAX_GOAL_EXPANSIONS
         for requirements in product(*goals):
@@ -263,43 +295,75 @@ def compute_kept_goals(
                 unused = _unused_inputs(plan, registry, set(initial))
                 if unused is not None and (not unused or unresolved):
                     paths.setdefault(frozenset(plan.procedure_ids), (plan, unused))
-                    if single and len(paths) > 1:
-                        return "open", "Several combinations of kept rules can reach the requested results.", {}
         if not paths:
             return "missing", "", {}
 
         plan, unused = next(iter(paths.values()))
         ambiguous = []
+        agreed = {}
+        agreeing_paths = {}
+        agreed_inputs = set()
         if len(paths) > 1:
             settled = set()
+            stable = []
+            alternative_budget = MAX_GOAL_EXPANSIONS
             for need in plan.requirements:
-                components = {_result_dependencies(candidate, registry, need.key) for candidate, _ in paths.values()}
+                components = {
+                    _result_dependencies(candidate, registry, need.key): candidate
+                    for candidate, _ in paths.values()
+                }
                 if len(components) == 1:
-                    settled.update(components.pop())
+                    settled.update(next(iter(components)))
+                    stable.append(need)
+                    continue
+                evidence = []
+                supplied = set()
+                expected = None
+                for dependencies, candidate in components.items():
+                    fragment = _result_plan(candidate, need.key, dependencies)
+                    alternative_budget -= len(fragment.procedure_ids)
+                    unused_fragment = _unused_inputs(fragment, registry, set(initial))
+                    if alternative_budget < 0 or unused_fragment is None:
+                        break
+                    try:
+                        checked = replay(fragment)
+                    except (ValueError, TypeError, KeyError, RecursionError, FloorResourceLimit, OutOfFuel, Stuck):
+                        checked = None
+                    if checked is None or need.key not in checked[1]:
+                        break
+                    value = checked[1][need.key]
+                    if evidence and not _same_constant(expected, value):
+                        break
+                    expected = value
+                    evidence.append(checked[0])
+                    supplied.update(initial.keys() - unused_fragment)
                 else:
-                    ambiguous.append(need.key)
-            if not settled:
+                    agreed[need.key] = expected
+                    agreeing_paths[need.key] = evidence
+                    agreed_inputs.update(supplied)
+                    continue
+                ambiguous.append(need.key)
+            if not settled and not agreed:
                 return "open", "Several combinations of kept rules can reach the requested results.", {}
-            if budget < 1:
-                return "open", "The retained dependencies exceeded the planning budget.", {}
-            plan = plan_procedure(
-                registry, initial, tuple(need for need in plan.requirements if need.key not in ambiguous),
-                backends=backends, eligible=settled, state_sources=roots, require_owned_inputs=True,
-                max_steps=len(settled), max_expansions=budget,
-            )
-            unused = _unused_inputs(plan, registry, set(initial))
-            if not plan.found or unused is None:
-                return "open", "The independent results could not be checked within the planning budget.", {}
+            if settled:
+                if budget < 1:
+                    return "open", "The retained dependencies exceeded the planning budget.", {}
+                plan = plan_procedure(
+                    registry, initial, tuple(stable), backends=backends, eligible=settled,
+                    state_sources=roots, require_owned_inputs=True, max_steps=len(settled), max_expansions=budget,
+                )
+                unused = _unused_inputs(plan, registry, set(initial))
+                if not plan.found or unused is None:
+                    return "open", "The independent results could not be checked within the planning budget.", {}
+            else:
+                plan, unused = None, set(initial)
 
-        outcome = execute_procedure_plan(
-            registry, plan, initial, backends=backends, state_sources=roots,
-            require_owned_inputs=True, closed_types=True, event_graph=EventGraph(),
-        )
-        executed = outcome.execution
-        if not outcome.completed or executed is None:
+        observed = replay(plan) if plan is not None else ([], {})
+        if observed is None:
             return "open", "A step in the proposed calculation did not pass its check.", {}
-        steps = [step.evidence for step in executed.steps]
-        by_name = {step["outcome"]: step["value"] for step in steps}
+        steps, by_name = observed
+        by_name.update(agreed)
+        unused.difference_update(agreed_inputs)
         if single:
             target, = targets
             proof = {"schema": "aura.kept_procedure_goal.v1", "outcome": target, "result": by_name[target]}
@@ -310,6 +374,8 @@ def compute_kept_goals(
                 "unresolved": unresolved, "ambiguous": ambiguous, "unused_inputs": sorted(unused),
             }
         proof.update(source_sha256=source_sha, steps=steps)
+        if agreeing_paths:
+            proof["agreeing_paths"] = agreeing_paths
         return ("partial" if unresolved or ambiguous else "checked"), "", {
             **proof, "receipt_sha256": canonical_request_hash(proof),
         }

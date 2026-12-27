@@ -74,7 +74,9 @@ async def retain_checked_goal(
 ) -> OperationOutput:
     if not result.complete:
         return result
-    used = tuple(step["rule_receipt"] for step in proof["steps"])
+    from core.learning.kept_procedure_goal import kept_goal_rule_receipts
+
+    used = kept_goal_rule_receipts(proof)
     if reopened and set(reopened) != set(used):
         return _open("The earlier rules could not be applied to the revised inputs.")
     rules = reopened or used
