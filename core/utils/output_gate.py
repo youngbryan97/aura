@@ -338,12 +338,8 @@ class AutonomousOutputGate:
             logger.warning("OutputGate: Blocked potentially unsafe or non-aligned output.")
             return None
 
-        # The closed loop is a REGISTERED SERVICE ("closed_causal_loop"), so
-        # importing core.consciousness to notify it was an inverted dependency
-        # that bought nothing: a utility module cannot be loaded without the
-        # cognitive layer it is supposed to be usable without. Resolved through
-        # the container instead — same call, same fail-open behaviour, no edge
-        # from utils into consciousness.
+        # Observe generation through the registered service. The closed loop
+        # reads payoff separately from the admitted exchange.
         try:
             from core.container import ServiceContainer
 

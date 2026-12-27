@@ -4,10 +4,9 @@ core/consciousness/closed_loop.py
 ===================================
 THE CLOSED CAUSAL LOOP
 
-Three mechanisms that close the loop and satisfy IIT 4.0, the Beautiful Loop
-theory (Laukkonen, Friston & Chandaria 2025), and the Free Energy Principle:
+Three mechanisms for observing feedback and measuring the resulting activity:
 
-  [A] OutputReceptor:     LLM outputs → substrate (closes the arrow)
+  [A] OutputReceptor:     observed action and exchange outcomes → substrate
   [B] SelfPredictiveCore: substrate predicts itself → error → stimulus
   [C] PhiWitness:         measures resulting causal integration via transfer entropy
 """
@@ -19,7 +18,7 @@ import tempfile
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +41,16 @@ _CLOSED_LOOP_RECOVERABLE_ERRORS = (
     TypeError,
     ValueError,
 )
+
+
+def _finite_measurement(value: Any) -> float | None:
+    if type(value) not in (int, float):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _emit_closed_loop_fault(
@@ -131,7 +140,8 @@ class LoopState:
     min_free_energy: float = float("inf")
     last_output_received_at: float = 0.0
     last_output_valence_delta: float = 0.0
-    last_output_affect_keywords: list[str] = field(default_factory=list)
+    last_generation_received_at: float = 0.0
+    last_generation_characters: int = 0
     last_action_outcome_at: float = 0.0
     last_action_name: str = ""
     last_action_success: bool | None = None
@@ -144,13 +154,7 @@ class LoopState:
 
 
 class OutputReceptor:
-    """
-    Listens to what Aura generates and feeds its affective content
-    back into the LiquidSubstrate.
-
-    Before:  Substrate ──→ LLM ──→ tokens ──→ [void]
-    After:   Substrate ──→ LLM ──→ tokens ──→ OutputReceptor ──→ Substrate
-    """
+    """Feed independently measured outcomes into the LiquidSubstrate."""
 
     def __init__(self, neuron_count: int = 64):
         self._neuron_count = neuron_count
@@ -159,87 +163,17 @@ class OutputReceptor:
         self._total_injected_energy: float = 0.0
         self._lock = threading.Lock()
 
-    def receive_output(self, generated_text: str) -> tuple[np.ndarray, float] | None:
-        """Feed bounded linguistic affect back without treating prose as an action."""
-        text = str(generated_text or "").strip()
-        if len(text) < 5:
+    def receive_delivery_payoff(self, prediction_error: float) -> tuple[np.ndarray, float] | None:
+        """Apply bounded feedback from the measured payoff of a delivered exchange."""
+        error = _finite_measurement(prediction_error)
+        if not error:
             return None
-
-        import re
-
-        words = set(re.findall(r"[a-z']+", text.lower()))
-        positive = len(
-            words
-            & {
-                "calm",
-                "care",
-                "clear",
-                "connected",
-                "curious",
-                "glad",
-                "good",
-                "safe",
-                "steady",
-                "well",
-                "wonderful",
-            }
-        )
-        negative = len(
-            words
-            & {
-                "afraid",
-                "angry",
-                "bad",
-                "confused",
-                "distressed",
-                "frustrated",
-                "hurt",
-                "sad",
-                "uncertain",
-                "unwell",
-                "worried",
-            }
-        )
-        arousal = len(
-            words
-            & {
-                "alarm",
-                "excited",
-                "immediately",
-                "now",
-                "surprised",
-                "urgent",
-            }
-        )
-        curiosity = len(
-            words & {"curious", "explore", "how", "learn", "question", "why", "wonder"}
-        )
-
+        signal = math.tanh(error)
         delta = np.zeros(self._neuron_count, dtype=np.float32)
-        self._set_delta(delta, 0, max(-0.22, min(0.22, (positive - negative) * 0.055)))
-        self._set_delta(
-            delta,
-            1,
-            max(0.0, min(0.14, arousal * 0.035 + min(text.count("!"), 2) * 0.02)),
-        )
-        self._set_delta(
-            delta,
-            3,
-            max(-0.12, min(0.18, negative * 0.045 - positive * 0.018)),
-        )
-        self._set_delta(
-            delta,
-            4,
-            max(0.0, min(0.16, curiosity * 0.04 + min(text.count("?"), 2) * 0.02)),
-        )
-        magnitude = float(np.linalg.norm(delta))
-        if magnitude <= 1e-8:
-            return None
+        self._set_delta(delta, 0, 0.18 * signal)
+        self._set_delta(delta, 1, 0.12 * abs(signal))
         return self._inject_delta(
-            delta,
-            magnitude,
-            source="generated_output_affect",
-            metadata={"text_length": len(text)},
+            delta, float(np.linalg.norm(delta)), source="delivered_exchange_payoff", metadata={},
         )
 
     def receive_action_outcome(
@@ -258,7 +192,7 @@ class OutputReceptor:
         actuator invocation.
         """
         delta = np.zeros(self._neuron_count, dtype=np.float32)
-        if success and verified is not False:
+        if success and verified is True:
             self._set_delta(delta, 0, 0.30)
             self._set_delta(delta, 1, 0.16)
             self._set_delta(delta, 3, -0.24)
@@ -774,7 +708,7 @@ class ClosedCausalLoop:
     The closed causal loop that gives the system genuine Φ > 0.
 
     Orchestrates:
-      - OutputReceptor:     LLM outputs → substrate
+      - OutputReceptor:     observed outcomes → substrate
       - SelfPredictiveCore: substrate predicts itself → error → stimulus
       - PhiWitness:         measures resulting causal integration
     """
@@ -784,8 +718,8 @@ class ClosedCausalLoop:
         self._predictor = SelfPredictiveCore()
         self._phi_witness = PhiWitness()
         self._loop_state = LoopState()
-        self._last_output_fingerprint: str = ""
-        self._last_output_at: float = 0.0
+        self._feedback_exchanges: dict[str, float] = {}
+        self._feedback_lock = threading.Lock()
 
         # Initialize simulated expectations with current sensor telemetry
         try:
@@ -814,7 +748,7 @@ class ClosedCausalLoop:
         self._setup_save_dir()
 
         logger.info("ClosedCausalLoop initialized")
-        logger.info("   ├─ OutputReceptor  : ✓ (LLM→substrate feedback)")
+        logger.info("   ├─ OutputReceptor  : ✓ (observed outcome feedback)")
         logger.info("   ├─ SelfPredictive  : ✓ (substrate self-prediction + FE)")
         logger.info("   └─ PhiWitness      : ✓ (transfer entropy Φ estimator)")
 
@@ -1249,41 +1183,29 @@ class ClosedCausalLoop:
 
     # ── Public Interface ───────────────────────────────────────────────────────
 
-    def on_inference_output(self, generated_text: str):
-        """
-        CALL THIS after every LLM inference output.
-
-        Primary integration point. Call in mlx_client.py after inference.
-        """
-        normalized = str(generated_text or "").strip()
-        if not normalized:
+    def on_inference_output(self, generated_text: str) -> None:
+        """Observe generation activity without treating drafted words as payoff."""
+        if not generated_text or not generated_text.strip():
             return
+        self._loop_state.last_generation_received_at = time.time()
+        self._loop_state.last_generation_characters = len(generated_text)
 
+    def on_delivery_payoff(self, operation_id: str, delivered_at: float, prediction_error: float) -> None:
+        """Let a recent, measured exchange affect the loop once."""
         now = time.time()
-        fingerprint = normalized[:512]
-        if fingerprint == self._last_output_fingerprint and (now - self._last_output_at) < 1.5:
+        window = FREE_ENERGY_WINDOW * PREDICTION_INTERVAL_S
+        arrived = _finite_measurement(delivered_at)
+        error = _finite_measurement(prediction_error)
+        if not isinstance(operation_id, str) or not operation_id or arrived is None or not 0 <= now - arrived <= window or not error:
             return
-        self._last_output_fingerprint = fingerprint
-        self._last_output_at = now
-
-        try:
-            from core.container import ServiceContainer
-
-            substrate = ServiceContainer.get("conscious_substrate", default=None)
-            if substrate is not None and hasattr(substrate, "x"):
-                self._ensure_vector_dimensions(len(substrate.x))
-        except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
-            _emit_closed_loop_fault(
-                exc,
-                action="continued output feedback path after substrate dimension lookup failed",
-                severity="warning",
-                stage="closed_loop_output_substrate_lookup",
-            )
-            logger.debug("Closed loop output substrate lookup failed: %s", exc)
-
-        result = self._output_receptor.receive_output(generated_text)
+        with self._feedback_lock:
+            self._feedback_exchanges = {key: at for key, at in self._feedback_exchanges.items() if now - at <= window}
+            if operation_id in self._feedback_exchanges or len(self._feedback_exchanges) >= 256:
+                return
+            self._feedback_exchanges[operation_id] = arrived
+        result = self._output_receptor.receive_delivery_payoff(error)
         if result is not None:
-            delta, magnitude = result
+            delta, _ = result
             val_delta = float(delta[0]) if len(delta) > 0 else 0.0
             self._phi_witness.record_output_affect(val_delta)
             self._loop_state.last_output_received_at = time.time()
@@ -1520,6 +1442,21 @@ def notify_closed_loop_output(generated_text: str) -> None:
         )
 
 
+def notify_closed_loop_delivery(operation_id: str, delivered_at: float, prediction_error: float) -> None:
+    loop = get_running_closed_loop()
+    if loop is None:
+        return
+    try:
+        loop.on_delivery_payoff(operation_id, delivered_at, prediction_error)
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        _emit_closed_loop_fault(
+            exc,
+            action="kept the delivered exchange after its feedback failed",
+            severity="warning",
+            stage="closed_loop_delivery_payoff",
+        )
+
+
 async def boot_closed_loop() -> ClosedCausalLoop:
     """
     Called from ConsciousnessSystem.start() after stream_of_being + steering.
@@ -1530,10 +1467,7 @@ async def boot_closed_loop() -> ClosedCausalLoop:
 
 
 def register_inference_callback(mlx_client):
-    """
-    Wire the OutputReceptor into the MLX client.
-    The client must call on_inference_output() after each generation.
-    """
+    """Record generation activity from an inference client."""
     loop = get_closed_loop()
     original_generate = getattr(mlx_client, "generate", None)
 

@@ -262,7 +262,7 @@ FMEA_REGISTRY: tuple[FailureMode, ...] = (
         severity=Severity.CRITICAL,
         detection="Negative regression proves action-looking generated text leaves world and substrate "
         "unchanged; positive regression accepts only observed action outcomes",
-        mitigation="OutputReceptor limits generated language to bounded affective feedback; overt action "
+        mitigation="OutputReceptor uses measured exchange and action outcomes for bounded feedback; overt action "
         "execution sends verified outcomes through notify_closed_loop_action_outcome",
         detection_modules=("core.consciousness.closed_loop",),
         mitigation_modules=(

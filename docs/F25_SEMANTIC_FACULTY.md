@@ -128,6 +128,13 @@ Changing a held-out count and recomputing its digest still fails the replay.
 | Affect and self-knowledge | [Policy coupling](../core/being/policy_coupler.py) implements modulation. [Operational self-report](../core/conversation/her_operational_self.py) reads capability and run evidence. | Show a measured state change reallocating computation under the same task and resource budget. Verify the resulting difference and the receipt Aura uses to explain it. |
 | Inquiry and verification | [Inquiry](../core/epistemics/inquiry_engine.py) uses typed readings and [checked answers](../core/epistemics/checked_answer.py). | Supply conflicting sources and an inaccessible preferred source. Check that the request, selected authority, uncertainty, and resulting claim stay attributable. |
 
+Generation updates activity telemetry. The closed loop takes conversational
+payoff from the measured appraisal of the exact delivered reply. Only a
+recent exchange with a matching response digest may contribute, once per
+delivery operation. A plain draft, a replaced reply, and stale delivery
+records leave the substrate unchanged. Action feedback treats a success
+without independent verification as provisional.
+
 For the request-to-operation path and its outside assessment, see the
 [semantic binder guide](SEMANTIC_BINDER.md). The [December Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results)
 and [checked transfer guide](STRUCTURAL_ROSETTA_STONE.md) describe the

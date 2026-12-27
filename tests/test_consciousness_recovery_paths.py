@@ -2115,7 +2115,7 @@ def test_closed_loop_output_lookup_failure_is_visible(monkeypatch):
         _FailingCallable("container unavailable"),
     )
 
-    result = OutputReceptor().receive_output("A wonderful curious signal with enough affect.")
+    result = OutputReceptor().receive_delivery_payoff(0.5)
 
     assert result is None
     assert recorded == [("closed_loop", "RuntimeError")]

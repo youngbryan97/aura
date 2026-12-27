@@ -373,10 +373,17 @@ async def read_delivered_exchange(
     except (TypeError, KeyError) as exc:
         record_degradation("learning_phase.appraisal", exc, action="read the delivered words without a payoff")
         reading = None
+    delivered_at = appraisal.get("delivered_at")
+    if (reading is not None and reading.measured is True and type(delivered_at) in (int, float)
+            and scope.session_id and scope.principal_id and scope.principal_surface and scope.exchange_id
+            and appraisal.get("reply_sha256") == sha256(words[1].encode()).hexdigest()):
+        from core.consciousness.closed_loop import notify_closed_loop_delivery
+
+        notify_closed_loop_delivery(operation_id, delivered_at, reading.worth)
     about = [f"person:{scope.principal_id}"]
     await _read_the_exchange(
         record, about, reading, list(words), conversation, operation_id=operation_id,
-        delivered_at=appraisal.get("delivered_at"),
+        delivered_at=delivered_at,
     )
 
 

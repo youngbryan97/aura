@@ -28,16 +28,17 @@ def test_generated_action_text_is_not_an_actuator_channel():
 
     sub = MockSubstrate()
     ServiceContainer.register("conscious_substrate", sub)
-    receptor = OutputReceptor(neuron_count=64)
+    loop = ClosedCausalLoop()
     vessel = get_physics_world_model().get_entity("Vessel_Alpha")
     before = (vessel.coordinates, vessel.flow_rate, dict(vessel.attributes))
 
     text = "Aura suggests we: reroute_vessel(Vessel_Alpha, 270.0, 22.0)"
-    assert receptor.receive_output(text) is None
+    loop.on_inference_output(text)
     after = (vessel.coordinates, vessel.flow_rate, dict(vessel.attributes))
 
     assert after == before
     assert np.count_nonzero(sub.x) == 0
+    assert loop._loop_state.last_generation_characters == len(text)
 
 
 def test_observed_action_outcome_drives_closed_loop_feedback():
@@ -59,6 +60,50 @@ def test_observed_action_outcome_drives_closed_loop_feedback():
     assert delta[1] > 0.0
     assert delta[3] < 0.0
     assert np.count_nonzero(sub.x) > 0
+
+
+def test_unverified_success_only_supplies_provisional_feedback():
+    ServiceContainer.register("conscious_substrate", MockSubstrate())
+    receptor = OutputReceptor()
+    accepted, _ = receptor.receive_action_outcome("sample", success=True)
+    verified, _ = receptor.receive_action_outcome("sample", success=True, verified=True)
+    assert 0 < accepted[0] < verified[0]
+    assert accepted[3] > 0 > verified[3]
+
+
+@pytest.mark.asyncio
+async def test_only_a_recent_exactly_delivered_appraisal_reaches_the_substrate(monkeypatch):
+    from hashlib import sha256
+    from unittest.mock import AsyncMock
+
+    from core.affect.what_it_was_worth import Worth
+    from core.conation import what_she_wants
+    from core.conversation.our_shared_past import SharedPastScope
+    from core.phases import learning_phase
+
+    loop, substrate = ClosedCausalLoop(), MockSubstrate()
+    loop._loop_state.is_running = True
+    ServiceContainer.register("closed_causal_loop", loop)
+    ServiceContainer.register("conscious_substrate", substrate)
+    monkeypatch.setattr(what_she_wants, "load_what_she_wants", AsyncMock())
+    monkeypatch.setattr(learning_phase, "_read_the_exchange", AsyncMock())
+
+    scope = SharedPastScope("conversation", "person", "owner", exchange_id="exchange")
+    words = ("What happened?", '"I was afraid! Wonderful! Connected!" is a quote.')
+    now = time.time()
+    appraisal = {"admitted_at": now - 2, "delivered_at": now - 1,
+                 "reading": Worth(worth=-0.5, measured=True).as_dict(),
+                 "reply_sha256": sha256(words[1].encode()).hexdigest()}
+    loop.on_inference_output(words[1])
+    await learning_phase.read_delivered_exchange(scope, "stale", words, {**appraisal, "delivered_at": now - 500})
+    await learning_phase.read_delivered_exchange(scope, "replaced", words, {**appraisal, "reply_sha256": "draft"})
+    assert np.count_nonzero(substrate.x) == 0
+
+    await learning_phase.read_delivered_exchange(scope, "settled", words, appraisal)
+    injected = substrate.x.copy()
+    assert injected[0] < 0 < injected[1]
+    await learning_phase.read_delivered_exchange(scope, "settled", words, appraisal)
+    assert np.array_equal(substrate.x, injected)
 
 
 @pytest.mark.asyncio
@@ -102,15 +147,16 @@ def test_output_receptor_survives_container_lookup_failure(monkeypatch):
     )
 
     receptor = OutputReceptor(neuron_count=64)
-    res = receptor.receive_output("A wonderful, curious, connected response.")
+    res = receptor.receive_delivery_payoff(0.5)
 
     assert res is None
     assert any(event[1].get("stage") == "output_receptor_injection" for event in events)
 
 
-def test_output_receptor_rejects_malformed_numeric_action_text():
-    receptor = OutputReceptor(neuron_count=64)
-    assert receptor.receive_output("reroute_vessel(Vessel_Alpha, 1.2.3, 20.0)") is None
+def test_output_receptor_rejects_an_unmeasured_numeric_signal():
+    receptor = OutputReceptor()
+    assert receptor.receive_delivery_payoff(float("nan")) is None
+    assert receptor.receive_delivery_payoff(10**500) is None
 
 
 @pytest.mark.asyncio
