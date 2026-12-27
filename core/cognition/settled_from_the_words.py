@@ -258,6 +258,12 @@ def _of_a_collection(request: str) -> ReadThrough | None:
     return what_became_of_them(request)
 
 
+def _of_a_map(request: str) -> ReadThrough | None:
+    from core.cognition.what_was_met_there import asked_what_is_there
+
+    return asked_what_is_there(request)
+
+
 def _of_a_working(request: str) -> ReadThrough | None:
     from core.cognition.a_working_gone_over import asked_for_the_mistake
 
@@ -266,8 +272,9 @@ def _of_a_working(request: str) -> ReadThrough | None:
 
 def _of_a_drawing(request: str) -> ReadThrough | None:
     from core.cognition.what_shape_is_drawn import asked_what_shape
+    from core.cognition.which_shapes_are_there import asked_which_shapes
 
-    return asked_what_shape(request)
+    return asked_what_shape(request) or asked_which_shapes(request)
 
 
 def _of_a_route(request: str) -> ReadThrough | None:
@@ -645,6 +652,7 @@ SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
+MAPPED = _Whole("going from point to point over a map", _of_a_map)
 GONE_OVER = _Whole("going over somebody's working", _of_a_working)
 CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
