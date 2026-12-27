@@ -23,6 +23,7 @@ def _repair(number: str, following: str, *, preceding: str = r"(?<!\S)") -> re.P
 
 _INTEGER = r"[+−-]?[0-9]{1,10}"
 _REPAIR = _repair(_INTEGER, r"\s|[?.,;]")
+_ASSIGNED_REPAIR = _repair(_INTEGER, r"\s|[?.,;]", preceding=r"(?:(?<!\S)|(?<=[:=]))")
 _LIST_REPAIR = _repair(_INTEGER, r"\s|[?.,;\]]", preceding=r"(?:(?<!\S)|(?<=[\[,]))")
 # Only a caller whose grammar consumes the entire unit may admit an
 # attached suffix. Never split a scientific exponent, range or digit group.
@@ -42,6 +43,7 @@ class AccountedSpeech:
 
 def measured_speech(
     text: str, *, punctuated_opening: bool = False, lengths: bool = False, lists: bool = False,
+    assignments: bool = False,
 ) -> AccountedSpeech:
     if not 0 < len(text) <= 4096:
         raise ValueError("This request exceeds the reading budget.")
@@ -55,6 +57,10 @@ def measured_speech(
     chars[:opening_end] = " " * opening_end
     repairs = []
     pattern = _LENGTH_REPAIR if lengths else _LIST_REPAIR if lists else _REPAIR
+    if assignments:
+        if lists or lengths:
+            raise ValueError("Named integer assignments need a separate reading.")
+        pattern = _ASSIGNED_REPAIR
     for correction in pattern.finditer(text, opening_end):
         first, last = correction.span("old")
         replacement, end = correction.span("new")
