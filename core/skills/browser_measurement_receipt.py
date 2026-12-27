@@ -33,7 +33,7 @@ def measurement_source(observation: dict[str, Any], outcome: str) -> str:
 
 
 def measurement_replay_digest(
-    document: str, caption: str, outcome: str, table: ObservedBrowserTable, discovery: dict[str, Any] | None,
+    document: str, caption: str | None, outcome: str, table: ObservedBrowserTable, discovery: dict[str, Any] | None,
 ) -> str:
     """Bind the second reading to its task and the route that exposed the cells."""
     return canonical_request_hash({
@@ -48,22 +48,22 @@ def _intact(record: dict[str, Any]) -> bool:
     )
 
 
-def _table(raw: Any) -> ObservedBrowserTable | None:
-    return observed_browser_table(raw, max_rows=2 * MAX_ROWS, max_columns=MAX_SEMANTIC_PROGRAM_INPUTS + 1)
+def _table(raw: Any, column: str | None) -> ObservedBrowserTable | None:
+    return observed_browser_table(raw, max_rows=2 * MAX_ROWS, max_columns=MAX_SEMANTIC_PROGRAM_INPUTS + 1, column=column)
 
 
-def confirmed_route_table(discovery: Any, caption: str) -> ObservedBrowserTable | None:
+def confirmed_route_table(discovery: Any, caption: str | None, *, column: str | None = None) -> ObservedBrowserTable | None:
     """Check a host trial's route and terminal reading before using the cells."""
     if (not isinstance(discovery, dict) or discovery.get("status") != "verified"
             or discovery.get("reason") != "goal_confirmed" or discovery.get("goal_observation") != "visible_table"):
         return None
     acquisition, replay = discovery.get("acquisition"), discovery.get("replay")
-    table = _table(discovery.get("observed_table"))
+    table = _table(discovery.get("observed_table"), column)
     if (table is None or not isinstance(acquisition, dict) or acquisition.get("status") != "proved"
             or not isinstance(replay, dict)):
         return None
     try:
-        goal = TableGoal(caption=caption).model_dump(mode="json")
+        goal = TableGoal(caption=caption, column=column).model_dump(mode="json")
         if (discovery.get("goal_sha256") != canonical_request_hash(goal)
                 or not _intact(discovery) or not _intact(acquisition)):
             return None
@@ -113,7 +113,7 @@ class BrowserMeasurements:
 
 
 def verified_browser_measurements(
-    receipt: Any, document: str, caption: str, outcome: str, *, discover: bool = False,
+    receipt: Any, document: str, caption: str | None, outcome: str, *, discover: bool = False,
 ) -> BrowserMeasurements | None:
     """Check the requested source, every cell and any supplied route or procedure."""
     if not isinstance(receipt, dict) or not valid_label(outcome):
@@ -125,12 +125,14 @@ def verified_browser_measurements(
         fields.update(("outcome", "replay_sha256"))
     else:
         return None
-    observed = {"caption", "document_sha256", "columns", "rows"}
+    column = outcome if caption is None else None
+    cells = {"columns", "rows"} if column is None else {"columns", "rows", "observed_caption"}
+    observed = {"caption", "document_sha256", *cells}
     route = None
     if "discovery" in receipt:
         if not discover:
             return None
-        route = confirmed_route_table(receipt["discovery"], caption)
+        route = confirmed_route_table(receipt["discovery"], caption, column=column)
         if route is None:
             return None
         fields.add("discovery")
@@ -142,7 +144,7 @@ def verified_browser_measurements(
             or observation["caption"] != caption
             or observation["document_sha256"] != sha256(document.encode()).hexdigest()):
         return None
-    table = _table({key: observation[key] for key in ("columns", "rows")})
+    table = _table({key: observation[key] for key in cells}, column)
     if table is None or (route is not None and (
             route != table or observation["discovery_sha256"] != receipt["discovery"]["receipt_sha256"])):
         return None
@@ -167,7 +169,7 @@ def verified_browser_measurements(
 
 
 def verified_browser_rule(
-    receipt: Any, document: str, caption: str, outcome: str, *, discover: bool = False,
+    receipt: Any, document: str, caption: str | None, outcome: str, *, discover: bool = False,
 ) -> dict[str, Any] | None:
     """A checked table alone cannot establish a procedure."""
     if not isinstance(receipt, dict) or "procedure" not in receipt:

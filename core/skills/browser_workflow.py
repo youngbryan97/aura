@@ -91,7 +91,7 @@ class BrowserMeasurementSpec(BaseModel):
 
     observation: Literal["table", "find_table"]
     document: str = Field(min_length=1, max_length=30_000)
-    caption: str = Field(min_length=1, max_length=96)
+    caption: str | None = Field(default=None, min_length=1, max_length=96)
     outcome: str = Field(min_length=1, max_length=96)
 
     @classmethod
@@ -115,6 +115,13 @@ def _measurement_goal(words: str) -> dict[str, str] | None:
     if not 0 < len(words) <= 512:
         return None
     quotes = list(quotation_spans(words))
+    if len(quotes) == 1:
+        (a, b), = quotes
+        command = " ".join(words[:a].casefold().split())
+        mode = {"learn": "table", "read and learn": "table", "find and learn": "find_table"}.get(command)
+        if mode and words[b:].strip() in {"", "."}:
+            return {"observation": mode, "outcome": words[a + 1:b - 1]}
+        return None
     if len(quotes) != 2:
         return None
     (a, b), (c, d) = quotes
@@ -151,7 +158,7 @@ class BrowserWorkflowInput(BaseModel):
         ..., min_length=1, max_length=60_000,
         description="A visible goal line followed by offline HTML, or JSON containing document and either "
                     "surface_goal or a storage_key and expected_value, with optional trial bounds. "
-                    "For observation=table, name the caption and outcome column. Use find_table to allow "
+                    "For observation=table, name the outcome column and optionally the caption. Use find_table to allow "
                     "control trials inside the offline document to reach the table.",
     )
 

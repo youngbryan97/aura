@@ -26,8 +26,11 @@ def test_instruction_line_alone_selects_discovery_and_columns():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("altered", [False, True])
-@pytest.mark.parametrize(("steps", "painted"), [(0, False), (1, False), (2, False), (2, True)])
-async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, steps, painted):
+@pytest.mark.parametrize(("steps", "painted", "by_column"), [
+    (0, False, False), (1, False, False), (2, False, False), (2, True, False),
+    (0, False, True), (2, True, True),
+])
+async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, steps, painted, by_column):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from core.skills.browser_workflow import BrowserWorkflowSkill
@@ -48,6 +51,8 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
                   f"<main hidden>{DOCUMENT}</main>")
         document = single if steps == 1 else (PAINTED if painted else HIDDEN).strip()
         source = f'Find the table “{CAPTION}”, then learn “remainder”.\n{document}'
+    if by_column:
+        source = ('Find and learn “remainder”.\n' + document if steps else 'Learn “remainder”.\n' + DOCUMENT)
 
     async def execute(name, arguments, **context):
         assert name == BrowserWorkflowSkill.name and arguments == {"trial": source}

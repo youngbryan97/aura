@@ -1,0 +1,301 @@
+{
+  "revision": "685fda56303615a425ca3ab97742151a20eead3d",
+  "date_local": "2026-12-26",
+  "scope": "Signed macOS launch, owner chat API and session-scoped delivery. Developer cases on one host. No desktop pixel check or scored questions.",
+  "health": {
+    "vault": "ready",
+    "proof_blockers": [],
+    "conversation_ready": true,
+    "certification_ready": true,
+    "integrity_blockers": []
+  },
+  "delivery": {
+    "exchanges": 38,
+    "exact_response_readbacks": 38,
+    "different_session_404": 38
+  },
+  "observations": [
+    "1 to 11. Reopened the learned trial layout. Withheld a policy on missing evidence. Three follow-ups completed a four-action route.",
+    "12 to 18. Retained a rule from reordered notes. Explicit and abbreviated requests in fresh sessions gave 8, then 4 after revision. Repaired wording gave 9, then -2.",
+    "19. The shared decision model produced a Floor proof.",
+    "20 to 21. Replayed list reversal and three governed calculations produced 47. The first result remained a prediction.",
+    "22 to 23. A native control and a painted control exposed the table. Reopening the rule gave 13.",
+    "24 to 28. A changed check cell refuted the rule. The original table connected three retained procedures.",
+    "30 to 32. The workshop answer included the interval and packing advice. Both size requests returned parseable equal-scale plot payloads.",
+    "37 to 38. Applying the composed procedure by reference and then by field names gave -19 in separate sessions."
+  ],
+  "open": [
+    "29. The renamed table failed a check. Transfer is unresolved in the resident archive.",
+    "33 to 34. The first news reply was generated. Follow-up returned one finance homepage and left synthesis open. No verified current summary.",
+    "35 to 36. The directed news search found zero accepted articles. The follow-up repeated that exact result.",
+    "No fresh heartbeat was returned in five additional inner-state reads spaced ten seconds apart."
+  ],
+  "turns": [
+    {
+      "ordinal": 1,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "3ac88f89de49b23ad98ef7ce398457ebada9199801af0ad5ab38aea3fcfe7317",
+      "response_sha256": "9e442f9d6381efaf39a1c11de449d11550ce9fd9d51586c514774d3c488d24ba"
+    },
+    {
+      "ordinal": 2,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "f06aff2f44c8417bd358a8f31279be60f0c939b692f0d9c4af86e143a22e3484",
+      "response_sha256": "bf68aaba759777ef66af9b8ce6f5b41678f0b7d30fb75b881ffdd3773d116510"
+    },
+    {
+      "ordinal": 3,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "23e9a1dd4d705f2a72a59e26c51baa3245faba2dedcfd926631b5de2bc62c5e5",
+      "response_sha256": "d497be687b8adbf22e2dc7e4067a871449c501458ad0148c8e29805fb8aaf4da"
+    },
+    {
+      "ordinal": 4,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "7045740715f5ff69a96fb79d2112411581039331b0777fbf949117da97a08e9e",
+      "response_sha256": "c78f91b5c9d4d0ac254726b3bec7373e20e2242adf6ece3d99ee5e3f488ede21"
+    },
+    {
+      "ordinal": 5,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "16dc59586a61fb9dd5398abcc219eec4572600a50c8df6fb89918ecc6ae772a0",
+      "response_sha256": "ed7f7fcc0efb0dc224667dd3f3b55178220f2252f9cfe7281a60f518ded0b21e"
+    },
+    {
+      "ordinal": 6,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "e8264c378a39d0ea87d239e544d5327ed68bed98e3a05f148c1b2ff604416693",
+      "response_sha256": "3a07e6ec03b31ca136df5e03ded318f66f4779d0d1a4eb7dee686876ef3e8208"
+    },
+    {
+      "ordinal": 7,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "f06aff2f44c8417bd358a8f31279be60f0c939b692f0d9c4af86e143a22e3484",
+      "response_sha256": "1014274ccc84b7c6dea5732c9a2c0456e9f2389acff5dc37b29a56eec5cc38f9"
+    },
+    {
+      "ordinal": 8,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "5c8bd56dc34022deacb9ee5e36af0f635f98682273c5086a1d58fd970533b589",
+      "response_sha256": "6227e7c7fb00d86263adb6d80697ccf4abec1ac4842ae5675768fc2fb4b2865d"
+    },
+    {
+      "ordinal": 9,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "ddca8c0a7812ad19f5fc1ad55af888d513712dac2f510531cf0c20e2518fb6b3",
+      "response_sha256": "6be1b2150e74af6e5d6f4a1c6ea4422e61fff1d0c0213bf86e3ceb567c13aa0f"
+    },
+    {
+      "ordinal": 10,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "0d560116e795da77947d8ce1155e25d365f5de0bd4430f17c50cb232201e7041",
+      "response_sha256": "055341b0665ef55bd00f4ab564cc08ef264603606ad160670421c34b6f77d3c9"
+    },
+    {
+      "ordinal": 11,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "4308c753bad4ff2f23a89546b5702b27e1b121a4fda8c28385ab36127d84f7da",
+      "response_sha256": "9e1ef7a9bce81d309246b907304484074dbd12e92fbf1fee30413f1d69988b02"
+    },
+    {
+      "ordinal": 12,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "08bcc1a3ab09ce6ff29e21c7dfdcaf9c9563cad5d60e039311d142b4b2f5af5b",
+      "response_sha256": "6ec1170f0c4eee86f2eb6f14f449e0f7ec66d693e9cf4b1d294c0276320f15dc"
+    },
+    {
+      "ordinal": 13,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "d552f07f89f9c3e3be391df74c89dfd13a0182a949e955048af6d98ef18dfb0f",
+      "response_sha256": "3cf7d210c48f2d635b5db8767ad5d0afefda5d98b17777fa36ac1fcdd9ae2f80"
+    },
+    {
+      "ordinal": 14,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "170fc9c0bfc4f2b373271454af5ef4840da1ecacf45c5d8503faa78297c12c34",
+      "response_sha256": "287e07997082c4572dc1dbb0d7e4b52134e25335ef494d40455ee70658115260"
+    },
+    {
+      "ordinal": 15,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "4ae20af2124802d41e9c937dff872a0ca1b24d9c00eb90daa1b488331d417b14",
+      "response_sha256": "64da58686c188af2543d92a1ff3469fdeea4a026135486af1ff0439f835a1bff"
+    },
+    {
+      "ordinal": 16,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "6f47ee9a921d443f50f24a571c275e40d6c329e13d90409479fce80fdba692ee",
+      "response_sha256": "1d335878680457593df169166636a6dd2793ea2b6c5c3d563e2d29d39e5cadb1"
+    },
+    {
+      "ordinal": 17,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "c339d8c24b6ae2122a3e551a2ae85cf5a92c3be199eda5209646b3ef9cabf393",
+      "response_sha256": "31fdc969f5f8216d09bf96101238c6d903d3bf0a09d0924219bab57325a52a43"
+    },
+    {
+      "ordinal": 18,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "289a493abccc4cacbd39ad7c635000b5aaf3a57aaec693bfba57f3bb7c7b15b9",
+      "response_sha256": "78d4c135b42b0a6ad1f18416e8c58dd8a0096ae9b50d3ccebdab062ec0c71790"
+    },
+    {
+      "ordinal": 19,
+      "status": "floor_proved",
+      "generation": false,
+      "request_sha256": "b2a1eb085ee6b3e35d9d6db5e01221c150158ab976807462b0a1096c97bf9ff5",
+      "response_sha256": "3866c769d74297d281c9da6dbb8324105d790d9a139d859040ff01e95a6c3190"
+    },
+    {
+      "ordinal": 20,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "d36a2492527a331c0b2e50d9d9c2b78208b2c77acda845ebf0c5b158fb5a4fcd",
+      "response_sha256": "c7e308186d8c1fd2953bc1f69c6c02482a76c0dde0ec95631c7446e0500b4104"
+    },
+    {
+      "ordinal": 21,
+      "status": "bound_operation_group_observed",
+      "generation": false,
+      "request_sha256": "9c0adb7a95eefebbeccf7ef3602e9dfc0d0d129f66b65aa7f6e51aa2bb16cb66",
+      "response_sha256": "d3670a9553a1b66ef21ce21ce7717e557226796f7d2c7dea88c285b3564eb3c1"
+    },
+    {
+      "ordinal": 22,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "10f70d39b44c2e4b90a9b3ec852bd6bf147467976034ca0208e8a729e0d590af",
+      "response_sha256": "7456cafaf3ba86355c436200281c57dae10aa9d87f370fa6afbfe5e5e97a9032"
+    },
+    {
+      "ordinal": 23,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "5a4c468ec3decf690fcaaec73ec1c2a82ce5c1336dd3cc4350136314bfd16a66",
+      "response_sha256": "669f0204a97ce7f4cde25ab440c0bc988fcb82102f67ecdd6da5f0f196e49787"
+    },
+    {
+      "ordinal": 24,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "fed043b40c3120938ce8dc430dc7c9fd2a97370b38b34de44cd47d43e5bf4031",
+      "response_sha256": "e6bd1885f2709d9f74642070ee3ebb1d28038ad0b6b3873a08edf07d2ffdb6ee"
+    },
+    {
+      "ordinal": 25,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "1501bbd1fc38c765d37c787633538278302ca651923fdfc67e1de79a48a2c499",
+      "response_sha256": "baf58cbdc819088e5b3621407e5224845f925d4fb2cc2c9b66d21cf8c17d94ee"
+    },
+    {
+      "ordinal": 26,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "a338aab897d1ad65fb2cdff964fbc2ddb64216b5e1a8269b5125f3072953de5b",
+      "response_sha256": "57bc8f6ef52afafc937ffce2562420837c90817dde7c89ce4e0a2e332b5b314e"
+    },
+    {
+      "ordinal": 27,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "44eece5ed052ddba964f171f1af331c3a2010b66923228dec638b3c001c3ab99",
+      "response_sha256": "097cdb245b277fb1c5e70f534377cb86ec83a01a9c7a5a50eaaafb4f19642d4c"
+    },
+    {
+      "ordinal": 28,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "6c704aace8b18210ff6700187ef4dbd44ff07d013191bb62456a7e7f6df45209",
+      "response_sha256": "e63934bb5189fd3ed6e6c0f3e688a07687908df70b20b793820007322fd4da84"
+    },
+    {
+      "ordinal": 29,
+      "status": "native_problem_unresolved",
+      "generation": false,
+      "request_sha256": "ae3ad1459b802015d0b7dac8dc91b5f79914af924fe5fbc74587989f644a214b",
+      "response_sha256": "4f54f2e8871e07262cd03b55e19b1437b7596c83ddd3d3876aaa8a16ee2cc726"
+    },
+    {
+      "ordinal": 30,
+      "status": "checked_composite_calculation",
+      "generation": false,
+      "request_sha256": "f8da132230686377d9993881015de607c76ed2b066d39c9e484623a4295a0e71",
+      "response_sha256": "8b7fd12f6b4f142b366d5458ccbb4e7d292de5bc964f3ff8970cf5778723b91b"
+    },
+    {
+      "ordinal": 31,
+      "status": "checked_scale_diagram",
+      "generation": false,
+      "request_sha256": "d174454ad47f6fad2c19d09c769ab1e5479cfa8d369651e40962122afb6466d5",
+      "response_sha256": "0a243778725d692502091ba8985311394f2ff447b5397f57fb40cce338c8cee6"
+    },
+    {
+      "ordinal": 32,
+      "status": "checked_scale_diagram",
+      "generation": false,
+      "request_sha256": "b2e6929913eaca5fa750d764159d3d6baf51323156a8cc6e1b5d8e1b3c2ba71d",
+      "response_sha256": "f8263c447d56db3401884878f29adc7f954f9061b765cf2d0d80cf5f6d7db694"
+    },
+    {
+      "ordinal": 33,
+      "status": "cognitive_engine",
+      "generation": true,
+      "request_sha256": "3d0b5ff208d322137e9b49d769172cec9e3705f70fb91354bdafdace7b08933c",
+      "response_sha256": "784afbaddc109fecb0b3c12a3208ce15a7139ec35d30a35706112aff9e73c47c"
+    },
+    {
+      "ordinal": 34,
+      "status": "supporting_evidence_delivered",
+      "generation": false,
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "response_sha256": "0b1cd0e6aa8f0e0eaa1f6c11e00dc84dbbbfe58dbde50617281872b4a313260d"
+    },
+    {
+      "ordinal": 35,
+      "status": "bound_inquiry_partial",
+      "generation": false,
+      "request_sha256": "ce3ae5d7c8b0d1d265d64f98158a7e2645ee7f77b66d63d845dd78d0d18d0948",
+      "response_sha256": "2e93744f8e8503189fe379291ece42da4aa906fc3206277008c06ef0c357d6be"
+    },
+    {
+      "ordinal": 36,
+      "status": "bound_inquiry_delivery_replayed",
+      "generation": false,
+      "request_sha256": "b8f08617474d117532cf52fec1479f1a1c0a5d416ee5c2165e3f04e306a9d119",
+      "response_sha256": "2e93744f8e8503189fe379291ece42da4aa906fc3206277008c06ef0c357d6be"
+    },
+    {
+      "ordinal": 37,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "5d5c8035d0b88793437083bc96f746893931c58319831de0d0b4d2a2e056f96d",
+      "response_sha256": "21995774e1e41a706a256170124537cb5d6889dc592bc2f5ef441eed9e682156"
+    },
+    {
+      "ordinal": 38,
+      "status": "native_problem_checked",
+      "generation": false,
+      "request_sha256": "2a0dd08f9799561a5abcbcb4edcdbc11ac12e7e93338645be37743204d3290bd",
+      "response_sha256": "225501bd350dee5fd8f77fc26ae772e312c47a6ef4e6d8612b5d62bfd6ad0356"
+    }
+  ]
+}

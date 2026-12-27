@@ -545,6 +545,29 @@ and a clarification must reproduce the supplied JSON values after
 validation. Duplicate keys, nonfinite numbers and altered nested
 values leave the request open.
 
+### December 26 procedure handoff
+
+The [signed chat run](evidence/SIGNED_PROCEDURE_HANDOFF_2026-12-26.json)
+covered 38 exchanges. A procedure learned from observations supplied
+the first value to three registered calculations. Each calculation
+had its own input check, authorization and result check. The final
+answer was 47. Separate sessions also recovered the same rule from
+abbreviated notes and revised its inputs.
+
+The browser reached a table through two controls. A second table
+connected three saved procedures. Aura rejected a changed check cell.
+She computed −19 from the connected rule but could not transfer it
+to the renamed table in the signed run. The news summary lacked
+support and the diagnostic endpoint returned no fresh heartbeat.
+The two scale requests returned plot data. The check did not inspect
+the desktop pixels.
+
+In [offline browser tests](../tests/test_browser_outcome_selection.py)
+the owner can provide the outcome column alone. Aura needs one matching
+visible table in the observed view. Only an explicit search permits
+trying controls in the offline document. The repeating observation
+includes the displayed title, columns and cells.
+
 ### December 26 unfamiliar inputs with matching types
 
 A complete instruction can select a registered pure calculation

@@ -185,13 +185,15 @@ class _Episode:
         self.check_scope()
         return raw
 
-    async def read_table(self, caption: str, max_rows: int, max_columns: int) -> ObservedBrowserTable | None:
+    async def read_table(self, goal: TableGoal, max_rows: int, max_columns: int) -> ObservedBrowserTable | None:
         raw = await self.read_snapshot(
-            READ_TABLE, {"caption": caption, "maxRows": max_rows, "maxColumns": max_columns},
+            READ_TABLE, {"caption": goal.caption, "column": goal.column, "maxRows": max_rows, "maxColumns": max_columns},
         )
         if isinstance(raw, dict) and raw.get("busy") is True:
             raise TraceReadStopped("surface_busy", {})
-        return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns)
+        if isinstance(raw, dict) and raw.get("ambiguous") is True:
+            raise TraceReadStopped("ambiguous_table_column", {})
+        return observed_browser_table(raw, max_rows=max_rows, max_columns=max_columns, column=goal.column)
 
     async def read(self, *, text_only: bool = False) -> tuple[str, dict[str, _Target], bool]:
         raw = await self.read_snapshot(READ_SURFACE, None if text_only else self.elements)
@@ -202,7 +204,7 @@ class _Episode:
             from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 
             reading, actions = (canonical_request_hash(raw), {}) if text_only else _inventory(raw)
-            self.table = await self.read_table(self.surface_goal.caption, MAX_ROWS * 2, MAX_SEMANTIC_PROGRAM_INPUTS + 1)
+            self.table = await self.read_table(self.surface_goal, MAX_ROWS * 2, MAX_SEMANTIC_PROGRAM_INPUTS + 1)
             if self.table is not None:
                 # Both instruments stop at precisely the same observation.
                 return "table:" + canonical_request_hash(self.table.cells()), {}, True
@@ -281,15 +283,18 @@ class _Episode:
 async def observe_trial_table(
     context_factory: Callable[[], AbstractAsyncContextManager[Any]],
     load: Callable[[Any], Awaitable[Any]],
-    caption: str, *, max_rows: int, max_columns: int,
+    caption: str | None, *, max_rows: int, max_columns: int, column: str | None = None,
 ) -> ObservedBrowserTable | None:
     """Read a table inside the same owned document boundary as workflow trials."""
     episode = _Episode(context_factory, load, None, None)
     async with episode.resources:
         try:
             await episode.open()
-            return await episode._wait_for_render(lambda: episode.read_table(caption, max_rows, max_columns))
-        except TraceReadStopped:
+            goal = TableGoal(caption=caption, column=column)
+            return await episode._wait_for_render(lambda: episode.read_table(goal, max_rows, max_columns))
+        except TraceReadStopped as exc:
+            if str(exc) == "ambiguous_table_column":
+                raise ValueError("More than one visible table has that outcome. Name the table.") from exc
             return None
 
 

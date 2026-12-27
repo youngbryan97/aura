@@ -42,7 +42,7 @@ _LEARN_FILE = re.compile(
 )
 _LEARN_BROWSER = re.compile(
     r"(?:learn and keep|derive and keep) a procedure from this browser trial:\s*"
-    r"(?P<trial>\{[\s\S]*\}|(?:find|read)\s+[^\r\n]+\r?\n\s*<[\s\S]+>)",
+    r"(?P<trial>\{[\s\S]*\}|(?:find|read|learn)\s+[^\r\n]+\r?\n\s*<[\s\S]+>)",
     re.IGNORECASE,
 )
 
@@ -391,7 +391,7 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
     try:
         request = BrowserMeasurementSpec.from_trial(source)
     except ValueError:
-        return _open("Keeping a browser procedure needs the offline document, table caption and outcome column.")
+        return _open("Supply an offline document and a measured outcome column. Name the table if several match.")
     name = BrowserWorkflowSkill.name
     registration = discoverable_skills().get(name)
     custody, turn = current_turn_evidence_custody(), current_turn()

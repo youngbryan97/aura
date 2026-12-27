@@ -21,13 +21,13 @@ from core.runtime.page_gateway import await_browser_call
 from core.skills.browser_measurement_receipt import confirmed_route_table, measurement_replay_digest, measurement_source
 
 
-async def _observe(browser: ExperimentBrowser, document: str, caption: str) -> ObservedBrowserTable | None:
+async def _observe(browser: ExperimentBrowser, document: str, goal: TableGoal) -> ObservedBrowserTable | None:
     async def load(page: Any) -> Any:
         return await open_trial_document(browser, page, document, source="skills.browser_measurements")
 
     return await await_browser_call(
         observe_trial_table(
-            lambda: trial_context(browser), load, caption,
+            lambda: trial_context(browser), load, goal.caption, column=goal.column,
             max_rows=MAX_ROWS * 2, max_columns=MAX_SEMANTIC_PROGRAM_INPUTS + 1,
         ),
         timeout=8.0,
@@ -39,17 +39,19 @@ def _open(reason: str) -> dict[str, Any]:
 
 
 async def learn_browser_measurements(
-    document: str, caption: str, outcome: str, *, discover: bool = False, measurements_only: bool = False,
+    document: str, caption: str | None, outcome: str, *, discover: bool = False, measurements_only: bool = False,
 ) -> dict:
     """Capture the source again in an isolated context and recheck the learned rule."""
-    if not valid_label(outcome) or not caption or caption != " ".join(caption.split()):
-        return _open("Name one table caption and one measured outcome column.")
+    if not valid_label(outcome) or (caption is not None and (
+            not isinstance(caption, str) or not 1 <= len(caption) <= 96 or caption != " ".join(caption.split()))):
+        return _open("Name one measured outcome column and, if needed, its table.")
+    goal = TableGoal(caption=caption) if caption is not None else TableGoal(column=outcome)
     discovery = None
     try:
         async with open_experiment_browser() as browser:
-            initial = await _observe(browser, document, caption)
+            initial = await _observe(browser, document, goal)
             if initial is not None:
-                repeated = await _observe(browser, document, caption)
+                repeated = await _observe(browser, document, goal)
                 if repeated is None or repeated != initial:
                     return _open("The reopened document did not reproduce the observed table.")
             elif discover:
@@ -57,14 +59,16 @@ async def learn_browser_measurements(
                     return await open_trial_document(browser, page, document, source="skills.browser_measurements")
 
                 discovery = await run_browser_observation_trial(
-                    lambda: trial_context(browser), load, surface_goal=TableGoal(caption=caption),
+                    lambda: trial_context(browser), load, surface_goal=goal,
                     memory=FiniteOutcomeMemory.for_conversation(), observation="adaptive",
                 )
-                initial = repeated = confirmed_route_table(discovery, caption)
+                initial = repeated = confirmed_route_table(discovery, caption, column=goal.column)
                 if initial is None:
                     return _open("The trial could not reproduce a route to the requested table.")
             else:
-                return _open("The browser did not expose one complete table with the requested caption.")
+                return _open("The browser did not expose one complete table matching your request.")
+    except ValueError as exc:
+        return _open(str(exc))
     except (OSError, PlaywrightError, TimeoutError) as exc:
         return _open(f"Browser measurements were unavailable ({type(exc).__name__}).")
 
