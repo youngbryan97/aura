@@ -190,9 +190,10 @@ async def keep_previous_account(owner: str, session: str, said: str) -> Operatio
     from hashlib import sha256
     from sqlite3 import Error as SqliteError
 
-    from core.cognition.transition_account import has_checked_trial_wording
+    from core.cognition.transition_account import checked_trial_wording
     from core.conversation.rolling_dialogue import MAX_PAIRS
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
+    from core.learning.constrained_wording import AnchoredForm
     from core.runtime.executors import run_blocking_io, run_interactive_cpu
     from interface.routes.chat_http_shapes import OperationOutput
     from interface.routes.chat_memory_state import _recent_completed_conversation_exchanges
@@ -205,7 +206,7 @@ async def keep_previous_account(owner: str, session: str, said: str) -> Operatio
         current_user_message=said, session_id=session, limit=MAX_PAIRS, allow_cross_session=False,
     )
 
-    def verified_report() -> dict[str, str] | None:
+    def verified_report() -> tuple[dict[str, str], bool] | None:
         chain = records[-1:]
         source = checked_trial_wording_source(chain, session, custody.turn_id)
         if source is None:
@@ -213,25 +214,30 @@ async def keep_previous_account(owner: str, session: str, said: str) -> Operatio
             if joined is None:
                 return None
             source, chain = joined
-        if not has_checked_trial_wording(source):
+        if (wording := checked_trial_wording(source)) is None:
             return None
         origin = trial_wording_reference(chain, session)
         return {"schema": "aura.trial_report.v1", "text": source, "origin": origin,
-                "receipt_sha256": _report_id(owner, source, origin)}
+                "receipt_sha256": _report_id(owner, source, origin)}, isinstance(wording, AnchoredForm)
 
     try:
-        record = await run_interactive_cpu(verified_report, timeout_s=1.5)
-        if record is None:
+        checked = await run_interactive_cpu(verified_report, timeout_s=1.5)
+        if checked is None:
             return _open("I need a checked trial account with a learned field order immediately before this request.")
+        record, anchored = checked
         reference = record["receipt_sha256"]
         key = _key(owner, reference)
         if not await run_blocking_io(lambda: _memory().keep(key, record), timeout_s=0.75):
             return _open("I couldn't confirm the trial report was saved.")
     except (OSError, SqliteError, TimeoutError):
         return _open("I couldn't confirm storage of the trial report.", deferred=True)
+    instruction = "Pair each shorthand with a full observation and include another trial in that form."
+    if anchored:
+        instruction = ("Begin the continuous run with a full observation and include at least two short entries. "
+                       "After the log, write “Entry 2 means” followed by the full observation for the first short entry.")
     return OperationOutput(
         f"I kept the trial account. To reuse its wording, write “Apply procedure `{reference}` to” "
-        "followed by a new account. Pair each shorthand with a full observation and include another trial in that form.",
+        f"followed by a new account. {instruction}",
         complete=True, status="native_problem_checked",
         computation_evidence=(sha256(said.encode()).hexdigest(), reference, record["origin"]),
     )

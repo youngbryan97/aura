@@ -244,6 +244,12 @@ starting point for the next shortened record. The reader uses two
 entries to identify a unique field order and checks a third separately.
 A broken run needs fresh evidence. The same reader linked the closing
 balance of a ledger to the next opening balance in six column orders.
+The owner can reuse the order in an adjacent run or reopen a saved
+report in a later conversation. A fresh run needs a full starting
+observation, a translation of its first shortened entry and a second
+distinct entry. The reader checks the new links and available controls
+again. Changing the last destination to the starting point reversed
+the answer in the [chat test](../tests/test_kept_trial_chat.py).
 [Continuous records and ledgers](../tests/test_anchored_trial_wording.py)
 
 ### December 26 reusing several ways of recording a trial
@@ -569,6 +575,15 @@ limits the safety reading as its recorded effect decays. That reading
 cannot authorize actions. The [heartbeat checks](../tests/test_heartbeat_observed_control.py)
 exercise the running engine in isolation. The change still needs a
 signed observation under ordinary activity.
+
+Each tool dispatch now has its own prediction. A completed external
+action needs evidence of the effect before it earns work credit.
+Missing, contradictory and deferred observations leave the outcome
+ungraded. Cancellation retires the pending prediction. The
+[dispatch tests](../tests/test_resistance_sandbox_hardening.py)
+include concurrent calls. The latent channel publishes a complete
+sample under one lock. The [readout tests](../tests/test_latent_bridge_backward_arrow.py)
+check that an invalid sample cannot enter the running estimate.
 
 ### December 23 signed chat checks
 

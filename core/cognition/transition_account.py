@@ -18,10 +18,10 @@ from core.cognition.finite_trace_model import (
 from core.language.typography import quotation_spans
 
 if TYPE_CHECKING:
-    from core.learning.constrained_wording import ConditionalField, RecordWordings
+    from core.learning.constrained_wording import AnchoredForm, ConditionalField, RecordWordings
     from core.learning.paired_wording import LearnedWording
 
-    TrialReading = LearnedWording | RecordWordings
+    TrialReading = LearnedWording | RecordWordings | AnchoredForm
 
 _QUOTE = r'(?:"[^"\r\n]{1,96}"|“[^”\r\n]{1,96}”)'
 _SEPARATOR = r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
@@ -97,10 +97,11 @@ def possible_trial_shorthand(text: str) -> bool:
 
 def possible_trial_transfer(text: str) -> bool:
     """Look for a whole trial question with a local paired translation."""
-    if len(text) > 4096 or " (" not in text or ")" not in text or "?" not in text:
+    if len(text) > 4096 or "?" not in text:
         return False
     sentences = _sentences(text.strip(), layout=True)
-    return any(_QUESTION.fullmatch(sentence) for sentence in sentences)
+    paired = (" (" in text and ")" in text) or any(_TRANSLATION.fullmatch(row) for row in sentences)
+    return paired and any(_QUESTION.fullmatch(sentence) for sentence in sentences)
 
 
 def with_trial_reply(account: str, reply: str) -> str:
@@ -186,15 +187,16 @@ def learned_trial_reply(
 ) -> str | None:
     """Recover only the new trial answering the last checked observation request."""
     from core.language.action_authority import action_source
+    from core.learning.constrained_wording import AnchoredForm
 
     if (not gap or gap.get("kind") not in {"observe", "observe_outcome"}
             or not possible_trial_shorthand(words) or not action_source(words).allows(0, len(words))):
         return None
-    earlier = _checked_wording(wording_source) if wording_source is not None else None
+    earlier = checked_trial_wording(wording_source) if wording_source is not None else None
     if wording_source is not None and earlier is None:
         return None
     decoded = _decode_account(original_account, earlier=earlier)
-    if decoded is None or (wording := decoded[2]) is None:
+    if decoded is None or (wording := decoded[2]) is None or isinstance(wording, AnchoredForm):
         return None
     phrase = words.strip().removesuffix(".")
     try:
@@ -323,6 +325,7 @@ class TranslationNeeded:
 def _read_trials(
     sentences: tuple[str, ...], *, start: str, goal: str, question_at: int, earlier: TrialReading | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
+    from core.learning.constrained_wording import AnchoredForm, anchored_run
     from core.learning.paired_wording import LearnedWording, learn_wording
 
     names = set()
@@ -356,9 +359,10 @@ def _read_trials(
         elif continuous and sentence.startswith(_SEPARATE) and sentence.endswith("."):
             separate.append(sentence[len(_SEPARATE):])
         elif log and (reference := _TRANSLATION.fullmatch(sentence)):
-            index = int(reference["number"]) - 1
+            # In a linked run the full first trial already occupies entry one.
+            index = int(reference["number"]) - 1 - int(anchor is not None)
             event = next((one for form in _ATTEMPT if (one := form.fullmatch(reference["report"]))), None)
-            if event is None or index in translations or index >= len(unknown):
+            if event is None or index in translations or not 0 <= index < len(unknown):
                 return None
             translations[index] = {"before": _label(event["state"]), "action": _label(event["action"]),
                                    "after": _label(event["after"])}
@@ -397,7 +401,9 @@ def _read_trials(
             return None
     if anchor and not unknown:
         return None
-    if earlier is not None:
+    if isinstance(earlier, AnchoredForm) and not anchor:
+        return None
+    if earlier is not None and not isinstance(earlier, AnchoredForm):
         # The earlier account provides syntax alone. Require an independent
         # local translation and at least one additional record to read.
         if log or not examples or not unknown:
@@ -433,22 +439,25 @@ def _read_trials(
         controls = {item for reading in inventories for item in reading.actions}
         controls.update(trial.action for trial in observed)
         if anchor:
-            from core.learning.constrained_wording import read_anchored_records
-
-            if observed or examples or translations:
+            if observed or examples or set(translations) != ({0} if earlier is not None else set()):
                 return None
             fields, legal = _log_domains(inventories, stopped)
             if start not in fields["after"]:
                 return None
             limits = (_outcome_limits(outcomes, legal),) if outcomes else ()
-            chain = read_anchored_records(fields, {("before", "action"): legal}, unknown, anchor=anchor,
-                                          link=("after", "before"), conditional_fields=limits)
+            wording, chain = anchored_run(
+                fields, {("before", "action"): legal}, unknown, anchor=anchor, link=("after", "before"),
+                conditional_fields=limits, previous=earlier, translation=translations.get(0),
+            )
             observed.extend(TransitionObservation.model_validate(row) for row in chain)
             unknown.clear()
-            order = ", ".join(role for role in chain[1] if role != "before")
+            order = ", ".join(wording.order)
             explanation = (f"I read each short entry as {order}. I assumed the continuous run carried each "
-                           "result forward as the next starting state, beginning with the full trial. "
-                           "I inferred the order from two short entries and checked the rest separately. ")
+                           "result forward as the next starting state, beginning with the full trial. ")
+            if earlier is None:
+                explanation += "I inferred the order from two short entries and checked the rest separately. "
+            else:
+                explanation += "I checked the earlier field order against your translation and the remaining entries. "
         elif log:
             # Later, fully worded answers to a gap are observations only.
             # They cannot participate in choosing the log's field order.
@@ -513,7 +522,7 @@ def _read_trials(
             explanation = (f"I matched {len(aligned.matches)} records by their labels and checked the wording on "
                            "one held apart. This assumes the same wording reports the same kind of trial throughout. ")
         for phrase in unknown:
-            if wording is None:
+            if wording is None or isinstance(wording, AnchoredForm):
                 return None
             trial = TransitionObservation.model_validate(wording.read(phrase))
             if trial.before not in names or trial.after not in names or trial.action not in controls:
@@ -522,7 +531,7 @@ def _read_trials(
         for report in separate:
             attempt = next((one for form in _ATTEMPT if (one := form.fullmatch(report))), None)
             if attempt is None:
-                if wording is None:
+                if wording is None or isinstance(wording, AnchoredForm):
                     return None
                 trial = TransitionObservation.model_validate(wording.read(report[:-1]))
             else:
@@ -566,13 +575,14 @@ def decode_account(text: str, *, wording_source: str | None = None) -> tuple[Fin
 def account_reading(
     text: str, *, wording_source: str | None = None,
 ) -> tuple[FiniteTraceSpec, str, TrialReading | None] | TranslationNeeded | None:
-    earlier = _checked_wording(wording_source) if wording_source is not None else None
+    earlier = checked_trial_wording(wording_source) if wording_source is not None else None
     if wording_source is not None and earlier is None:
         return None
     return _parse_trials(text, earlier=earlier)
 
 
-def _checked_wording(text: str) -> TrialReading | None:
+def checked_trial_wording(text: str) -> TrialReading | None:
+    """Recover the form only after independently proving the source policy."""
     from core.cognition.finite_trace_model import learn_finite_trace
 
     source = _decode_account(text)
@@ -587,7 +597,7 @@ def _checked_wording(text: str) -> TrialReading | None:
 
 def has_checked_trial_wording(text: str) -> bool:
     """Require an independent complete policy and an induced record reading."""
-    return _checked_wording(text) is not None
+    return checked_trial_wording(text) is not None
 
 
 def _decode_account(

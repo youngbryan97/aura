@@ -4,11 +4,14 @@ from itertools import permutations
 import pytest
 
 from core.cognition.transition_account import (
-    account_reading, decode_account, learned_trial_reply, trial_reply, with_trial_reply,
+    account_reading,
+    decode_account,
+    learned_trial_reply,
+    trial_reply,
+    with_trial_reply,
 )
 from core.cognition.worked_apart import passes_required_replay, settle_transition_account
-from core.learning.constrained_wording import read_anchored_records
-
+from core.learning.constrained_wording import AnchoredForm, anchored_run, read_anchored_records
 
 WORLD = (
     'At “draft” I could only “open”. At “proof” I could only “tap”. '
@@ -29,7 +32,8 @@ def test_derive_the_start_of_each_trial_from_observations_only(reverse, separato
     short = "".join("uh {} ~ {}".format(*(pair[::-1] if reverse else pair)) + ". " for pair in records)
     source = TEXT.replace(NOTES, short).replace(". ", separator)
     spec, explanation, wording = account_reading(source)
-    assert wording is None and "continuous" in explanation
+    assert isinstance(wording, AnchoredForm) and "continuous" in explanation
+    assert wording.link == ("after", "before")
     assert ("after, action" if reverse else "action, after") in explanation
     assert [(row.before, row.action, row.after) for row in spec.observations] == [
         ('draft', 'open', 'proof'), ('proof', 'tap', 'ink'), ('ink', 'seal', 'sealed'), ('sealed', 'send', 'sent'),
@@ -115,6 +119,47 @@ def test_multiword_labels_and_quoted_symbols_keep_their_boundaries():
     assert (row.before, row.action, row.after) == ("first proof", "line up", "tray; 3")
 
 
+SHORT_RUN = (
+    'At “dock” I could only “scan”. At “queue” I could only “weigh”. '
+    'At “bin” I could only “pack”. At “loaded” the trial ended. '
+    'My continuous trial log: At “dock” I tried “scan” and reached “queue”. '
+    'weigh via bin. pack via loaded. '
+    'Entry 2 means At “queue” I tried “weigh” and reached “bin”. '
+    'Can I guarantee reaching “loaded” from “dock”?'
+)
+
+
+def test_transfer_requires_a_fresh_anchor_and_an_independent_translated_trial():
+    assert decode_account(SHORT_RUN) is None
+    spec, explanation = decode_account(SHORT_RUN, wording_source=TEXT)
+    assert "earlier field order" in explanation
+    assert [(row.before, row.action, row.after) for row in spec.observations] == [
+        ("dock", "scan", "queue"), ("queue", "weigh", "bin"), ("bin", "pack", "loaded"),
+    ]
+    given = {"text": SHORT_RUN, "wording_source": TEXT}
+    proof = settle_transition_account(given)
+    assert proof[3]["status"] == "proved" and "in 3 actions" in proof[2]
+    assert passes_required_replay("finite transition account", given, proof)
+    altered = SHORT_RUN.replace("pack via loaded.", "pack via dock.")
+    assert not passes_required_replay("finite transition account", {**given, "text": altered}, proof)
+    assert "No policy guarantees" in settle_transition_account({**given, "text": altered})[1]
+
+
+@pytest.mark.parametrize(("part", "change"), [
+    ("continuous trial", "trial"), ("weigh via bin", "bin via weigh"),
+    ("pack via loaded. ", ""), ("pack via loaded", "send via sent"),
+    (" via ", " through "), ("weigh via bin", "weigh via queue"),
+    ("Entry 2", "Entry 1"), ("Entry 2", "Entry 3"),
+    ('At “queue” I tried “weigh”', 'At “dock” I tried “weigh”'),
+    ('and reached “queue”', 'and reached “bin”'),
+    ('and reached “bin”', 'and reached “loaded”'),
+    ('Entry 2 means At “queue” I tried “weigh” and reached “bin”. ', ''),
+])
+def test_reject_stale_or_incomplete_linked_transfer(part, change):
+    assert part in SHORT_RUN
+    assert decode_account(SHORT_RUN.replace(part, change), wording_source=TEXT) is None
+
+
 @pytest.mark.parametrize("order", permutations(("desk", "stamp", "closing")))
 def test_a_ledger_can_carry_a_closing_balance_to_the_following_opening_balance(order):
     fields = {"opening": set("abcd"), "desk": {"red", "blue"}, "stamp": set("wxyz"), "closing": set("bcde")}
@@ -125,6 +170,13 @@ def test_a_ledger_can_carry_a_closing_balance_to_the_following_opening_balance(o
     link = ("closing", "opening")
     result = read_anchored_records(fields, {}, lines, anchor=rows[0], link=link)
     assert result == tuple(rows)
+    form, _ = anchored_run(fields, {}, lines, anchor=rows[0], link=link)
+    renamed = [{field: f"new-{value}" for field, value in row.items()} for row in rows[:3]]
+    fresh = {field: {row[field] for row in renamed} for field in fields}
+    fragments = [" / ".join(row[key] for key in order) for row in renamed[1:]]
+    _, replay = anchored_run(fresh, {}, fragments, anchor=renamed[0], link=link,
+                             previous=form, translation=renamed[1])
+    assert replay == tuple(renamed)
     with pytest.raises(ValueError):
         read_anchored_records(fields, {}, lines, anchor={**rows[0], "desk": "green"}, link=link)
     with pytest.raises(ValueError):

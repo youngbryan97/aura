@@ -138,6 +138,36 @@ async def test_kept_wording_can_follow_an_unseen_destination_in_the_new_session(
 
 
 @pytest.mark.asyncio
+async def test_reopen_a_continuous_run_without_reusing_its_states_or_answer(ask_trial):
+    from tests.test_anchored_trial_wording import SHORT_RUN, TEXT
+
+    first = uuid4().hex
+    assert (await ask_trial(TEXT, first))["status"] == "native_problem_checked"
+    kept = await ask_trial("Keep that trial account.", first)
+    assert "Entry 2 means" in kept["response"]
+    ref = re.search(r"\b[0-9a-f]{64}\b", kept["response"])[0]
+    request = f"Apply procedure {ref} to {SHORT_RUN}"
+    result = await ask_trial(request, uuid4().hex)
+    assert result["status"] == "native_problem_checked", result
+    assert "in 3 actions" in result["response"] and "earlier field order" in result["response"]
+    changed = await ask_trial(request.replace("pack via loaded", "pack via dock"), uuid4().hex)
+    assert "No policy guarantees" in changed["response"]
+    missing = request.replace('Entry 2 means At “queue” I tried “weigh” and reached “bin”. ', '')
+    assert (await ask_trial(missing, uuid4().hex))["status"] == "native_problem_unresolved"
+
+
+@pytest.mark.asyncio
+async def test_adjacent_run_rechecks_its_translation_in_chat(ask_trial):
+    from tests.test_anchored_trial_wording import SHORT_RUN, TEXT
+
+    session = uuid4().hex
+    assert (await ask_trial(TEXT, session))["status"] == "native_problem_checked"
+    result = await ask_trial(SHORT_RUN, session)
+    assert result["status"] == "native_problem_checked", result
+    assert "earlier field order" in result["response"] and "in 3 actions" in result["response"]
+
+
+@pytest.mark.asyncio
 async def test_storage_cannot_substitute_another_admissible_field_order():
     from interface.routes.chat_trial_transfer import _report_id, apply_trial_report
 

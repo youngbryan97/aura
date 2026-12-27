@@ -177,10 +177,11 @@ def _constraints(
     domains: Mapping[str, Collection[str]],
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
     records: Sequence[str], conditional_fields: Sequence[ConditionalField], adjacent_fields: Sequence[_Link],
+    *, minimum_records: int = 3,
 ) -> tuple[frozenset[str], tuple[_Table, ...], tuple[ConditionalField, ...]]:
-    if (not 2 <= len(domains) <= 6 or not 3 <= len(records) <= 48 or len(relations) > 16
+    if (not 2 <= len(domains) <= 6 or not minimum_records <= len(records) <= 48 or len(relations) > 16
             or any(not role or not 1 <= len(values) <= 256 for role, values in domains.items())):
-        raise ValueError("Expected bounded fields, vocabulary and at least three records.")
+        raise ValueError("Expected bounded fields, vocabulary and enough independent records.")
     fields = {role: frozenset(values) for role, values in domains.items()}
     if len(adjacent_fields) > 16 or any(
         len(pair) != 2 or not set(pair) <= fields.keys() for pair in adjacent_fields
@@ -237,6 +238,15 @@ def _split_record(
     return tuple(words), tuple(values)
 
 
+@dataclass(frozen=True)
+class AnchoredForm:
+    """The form of a shortened sequence, without labels or state from the source."""
+
+    frame: tuple[str | None, ...]
+    order: _Order
+    link: _Link
+
+
 def read_anchored_records(
     domains: Mapping[str, Collection[str]],
     relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
@@ -248,7 +258,24 @@ def read_anchored_records(
     The caller supplies the direction of the link independently of the query.
     Return only complete rows. The short form has no meaning outside the run.
     """
-    known, tables, conditions = _constraints(domains, relations, records, conditional_fields, (link,))
+    _, rows = anchored_run(domains, relations, records, anchor=anchor, link=link,
+                           conditional_fields=conditional_fields)
+    return rows
+
+
+def anchored_run(
+    domains: Mapping[str, Collection[str]],
+    relations: Mapping[tuple[str, ...], Collection[tuple[str, ...]]],
+    records: Sequence[str], *, anchor: Mapping[str, str], link: _Link,
+    conditional_fields: Sequence[ConditionalField] = (),
+    previous: AnchoredForm | None = None, translation: Mapping[str, str] | None = None,
+) -> tuple[AnchoredForm, tuple[dict[str, str], ...]]:
+    """Infer an order, or recheck an earlier one against an independently translated first entry."""
+    if (previous is None) != (translation is None):
+        raise ValueError("Reusing a linked form requires a local translation.")
+    required = 3 if previous is None else 2
+    known, tables, conditions = _constraints(domains, relations, records, conditional_fields, (link,),
+                                             minimum_records=required)
     source, inherited = link
     initial = dict(anchor)
     if source == inherited or set(anchor) != domains.keys() or not _fits(initial, tables, conditions):
@@ -256,8 +283,8 @@ def read_anchored_records(
     visible = tuple(key for key in domains if key != inherited)
     rows = [_split_record(phrase, known, len(visible)) for phrase in records]
     frame = rows[0][0]
-    if len({values for _, values in rows[:3]}) < 3 or any(words != frame for words, _ in rows):
-        raise ValueError("The shortened form needs two distinct reports and a separate check.")
+    if len({values for _, values in rows[:required]}) < required or any(words != frame for words, _ in rows):
+        raise ValueError("The shortened form needs distinct reports and a separate check.")
     _require_assertion(" ".join(word if word is not None else "label" for word in frame))
 
     def extend(previous: dict[str, str], order: _Order, values: tuple[str, ...]) -> dict[str, str] | None:
@@ -265,22 +292,30 @@ def read_anchored_records(
         event[inherited] = previous[source]
         return event if _fits(event, tables, conditions) else None
 
-    candidates = []
-    for order in permutations(visible):
-        first = extend(initial, order, rows[0][1])
-        if first is not None and extend(first, order, rows[1][1]) is not None:
-            candidates.append(order)
-    if len(candidates) != 1:
-        raise ValueError("The first two abbreviated records must establish one field order.")
+    if previous is None:
+        candidates = []
+        for order in permutations(visible):
+            first = extend(initial, order, rows[0][1])
+            if first is not None and extend(first, order, rows[1][1]) is not None:
+                candidates.append(order)
+        if len(candidates) != 1:
+            raise ValueError("The first two abbreviated records must establish one field order.")
+        form = AnchoredForm(frame, candidates[0], link)
+    else:
+        if (previous.frame != frame or previous.link != link or len(previous.order) != len(visible)
+                or set(previous.order) != set(visible) or len(set(rows[0][1])) != len(visible)
+                or extend(initial, previous.order, rows[0][1]) != translation):
+            raise ValueError("The local translation must establish every role in the earlier linked form.")
+        form = previous
     chain = [initial]
     for _, values in rows:
         if chain[-1][source] in values:
             raise ValueError("The previous result could already be a named field in the next entry.")
-        row = extend(chain[-1], candidates[0], values)
+        row = extend(chain[-1], form.order, values)
         if row is None or row == initial:
             raise ValueError("A later record breaks the link or repeats the anchor.")
         chain.append(row)
-    return tuple(chain)
+    return form, tuple(chain)
 
 
 def infer_record_wordings(
