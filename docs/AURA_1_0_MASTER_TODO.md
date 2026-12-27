@@ -78,6 +78,14 @@ same relational structure.
 [Universal Dependencies syntax](https://universaldependencies.org/u/overview/syntax.html)
 · [Chandra and Merlin on conjunctive queries](https://www.cs.ubc.ca/~laks/cpsc504/chandra-merlin-1977.pdf)
 
+The quantity reader composes affine expressions from exact numbers and named
+quantities. Different readings must agree on the coefficients and constant.
+Explicit grouping can settle an ambiguous expression. The same rational
+solver takes compiled prose or structured inequalities. Possibility needs a
+feasible assignment, and necessity needs a refutation for each way to violate
+the claim. Both are checked against the original inequalities. Contradictory
+premises and a search that produces no proof or witness stay unresolved.
+
 The isolated chat endpoint and pure readers have local regression coverage.
 The Ubuntu workflow runs the mathematical readers with the app closed.
 The signed app and the 410-question practice run still need verification on

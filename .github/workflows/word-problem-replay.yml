@@ -6,14 +6,18 @@ on:
     paths:
       - .github/workflows/word-problem-replay.yml
       - core/cognition/stated_quantities.py
+      - core/cognition/stated_inequalities.py
       - core/cognition/stated_routes.py
       - core/cognition/stated_samples.py
       - core/reasoning/arrival_paths.py
       - core/reasoning/counting_samples.py
       - core/reasoning/relational_query.py
+      - core/reasoning/linear_arithmetic.py
+      - core/reasoning/linear_modal.py
       - core/reasoning/artifact_synthesis.py
       - core/utils/english_cardinals.py
       - tests/test_stated_quantities.py
+      - tests/test_stated_inequalities.py
       - tests/test_stated_routes.py
       - tests/test_stated_samples.py
       - tests/test_relational_query.py
@@ -39,7 +43,8 @@ jobs:
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
             -k 'not test_real_reader and not test_the_ordinary_reader and not test_registered_reasoning' \
             --junitxml=word-problem-replay.xml \
-            tests/test_stated_quantities.py tests/test_stated_routes.py tests/test_stated_samples.py tests/test_relational_query.py
+            tests/test_stated_quantities.py tests/test_stated_inequalities.py tests/test_stated_routes.py \
+            tests/test_stated_samples.py tests/test_relational_query.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
