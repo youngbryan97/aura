@@ -1728,7 +1728,8 @@ async def test_http_delivery_distinguishes_a_server_response_from_a_completed_ef
     monkeypatch.setattr(http_request, "request_public_http", transport)
     monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
     monkeypatch.setattr(chat_preflight, "_log_exchange", log_exchange)
-    with _owned_turn(), bind_turn(TurnOutcome()) as outcome:
+    # The effect goes on the turn that holds its evidence, as in a real turn: both have one id.
+    with _owned_turn("delivery"), bind_turn(TurnOutcome("delivery")) as outcome:
         said = ("What are the headers of https://example.org/tide?" if method == "HEAD"
                 else f"{method} https://example.org/tide")
         result = await chat_bound_operation.run_bound_operation(said)
