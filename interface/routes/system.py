@@ -329,6 +329,7 @@ def _collect_full_runtime_status(
             "self_modification_engine", "runtime_status"
         ),
         "consciousness_stream": _runtime_component_status("consciousness"),
+        "closed_loop": _runtime_component_status("closed_causal_loop", "runtime_status"),
         "autonomy_conductor": conductor,
         "overt_action": overt,
         "deliberation": deliberation,

@@ -1,6 +1,7 @@
 import asyncio
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -154,6 +155,33 @@ async def test_only_substrate_confirmed_async_injection_reaches_the_witness(auth
     assert settled["output_receptor"]["receive_count"] == int(authorized)
     assert settled["phi_witness"]["output_history_len"] == int(authorized)
     assert bool(np.count_nonzero(substrate.x)) is authorized
+
+
+@pytest.mark.asyncio
+async def test_prediction_feedback_requires_confirmed_substrate_change(monkeypatch):
+    admitted = False
+
+    class BoundedSubstrate(MockSubstrate):
+        async def inject_stimulus(self, delta, weight):
+            return super().inject_stimulus(delta, weight) if admitted else False
+
+    ServiceContainer.register("conscious_substrate", BoundedSubstrate())
+    loop = ClosedCausalLoop()
+    cycle = SimpleNamespace(
+        free_energy=0.2, prediction_error_magnitude=0.5, error_vector=np.full(64, 0.25),
+        surprise_narrative="a changed reading",
+    )
+    monkeypatch.setattr(loop, "_get_research_metacog", lambda: None)
+    monkeypatch.setattr(loop._predictor, "observe_and_update", lambda *args, **kwargs: cycle)
+    await loop.step()
+    assert loop.runtime_status()["prediction_cycles"] == 1
+    assert loop.runtime_status()["prediction_feedback_applied"] == 0
+
+    admitted = True
+    await loop.step()
+    assert loop.runtime_status()["prediction_cycles"] == 2
+    assert loop.runtime_status()["prediction_feedback_applied"] == 1
+    assert loop.runtime_status()["outcome_feedback_applied"] == 0
 
 
 @pytest.mark.asyncio

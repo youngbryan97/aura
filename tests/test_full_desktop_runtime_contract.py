@@ -117,7 +117,11 @@ def test_full_desktop_runtime_reports_every_canonical_background_organ(monkeypat
     monkeypatch.delenv("AURA_SAFE_BOOT_DESKTOP", raising=False)
     monkeypatch.delenv("AURA_FOREGROUND_ONLY", raising=False)
     monkeypatch.delenv("AURA_ENABLE_BACKGROUND_COGNITION", raising=False)
-    _install_services(monkeypatch, _full_services())
+    services = _full_services()
+    services["closed_causal_loop"] = _status_service(
+        "runtime_status", running=True, prediction_cycles=15, outcome_feedback_applied=3,
+    )
+    _install_services(monkeypatch, services)
 
     status = _collect_full_runtime_status(
         {"online": True, "tick_count": 4},
@@ -130,6 +134,9 @@ def test_full_desktop_runtime_reports_every_canonical_background_organ(monkeypat
     assert status["ready"] is True
     assert status["blockers"] == []
     assert status["components"]["self_modification"]["mode"] == "validation_quarantine"
+    assert status["components"]["closed_loop"] == {
+        "registered": True, "running": True, "prediction_cycles": 15, "outcome_feedback_applied": 3,
+    }
     assert status["components"]["autonomous_initiative"]["core_tasks"]["social"] is True
     assert status["components"]["autonomous_initiative"]["core_tasks"]["frontier_discovery"] is True
     assert status["components"]["subjective_choice"]["choice_game_ready"] is True

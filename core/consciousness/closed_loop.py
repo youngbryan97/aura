@@ -1069,8 +1069,7 @@ class ClosedCausalLoop:
 
                 # STEP 3: Inject prediction error as stimulus
                 feedback = self._predictor.get_feedback_stimulus(cycle.error_vector)
-                if np.linalg.norm(feedback) > 0.01:
-                    await substrate.inject_stimulus(feedback, weight=1.0)
+                if np.linalg.norm(feedback) > 0.01 and await substrate.inject_stimulus(feedback, weight=1.0) is True:
                     self._loop_state.total_inject_count += 1
 
                 if cycle.free_energy > 0.3:
@@ -1319,6 +1318,17 @@ class ClosedCausalLoop:
             "output_receptor": self._output_receptor.get_diagnostics(),
             "self_predictor": self._predictor.get_diagnostics(),
             "phi_witness": self._phi_witness.get_diagnostics(),
+        }
+
+    def runtime_status(self) -> dict[str, Any]:
+        """Report aggregate loop activity without the contents of individual exchanges."""
+        state = self._loop_state
+        return {
+            "running": state.is_running,
+            "prediction_cycles": state.cycle_count,
+            "prediction_feedback_applied": state.total_inject_count,
+            "outcome_feedback_applied": self._output_receptor.get_diagnostics()["receive_count"],
+            "phi_sampled": self._phi_witness.get_diagnostics()["phi_measured"],
         }
 
     @property
