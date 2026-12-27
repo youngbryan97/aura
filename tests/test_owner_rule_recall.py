@@ -10,6 +10,7 @@ from interface.routes import chat, chat_floor_analysis, chat_preflight
 from tests.test_chat_observed_procedure import LEARN, scoped_turn
 
 QUESTION = "What is the marker shift when the shore offset is four and the hinge load is 17?"
+NOTE = "shore offset=four; hinge load:17; marker shift?"
 OTHER = (
     "Learn and keep a procedure from these observations:\n"
     "hinge load=4, shore offset=3 -> marker shift=7. hinge load=7, shore offset=1 -> marker shift=8. "
@@ -80,9 +81,10 @@ async def test_an_ordinary_question_retrieves_one_checked_rule_across_owner_sess
     # The shared roles alone cannot adjudicate between two different procedures.
     assert verified == [1, 2, 1, 2]
     assert (await ask(OTHER))["status"] == "native_problem_checked"
-    ambiguous = await ask(QUESTION)
-    assert ambiguous["status"] == "native_problem_unresolved"
-    assert "reference" in ambiguous["response"]
+    for words in (QUESTION, NOTE):
+        ambiguous = await ask(words)
+        assert ambiguous["status"] == "native_problem_unresolved"
+        assert "reference" in ambiguous["response"]
 
 
 @pytest.mark.asyncio
@@ -92,12 +94,15 @@ async def test_a_stored_result_name_cannot_capture_a_different_or_incomplete_que
     monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
     with scoped_turn("owner", "a"):
         assert await route(QUESTION) is None
+        assert await route(NOTE) is None
         assert json.loads((await route(LEARN)).body)["status"] == "native_problem_checked"
     for principal, surface in (("elsewhere", "owner"), ("owner", "guest")):
         with scoped_turn(principal, "b", surface):
             assert await route(QUESTION) is None
+            assert await route(NOTE) is None
     with scoped_turn("owner", "later"):
         assert await route(QUESTION, allow_named=False) is None
+        assert await route(NOTE, allow_named=False) is None
         for question in (
             QUESTION.replace("four", "true"), QUESTION.replace("four", "about four"),
             QUESTION.replace("marker shift", "marker lift"), QUESTION.replace("shore offset", "bay offset"),
@@ -106,9 +111,19 @@ async def test_a_stored_result_name_cannot_capture_a_different_or_incomplete_que
             "She asked “" + QUESTION + "”", "I wonder whether " + QUESTION, "Don't use the rule. " + QUESTION,
             QUESTION.replace("?", "."), QUESTION.replace("17", "[17]"), QUESTION.replace("17", "17 or 19"),
             QUESTION.replace("What is", "What was"),
+            NOTE.replace("marker shift?", "what was the marker shift?"),
+            NOTE.replace("marker shift?", "marker shift was how many?"),
+            NOTE.replace("four", "not four"), NOTE.replace("four", "about four"),
+            NOTE.replace("four", "four or five"), NOTE.replace("four", "four — sorry, 3.5"),
+            NOTE.replace("four", "four, the shore offset=4"), NOTE.replace("four", "four, marker shift=3"),
+            NOTE.replace("marker shift", "shore offset"), NOTE.replace("marker shift", "marker shift or height"),
+            NOTE.replace("hinge load:17; ", ""), NOTE.replace("hinge load:17", "hinge load:17, mass=9"),
+            NOTE.replace("four", "twenty\none"), "“" + NOTE + "”", "She asked: " + NOTE,
+            "Do not use it. " + NOTE, "shore offset=4, hinge load=6, marker shift=2\n" + NOTE,
         ):
             assert await route(question) is None, question
         assert json.loads((await route(QUESTION)).body)["status"] == "native_problem_checked"
+        assert "computes 13 " in json.loads((await route(NOTE)).body)["response"]
 
 
 @pytest.mark.asyncio

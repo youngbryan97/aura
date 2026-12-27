@@ -88,17 +88,27 @@ def _question(note: str) -> tuple[str, str, str]:
     return note[:last.start()], target, fragment
 
 
-def note_question(text: str, max_inputs: int) -> bool:
-    """Check that a follow-up contains exactly one row before reading prior notes."""
+def read_note_question(text: str, max_inputs: int, *, forecast: bool = False) -> tuple[str, str] | None:
+    """Read one complete note and return the corrected assignments and requested field."""
     try:
         _, speech = _surface(text)
         (start, end, asking), = _lines(speech.text)
         if not asking:
-            return False
-        note, target, _ = _question(speech.text[start:end])
-        return target not in _values(note, max_inputs)
+            return None
+        note, target, fragment = _question(speech.text[start:end])
+        if forecast and re.search(r"\b(?:was|were)\b", fragment, re.I):
+            return None
+        values = _values(note, max_inputs)
+        if target in values or len(values) > max_inputs:
+            return None
+        return note.strip(), target
     except ValueError:
-        return False
+        return None
+
+
+def note_question(text: str, max_inputs: int) -> bool:
+    """Check that a follow-up contains exactly one row before reading prior notes."""
+    return read_note_question(text, max_inputs) is not None
 
 
 def align_notes(text: str, *, max_inputs: int, max_rows: int) -> PassageReading:

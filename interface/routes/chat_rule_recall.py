@@ -17,10 +17,12 @@ from core.conversation.rolling_dialogue import MAX_PAIRS, admitted_dialogue
 from core.conversation.transcript_scope import recorded_time
 from core.conversation.turn_evidence_custody import current_turn_evidence_custody
 from core.language.quantity_relations import require_point_observations
+from core.learning.measurement_notes import read_note_question
 from core.learning.measurement_revision import read_input_revision
 from core.learning.object_forecast import read_object_replacement
 from core.learning.observed_procedure import read_application_inputs
 from core.learning.prose_observations import named_question
+from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_blocking_io, run_interactive_cpu
 from core.runtime.state_ownership import state_root
@@ -174,7 +176,7 @@ def _question(said: str) -> tuple[str, str] | None:
         condition, label = named_question(said, forecast=True)
         read_application_inputs(condition)
     except ValueError:
-        return None
+        return read_note_question(said, MAX_SEMANTIC_PROGRAM_INPUTS, forecast=True)
     return condition, label
 
 

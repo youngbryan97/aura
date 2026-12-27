@@ -47,6 +47,13 @@ async def test_owner_can_reopen_a_named_rule_from_reordered_notes(ask):
     reference = re.search(r"\b[0-9a-f]{64}\b", kept)[0]
     fresh = await ask(f"Apply procedure {reference} to spills=3 and goes in=11.", uuid4().hex)
     assert "computes 8" in fresh
+    session = uuid4().hex
+    assert "computes 8 " in await ask("spills=3 and goes in=11, kept?", session)
+    assert "computes 4 " in await ask("What if the spills were seven?", session)
+    other = uuid4().hex
+    repaired = "goes in: fourteen, spills=8 — sorry, five, what is the kept?"
+    assert "computes 9 " in await ask(repaired, other)
+    assert "computes -2 " in await ask("Same with goes in=3.", other)
 
 
 @pytest.mark.asyncio
