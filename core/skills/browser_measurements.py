@@ -18,7 +18,7 @@ from core.making.experiment_browser import ExperimentBrowser, open_experiment_br
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.executors import run_interactive_cpu
 from core.runtime.page_gateway import await_browser_call
-from core.skills.browser_measurement_receipt import confirmed_route_table, measurement_source
+from core.skills.browser_measurement_receipt import confirmed_route_table, measurement_replay_digest, measurement_source
 
 
 async def _observe(browser: ExperimentBrowser, document: str, caption: str) -> ObservedBrowserTable | None:
@@ -38,7 +38,9 @@ def _open(reason: str) -> dict[str, Any]:
     return {"ok": False, "effect_verified": False, "error": reason}
 
 
-async def learn_browser_measurements(document: str, caption: str, outcome: str, *, discover: bool = False) -> dict:
+async def learn_browser_measurements(
+    document: str, caption: str, outcome: str, *, discover: bool = False, measurements_only: bool = False,
+) -> dict:
     """Capture the source again in an isolated context and recheck the learned rule."""
     if not valid_label(outcome) or not caption or caption != " ".join(caption.split()):
         return _open("Name one table caption and one measured outcome column.")
@@ -47,7 +49,8 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str, 
         async with open_experiment_browser() as browser:
             initial = await _observe(browser, document, caption)
             if initial is not None:
-                if await _observe(browser, document, caption) != initial:
+                repeated = await _observe(browser, document, caption)
+                if repeated is None or repeated != initial:
                     return _open("The reopened document did not reproduce the observed table.")
             elif discover:
                 async def load(page: Any) -> Any:
@@ -57,7 +60,7 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str, 
                     lambda: trial_context(browser), load, surface_goal=TableGoal(caption=caption),
                     memory=FiniteOutcomeMemory.for_conversation(), observation="adaptive",
                 )
-                initial = confirmed_route_table(discovery, caption)
+                initial = repeated = confirmed_route_table(discovery, caption)
                 if initial is None:
                     return _open("The trial could not reproduce a route to the requested table.")
             else:
@@ -71,8 +74,24 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str, 
     }
     if discovery is not None:
         observation["discovery_sha256"] = discovery["receipt_sha256"]
-    measured = measurement_source(observation, outcome)
+    try:
+        measured = measurement_source(observation, outcome)
+    except ValueError as exc:
+        return _open(str(exc))
     digest = canonical_request_hash(observation)
+    if measurements_only:
+        # Owner chat chooses the candidate after this browser has closed.
+        # A fresh fit here could reject a table that a kept computation predicts.
+        receipt = {
+            "schema": "aura.browser_table_measurements.v1", "observation": observation,
+            "observation_sha256": digest, "outcome": outcome,
+            "replay_sha256": measurement_replay_digest(document, caption, outcome, repeated, discovery),
+        }
+        if discovery is not None:
+            receipt["discovery"] = discovery
+        receipt["receipt_sha256"] = canonical_request_hash(receipt)
+        return {"ok": True, "effect_verified": True, "receipt": receipt,
+                "message": "I confirmed the same table in two isolated browser sessions."}
     source = f"browser-table:{digest}"
     worked = await worked_apart("observed_procedure", {"text": measured, "path": source, "apply": False}, within_s=6.0)
     if isinstance(worked, DeferredWork):

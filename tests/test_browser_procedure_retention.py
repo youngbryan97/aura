@@ -52,8 +52,10 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
     async def execute(name, arguments, **context):
         assert name == BrowserWorkflowSkill.name and arguments == {"trial": source}
         assert context["extra_context"]["authorised_effect_scope"] == "sandboxed_compute"
-        result = await BrowserWorkflowSkill().safe_execute(arguments, {})
+        assert context["extra_context"]["browser_measurements_only"] is True
+        result = await BrowserWorkflowSkill().safe_execute(arguments, context["extra_context"])
         assert result["effect_verified"], result
+        assert "procedure" not in result["receipt"]
         if painted:
             assert result["receipt"]["discovery"]["action_instruments"] == ["controls", "pixels"]
         if altered:

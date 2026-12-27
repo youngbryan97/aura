@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import dataclass
 from hashlib import sha256
 from io import StringIO
 from typing import Any
@@ -11,18 +12,34 @@ from core.cognition.browser_table_observation import ObservedBrowserTable, Table
 from core.cognition.finite_trace_model import FiniteTraceSpec
 from core.cognition.observed_route_memory import checked_replay_path
 from core.learning.observed_procedure import MAX_ROWS, verifies_observed_procedure_source
+from core.learning.prose_observations import valid_label
 from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
+from core.learning.tabular_observations import read_measurement_table
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 
 def measurement_source(observation: dict[str, Any], outcome: str) -> str:
-    """Serialize the observed cells under the outcome selected by the owner."""
+    """Require a complete numerical table under the outcome selected by the owner."""
     buffer = StringIO(newline="")
     buffer.write(f"Outcome: {outcome}\n")
     writer = csv.writer(buffer)
     writer.writerow(observation["columns"])
     writer.writerows(observation["rows"])
-    return buffer.getvalue()
+    text = buffer.getvalue()
+    read_measurement_table(
+        text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=2 * MAX_ROWS, requested_outcome=outcome,
+    )
+    return text
+
+
+def measurement_replay_digest(
+    document: str, caption: str, outcome: str, table: ObservedBrowserTable, discovery: dict[str, Any] | None,
+) -> str:
+    """Bind the second reading to its task and the route that exposed the cells."""
+    return canonical_request_hash({
+        "document": document, "caption": caption, "outcome": outcome, "cells": table.cells(),
+        "discovery": discovery["receipt_sha256"] if discovery is not None else None,
+    })
 
 
 def _intact(record: dict[str, Any]) -> bool:
@@ -88,13 +105,26 @@ def confirmed_route_table(discovery: Any, caption: str) -> ObservedBrowserTable 
     return table
 
 
-def verified_browser_rule(
+@dataclass(frozen=True, slots=True)
+class BrowserMeasurements:
+    text: str
+    receipt_sha256: str
+    steps: int
+
+
+def verified_browser_measurements(
     receipt: Any, document: str, caption: str, outcome: str, *, discover: bool = False,
-) -> dict[str, Any] | None:
-    """Reopen the exact observed cells and procedure before owner retention."""
-    if not isinstance(receipt, dict):
+) -> BrowserMeasurements | None:
+    """Check the requested source, every cell and any supplied route or procedure."""
+    if not isinstance(receipt, dict) or not valid_label(outcome):
         return None
-    fields = {"schema", "observation", "observation_sha256", "procedure", "receipt_sha256"}
+    fields = {"schema", "observation", "observation_sha256", "receipt_sha256"}
+    if receipt.get("schema") == "aura.browser_table_procedure.v1":
+        fields.add("procedure")
+    elif receipt.get("schema") == "aura.browser_table_measurements.v1":
+        fields.update(("outcome", "replay_sha256"))
+    else:
+        return None
     observed = {"caption", "document_sha256", "columns", "rows"}
     route = None
     if "discovery" in receipt:
@@ -105,10 +135,9 @@ def verified_browser_rule(
             return None
         fields.add("discovery")
         observed.add("discovery_sha256")
-    if (receipt.keys() != fields
-            or receipt["schema"] != "aura.browser_table_procedure.v1"):
+    if receipt.keys() != fields:
         return None
-    observation, artifact = receipt["observation"], receipt["procedure"]
+    observation = receipt["observation"]
     if (not isinstance(observation, dict) or observation.keys() != observed
             or observation["caption"] != caption
             or observation["document_sha256"] != sha256(document.encode()).hexdigest()):
@@ -122,10 +151,27 @@ def verified_browser_rule(
         if receipt["observation_sha256"] != digest or not _intact(receipt):
             return None
         text = measurement_source(observation, outcome)
+        if "procedure" in receipt:
+            if not verifies_observed_procedure_source(
+                text, f"browser-table:{digest}", receipt["procedure"], apply=False, retained_artifact=None,
+            ):
+                return None
+        elif receipt["outcome"] != outcome or receipt["replay_sha256"] != measurement_replay_digest(
+            document, caption, outcome, table, receipt.get("discovery"),
+        ):
+            return None
     except (TypeError, ValueError, UnicodeError):
         return None
-    if not verifies_observed_procedure_source(
-        text, f"browser-table:{digest}", artifact, apply=False, retained_artifact=None,
-    ):
+    steps = len(receipt["discovery"]["replay"]["actions"]) if route is not None else 0
+    return BrowserMeasurements(text, receipt["receipt_sha256"], steps)
+
+
+def verified_browser_rule(
+    receipt: Any, document: str, caption: str, outcome: str, *, discover: bool = False,
+) -> dict[str, Any] | None:
+    """A checked table alone cannot establish a procedure."""
+    if not isinstance(receipt, dict) or "procedure" not in receipt:
         return None
-    return artifact
+    if verified_browser_measurements(receipt, document, caption, outcome, discover=discover) is None:
+        return None
+    return receipt["procedure"]

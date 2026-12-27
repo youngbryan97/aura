@@ -377,11 +377,13 @@ async def _learn_from_file(said: str, source: str, owner: str) -> OperationOutpu
 
 
 async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOutput:
+    from dataclasses import replace
+
     from core.cognition.invoking_herself import discoverable_skills
     from core.conversation.turn_evidence_custody import current_turn_evidence_custody
     from core.runtime.turn_outcome import current_turn
     from core.skills.action_scope import resolve_skill_target
-    from core.skills.browser_measurement_receipt import verified_browser_rule
+    from core.skills.browser_measurement_receipt import verified_browser_measurements
     from core.skills.browser_workflow import BrowserMeasurementSpec, BrowserWorkflowSkill
     from core.skills.catalog_policy import effect_scope_of
     from interface.routes.chat_capability_inventory import _execute_governed_live_skill
@@ -407,33 +409,32 @@ async def _learn_from_browser(said: str, source: str, owner: str) -> OperationOu
     result = await _execute_governed_live_skill(name, arguments, objective=said, extra_context={
         "route": "chat.bound_operation", "origin": "desktop_ui", "source": "desktop_ui",
         "authorised_effect_scope": "sandboxed_compute", "required_skills": (name,),
+        "browser_measurements_only": True,
     })
     if result.get("ok") is not True or result.get("effect_verified") is not True:
-        return _open(str(result.get("error") or "The browser trial supplied no checked procedure."))
+        return _open(str(result.get("error") or "The browser trial supplied no confirmed measurements."))
     try:
-        artifact = await run_interactive_cpu(
-            verified_browser_rule, result.get("receipt"), request.document, request.caption, request.outcome,
+        measured = await run_interactive_cpu(
+            verified_browser_measurements, result.get("receipt"), request.document, request.caption, request.outcome,
             discover=request.observation == "find_table", timeout_s=2.0,
         )
     except TimeoutError:
-        return _open("Checking the browser procedure reached its time limit.", deferred=True)
-    if artifact is None:
-        return _open("The learned procedure could not be matched to the confirmed table.")
-    if not await _keep_checked_rule(owner, artifact):
-        return _open("The browser procedure passed its checks, but I couldn't confirm it was kept.")
-    ref, checks = artifact["receipt_sha256"], len(artifact["check_receipts"])
-    fields = ", ".join(artifact["examples"]["fields"])
-    route = result["receipt"].get("discovery")
-    path = ""
-    if route:
-        steps = len(route["replay"]["actions"])
-        unit = "control step" if steps == 1 else "control steps"
-        path = f"I reached the table again by repeating {steps} {unit}. "
-    text = (f"{path}I kept a procedure for **{request.outcome}** with inputs **{fields}**. "
-            f"It reproduced the training cases and all {checks} distinct check cases. "
-            f"The precise reference is `{ref}`.")
-    evidence = (digest, result["receipt"]["receipt_sha256"], ref)
-    return OperationOutput(text, complete=True, status="native_problem_checked", computation_evidence=evidence)
+        return _open("Checking the browser measurements reached its time limit.", deferred=True)
+    if measured is None:
+        return _open("I couldn't match the browser measurements to the requested table.")
+    turn.record_receipt("computation_source_observed", {
+        "capability": name, "observation_sha256": measured.receipt_sha256,
+        "content_sha256": sha256(measured.text.encode()).hexdigest(),
+        "computation": "keep_observed_procedure",
+    }, once=True)
+    computed = await _compute(
+        ProcedureRequest(measured.text, None), owner, digest, observation_source=measured.receipt_sha256,
+    )
+    if not measured.steps or not computed.complete:
+        return computed
+    unit = "control step" if measured.steps == 1 else "control steps"
+    path = f"I reached the table again by repeating {measured.steps} {unit}. "
+    return replace(computed, text=path + computed.text)
 
 
 def _previous_observations(

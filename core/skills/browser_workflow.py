@@ -197,6 +197,7 @@ class BrowserWorkflowSkill(BaseSkill):
 
             return await learn_browser_measurements(
                 spec.document, spec.caption, spec.outcome, discover=spec.observation == "find_table",
+                measurements_only=context.get("browser_measurements_only") is True,
             )
         instrument = None
         if isinstance(spec, BrowserTrialSpec):
