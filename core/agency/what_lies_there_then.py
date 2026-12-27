@@ -107,7 +107,13 @@ class Floor:
 
     def _what_she_has_not_come_against(self, kind: Shape, there: np.ndarray, one: np.ndarray) -> None:
         """What may be two things that lie against each other, a goal beside water, is shut where it has the colours that have kept her
-        out. Of the others that is not known."""
+        out. Of the others that is not known. Of two that a line joins, a plate and its gate, the one says nothing of the other."""
+        if (parts := kind.at_the_ends_of_lines) and (met := self.rules.came_against_there.get(kind)):
+            down, across = np.nonzero(there)
+            shut = {place for part in parts if not part.isdisjoint(met) for place in part} | met
+            for place in kind.squares((top := int(down.min()), left := int(across.min()))):
+                if (place[0] - top, place[1] - left) not in shut and there[place]:
+                    one[place] = 1
         against = self.rules.came_against.get(kind.colours)
         if not against or against >= kind.colours or kind in self.rules.deadly:
             return

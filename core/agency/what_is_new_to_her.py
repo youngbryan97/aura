@@ -74,7 +74,7 @@ class TriesWhatIsNew(LearnsFromHerActs):
         done, keys = self.tried.get(self.state(self.picture), {}), self._keys_that_go()
 
         def not_known(was: Standing, _then: Standing, key: str, sure: bool) -> bool:
-            return not sure and not (was == now and Act(key) in done) and which(world, was, key)
+            return not sure and not (was == now and Act(key) in done) and which(world, was, key) and not self._comes_on_her_own(was.at, key)
 
         way = world.way(now, keys, not_known)
         shoves = [world.has_shoved(was, then) for was, then in pairwise([now, *(then for _key, then in way or ())])]
@@ -210,6 +210,8 @@ class TriesWhatIsNew(LearnsFromHerActs):
                  and (swings, self.hers.in_the_middle_of(kind, at)) not in self.swings.done and not (swings and self._is_held_down(kind, at)) for place in self._all_of_its_place(kind, at)}
         spots |= {(int(down), int(across)) for colour in np.unique(self.still) if colour != self.ground and wanted(int(colour))
                   for down, across in zip(*np.nonzero(self.still == colour), strict=True) if but or (int(down), int(across)) not in self.stood}
+        # Where one stands for her there is nothing to be come onto.
+        spots -= self._on_her_own()
         if not spots:
             return None
         moving = self._keys_that_go()
@@ -438,6 +440,15 @@ class TriesWhatIsNew(LearnsFromHerActs):
         return world.way(now, self._keys_that_go(), lambda _was, then, _key, sure: sure and on_them(then) >= wanted
                          and (not hers or not hers.isdisjoint(self._hers_then(then))), left=left, leads=True)
 
+    def _on_her_own(self) -> set[Place]:
+        """Where ones stand for her."""
+        return {place for at in self.in_her_place.stand for place in self.hers.squares(at)}
+
+    def _comes_on_her_own(self, at: Place, key: str) -> bool:
+        """Whether the key takes her against one that stands somewhere for her: that is nothing new."""
+        step = self.rules.step(key)
+        return bool(self.in_her_place.stand) and step is not None and not self._on_her_own().isdisjoint(self.hers.squares((at[0] + step[0], at[1] + step[1])))
+
     def _go_and_see_what_changed(self) -> Act | None:
         """Into the nearest place that an act of hers changed and she has not been at since, by a way on which it stays as it is: a gate that
         shuts as she leaves the plate is no news once she has left it."""
@@ -445,7 +456,9 @@ class TriesWhatIsNew(LearnsFromHerActs):
             return None
         world, now, _numbers = self._world()
         swung = {frozenset(piece): number for number, piece in enumerate(self.swings.pieces)}
-        spots = [(piece, swung.get(piece)) for piece in self.changed_elsewhere.news]
+        # What one that stands for her holds open she has it stand there for, and has been told of.
+        held = {number for at in self.in_her_place.stand for number in self.swings.brings.get((ONTO, at), ())}
+        spots = [(piece, swung.get(piece)) for piece in self.changed_elsewhere.news if swung.get(piece) not in held]
         done = self.tried.get(self.state(self.picture), {})
 
         def into(was: Standing, then: Standing, key: str, _sure: bool) -> bool:

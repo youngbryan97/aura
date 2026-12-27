@@ -39,6 +39,7 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
         """What came of an act: the picture after it, and the stage it is at."""
         before, self.acts = self.picture, self.acts + 1
         done, act = act, self.by_name(act, before)
+        self.in_her_place.called_back = False
         self._what_there_is()
         if stage != self.stage:
             self._a_stage_ended(act, before)
@@ -49,7 +50,8 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
             counted = self.counts.copy()
             self._what_counts(act, change, before)
             self._these_only_count(self.counts & ~counted)
-        over = over or (act.at is None and self._sent_back(before, picture, act.key))
+        # A key that takes her no way and sets everything back is one that does so, and nothing is lost by it.
+        over = over or (act.at is None and self._sent_back(before, picture, act.key) and (act.key in WAYS or act.key in self.in_her_place.not_so))
         # Where there was one act left, that was it, and nothing she came onto has to do with it.
         ran_out = over and self.running_down.ran_out(before, self.counts)
         if act.at is None and over and not ran_out:
@@ -99,6 +101,7 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
         if act.key != "restart":
             self.running_down.saw(before, picture, self.counts)
         body, was, does, took = self.body, self.at, self._what_is_done(act), Counter(self.took)
+        bare = self._but_for_her() if body is not None else before
         self.brought.clear()
         self.ran_at = self._what_she_runs_at(act)
         stood, hers = list(self.things), self._her_doing()
@@ -124,6 +127,8 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
             # It was to go on and has been kept where it was: from now on it is elsewhere than she had it.
             self._drop_a_way()
         self._what_follows_her(was, before, picture)
+        if body is not None and self.body is not None:
+            self.in_her_place.saw(act.key, was, self.at, self.body, bare, picture, self.ground)
         if act.at is None and body is not None and self.body is not None and self.at == was and self.rules.step(act.key) is None \
                 and (looked := self._how_she_looks(before, was)) != (looks := self._how_she_looks(picture, was)):
             self.painting.changed(looked, act.key, looks)
@@ -251,6 +256,13 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
                 self.rules.goes_round.setdefault(other, (False, None if far is None else (-by[0], -by[1])))
         return True
 
+    def _where_she_began(self) -> Place | None:
+        """Where she stood as the stage began, though it was not known then what was hers."""
+        if self.first is not None or self.body is None:
+            return self.first
+        alike = [at for kind, at in self.things_first if kind == self.body]
+        return alike[0] if len(alike) == 1 else None
+
     def _part_what_sent_her(self, there: Place) -> None:
         """Coming there has taken her somewhere else. That was the part of a thing that she came onto, and what lies against it is
         something she has not been on."""
@@ -293,6 +305,9 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
             return
         known = self._found(after, near)
         if not known and not self._looks_otherwise(before, after, near):
+            return
+        if self.in_her_place.set_her_back(key, step, was, self.at, self._where_she_began()):
+            self.rules.steps.pop(key, None)
             return
         # What looks otherwise may begin at another square of its place, and has gone as far as she goes for that.
         in_place = not known and step is not None and max(abs(self.at[0] - near[0]), abs(self.at[1] - near[1])) < max(abs(step[0]), abs(step[1]))

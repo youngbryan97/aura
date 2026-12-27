@@ -111,6 +111,9 @@ class GoesOnThere(ReckonsWithAnAct):
                 went.append((kind, now[0] - was[0], now[1] - was[1]))
                 left.append((kind, was))
                 over |= kind.squares(now).keys()
+                if self.in_her_place.called_back:
+                    # The stage has been set as it was. What is elsewhere now was put there, and has not gone by itself.
+                    continue
                 if self._was_sent_on(kind, was, now):
                     for place in kind.squares(was):
                         self.still[place] = self.ground if place in hers else picture[place]

@@ -51,6 +51,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             way = self.rules.step(self.facing) if self.facing else None
             return {act.key: ((self.at[0] + way[0], self.at[1] + way[1]), self.faced())} if way else {}
         on = frozenset({kind for kind, at in self.things if self.body.meets(self.at, kind, at)} | self._into(self.body, self.at, (0, 0)) - {self.ground, EDGE})
+        if self.stands_on[0] == self.at:
+            # What she came onto is under her, though it may look otherwise since she is there.
+            on |= self.stands_on[1]
         to, onto = (self.at[0] + step[0], self.at[1] + step[1]), self._coming_onto(act.key)
         does = {ONTO: (to, onto), OFF: (self.at, on), INTO: (to, onto)}
         before_her = self._on_the_way(self.body, self.at, step) if self.held is None else [self.held]
@@ -69,13 +72,16 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         """What the act changed that is not of her own going, nor of a thing that went. Where she has gone, or tried to, is no news.
         She had so many of each kind before it as ``took`` says."""
         body, was = hers
-        if body is None or self.body is None:
+        if body is None or self.body is None or self.in_her_place.called_back:
+            # As the stage is set as it was, everything in it may look otherwise, and none of it has to do with where she was.
             return
         step = self.rules.step(act.key) if act.at is None else None
         own = set(body.squares(was)) | set(self.body.squares(self.at))
         if before.shape == picture.shape:
             own |= self.changed_elsewhere.between_her_parts(body.all_of_it(was) - own, self.body.all_of_it(self.at) - own, before, picture)
         went = {place for thing in change.went for place in (*thing.drawn, *((down + thing.by[0], across + thing.by[1]) for down, across in thing.drawn))}
+        # One that goes where she went and stands there for her is no news either.
+        own |= {place for at in self.in_her_place.where_they_go() for place in body.all_of_it(at)}
         by_other_means = {place for kind, at in self.things if kind in self.rules.alive or kind in self.rules.pushed or kind in self.rules.carried
                           for place in kind.squares(at)}
         to = set() if step is None else body.all_of_it((was[0] + step[0], was[1] + step[1]))
@@ -84,6 +90,9 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
                            for place in kind.squares((at[0] + step[0], at[1] + step[1]))}
         self.changed_elsewhere.been_at(own | to)
         pieces = self.changed_elsewhere.saw(before, picture, own | went | by_other_means | moved, self.counts, to, body, self.ground)
+        # What goes as somebody stands there has gone because one that goes there for her has come to it or left it.
+        known_by_it = {self.swings.pieces[number] for at in self.in_her_place.where_they_go() for way in (ONTO, OFF) for number in self.swings.brings.get((way, at), ())}
+        pieces = [piece for piece in pieces if tuple(sorted(piece)) not in known_by_it]
         hers_first = [OFF, ONTO] if (ONTO, was) in self.swings.brings and (ONTO, self.at) not in self.swings.brings else [ONTO, OFF]
         ways = [act.key] if act.key in does else [INTO] if was == self.at else [LAID, LIFTED, *hers_first] if self.brought else hers_first
         how = next((way for way in ways if way in does and (does[way][1] or way == act.key)), None)
@@ -93,6 +102,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
                 at is not None and not self.body.squares(at).keys().isdisjoint(piece) for _act, at in self.plan for piece in self.swings.pieces):
             # It was not reckoned with as she set out: the gate she was going through may have shut behind her first step.
             self.plan.clear()
+        if was != self.at:
+            self.stands_on = does[ONTO] if ONTO in does else (self.at, frozenset())
         for kind in Counter(self.took) - took:
             lay = kind.squares(self.gone_from[kind][-1]).keys() if self.gone_from[kind] else set()
             beyond = lay - own

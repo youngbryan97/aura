@@ -19,6 +19,7 @@ from core.agency.how_a_picture_is_taken_apart import (
     laid_out_in,
 )
 from core.agency.how_near_it_comes import HowNear
+from core.agency.one_in_her_place import InHerPlace
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Rules, Shape
 from core.agency.what_answers_as_one import lies_in
 from core.agency.what_counts_her_steps import WhatCountsHerSteps
@@ -246,6 +247,9 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     led_in_vain: set[tuple[Shape, Shape | int]] = field(default_factory=set)
     #: What else goes as she goes, and how.
     goes_too: GoesAsSheGoes = field(default_factory=GoesAsSheGoes)
+    in_her_place: InHerPlace = field(default_factory=InHerPlace)
+    #: Where she came to last, and onto what.
+    stands_on: tuple[Place, frozenset[Any]] = ((-1, -1), frozenset())
     #: What goes as she does that she is leading to a place it fits, with that, the place of hers it takes and what was hers; and how often on this stage
     #: she has come to there in vain.
     leads_it: tuple[Shape, Place, Place, Shape] | None = None
@@ -463,6 +467,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.things_first, self.still_first = list(self.things), self.still.copy()
         self.begun_again, was_stage = self.begun_again if stage == self.stage_seen else 0, self.stage_seen
         self.stage_seen = stage
+        self.in_her_place.begin(stage != was_stage)
+        self.stands_on = (-1, -1), frozenset()
         self.pressing.begin(picture, self.ground, ended=stage > was_stage >= 0)
         self.copying.begin()
         self.differing.begin()

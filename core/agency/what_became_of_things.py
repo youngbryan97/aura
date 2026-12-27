@@ -354,6 +354,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
                 for kind, at in on_the_way:
                     self.rules.opening.kept_her_out(kind, self.rules.taken_now)
                     self.rules.came_against[kind.colours].update(colour for place, colour in kind.squares(at).items() if place in there)
+                    self.rules.came_against_there[kind].update((place[0] - at[0], place[1] - at[1]) for place in kind.squares(at) if place in there)
                 self.rules.kept_out.update(stood)
                 for colour in stood:
                     self.rules.opening.kept_her_out(square_of(colour), self.rules.taken_now)

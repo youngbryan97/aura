@@ -228,7 +228,8 @@ class BringsThingsThere(BringsOneThing):
         if not self._acts_done or (self._acts_done[-1].at is None and self._acts_done[-1].key not in self.rules.hands_on):
             self.just_left.clear()
         self.just_left.add(self.at)
-        things = [(kind, at) for kind, at in self.things if kind not in self.rules.alive]
+        # What is cut like the one she has is the likeliest to be another such.
+        things = sorted(((kind, at) for kind, at in self.things if kind not in self.rules.alive), key=lambda one: one[0].outline != self.body.outline)
         by_key = next((key for key in self.keys if key in self.rules.hands_on), None)
         for kind, at in things:
             came = self.pressed[self._pressed_on(self.picture, self._where_to_press(kind, at)).kind]

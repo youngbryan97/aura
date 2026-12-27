@@ -74,12 +74,13 @@ class BringsAbout(BringsThingsThere):
         without = self.picture.copy()
         for place in self.body.squares(self.at):
             without[place] = self.ground
-        others += [one for squares in whole_things(without, self.ground) if (one := Shape.of(squares)) not in others and one[0] not in gives_way - self.rules.alive]
+        wholes = [one for squares in whole_things(without, self.ground) if (one := Shape.of(squares)) not in others and one[0] not in gives_way - self.rules.alive]
+        others += wholes
         taken = {at for _kind, at in self.met & set(self.things)}
         act = self._bring_hers(lambda one, _things, reach: [way for way in self._ways_it_fits(one, others, reach) if way.at not in taken], "a place it fits")
         if act is not None or not self.chosen:
             return act
-        return self._make_another_hers(self._ways_it_fits)
+        return self._make_another_hers(lambda one, things, reach=None: self._ways_it_fits(one, [*things, *wholes], reach))
 
     def _lead_it_where_it_fits(self) -> Act | None:
         """What goes as she goes, whichever way about, onto what it fits: she goes to where that takes it there, or first takes in hand what

@@ -92,6 +92,26 @@ class Shape:
         return frozenset(place for place, _colour in self.drawn)
 
     @cached_property
+    def at_the_ends_of_lines(self) -> tuple[frozenset[Place], ...]:
+        """The parts of it that only a line joins, one square thick. Two such are two things, and drawn so they say that they have to do with
+        each other. Of one with no line in it, or a line that leads nowhere, nothing."""
+        own = self.outline
+        thick = {(down + one, across + two) for down, across in own if own >= {(down, across + 1), (down + 1, across), (down + 1, across + 1)}
+                 for one in (0, 1) for two in (0, 1)}
+        parts = []
+        while thick:
+            edge = [thick.pop()]
+            part = set(edge)
+            while edge:
+                down, across = edge.pop()
+                near = {(down - 1, across), (down + 1, across), (down, across - 1), (down, across + 1)} & thick
+                thick -= near
+                part |= near
+                edge += near
+            parts.append(frozenset(part))
+        return tuple(parts) if len(parts) > 1 else ()
+
+    @cached_property
     def _apart(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The rows, the columns and the colours of its squares."""
         return (np.array([down for (down, _), _ in self.drawn]), np.array([across for (_, across), _ in self.drawn]),
@@ -349,6 +369,8 @@ class Rules:
     to_be_seen: set[Shape] = field(default_factory=set)
     #: By the colours of a thing that has kept her out, those of its colours that she has come against.
     came_against: dict[frozenset[int], set[int]] = field(default_factory=lambda: defaultdict(set))
+    #: Of a thing that kept her out, the squares of it that she came against.
+    came_against_there: dict[Shape, set[Place]] = field(default_factory=lambda: defaultdict(set))
     #: By how she looked, how what she was to come onto looked and how what she stood on did: which key took her there and which did
     #: not. Where one did and another did not it is a gate.
     by_way: dict[tuple[Shape, bytes, bytes], dict[str, bool]] = field(default_factory=lambda: defaultdict(dict))

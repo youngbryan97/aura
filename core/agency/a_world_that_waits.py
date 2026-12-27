@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from core.agency.going_on_with_enough import GoesOnWithEnough
+from core.agency.leaving_one_in_her_place import LeavesOneInHerPlace
 from core.agency.what_is_there import Act, End
 from core.perception.a_picture_that_waits import Change
 
@@ -41,7 +41,7 @@ def went_wrong(fault: Exception, where: str) -> None:
     logger.warning("goes on without %s", where, exc_info=fault)
 
 
-class WorldThatWaits(GoesOnWithEnough):
+class WorldThatWaits(LeavesOneInHerPlace):
     """What she has found out of one such world, and what she does next in it."""
 
     #: Who is told of a part that failed.
@@ -134,16 +134,16 @@ class WorldThatWaits(GoesOnWithEnough):
             self.still_for = ""
         again, lost_by, ended = False, self._lost_by(), None
         go_on = (self._go_on, self._try_it_on_what_she_is_on)
-        waits = {look for look in (*looks, self._try_a_key_in_this_look, self._put_them_together, self._make_way) if look != self._where_something_is_untried
+        waits = {look for look in (*looks, self._try_a_key_in_this_look, self._put_them_together, self._make_way, self._leave_one_there) if look != self._where_something_is_untried
                  and self._has_had_its_share(look)}
         before = (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._lead_it_where_it_fits, self._put_them_together, self._make_way,
-                  self._be_rid_of_what_undoes_it, self._take_them_all_and_end)
+                  self._be_rid_of_what_undoes_it, self._leave_one_there, self._take_them_all_and_end)
         for look in (*before, *(look for look in first if look not in before), *(look for look in looks if look not in (*before, *first))):
             if look in waits:
                 continue
             act = self._looked(look)
-            if act is not None and act.at is None and act.key in lost_by:
-                # Whatever it was to be for, from just here the stage has been lost by it.
+            if act is not None and act.at is None and (act.key in lost_by or (act.key == self.in_her_place.key and look != self._leave_one_there)):
+                # Whatever it was to be for, from just here the stage has been lost by it, or it is known to set her back and call others away.
                 ended = ended or act
                 self.plan.clear()
                 continue

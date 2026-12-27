@@ -151,7 +151,7 @@ class FindsOut(TriesWhatIsNew):
             return []
         if self.does_there.under is None:
             self.does_there.begin(self.picture, self.at, self._her_size(), self.ground)
-        return [key for key in self.keys if key not in WAYS and key not in self.rules.hands_on and self.rules.step(key) is None]
+        return [key for key in self.keys if key not in WAYS and key not in self.rules.hands_on and key != self.in_her_place.key and self.rules.step(key) is None]
 
     def _try_it_on_what_she_is_on(self) -> Act | None:
         """A key that has not been pressed on the kind of thing she stands on, she looking as she does."""
@@ -360,7 +360,7 @@ class FindsOut(TriesWhatIsNew):
         there: set[Shape | int] = {kind for kind, _at in self.things} | {int(colour) for colour in np.unique(self.still)} - {self.ground}
         for key in self.keys:
             pressed_at = {what for used, met in self.rules.used if used == key for what in met}
-            if self.rules.step(key) or key in self.rules.hands_on or there <= pressed_at:
+            if self.rules.step(key) or key in self.rules.hands_on or key == self.in_her_place.key or there <= pressed_at:
                 continue
 
             def new(was: Standing, then: Standing, pressed: str, _sure: bool, pressed_at: set[Shape | int] = pressed_at) -> bool:
@@ -389,8 +389,9 @@ class FindsOut(TriesWhatIsNew):
         here = {at for patch in patches(self.picture) if self.as_kept(Act("press", at := patch.middle), self.picture) in done} if self.where_pressed else {
             act.at for act in done}
         only = self.parts.those(self.picture, self.ground, A_THING * self.picture.size)
-        # What is known for a thing by itself is no part of another that it lies against.
-        only -= {place for kind, at in self.things if len(kind.colours) > 1 for place, colour in kind.squares(at).items() if place in only and colour == kind.main}
+        if self.body is not None:
+            # A thing by itself that is cut like hers is no part of another that it lies against.
+            only -= {place for kind, at in self.things if kind.outline == self.body.outline for place, colour in kind.squares(at).items() if place in only and colour == kind.main}
         # What a press drew about the one that is taken hold of is the sign of that, and no other thing.
         sign = self.marked.keys() if self.taken is not None else set()
         choices = [patch for patch in self._to_be_pressed(self.picture) if patch.colour != self.ground and patch.middle not in only and patch.middle not in sign
