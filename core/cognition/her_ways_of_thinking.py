@@ -97,6 +97,7 @@ from core.cognition.settled_from_the_words import (
     DESCRIBED,
     DRAWN,
     EVENT_ORDER,
+    GOT_TO,
     FILLING_IN,
     FREED,
     MARKED,
@@ -513,6 +514,12 @@ async def what_shape_it_is(concern: Concern) -> Worked | None:
     return await _read_and_settled(DRAWN, concern)
 
 
+@a_way_she_can(GOT_TO.producer, "follows where each thing has got to",
+               available=lambda concern: bool(GOT_TO.parts(concern.what)), exact_input=True)
+async def where_each_thing_is_now(concern: Concern) -> Worked | None:
+    return await _read_and_settled(GOT_TO, concern)
+
+
 @a_way_she_can(EVENT_ORDER.producer, "checks what the stated order of events entails",
                available=lambda concern: bool(EVENT_ORDER.parts(concern.what)), exact_input=True)
 async def when_one_event_was_before_another(concern: Concern) -> Worked | None:
@@ -551,7 +558,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
                 WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, CHANCED, RELATED_QUANTITIES,
-                EVENT_ORDER):
+                EVENT_ORDER, GOT_TO):
     _reads_words(_reader)
 
 

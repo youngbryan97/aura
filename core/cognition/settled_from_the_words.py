@@ -248,11 +248,18 @@ def _of_related_quantities(request: str) -> ReadThrough | None:
     return asked_about_quantities(request)
 
 
+def _of_what_got_where(request: str) -> ReadThrough | None:
+    from core.cognition.where_things_have_got_to import where_things_have_got_to
+
+    return where_things_have_got_to(request) if len(request) <= LONGEST_READ_ONCE else None
+
+
 def _of_event_order(request: str) -> ReadThrough | None:
     from core.cognition.events_in_time import asked_what_came_first
+    from core.cognition.in_a_line import asked_of_a_line
     from core.cognition.stated_event_order import asked_of_event_order
 
-    return asked_of_event_order(request) or asked_what_came_first(request)
+    return asked_of_event_order(request) or asked_of_a_line(request) or asked_what_came_first(request)
 
 
 def _of_a_draw(request: str) -> ReadThrough | None:
@@ -600,3 +607,4 @@ CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
+GOT_TO = _Whole("following where things have got to", _of_what_got_where)
