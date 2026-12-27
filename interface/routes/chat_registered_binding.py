@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any
 
@@ -412,6 +412,26 @@ async def _serve_members(said: str, denied: bool, members: tuple[GroupMember, ..
     )
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReplayedCalculation(_OperationReading):
+    """One independently checked calculation already performed in this owner turn."""
+
+    result: OperationOutput
+    replay_digest: str
+
+    @staticmethod
+    def digest(owner: str, turn_id: str, result: OperationOutput, source: str, tail: tuple[GroupMember, ...]) -> str:
+        from core.runtime.chat_delivery_journal import canonical_request_hash
+
+        if not tail or not all(isinstance(step, LinkedReading) for _, step in tail):
+            raise ValueError("A procedure can supply only a checked calculation plan.")
+        return canonical_request_hash({
+            "owner": owner, "turn": turn_id, "proof": result.computation_evidence,
+            "outputs": result.calculation_outputs, "answer": result.text, "status": result.status,
+            "source": source, "consumers": [(text, step.identity) for text, step in tail],
+        })
+
+
 async def _execute_operation_group(
     said: str, members: tuple[GroupMember, ...], *, original_turn_id: str = "", question_at: int | None = None,
     question_end: int | None = None, display_source_text: bool = True,
@@ -431,8 +451,20 @@ async def _execute_operation_group(
     scope, custody, turn = current_shared_past_scope(), current_turn_evidence_custody(), current_turn()
     if scope is None or custody is None or turn is None or not _active_owner(said):
         return None
+    for index, (_, member) in enumerate(members):
+        if isinstance(member, ReplayedCalculation):
+            from core.runtime.chat_delivery_journal import canonical_request_hash
+
+            owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+            try:
+                digest = member.digest(owner, turn.turn_id, member.result, members[0][0], members[1:])
+            except (TypeError, ValueError):
+                return None
+            if (index != 0 or member.result.computation_evidence[:1] != (sha256(said.encode()).hexdigest(),)
+                    or member.replay_digest != digest):
+                return None
     readings = tuple(map(group_source, members))
-    names = frozenset(reading.name for reading in readings) | frozenset(
+    names = frozenset(reading.name for reading in readings if not isinstance(reading, ReplayedCalculation)) | frozenset(
         operation.computation_name for _, operation in members if isinstance(operation, SourceComputationRequest)
     )
     if not custody.claim_capability_dispatches(names, f"{turn.turn_id}:bound-operation-group"):
@@ -446,6 +478,7 @@ async def _execute_operation_group(
         **({"original_turn_id": original_turn_id} if original_turn_id else {}),
         "members": [{"capability": reading.name, "operation": reading.operation, "effect_scope": reading.effect_scope,
                      **({"inquiry_source": reading.inquiry_source} if reading.inquiry_source else {}),
+                     **({"replay_digest": operation.replay_digest} if isinstance(operation, ReplayedCalculation) else {}),
                      **({"contract_digest": reading.identity, "linked_inputs": [
                          {"input": key, "source": source + 1, "output": port} for key, source, port in reading.inputs
                      ]} if isinstance(reading, LinkedReading) else {}),
@@ -475,6 +508,8 @@ async def _execute_operation_group(
         if any(not outputs[index].prerequisite_complete for index in reading.prerequisites):
             output = OperationOutput("A required earlier operation did not finish, so this operation was held.",
                                      status="operation_prerequisite_unmet")
+        elif isinstance(operation, ReplayedCalculation):
+            output = operation.result
         elif not isinstance(operation, ResultComputation) and discoverable_skills().get(reading.name) is not reading.registration:
             output = OperationOutput("The registration changed before this operation could run.",
                                      status="operation_registration_changed")

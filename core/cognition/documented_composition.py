@@ -153,7 +153,7 @@ def _documented_request(
 
 def _bind_links(
     registration: Any, roles: dict[str, str], args: dict[str, Any],
-    links: tuple[tuple[str | None, int], ...], steps: list[LinkedReading],
+    links: tuple[tuple[str | None, int], ...], ports: list[tuple[str, Any]],
 ) -> tuple[tuple[str, int, str], ...]:
     missing = set(roles.values()) - args.keys()
     if args.keys() - set(roles.values()) or len(missing) != len(links):
@@ -163,16 +163,15 @@ def _bind_links(
     types = {field: calculation_input(registration, field) for field in missing}
     eligible = {}
     for index, (role, source) in enumerate(links):
-        prior = steps[source]
-        port = calculation_port(prior.registration, prior.output)
+        _, annotation = ports[source]
         eligible[str(index)] = {
             field for field, kind in types.items()
-            if kind == port.annotation and (role is None or roles.get(role) == field)
+            if kind == annotation and (role is None or roles.get(role) == field)
         }
     assignment = unique_correspondence(missing, eligible)
     if assignment is None:
         raise ValueError("The result references do not identify a unique set of receiving fields.")
-    return tuple((assignment[str(i)], source, steps[source].output) for i, (_, source) in enumerate(links))
+    return tuple((assignment[str(i)], source, ports[source][0]) for i, (_, source) in enumerate(links))
 
 
 def _declared_output(registration: Any) -> str | None:
@@ -207,20 +206,29 @@ def checked_calculation(reading: OperationReading, words: str) -> LinkedReading 
 
 
 def linked_computations(
-    clauses: OperationClauses, catalog: Mapping[str, Any],
+    clauses: OperationClauses, catalog: Mapping[str, Any], *, initial_type: Any = None,
 ) -> tuple[LinkedReading, ...] | None:
-    """Check the whole plan before dispatch. Every link points strictly backwards."""
+    """Check every requested consumer. A replayed first result supplies data only."""
     if clauses.denied or not 2 <= len(clauses.parts) <= 12 or not any(_REFERENCE.search(p) for p in clauses.parts):
         return None
     steps: list[LinkedReading] = []
+    ports: list[tuple[str, Any]] = []
     try:
-        for i, part in enumerate(clauses.parts):
+        if initial_type is not None:
+            if clauses.dependencies(0):
+                return None
+            ports.append(("value", calculation_type(initial_type)))
+        for i in range(len(ports), len(clauses.parts)):
+            part = clauses.parts[i]
             request, links = _split(part, i) or (part, ())
+            if initial_type is not None and not links:
+                return None
             name, args, roles = _documented_request(request, catalog, links)
             registration = catalog[name]
             if not (output := _declared_output(registration)):
                 return None
-            inputs = _bind_links(registration, roles, args, links, steps)
+            inputs = _bind_links(registration, roles, args, links, ports)
+            ports.append((output, calculation_port(registration, output).annotation))
             dependencies = tuple(sorted(set(clauses.dependencies(i)) | {source for _, source in links}))
             if any(not 0 <= prior_index < i for prior_index in dependencies):
                 return None

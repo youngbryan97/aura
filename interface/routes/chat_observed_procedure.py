@@ -191,6 +191,7 @@ async def _keep_checked_rule(owner: str, artifact: dict[str, Any]) -> bool:
 
 async def _compute(
     asked: ProcedureRequest, owner: str, request_digest: str, *, observation_source: str = "",
+    for_calculation: bool = False,
 ) -> OperationOutput:
     from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
     from core.learning.observed_procedure import verifies_observed_procedure_source
@@ -207,6 +208,8 @@ async def _compute(
             if not retained or retained.get("receipt_sha256") != reference:
                 return _open("I couldn't find that kept procedure in your account.")
             if retained.get("schema") == "aura.trial_report.v1":
+                if for_calculation:
+                    return _open("A trial account does not supply a numeric measurement.")
                 from interface.routes.chat_trial_transfer import apply_trial_report
 
                 return await apply_trial_report(retained, owner, reference, asked.source, request_digest)
@@ -323,8 +326,11 @@ async def _compute(
         evidence += parents
     elif artifact.get("transfer"):
         evidence += (artifact["transfer"]["parent"],)
+    # A list of object names can be empty. Its type is still nominal.
+    numeric = reference and for_calculation and artifact.get("result_kind", "integer") == "integer"
     return OperationOutput(text, complete=True, status="native_problem_checked",
-                           computation_evidence=evidence)
+                           computation_evidence=evidence,
+                           calculation_outputs={"value": artifact["result"]} if numeric else None)
 
 
 async def _learn_from_file(said: str, source: str, owner: str) -> OperationOutput:
@@ -485,6 +491,11 @@ async def run_chat_procedure(said: str) -> JSONResponse | None:
     if (scope := current_shared_past_scope()) is None:
         return None
     owner = canonical_request_hash({"principal": scope.principal_id, "surface": scope.principal_surface})
+    if asked and (asked.reference or asked.result_name):
+        from interface.routes.chat_procedure_calculation import apply_then_calculate
+
+        if (response := await apply_then_calculate(said, owner, scope.session_id)) is not None:
+            return response
     if re.fullmatch(r"(?:please )?keep (?:this|that) trial account[.!]?", " ".join(said.casefold().split())):
         from interface.routes.chat_trial_transfer import keep_previous_account
 
