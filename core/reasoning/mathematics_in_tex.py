@@ -38,6 +38,16 @@ _LETTERS = {f"\\{one}" for one in ("alpha", "beta", "gamma", "delta", "epsilon",
 _OF_ONE = {"sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc", "arcsin": "asin", "arccos": "acos", "arctan": "atan", "sinh": "sinh",
            "cosh": "cosh", "tanh": "tanh", "ln": "log", "exp": "exp"}
 _OF_MANY = {"gcd": "gcd", "lcm": "lcm", "max": "Max", "min": "Min"}
+_CONNECTIVE = re.compile(r"\\(?:text|mbox|textrm|mathrm)\s*\{\s*(and|or|,)\s*\}")
+
+
+def _connective(token: str) -> str | None:
+    if token in (r"\lor", r"\vee"):
+        return "or"
+    if token in (r"\land", r"\wedge"):
+        return "and"
+    match = _CONNECTIVE.fullmatch(token)
+    return match[1] if match is not None else None
 
 
 @dataclass(slots=True)
@@ -125,8 +135,19 @@ class _Reader:
     # ---- statements
 
     def statements(self) -> Written:
+        import sympy as sp
+
+        alternatives = []
         while self.peek():
-            if self.peek() in (",", ";", "\\\\") or re.fullmatch(r"\\(?:text|mbox|textrm|mathrm)\s*\{\s*(?:and|or|,)\s*\}", self.peek()) or self.peek() == ".":
+            connector = _connective(self.peek())
+            if connector == "or":
+                if not self.out.statements:
+                    raise NotReadError("the left alternative is missing")
+                alternatives.append(tuple(self.out.statements))
+                self.out.statements.clear()
+                self.take()
+                continue
+            if self.peek() in (",", ";", "\\\\", ".") or connector is not None:
                 self.out.listed = self.out.listed or self.peek() != "."
                 self.take()
                 continue
@@ -135,10 +156,18 @@ class _Reader:
                 self.out.statements.append(...)
                 continue
             self.out.statements.append(self.chain())
-            if self.peek() and self.peek() not in (",", ";", ".", "\\\\") and self.peek() not in _MANY and not self.peek().startswith(("\\text", "\\mbox")):
+            if self.peek() and self.peek() not in (",", ";", ".", "\\\\") and self.peek() not in _MANY and _connective(self.peek()) is None and not self.peek().startswith(("\\text", "\\mbox")):
                 raise NotReadError(f"{self.peek()} is left over")
-            while self.peek().startswith(("\\text", "\\mbox", "\\mathrm")) and not re.search(r"\{\s*(?:and|or|,)\s*\}", self.peek()):
+            while self.peek().startswith(("\\text", "\\mbox", "\\mathrm")) and _connective(self.peek()) is None:
                 self.out.units.append(re.sub(r"^\\\w+\s*\{|\}$", "", self.take()).strip())
+        if alternatives:
+            groups = (*alternatives, tuple(self.out.statements))
+            groups = tuple(tuple(child for row in group for child in (row if isinstance(row, tuple) else (row,)))
+                           for group in groups)
+            if any(not group or not all(isinstance(row, sp.Rel) for row in group) for group in groups):
+                raise NotReadError("each alternative needs a complete condition")
+            self.out.statements[:] = [sp.Or(*(sp.And(*group) for group in groups))]
+            self.out.listed = False
         return self.out
 
     def chain(self) -> Any:
@@ -635,7 +664,7 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
         raise NotReadError("words, and no mathematics")
     # What lines a matrix up stands between its cells; elsewhere it only lines things up.
     text = re.sub(r"(\\begin\{[pbv]?matrix\})(.*?)(\\end\{[pbv]?matrix\})", lambda one: one[1] + one[2].replace("&", " \\nextcell ") + one[3], text, flags=re.DOTALL)
-    text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray|cases)\*?\}(?:\{[lcr|]*\})?", " ", text)
+    text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray)\*?\}(?:\{[lcr|]*\})?", " ", text)
     try:
         return _Reader(text.replace("\\rm ", " "), functions, defined or {}).statements()
     except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError) as why:

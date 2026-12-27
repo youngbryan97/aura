@@ -219,6 +219,14 @@ def settled(expression: Any, told: Told) -> Any:
     import sympy as sp
 
     expression = told.with_functions_worked(expression)
+    if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
+        # Do not apply an equality shortcut that discards a disjunction.
+        letters = expression.free_symbols | set().union(*(row.free_symbols for row in told.relations))
+        points = solutions(told, sorted(letters, key=str))
+        results = {sp.simplify(expression.subs(point)) for point in points}
+        if len(results) != 1:
+            raise NoOneValueError("no shared value across the alternatives")
+        return _plain(results.pop())
     if not expression.free_symbols:
         return _plain(expression)
     # What a letter is said outright to be goes in first.
@@ -304,6 +312,8 @@ def settled_in(expression: Any, told: Told, letters: Sequence[Any]) -> Any:
     others = sorted(expression.free_symbols - set(letters), key=str)
     if not others:
         return expression
+    if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
+        raise NoOneValueError("substitution under alternatives is unresolved")
     equations = [_tidied(told.with_functions_worked(one)) for one in told.relations if isinstance(one, sp.Eq)]
     unknown = sorted(set().union(*(one.free_symbols for one in equations), others) - set(letters), key=str)
     came = sp.solve([one.lhs - one.rhs for one in equations], unknown, dict=True)

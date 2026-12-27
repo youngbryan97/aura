@@ -83,6 +83,22 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
 
 
 @pytest.mark.parametrize("text, answer", [
+    (r"Solve $y<2\lor y\geq 7$.", r"(-\infty,2) \cup [7,\infty)"),
+    (r"Solve for $y$ so that $y<2$ or $y\geq7$.", r"(-\infty,2) \cup [7,\infty)"),
+    (r"Find $q^2$ if $q=-6 \text{ or } q=6$.", "36"),
+    (r"If $q=-6$ or $q=6$, evaluate $q^2$.", "36"),
+    (r"Solve for $r$ such that $r=-5$ or $r=5$.", "-5, 5"),
+    (r"If $q=-6$ or $q=6$, what is $q$?", None),
+    (r"If $q=-6$ and $q=6$, what is $q^2$?", None),
+    (r"If $q=-6$ and $q=6$, what is $2+3$?", None),
+    (r"Solve $q=2 \lor 3$.", None),
+    (r"Solve for $r$ such that $r=1$ or I tell you later.", None),
+])
+def test_alternatives_keep_their_scope_from_prose_and_notation(text, answer):
+    assert result(text) == answer
+
+
+@pytest.mark.parametrize("text, answer", [
     ("What is the coefficient of $a^2 b$ in $(a-3b)^3$?", "-9"),
     ("In the expansion of $(a-3b)^3$, what is the coefficient of $a^2 b$?", "-9"),
     ("What degree does $(r^2+5)^4$ have?", "8"),

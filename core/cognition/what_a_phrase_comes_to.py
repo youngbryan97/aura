@@ -393,11 +393,13 @@ class _Reader(_Sayings):
                     step = then
                     while self.word(step).low in (":", "in", "the", "equation", ",", "if", "given", "that", "inequality"):
                         step += 1
+                    if self.said(step, "such", "that") or self.said(step, "so", "that"):
+                        step += 2
                     if step > then:
-                        for cond, end, last in self.satisfied(step, now):
+                        for cond, end, last in itertools.chain(self.satisfied(step, now), self.clauses(step, now)):
                             yield ("solve", letters), end, last.holding(cond)
             return
-        for cond, then, now in self.satisfied(at, state):
+        for cond, then, now in itertools.chain(self.satisfied(at, state), self.clauses(at, state)):
             free = set().union(*(one.free_symbols for one in cond.relations)) if cond.relations else set()
             if self.said(then, "for"):
                 for one, end, last in self.value(then + 1, now):

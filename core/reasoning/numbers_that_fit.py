@@ -146,6 +146,8 @@ def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     import sympy as sp
 
     told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
+    if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
+        return _solutions_of_boolean_region(told, letters)
     equations = [one for one in told.relations if isinstance(one, sp.Eq)]
     if any(one in (False, sp.false) for one in told.relations):
         return []
@@ -166,6 +168,33 @@ def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     if equations and came and all(set(letters) <= set(one) and not any(value.free_symbols for value in one.values()) for one in came):
         return _kept(told, came, settled_by=True)
     return _searched(told, unknown, equations, came)
+
+
+def _solutions_of_boolean_region(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
+    """Enumerate a checked finite set of points or an explicitly integral domain."""
+    import sympy as sp
+
+    from core.reasoning.real_condition import real_region
+
+    if len(letters) != 1:
+        raise NoOneValueError("more than one coordinate in the alternatives")
+    letter = letters[0]
+    if (region := real_region(told.relations, letter)) is None:
+        raise NoOneValueError("unresolved alternatives")
+    if region is sp.S.EmptySet:
+        return []
+    if isinstance(region, sp.FiniteSet):
+        points = region
+    elif (things := told.things.get(letter)) is not None and things.whole:
+        bottom = sp.sympify(max(x for x in (region.inf, things.low) if x is not None))
+        top = sp.sympify(min(x for x in (region.sup, things.high) if x is not None))
+        if not bottom.is_finite or not top.is_finite or top - bottom > FURTHEST:
+            raise NoOneValueError("the integral alternatives are unbounded")
+        points = (point for n in range(int(sp.ceiling(bottom)), int(sp.floor(top)) + 1)
+                  if region.contains(point := sp.Integer(n)) is sp.true)
+    else:
+        raise NoOneValueError("the alternatives describe a region")
+    return _kept(told, [{letter: point} for point in points], settled_by=True)
 
 
 def _kept(told: Told, came: Sequence[dict[Any, Any]], *, settled_by: bool) -> list[dict[Any, Any]]:

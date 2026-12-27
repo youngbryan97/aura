@@ -52,7 +52,7 @@ class Figures:
     def cond_of(self, statement: Any) -> Condition | None:
         import sympy as sp
 
-        if isinstance(statement, (sp.Rel,)):
+        if isinstance(statement, (sp.Rel, sp.And, sp.Or, sp.Not)):
             return Condition((statement,))
         if isinstance(statement, tuple) and statement and statement[0] == "mod":
             _, one, other, by = statement

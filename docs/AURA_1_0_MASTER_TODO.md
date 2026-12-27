@@ -38,6 +38,17 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 logical alternatives in mathematical questions
+
+The ordinary reader carries disjunctions in prose and TeX into the same
+Boolean representation. A single-variable polynomial condition can be
+checked on a partition at its real roots. The scorer checks root coverage,
+then checks each boundary and open interval. Solving an alternative can
+return the union of its solutions. Evaluating an expression requires
+agreement across the feasible finite set. The
+[tests](../tests/test_real_condition.py) compare region membership against
+direct evaluation of the original conditions.
+
 ### December 27 polynomial projections and finite totals
 
 The ordinary grammar binds polynomial properties to expressions, declared

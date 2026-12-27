@@ -503,10 +503,10 @@ def definitions(cond: Condition, known: Mapping[str, Any]) -> tuple[dict[str, An
 
     functions, rest = {}, []
     for one in cond.relations:
-        side = one.lhs
-        if isinstance(one, sp.Eq) and isinstance(side, sp.core.function.AppliedUndef) and all(each.is_Symbol for each in side.args) and len(set(side.args)) == len(side.args) \
+        side = one.lhs if isinstance(one, sp.Eq) else None
+        if isinstance(side, sp.core.function.AppliedUndef) and all(each.is_Symbol for each in side.args) and len(set(side.args)) == len(side.args) \
                 and side.func.__name__ not in functions and side.func.__name__ not in known:
             functions[side.func.__name__] = (side.args, one.rhs)
         else:
             rest.append(one)
-    return functions, Condition(tuple(rest), cond.tests)
+    return functions, replace(cond, relations=tuple(rest))

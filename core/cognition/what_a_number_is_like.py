@@ -244,15 +244,30 @@ class Likenesses(Descriptions):
 
     def clauses(self, at: int, state: State) -> Iterator[Way]:
         """One thing said to hold, and what is joined to it."""
+        import sympy as sp
+
+        either = self.said(at, "either")
+        for condition, then, now in self._conjoined(at + int(either), state):
+            if not either:
+                yield condition, then, now
+            following = then + int(self.said(then, ","))
+            if not self.said(following, "or") or now != state or not condition.relations or condition.tests:
+                continue
+            for other, end, last in self.clauses(following + 1, state):
+                if last == state and other.relations and not other.tests:
+                    yield Condition((sp.Or(sp.And(*condition.relations), sp.And(*other.relations)),)), end, state
+
+    def _conjoined(self, at: int, state: State) -> Iterator[Way]:
         for cond, then, now in self.clause(at, state):
             yield cond, then, now
             if self.said(then, "for") or self.said(then, ",", "for"):
-                yield from ((cond, end, last) for _, end, last in self.said_after(None, then, now) if end < len(self.words) or True)
+                for restriction, end, last in self.said_after(None, then, now):
+                    yield cond + restriction, end, last
             step = then + (1 if self.word(then).low in (",", ";") else 0)
             step += 1 if self.word(step).low in ("and", "but") else 0
             step += 1 if step > then and self.word(step).low in ("if", "that", "where") else 0
             if step > then:
-                for other, end, last in self.clauses(step, now):
+                for other, end, last in self._conjoined(step, now):
                     yield cond + other, end, last
 
     def _has_so_many_solutions(self, at: int, state: State) -> Iterator[Way]:
