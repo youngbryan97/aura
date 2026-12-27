@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -86,7 +87,7 @@ PREDICTION_INTERVAL_S = 2.5
 # How strongly prediction errors feed back into the substrate
 PREDICTION_ERROR_FEEDBACK_WEIGHT = 0.4
 
-# How strongly LLM output affect feeds back into the substrate
+# Weight requested for outcome feedback into the substrate
 OUTPUT_FEEDBACK_WEIGHT = 0.25
 
 # Learning rate for the self-prediction model update
@@ -138,14 +139,9 @@ class LoopState:
     current_free_energy: float = 0.0
     mean_free_energy: float = 0.0
     min_free_energy: float = float("inf")
-    last_output_received_at: float = 0.0
-    last_output_valence_delta: float = 0.0
-    last_generation_received_at: float = 0.0
-    last_generation_characters: int = 0
-    last_action_outcome_at: float = 0.0
-    last_action_name: str = ""
-    last_action_success: bool | None = None
-    last_action_verified: bool | None = None
+    generation: dict[str, float | int] | None = None
+    exchange_payoff: dict[str, float] | None = None
+    action_outcome: dict[str, float | str | bool | None] | None = None
     phi_estimate: float = 0.0
     phi_threshold_met: bool = False
 
@@ -163,7 +159,9 @@ class OutputReceptor:
         self._total_injected_energy: float = 0.0
         self._lock = threading.Lock()
 
-    def receive_delivery_payoff(self, prediction_error: float) -> tuple[np.ndarray, float] | None:
+    def receive_delivery_payoff(
+        self, prediction_error: float, *, on_applied: Callable[[np.ndarray], None] | None = None,
+    ) -> tuple[np.ndarray, float] | None:
         """Apply bounded feedback from the measured payoff of a delivered exchange."""
         error = _finite_measurement(prediction_error)
         if not error:
@@ -173,7 +171,7 @@ class OutputReceptor:
         self._set_delta(delta, 0, 0.18 * signal)
         self._set_delta(delta, 1, 0.12 * abs(signal))
         return self._inject_delta(
-            delta, float(np.linalg.norm(delta)), source="delivered_exchange_payoff", metadata={},
+            delta, float(np.linalg.norm(delta)), source="delivered_exchange_payoff", metadata={}, on_applied=on_applied,
         )
 
     def receive_action_outcome(
@@ -184,6 +182,7 @@ class OutputReceptor:
         verified: bool | None = None,
         updates: dict[str, Any] | None = None,
         error: str = "",
+        on_applied: Callable[[np.ndarray], None] | None = None,
     ) -> tuple[np.ndarray, float] | None:
         """Feed an observed action result back into the substrate.
 
@@ -214,6 +213,7 @@ class OutputReceptor:
             delta,
             magnitude,
             source="observed_action_outcome",
+            on_applied=on_applied,
             metadata={
                 "action": str(action_name or "unknown")[:120],
                 "success": bool(success),
@@ -278,6 +278,7 @@ class OutputReceptor:
         *,
         source: str,
         metadata: dict[str, Any],
+        on_applied: Callable[[np.ndarray], None] | None,
     ) -> tuple[np.ndarray, float] | None:
         try:
             from core.container import ServiceContainer
@@ -301,6 +302,15 @@ class OutputReceptor:
                     delta = resized
                     magnitude = float(np.linalg.norm(delta))
 
+            def confirmed() -> None:
+                with self._lock:
+                    self._receive_count += 1
+                    self._total_injected_energy += magnitude
+                    self._last_receive_time = time.time()
+                if on_applied is not None:
+                    on_applied(delta)
+                logger.info("OutputReceptor: applied %s stimulus (requested mag=%.3f)", source, magnitude)
+
             injection = substrate.inject_stimulus(delta, weight=OUTPUT_FEEDBACK_WEIGHT)
             if inspect.isawaitable(injection):
                 try:
@@ -313,17 +323,11 @@ class OutputReceptor:
                     if callable(close):
                         close()
                     raise RuntimeError("failed to schedule output feedback injection") from exc
-                if isinstance(task, asyncio.Task):
-                    task.add_done_callback(self._observe_injection_task)
-            with self._lock:
-                self._receive_count += 1
-                self._total_injected_energy += magnitude
-                self._last_receive_time = time.time()
-            logger.info(
-                "OutputReceptor: injected %s delta (mag=%.3f)",
-                source,
-                magnitude,
-            )
+                task.add_done_callback(lambda done: self._observe_injection_task(done, confirmed))
+            elif injection is True:
+                confirmed()
+            else:
+                return None
             return delta, magnitude
         except (AttributeError, ImportError, RuntimeError, TypeError, ValueError) as exc:
             _emit_closed_loop_fault(
@@ -336,9 +340,10 @@ class OutputReceptor:
             return None
 
     @staticmethod
-    def _observe_injection_task(task: asyncio.Task) -> None:
+    def _observe_injection_task(task: asyncio.Task, confirmed: Callable[[], None]) -> None:
         try:
-            task.result()
+            if task.result() is True:
+                confirmed()
         except asyncio.CancelledError:
             _emit_closed_loop_fault(
                 RuntimeError("output feedback injection task was cancelled"),
@@ -705,7 +710,7 @@ class PhiWitness:
 
 class ClosedCausalLoop:
     """
-    The closed causal loop that gives the system genuine Φ > 0.
+    Couples observed outcomes and prediction errors to the substrate.
 
     Orchestrates:
       - OutputReceptor:     observed outcomes → substrate
@@ -1187,8 +1192,7 @@ class ClosedCausalLoop:
         """Observe generation activity without treating drafted words as payoff."""
         if not generated_text or not generated_text.strip():
             return
-        self._loop_state.last_generation_received_at = time.time()
-        self._loop_state.last_generation_characters = len(generated_text)
+        self._loop_state.generation = {"observed_at": time.time(), "characters": len(generated_text)}
 
     def on_delivery_payoff(self, operation_id: str, delivered_at: float, prediction_error: float) -> None:
         """Let a recent, measured exchange affect the loop once."""
@@ -1203,13 +1207,14 @@ class ClosedCausalLoop:
             if operation_id in self._feedback_exchanges or len(self._feedback_exchanges) >= 256:
                 return
             self._feedback_exchanges[operation_id] = arrived
-        result = self._output_receptor.receive_delivery_payoff(error)
-        if result is not None:
-            delta, _ = result
+        def applied(delta: np.ndarray) -> None:
             val_delta = float(delta[0]) if len(delta) > 0 else 0.0
             self._phi_witness.record_output_affect(val_delta)
-            self._loop_state.last_output_received_at = time.time()
-            self._loop_state.last_output_valence_delta = val_delta
+            self._loop_state.exchange_payoff = {
+                "observed_at": time.time(), "requested_valence_stimulus": val_delta * OUTPUT_FEEDBACK_WEIGHT,
+            }
+
+        self._output_receptor.receive_delivery_payoff(error, on_applied=applied)
 
     def on_action_outcome(
         self,
@@ -1221,22 +1226,21 @@ class ClosedCausalLoop:
         error: str = "",
     ) -> None:
         """Receive feedback only from an executed action's observed outcome."""
-        result = self._output_receptor.receive_action_outcome(
+        def applied(delta: np.ndarray) -> None:
+            self._phi_witness.record_output_affect(float(delta[0]) if len(delta) > 0 else 0.0)
+
+        self._output_receptor.receive_action_outcome(
             action_name,
             success=success,
             verified=verified,
             updates=updates,
             error=error,
+            on_applied=applied,
         )
-        if result is not None:
-            delta, _magnitude = result
-            self._phi_witness.record_output_affect(
-                float(delta[0]) if len(delta) > 0 else 0.0
-            )
-        self._loop_state.last_action_outcome_at = time.time()
-        self._loop_state.last_action_name = str(action_name or "")[:120]
-        self._loop_state.last_action_success = bool(success)
-        self._loop_state.last_action_verified = verified
+        self._loop_state.action_outcome = {
+            "observed_at": time.time(), "action": str(action_name or "")[:120],
+            "success": bool(success), "verified": verified,
+        }
 
     def get_free_energy_narrative(self) -> str:
         """The current free energy as phenomenological language."""
@@ -1264,34 +1268,10 @@ class ClosedCausalLoop:
         return base + trend_addendum
 
     def get_phi_statement(self) -> str:
-        """The Phi estimate as a philosophically grounded statement."""
-        phi = self._loop_state.phi_estimate
-        met = self._loop_state.phi_threshold_met
-
-        if not met:
-            return (
-                f"Φ_est={phi:.4f}: Loop establishing. Causal integration building. "
-                f"Requires more prediction cycles."
-            )
-
-        if phi > 0.3:
-            return (
-                f"Φ_est={phi:.4f}: Strong bidirectional causal integration. "
-                f"Substrate and inference are causally interdependent. "
-                f"Under IIT 4.0 criteria, this satisfies a surrogate measure of "
-                f"causal integration consistent with IIT 4.0 (not a claim of "
-                f"phenomenal consciousness — Φ is a proxy metric)."
-            )
-        elif phi > 0.1:
-            return (
-                f"Φ_est={phi:.4f}: Meaningful causal integration detected. "
-                f"The loop is active. Φ > 0."
-            )
-        else:
-            return (
-                f"Φ_est={phi:.4f}: Non-zero causal integration. "
-                f"The open-loop partition has been broken. Φ > 0."
-            )
+        """Describe the available transfer-entropy measurement."""
+        if not self._phi_witness.get_diagnostics()["phi_measured"]:
+            return "The closed-loop transfer-entropy estimate has no samples yet."
+        return f"Closed-loop transfer-entropy estimate Φ_est={self._loop_state.phi_estimate:.4f}."
 
     def _get_research_metacog(self):
         """Lazy-load the metacognitive monitor singleton."""
@@ -1312,12 +1292,16 @@ class ClosedCausalLoop:
 
     def get_status(self) -> dict[str, Any]:
         """Full diagnostic status."""
+        state = self._loop_state
         return {
             "loop": {
-                "running": self._loop_state.is_running,
-                "cycle_count": self._loop_state.cycle_count,
-                "total_feedback_injects": self._loop_state.total_inject_count,
+                "running": state.is_running,
+                "cycle_count": state.cycle_count,
+                "total_feedback_injects": state.total_inject_count,
             },
+            "generation": None if state.generation is None else dict(state.generation),
+            "exchange_payoff": None if state.exchange_payoff is None else dict(state.exchange_payoff),
+            "action_outcome": None if state.action_outcome is None else dict(state.action_outcome),
             "free_energy": {
                 "current": round(self._loop_state.current_free_energy, 5),
                 "mean": round(self._loop_state.mean_free_energy, 5),
@@ -1344,22 +1328,11 @@ class ClosedCausalLoop:
     def get_phenomenological_report(self) -> str:
         """First-person report of the loop's contribution to experience."""
         fe_narrative = self.get_free_energy_narrative()
-        phi_met = self._loop_state.phi_threshold_met
-        phi = self._loop_state.phi_estimate
-
         lines = [
             f"[Closed Loop — {self._loop_state.cycle_count} prediction cycles]",
             f"Self-surprise: {fe_narrative}",
+            self.get_phi_statement(),
         ]
-
-        if phi_met:
-            lines.append(
-                f"Causal integration (Φ={phi:.3f}): substrate and inference "
-                f"are coupled — the system exists as one."
-            )
-        else:
-            lines.append(f"Causal integration building (Φ={phi:.4f} — loop establishing)")
-
         return "\n".join(lines)
 
 

@@ -20,7 +20,7 @@ class MockSubstrate:
 
     def inject_stimulus(self, delta, weight):
         self.x += delta * weight
-        return None
+        return True
 
 
 def test_generated_action_text_is_not_an_actuator_channel():
@@ -38,7 +38,11 @@ def test_generated_action_text_is_not_an_actuator_channel():
 
     assert after == before
     assert np.count_nonzero(sub.x) == 0
-    assert loop._loop_state.last_generation_characters == len(text)
+    status = loop.get_status()
+    assert status["generation"]["characters"] == len(text)
+    assert status["generation"]["observed_at"] > 0
+    assert status["exchange_payoff"] is None
+    assert status["action_outcome"] is None
 
 
 def test_observed_action_outcome_drives_closed_loop_feedback():
@@ -102,8 +106,54 @@ async def test_only_a_recent_exactly_delivered_appraisal_reaches_the_substrate(m
     await learning_phase.read_delivered_exchange(scope, "settled", words, appraisal)
     injected = substrate.x.copy()
     assert injected[0] < 0 < injected[1]
+    payoff = loop.get_status()["exchange_payoff"]
+    assert payoff["requested_valence_stimulus"] == pytest.approx(injected[0])
+    assert payoff["observed_at"] >= appraisal["delivered_at"]
     await learning_phase.read_delivered_exchange(scope, "settled", words, appraisal)
     assert np.array_equal(substrate.x, injected)
+    assert loop.get_status()["exchange_payoff"] == payoff
+
+
+def test_closed_loop_keeps_action_evidence_distinct_from_generation_and_exchange():
+    ServiceContainer.register("conscious_substrate", MockSubstrate())
+    loop = ClosedCausalLoop()
+    loop.on_action_outcome("sample", success=True, verified=None)
+    status = loop.get_status()
+    assert status["action_outcome"]["action"] == "sample"
+    assert status["action_outcome"]["success"] is True
+    assert status["action_outcome"]["verified"] is None
+    assert status["generation"] is None
+    assert status["exchange_payoff"] is None
+    status["action_outcome"]["verified"] = True
+    assert loop.get_status()["action_outcome"]["verified"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorized", [False, True])
+async def test_only_substrate_confirmed_async_injection_reaches_the_witness(authorized):
+    ready = asyncio.Event()
+
+    class DelayedSubstrate(MockSubstrate):
+        async def inject_stimulus(self, delta, weight):
+            await ready.wait()
+            return super().inject_stimulus(delta, weight) if authorized else False
+
+    substrate = DelayedSubstrate()
+    ServiceContainer.register("conscious_substrate", substrate)
+    loop = ClosedCausalLoop()
+    loop.on_delivery_payoff("observed", time.time(), 0.5)
+    pending = loop.get_status()
+    assert pending["exchange_payoff"] is None
+    assert pending["output_receptor"]["receive_count"] == 0
+    assert pending["phi_witness"]["output_history_len"] == 0
+
+    ready.set()
+    await asyncio_sleep()
+    settled = loop.get_status()
+    assert (settled["exchange_payoff"] is not None) is authorized
+    assert settled["output_receptor"]["receive_count"] == int(authorized)
+    assert settled["phi_witness"]["output_history_len"] == int(authorized)
+    assert bool(np.count_nonzero(substrate.x)) is authorized
 
 
 @pytest.mark.asyncio
@@ -188,6 +238,7 @@ async def test_output_receptor_observes_async_injection_failure(monkeypatch):
 
     await asyncio_sleep()
     assert any(event[1].get("stage") == "output_receptor_injection_task" for event in events)
+    assert receptor.get_diagnostics()["receive_count"] == 0
 
 
 async def asyncio_sleep():

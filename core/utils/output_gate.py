@@ -338,18 +338,6 @@ class AutonomousOutputGate:
             logger.warning("OutputGate: Blocked potentially unsafe or non-aligned output.")
             return None
 
-        # Observe generation through the registered service. The closed loop
-        # reads payoff separately from the admitted exchange.
-        try:
-            from core.container import ServiceContainer
-
-            loop = ServiceContainer.get("closed_causal_loop", default=None)
-            if loop is not None and hasattr(loop, "on_inference_output"):
-                loop.on_inference_output(content)
-        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
-            record_degradation('output_gate', exc)
-            logger.debug("OutputGate: Closed-loop notification skipped: %s", exc)
-
         # Bridge 3: Identity Enforcment
         if self.identity_guard:
             try:

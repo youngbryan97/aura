@@ -381,7 +381,7 @@ def test_notify_closed_loop_output_routes_only_to_running_loop(service_container
 
 
 @pytest.mark.asyncio
-async def test_output_gate_emits_closed_loop_feedback(service_container):
+async def test_output_gate_does_not_report_system_emission_as_generation(service_container):
     loop = SimpleNamespace(is_running=True, on_inference_output=CallRecorder())
     service_container.register_instance("closed_causal_loop", loop)
 
@@ -394,7 +394,8 @@ async def test_output_gate_emits_closed_loop_feedback(service_container):
         metadata={"suppress_bus": True},
     )
 
-    loop.on_inference_output.assert_called_once()
+    assert gate.secondary_queue.get_nowait()["content"] == "A real output reached the communication layer."
+    loop.on_inference_output.assert_not_called()
 
 
 def test_mlx_closed_loop_notification_helper_forwards_text(monkeypatch):
