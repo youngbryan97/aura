@@ -5,6 +5,7 @@ nothing. Told to play the same puzzle, only the rest of her did, and it pressed 
 """
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -72,6 +73,30 @@ async def test_both_play_it_however_it_is_asked_for(asked, monkeypatch):
     assert world.won and came["won"], (came, turns)
     assert len(turns) >= 3 and turns[0] is turns[-1]  # what one turn left her, the next has
     assert LEARNS_BESIDE.get() is None
+
+
+@pytest.mark.asyncio
+async def test_a_game_that_goes_on_is_not_taken_for_one_that_hangs(monkeypatch):
+    """LIVE 2026-12-27: the executor over her page ends what is silent for ten minutes. She made 182 moves in them, said so to nobody,
+    and was cut off at 606 seconds."""
+    from core.runtime import action_executor
+    from core.skills.sovereign_browser import _saying_it_moves_for
+
+    monkeypatch.setattr(action_executor, "SILENCE_CEILING_S", 3.0)
+    world = WORLDS["door"]()
+
+    async def does(page, band):
+        async def plays(context):
+            _saying_it_moves_for(context)
+            began = time.monotonic()
+            play = await waits.sits_down_to(page, band, None)
+            await play.on(time.monotonic() + 100)
+            return {"won": play.ended, "took": time.monotonic() - began}
+
+        return await action_executor._invoke_effect_handler(plays, {}, timeout_s=120.0)
+
+    came = await _with_a_page(world, does)
+    assert came["won"] == "won" and came["took"] > 3.0, came
 
 
 @pytest.mark.asyncio

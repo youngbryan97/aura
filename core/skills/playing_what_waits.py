@@ -32,6 +32,7 @@ from core.perception.a_picture_that_waits import drawn_on_squares
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.runtime.wall_clock import monotonic_time
 from core.skills.sovereign_browser_guide import words_of_the_page
+from core.skills.sovereign_browser_one_question import it_moves
 
 logger = logging.getLogger("Aura.PlayingWhatWaits")
 
@@ -346,6 +347,7 @@ class _Play:
                 self.stopped = "the page did not take what I did"
                 return
             self.acts.append({"key": act.key, "at": act.at, "why": self.world.why})
+            it_moves(f"{len(self.acts)} act(s), {len(self.stages)} stage(s)")
             if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
                 return
             if len(self.stages) > ended:

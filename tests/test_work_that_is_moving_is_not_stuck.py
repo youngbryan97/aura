@@ -176,9 +176,19 @@ def test_a_move_landed_in_a_game_on_a_page_reaches_the_pages_pursuit():
     import inspect
 
     from core.skills import screen_pursuit_acting
+    from core.skills.sovereign_browser_one_question import SAYING_IT_MOVES, it_moves
 
-    source = inspect.getsource(screen_pursuit_acting)
-    assert "(SAYING_IT_MOVES.get() or it_got_somewhere)(said)" in source
+    assert "it_moves(" in inspect.getsource(screen_pursuit_acting)
+    with a_place_to_report_it() as outside:
+        it_moves("one move in")
+        assert outside.note == "one move in"
+        heard: list[str] = []
+        held = SAYING_IT_MOVES.set(heard.append)
+        try:
+            it_moves("two moves in")
+        finally:
+            SAYING_IT_MOVES.reset(held)
+        assert heard == ["two moves in"] and outside.note == "one move in"
 
 
 # ── what it is allowed lasts as long as it is let go on ─────────────────────

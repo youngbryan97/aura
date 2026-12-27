@@ -1952,10 +1952,9 @@ def _said_while_playing(line: str) -> None:
 
 
 def _getting_somewhere(said: str) -> None:
-    from core.runtime.still_getting_somewhere import it_got_somewhere
-    from core.skills.sovereign_browser_one_question import SAYING_IT_MOVES
+    from core.skills.sovereign_browser_one_question import it_moves
 
-    (SAYING_IT_MOVES.get() or it_got_somewhere)(said)
+    it_moves(said)
 
 
 #: The reflexes for the hand-over in progress, when there is one.

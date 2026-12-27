@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "SAYING_IT_MOVES",
+    "it_moves",
     "measure_the_screen",
     "note_the_size_of_her_mind",
     "while_she_writes",
@@ -35,6 +36,19 @@ __all__ = [
 SAYING_IT_MOVES: ContextVar[Callable[[str], None] | None] = ContextVar(
     "aura_pursuit_says_it_moves", default=None
 )
+
+
+def it_moves(said: str) -> None:
+    """An act came through: whoever holds a deadline over this work hears that it is getting somewhere.
+
+    A game played on a page answers to the page's pursuit as well, whose executor counts silence by its own clock. Every
+    player of hers says it here. LIVE 2026-10-03 one of them was catching chickens, a move every few seconds, and was ended
+    for 600 seconds with no progress. LIVE 2026-12-27 it was the other, which had never said it: 182 moves, and cut off at 606 s.
+    """
+    from core.runtime.still_getting_somewhere import it_got_somewhere
+
+    (SAYING_IT_MOVES.get() or it_got_somewhere)(said)
+
 
 #: The screens a pursuit has measured whole, by the questions on them. Set by
 #: `_handle_pursue`; outside one nothing is kept. See `measure_the_screen`.
