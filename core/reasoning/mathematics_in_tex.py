@@ -1,0 +1,622 @@
+"""Mathematics written in TeX, read by its grammar into what it stands for.
+
+``read_tex`` takes what stands between two dollar signs and gives its statements in order: an expression, a relation, a chain of them
+(``1 < x < 5``), a point, a set, an interval, a matrix. A letter before a bracket is a function where the text has it as one and a factor
+where it has not. "1 + 3 + 5 + \\cdots + 99" is worked out from its shape: what changes from one term to the next has to change evenly, or
+by one factor, up to the last. What does not fit the grammar to its last mark is not read.
+
+Everything is built part by part. Nothing here is run as code, and a power too long to write out is kept as a power.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from core.reasoning.tex_and_its_words import (
+    _SPACE,
+    _TERMS,
+    _TOKEN,
+    Named,
+    NotReadError,
+    _base_of,
+    _gone_on,
+    _pow,
+    _related,
+    _split,
+)
+
+__all__ = ["Named", "NotReadError", "Written", "read_tex"]
+
+
+_RELATIONS = {"=": "==", "<": "<", ">": ">", "\\le": "<=", "\\leq": "<=", "\\ge": ">=", "\\geq": ">=", "\\leqslant": "<=", "\\geqslant": ">=", "\\ne": "!=", "\\neq": "!=",
+              "\\lt": "<", "\\gt": ">", "\\equiv": "mod", "\\in": "in"}
+_MANY = {"\\cdots", "\\dots", "\\ldots", "\\dotsb", "\\dotsc", "…"}
+_LETTERS = {f"\\{one}" for one in ("alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "rho", "sigma", "tau",
+                                    "phi", "varphi", "chi", "psi", "omega", "ell", "Delta", "Gamma", "Omega", "Theta", "Lambda", "Phi", "Psi", "Sigma")}
+_OF_ONE = {"sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc", "arcsin": "asin", "arccos": "acos", "arctan": "atan", "sinh": "sinh",
+           "cosh": "cosh", "tanh": "tanh", "ln": "log", "exp": "exp"}
+_OF_MANY = {"gcd": "gcd", "lcm": "lcm", "max": "Max", "min": "Min"}
+
+
+@dataclass(slots=True)
+class Written:
+    """What a piece of mathematics states: each statement as an expression, a relation, a tuple, a set or a name; what it was said to be in
+    (degrees, a base), and the units that stood with it."""
+
+    statements: list[Any] = field(default_factory=list)
+    in_degrees: bool = False
+    base: int = 0
+    units: list[str] = field(default_factory=list)
+    listed: bool = False
+
+
+class _Reader:
+    def __init__(self, text: str, functions: Collection[str], defined: dict[str, Callable[..., Any]]) -> None:
+        text = re.sub(r"\\(?:hspace|vspace|label|phantom)\*?\{[^{}]*\}", " ", text)
+        text = re.sub(r"\\(?:dfrac|tfrac|cfrac)", r"\\frac", text)
+        self.tokens = [one for one in _TOKEN.findall(text) if not one.isspace() and one not in _SPACE]
+        self.at = 0
+        self.functions = functions
+        self.defined = defined
+        self.out = Written()
+
+    # ---- marks
+
+    def peek(self, ahead: int = 0) -> str:
+        return self.tokens[self.at + ahead] if self.at + ahead < len(self.tokens) else ""
+
+    def take(self) -> str:
+        token = self.peek()
+        self.at += 1
+        return token
+
+    def need(self, token: str) -> None:
+        if self.take() != token:
+            raise NotReadError(f"{token} is missing")
+
+    def group(self) -> Any:
+        """What stands in braces, or the one mark that stands for it: ``\\frac12``."""
+        if self.peek() == "{":
+            self.take()
+            value = self.sum()
+            self.need("}")
+            return value
+        token = self.peek()
+        if re.fullmatch(r"\d{2,}", token):
+            self.tokens[self.at:self.at + 1] = [token[0], token[1:]]
+        return self.atom()
+
+    def raw_group(self) -> str:
+        if self.peek() != "{":
+            return self.take()
+        self.take()
+        depth, kept = 1, []
+        while depth:
+            token = self.take()
+            if not token:
+                raise NotReadError("a brace that is never shut")
+            depth += (token == "{") - (token == "}")
+            if depth:
+                kept.append(token)
+        return "".join(kept)
+
+    # ---- statements
+
+    def statements(self) -> Written:
+        while self.peek():
+            if self.peek() in (",", ";", "\\\\") or re.fullmatch(r"\\(?:text|mbox|textrm|mathrm)\s*\{\s*(?:and|or|,)\s*\}", self.peek()) or self.peek() == ".":
+                self.out.listed = self.out.listed or self.peek() != "."
+                self.take()
+                continue
+            if self.peek() in _MANY and self.out.statements:
+                self.take()
+                self.out.statements.append(...)
+                continue
+            self.out.statements.append(self.chain())
+            if self.peek() and self.peek() not in (",", ";", ".", "\\\\") and self.peek() not in _MANY and not self.peek().startswith(("\\text", "\\mbox")):
+                raise NotReadError(f"{self.peek()} is left over")
+            while self.peek().startswith(("\\text", "\\mbox", "\\mathrm")) and not re.search(r"\{\s*(?:and|or|,)\s*\}", self.peek()):
+                self.out.units.append(re.sub(r"^\\\w+\s*\{|\}$", "", self.take()).strip())
+        return self.out
+
+    def chain(self) -> Any:
+        import sympy as sp
+
+        sides, ties = [self.side()], []
+        while self.peek() in _RELATIONS:
+            ties.append(_RELATIONS[self.take()])
+            sides.append(self.side())
+        if not ties:
+            return sides[0]
+        if "mod" in ties:
+            if ties.count("mod") != len(ties) or self.peek() not in ("\\pmod", "\\bmod", "\\mod", "("):
+                raise NotReadError("alike by what remainder is not said")
+            if self.take() == "(":
+                self.need("\\bmod" if self.peek() == "\\bmod" else "\\mod")
+                by = self.sum()
+                self.need(")")
+            else:
+                by = self.group()
+            return tuple(("mod", one, other, by) for one, other in zip(sides, sides[1:], strict=False)) if len(sides) > 2 else ("mod", sides[0], sides[1], by)
+        if "in" in ties:
+            return "in", sides[0], sides[1]
+        relation = {"==": sp.Eq, "<": sp.Lt, ">": sp.Gt, "<=": sp.Le, ">=": sp.Ge, "!=": sp.Ne}
+        made = [_related(relation[tie], one, other) for tie, one, other in zip(ties, sides, sides[1:], strict=False)]
+        return made[0] if len(made) == 1 else tuple(made)
+
+    def side(self) -> Any:
+        """One side of a relation. A bracket that opens on an interval or a point is read as one."""
+        if self.peek() in ("(", "[", "\\{", "\\langle", "\\lbrace"):
+            kept = self.at
+            try:
+                found = self.bracketed()
+                if self.peek() in ("", ",", ";", ".", "\\\\", "}", ")") or self.peek() in _RELATIONS or self.peek().startswith("\\text"):
+                    return found
+            except NotReadError:
+                pass
+            self.at = kept
+        return self.sum()
+
+    def bracketed(self) -> Any:
+        import sympy as sp
+
+        opens = self.take()
+        shuts = {"(": (")", "]"), "[": ("]", ")"), "\\{": ("\\}",), "\\lbrace": ("\\rbrace",), "\\langle": ("\\rangle",)}[opens]
+        inside = [self.side()]
+        many = None
+        while self.peek() == ",":
+            self.take()
+            if self.peek() in _MANY:
+                self.take()
+                many = len(inside)
+                if self.peek() in shuts:
+                    break
+                continue
+            inside.append(self.side())
+        shut = self.take()
+        if shut not in shuts or len(inside) < 2 and not opens.startswith("\\"):
+            raise NotReadError("a bracket round one thing is only a bracket")
+        if opens in ("\\{", "\\lbrace"):
+            return sp.FiniteSet(*(_gone_on(inside, many) if many is not None else inside))
+        if opens == "[" or shut == "]":
+            if len(inside) != 2:
+                raise NotReadError("an interval has two ends")
+            return sp.Interval(inside[0], inside[1], opens == "(", shut == ")")
+        return tuple(inside)
+
+    # ---- sums and products
+
+    def sum(self) -> Any:
+        import sympy as sp
+
+        terms: list[Any] = []
+        cut: list[tuple[int, int]] = []
+        gap = None
+        sign = self.sign()
+        while True:
+            if self.peek() in _MANY:
+                self.take()
+                gap = len(terms)
+                sign = self.sign(needed=True)
+                continue
+            begins = self.at
+            term = self.product()
+            cut.append((begins, self.at))
+            terms.append(-term if sign < 0 else term)
+            if self.peek() not in ("+", "-", "\\pm"):
+                break
+            if self.peek() == "\\pm":
+                raise NotReadError("two values at once")
+            sign = self.sign(needed=True)
+        if gap is None:
+            return sp.Add(*terms) if len(terms) > 1 else terms[0]
+        return self.gone_on(terms, cut, gap, sp.Add)
+
+    def sign(self, *, needed: bool = False) -> int:
+        sign, found = 1, False
+        while self.peek() in ("+", "-"):
+            sign = -sign if self.take() == "-" else sign
+            found = True
+        if needed and not found:
+            raise NotReadError("a sign is missing")
+        return sign
+
+    def gone_on(self, terms: Sequence[Any], cut: Sequence[tuple[int, int]], gap: int, put: Any) -> Any:
+        """All of "a + b + ... + z", where ``gap`` terms stand before the dots."""
+        import sympy as sp
+
+        if gap < 2 or len(terms) != gap + 1:
+            raise NotReadError("too little is written to go on from")
+        by_shape = self.by_shape(cut, gap)
+        if by_shape is not None:
+            if [sp.simplify(abs(one) - abs(other)) for one, other in zip(by_shape[:gap], terms, strict=False)].count(0) != gap:
+                raise NotReadError("the terms do not go on as they begin")
+            signs = [one / other if other != 0 else 1 for one, other in zip(terms, by_shape, strict=False)]
+            turns = signs[:2] == [1, -1]
+            return put(*[-one if turns and at % 2 else one for at, one in enumerate(by_shape)])
+        first, second, last = terms[0], terms[1], terms[-1]
+        step = sp.simplify(second - first)
+        if all(sp.simplify(terms[at + 1] - terms[at] - step) == 0 for at in range(gap - 1)) and step != 0:
+            many = sp.simplify((last - first) / step + 1)
+            if many.is_Integer and not gap < many or many.is_number and not many.is_Integer:
+                raise NotReadError("the last does not follow from the first")
+            if put is sp.Add:
+                return sp.factor(many * (first + last) / 2) if not many.is_number else many * (first + last) / 2
+            if many.is_Integer and many <= _TERMS:
+                return sp.Mul(*[first + step * at for at in range(int(many))])
+            if step == 1 and first in (1, 2):
+                return sp.factorial(last)
+            raise NotReadError("a product that is not written out")
+        if first == 0 or put is not sp.Add:
+            raise NotReadError("terms that do not go on evenly")
+        ratio = sp.radsimp(sp.simplify(second / first))
+        if any(sp.simplify(terms[at + 1] - terms[at] * ratio) != 0 for at in range(gap - 1)) or not (last.is_number and ratio.is_number):
+            raise NotReadError("terms that do not go on evenly")
+        many = sp.log(abs(last / first)) / sp.log(abs(ratio)) + 1
+        count = sp.Integer(round(float(many)))
+        if first * sp.Pow(ratio, count - 1) != last and sp.simplify(first * ratio ** (count - 1) - last) != 0:
+            raise NotReadError("the last does not follow from the first")
+        return first * (ratio ** count - 1) / (ratio - 1)
+
+    def by_shape(self, cut: Sequence[tuple[int, int]], gap: int) -> list[Any] | None:
+        """Every term, where the marks of the terms are the same but for numbers that change evenly. None where they are not."""
+        shapes = [self.tokens[low:high] for low, high in cut]
+        if len({len(one) for one in shapes}) != 1:
+            return None
+        places = [at for at in range(len(shapes[0])) if len({one[at] for one in shapes}) > 1]
+        if not places or any(not re.fullmatch(r"\d+", one[at]) for one in shapes for at in places):
+            return None
+        many = None
+        steps: dict[int, tuple[int, int]] = {}
+        for at in places:
+            numbers = [int(one[at]) for one in shapes]
+            step = numbers[1] - numbers[0]
+            if step == 0 or any(numbers[k + 1] - numbers[k] != step for k in range(gap - 1)) or (numbers[-1] - numbers[0]) % step:
+                return None
+            count = (numbers[-1] - numbers[0]) // step + 1
+            if many not in (None, count) or count <= gap:
+                return None
+            many = count
+            steps[at] = numbers[0], step
+        if many is None or many > _TERMS:
+            return None
+        out = []
+        for number in range(many):
+            marks = [str(steps[at][0] + steps[at][1] * number) if at in steps else mark for at, mark in enumerate(shapes[0])]
+            inner = _Reader("", self.functions, self.defined)
+            inner.tokens = marks
+            out.append(inner.product())
+        return out
+
+    def product(self) -> Any:
+        import sympy as sp
+
+        begins = self.at
+        value = self.power()
+        cut, factors, gap = [(begins, self.at)], [value], None
+        while True:
+            token = self.peek()
+            if token in _MANY and (self.peek(1) in ("\\cdot", "\\times", "*") or self.tokens[self.at - 1:self.at] in (["\\cdot"], ["\\times"]) or factors and token == "\\cdots" and self.peek(1) not in ("+", "-", "")):
+                self.take()
+                gap = len(factors)
+                if self.peek() in ("\\cdot", "\\times", "*"):
+                    self.take()
+            elif token in ("\\cdot", "\\times", "*"):
+                self.take()
+                if self.peek() in _MANY:
+                    continue
+            elif token in ("/", "\\div", ":"):
+                self.take()
+                other = self.power()
+                if other == 0:
+                    raise NotReadError("a division by nothing")
+                value = value / other
+                factors.append(1 / other)
+                cut.append((self.at, self.at))
+                continue
+            elif token in ("\\bmod", "\\mod"):
+                self.take()
+                return sp.Mod(value, self.power())
+            elif self.is_made_up(token) and self.peek(1) not in ("", ",", ")", "="):
+                self.take()
+                other = self.power()
+                if len(factors) != 1:
+                    raise NotReadError("which comes first is not said")
+                value = sp.Function(f"op {token}")(value, other)
+                factors, cut = [value], [(begins, self.at)]
+                continue
+            elif not self.goes_on(token):
+                break
+            begins = self.at
+            other = self.power()
+            if isinstance(value, tuple) or isinstance(other, tuple):
+                raise NotReadError("a point in a product")
+            value = value * other
+            factors.append(other)
+            cut.append((begins, self.at))
+        return self.gone_on(factors, cut, gap, sp.Mul) if gap is not None else value
+
+    @staticmethod
+    def is_made_up(token: str) -> bool:
+        """Whether a mark is none of arithmetic's own, so that only the text can say what it does."""
+        return token in ("@", "#", "\\#", "\\&", "\\star", "\\oslash", "\\otimes", "\\oplus", "\\ominus", "\\odot", "\\diamond", "\\diamondsuit", "\\heartsuit", "\\spadesuit",
+                         "\\clubsuit", "\\circ", "\\bullet", "\\triangle", "\\Box", "\\square", "\\nabla", "\\bowtie", "\\dagger", "\\ast", "\\wedge", "\\vee", "\\bigstar", "\\clubsuit")
+
+    @staticmethod
+    def goes_on(token: str) -> bool:
+        return bool(token) and (token in ("(", "[", "\\frac", "\\sqrt", "\\binom", "\\lfloor", "\\lceil", "\\pi", "|", "\\lvert", "\\sum", "\\prod", "\\log", "\\begin", "\\{") and token not in ("|", "\\{")
+                                or token in _LETTERS or re.fullmatch(r"[A-Za-z]|\d[\d.,{}\\!]*", token) is not None or token.lstrip("\\") in _OF_ONE or token.lstrip("\\") in _OF_MANY
+                                or token.startswith(("\\mathbf", "\\bold", "\\mathcal")))
+
+    # ---- powers and what they are of
+
+    def power(self) -> Any:
+        import sympy as sp
+
+        if self.peek() == "-":
+            self.take()
+            return -self.power()
+        value = self.atom()
+        while True:
+            token = self.peek()
+            if token == "!":
+                self.take()
+                value = sp.factorial(value) if not value.is_Integer or value < 2000 else sp.factorial(value, evaluate=False)
+            elif token in ("%", "\\%"):
+                self.take()
+                value = value / 100
+            elif token == "^":
+                self.take()
+                if self.peek() in ("\\circ", "\\degree") or self.peek() == "{" and self.peek(1) == "\\circ":
+                    self.raw_group()
+                    self.out.in_degrees = True
+                    value = value * sp.pi / 180
+                    continue
+                if self.peek() in ("\\prime", "'"):
+                    raise NotReadError("a mark for a derivative")
+                exponent = self.group()
+                if isinstance(value, tuple) or isinstance(exponent, tuple):
+                    raise NotReadError("a power of a point")
+                value = value ** exponent if getattr(value, "is_Matrix", False) else _pow(value, exponent)
+            elif token in ("\\degree",):
+                self.take()
+                self.out.in_degrees = True
+                value = value * sp.pi / 180
+            else:
+                return value
+
+    def atom(self) -> Any:  # noqa: PLR0911, PLR0912
+        import sympy as sp
+
+        token = self.take()
+        if not token:
+            raise NotReadError("something is missing")
+        if re.fullmatch(r"\d[\d,{}\\!]*(?:\.\d*)?|\.\d+", token):
+            return self.number(token)
+        if token in ("(", "[", "{"):
+            value = self.sum()
+            if self.peek() in _RELATIONS or self.peek() == ",":
+                raise NotReadError("more than a value in brackets")
+            self.need({"(": ")", "[": "]", "{": "}"}[token])
+            return value
+        if token in ("|", "\\lvert", "\\vert", "\\|"):
+            value = self.sum()
+            self.need({"\\lvert": "\\rvert"}.get(token, token))
+            return value.norm() if getattr(value, "is_Matrix", False) else sp.Abs(value) if token != "\\|" else _no_length()
+        if token in ("\\lfloor", "\\lceil"):
+            value = self.sum()
+            self.need("\\rfloor" if token == "\\lfloor" else "\\rceil")
+            return sp.floor(value) if token == "\\lfloor" else sp.ceiling(value)
+        if token == "\\frac":
+            above, below = self.group(), self.group()
+            if below == 0:
+                raise NotReadError("a division by nothing")
+            return above / below
+        if token == "\\sqrt":
+            index = sp.Integer(2)
+            if self.peek() == "[":
+                self.take()
+                index = self.sum()
+                self.need("]")
+            value = self.group()
+            return sp.real_root(value, index) if index != 2 and value.is_number and value.is_real else sp.root(value, index)
+        if token in ("\\binom", "\\dbinom", "\\tbinom"):
+            return sp.binomial(self.group(), self.group())
+        if token == "\\pi":
+            return sp.pi
+        if token == "\\infty":
+            return sp.oo
+        if token in ("\\sum", "\\prod"):
+            return self.added_up(token)
+        if token == "\\log":
+            base = self.lowered()
+            value = self.argument()
+            return sp.log(value) / sp.log(base if base is not None else 10)
+        name = token.lstrip("\\")
+        if token.startswith("\\") and name in _OF_ONE:
+            return self.of_one(name)
+        if token.startswith("\\") and name in _OF_MANY or (match := re.fullmatch(r"\\(?:text|operatorname|mathrm)\*?\s*\{\s*(\w+)\s*\}", token)) and match[1].lower() in _OF_MANY:
+            name = name if name in _OF_MANY else match[1].lower()  # type: ignore[index]
+            inside = self.arguments()
+            return getattr(sp, _OF_MANY[name])(*inside)
+        if token == "\\begin":
+            return self.set_out()
+        if self.is_made_up(token) and self.peek() == "(":
+            return sp.Function(f"op {token}")(*self.arguments())
+        if token in ("\\angle", "\\triangle", "\\overline", "\\overrightarrow", "\\overleftrightarrow", "\\widehat", "\\odot"):
+            letters = self.raw_group() if self.peek() == "{" else "".join(iter(lambda: self.take() if re.fullmatch(r"[A-Z]", self.peek()) else "", ""))
+            if token == "\\overline" and re.fullmatch(r"[a-z\d]+", letters) and not letters.isdigit():
+                raise NotReadError("digits written side by side")
+            return Named(token[1:], letters)
+        if token.startswith(("\\mathbf", "\\bold", "\\mathcal", "\\mathrm")):
+            inner = re.sub(r"^\\\w+\s*\{|\}$", "", token).strip()
+            if not re.fullmatch(r"[A-Za-z]", inner):
+                raise NotReadError("a word among the marks")
+            return sp.Symbol(inner)
+        if token in _LETTERS or re.fullmatch(r"[A-Za-z]", token):
+            return self.letter(name)
+        raise NotReadError(f"{token} is not known")
+
+    def number(self, token: str) -> Any:
+        import sympy as sp
+
+        plain = re.sub(r"[,{}\\!]", "", token)
+        if self.peek() == "\\overline" and "." in plain:
+            self.take()
+            again = self.raw_group()
+            if not again.isdigit():
+                raise NotReadError("what is said over again is no number")
+            whole, _, after = plain.partition(".")
+            shift = sp.Integer(10) ** len(after)
+            return (sp.Integer((whole + after) or "0") + sp.Rational(int(again), 10 ** len(again) - 1)) / shift
+        if self.peek() == "_":
+            self.take()
+            written = self.raw_group()
+            base = _base_of(written)
+            if base is None or any(int(one, 36) >= base for one in plain):
+                raise NotReadError("a number in a base that is not read")
+            self.out.base = base
+            return sp.Integer(int(plain, base))
+        value = sp.Rational(plain)
+        # "3\frac{1}{2}" is three and a half.
+        if value.is_Integer and self.peek() == "\\frac" and re.fullmatch(r"\{?\d+\}?\{?\d+\}?", "".join(self.tokens[self.at + 1:self.at + 7]).split("}}")[0] or "x"):
+            kept = self.at
+            part = self.atom()
+            if part.is_Rational and 0 < part < 1:
+                return value + part
+            self.at = kept
+        return value
+
+    def letter(self, name: str) -> Any:
+        import sympy as sp
+
+        low = self.peek() == "_"
+        if low:
+            self.take()
+            name = f"{name}_{self.raw_group()}"
+        if name in self.functions and (self.peek() == "(" or self.peek() == "^" and "".join(self.tokens[self.at:self.at + 6]) == "^{-1}("):
+            back = self.peek() == "^"
+            if back:
+                self.at += 5
+            inside = self.arguments()
+            if back:
+                return sp.Function(f"{name}^-1")(*inside)
+            return self.defined[name](*inside) if name in self.defined else sp.Function(name)(*inside)
+        # A capital beside a capital is a segment or a shape by its corners.
+        if not low and re.fullmatch(r"[A-Z]", name) and re.fullmatch(r"[A-Z]", self.peek() or "-"):
+            letters = name
+            while re.fullmatch(r"[A-Z]", self.peek() or "-"):
+                letters += self.take()
+            return Named("corners", letters) if len(letters) != 2 else sp.Symbol(letters, positive=True)
+        if name == "i":
+            return sp.I
+        if name == "e":
+            return sp.E
+        return sp.Symbol(name)
+
+    def lowered(self) -> Any | None:
+        if self.peek() != "_":
+            return None
+        self.take()
+        return self.group()
+
+    def arguments(self) -> list[Any]:
+        self.need("(")
+        inside = [self.sum()]
+        while self.peek() == ",":
+            self.take()
+            inside.append(self.sum())
+        self.need(")")
+        return inside
+
+    def argument(self) -> Any:
+        """What a function named by a word is of: a bracket, or the factors up to the next sign, bracket or function."""
+        import sympy as sp
+
+        if self.peek() in ("(", "[", "{"):
+            return self.atom()
+        value = self.power()
+        while self.goes_on(self.peek()) and self.peek() not in ("(", "[") and self.peek().lstrip("\\") not in _OF_ONE and self.peek() != "\\log":
+            value = sp.Mul(value, self.power())
+        return value
+
+    def of_one(self, name: str) -> Any:
+        import sympy as sp
+
+        raised = None
+        if self.peek() == "^":
+            self.take()
+            raised = self.group()
+        function = getattr(sp, _OF_ONE[name])
+        value = self.argument()
+        if raised == -1 and name in ("sin", "cos", "tan"):
+            return getattr(sp, "a" + name)(value)
+        return function(value) ** raised if raised is not None else function(value)
+
+    def added_up(self, token: str) -> Any:
+        import sympy as sp
+
+        self.need("_")
+        low = _Reader("", self.functions, self.defined)
+        low.tokens = _split(self.raw_group())
+        first = low.chain()
+        self.need("^")
+        last = self.group()
+        if not isinstance(first, sp.Eq) or not first.lhs.is_Symbol and first.lhs is not sp.I:
+            raise NotReadError("what it is added up over is not said")
+        index = sp.Symbol("i") if first.lhs is sp.I else first.lhs
+        body = self.product()
+        if first.lhs is sp.I:
+            body = body.subs(sp.I, index)
+        if token == "\\prod":
+            return sp.Product(body, (index, first.rhs, last))
+        return sp.Sum(body, (index, first.rhs, last))  # worked out when it is asked for: a long one takes its time
+
+    def set_out(self) -> Any:
+        """A matrix, or lines set out under each other."""
+        import sympy as sp
+
+        kind = self.raw_group().rstrip("*")
+        if kind not in ("pmatrix", "bmatrix", "vmatrix", "matrix"):
+            raise NotReadError(f"{kind} is not read")
+        rows: list[list[Any]] = [[]]
+        # The marks between cells were taken out with the spaces, so cells are told apart by the text they stand in.
+        while not (self.peek() == "\\end"):
+            if not self.peek():
+                raise NotReadError("a matrix that is never shut")
+            if self.peek() == "\\\\":
+                self.take()
+                rows.append([])
+                continue
+            if self.peek() == "\\nextcell":
+                self.take()
+                continue
+            rows[-1].append(self.sum())
+        self.take()
+        self.raw_group()
+        rows = [one for one in rows if one]
+        if len({len(one) for one in rows}) != 1:
+            raise NotReadError("rows of different lengths")
+        made = sp.Matrix(rows)
+        return made.det() if kind == "vmatrix" else made
+
+
+def _no_length() -> Any:
+    raise NotReadError("the length of something that is not given by its parts")
+
+
+def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None) -> Written:
+    """What ``text`` states. NotReadError where some of it is not read."""
+    import sympy as sp
+
+    if re.search(r"[a-z]{2,}\s+[a-z]{2,}", re.sub(r"\\[A-Za-z]+(?:\s*\{[a-z]+\})?", " ", text)):
+        raise NotReadError("words, and no mathematics")
+    # What lines a matrix up stands between its cells; elsewhere it only lines things up.
+    text = re.sub(r"(\\begin\{[pbv]?matrix\})(.*?)(\\end\{[pbv]?matrix\})", lambda one: one[1] + one[2].replace("&", " \\nextcell ") + one[3], text, flags=re.DOTALL)
+    text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray|cases)\*?\}(?:\{[lcr|]*\})?", " ", text)
+    try:
+        return _Reader(text.replace("\\rm ", " "), functions, defined or {}).statements()
+    except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError) as why:
+        raise NotReadError(f"it could not be built: {type(why).__name__}") from why

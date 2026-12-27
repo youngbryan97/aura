@@ -1,0 +1,330 @@
+"""The numbers that a description fits, found among those it leaves open."""
+from __future__ import annotations
+
+import itertools
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+#: How far a search with one open end goes, and the most numbers one with two ends goes through.
+FURTHEST = 200_000
+
+
+class NoOneValueError(ValueError):
+    """What is stated does not leave one value, or none that is found here."""
+
+
+Test = Callable[[dict[Any, Any]], bool]
+
+
+@dataclass(frozen=True)
+class Things:
+    """Numbers described by what holds of them."""
+
+    letter: Any
+    whole: bool = True
+    tests: tuple[Test, ...] = ()
+    low: Any = None
+    high: Any = None
+    listed: tuple[Any, ...] | None = None
+    #: Each of them is a multiple of this.
+    every: int = 1
+    #: The expression each of them goes into, where they are its divisors and it is not a number yet.
+    goes_into: Any = None
+    #: Whether the letter is one the text uses.
+    named_letter: bool = False
+    #: The relations said of the letter, which are among the tests as well.
+    said: tuple[Any, ...] = ()
+    #: How many of them are meant, where that is said, and whether they follow one another.
+    many: int | None = None
+    in_a_row: bool = False
+    #: The way from one of those that follow one another to the next: 2 for even numbers.
+    stride: int = 1
+
+    def also(self, *tests: Test, low: Any = None, high: Any = None, **other: Any) -> Things:
+        """The same things with more said of them."""
+        lows = [one for one in (self.low, low) if one is not None]
+        highs = [one for one in (self.high, high) if one is not None]
+        return replace(self, tests=self.tests + tests, low=max(lows) if lows else None, high=min(highs) if highs else None, **other)
+
+
+@dataclass
+class Told:
+    """What is stated of the letters a text uses."""
+
+    relations: list[Any] = field(default_factory=list)
+    things: dict[Any, Things] = field(default_factory=dict)
+    tests: list[tuple[frozenset[Any], Test]] = field(default_factory=list)
+    functions: dict[str, tuple[tuple[Any, ...], Any]] = field(default_factory=dict)
+
+    def with_functions_worked(self, expression: Any) -> Any:
+        """``expression`` with every function the text defines put in by its definition."""
+        import sympy as sp
+
+        for _ in range(12):
+            calls = [one for one in getattr(expression, "atoms", lambda *_: ())(sp.core.function.AppliedUndef) if one.func.__name__.removesuffix("^-1") in self.functions]
+            if not calls:
+                return expression.doit() if getattr(expression, "has", lambda *_: False)(sp.Sum, sp.Product) else expression
+            inner = [one for one in calls if not any(other in calls and other != one for other in one.atoms(sp.core.function.AppliedUndef))]
+            expression = expression.xreplace({one: self._called(one) for one in inner})
+        raise NoOneValueError("a function that goes on calling itself")
+
+    def _called(self, call: Any) -> Any:
+        import sympy as sp
+
+        name = call.func.__name__
+        letters, body = self.functions[name.removesuffix("^-1")]
+        if name.endswith("^-1"):
+            letter, = letters
+            free = sp.Dummy("t")
+            found = sp.solve(sp.Eq(body.xreplace({letter: free}), call.args[0]), free)
+            if len(found) != 1:
+                raise NoOneValueError("an inverse that is not one value")
+            return found[0]
+        if len(letters) != len(call.args):
+            raise NoOneValueError("a function of another number of things")
+        return body.subs(dict(zip(letters, call.args, strict=True)), simultaneous=True)
+
+
+def _fits(value: Any, things: Things, known: dict[Any, Any]) -> bool:
+    if value.is_real is False and not things.whole and things.low is None and things.high is None and not things.tests:
+        # Of a letter nothing is said but that it is asked for, so it may stand for any number there is.
+        return True
+    if things.whole and not value.is_integer or not value.is_real:
+        return False
+    if things.low is not None and value < things.low or things.high is not None and value > things.high:
+        return False
+    return all(test({**known, things.letter: value}) for test in things.tests)
+
+
+def _holds(told: Told, known: dict[Any, Any]) -> bool | None:
+    """Whether everything stated holds where the letters stand for these. None where some of it is not settled by them."""
+    settled_all = True
+    for relation in told.relations:
+        came = _so(told.with_functions_worked(relation).subs(known))
+        if came is None:
+            settled_all = False
+        elif not came:
+            return False
+    for letter, things in told.things.items():
+        if letter in known and known[letter].is_number and not _fits(in_fractions(known[letter]), things, known):
+            return False
+    for letters, test in told.tests:
+        if letters <= set(known) and all(known[one].is_number for one in letters):
+            if not test(known):
+                return False
+        else:
+            settled_all = False
+    return True if settled_all else None
+
+
+def _so(relation: Any) -> bool | None:
+    import sympy as sp
+
+    if relation in (True, sp.true):
+        return True
+    if relation in (False, sp.false):
+        return False
+    if getattr(relation, "free_symbols", None):
+        return None
+    if isinstance(relation, sp.Eq):
+        gap = relation.lhs - relation.rhs
+        near = abs(sp.N(gap, 40))
+        if near.is_number and near > sp.Float(10) ** -20:
+            return False
+        return sp.simplify(gap) == 0
+    came = relation.doit()
+    if came in (sp.true, sp.false):
+        return bool(came)
+    came = sp.simplify(relation)
+    return bool(came) if came in (sp.true, sp.false) else None
+
+
+def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
+    """Every way the letters can stand for numbers that everything stated holds of."""
+    import sympy as sp
+
+    told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
+    equations = [one for one in told.relations if isinstance(one, sp.Eq)]
+    if any(one in (False, sp.false) for one in told.relations):
+        return []
+    if len(equations) == 1 and len(equations[0].free_symbols) == 1 and (apart := _odd_roots_apart(equations[0])) is not None:
+        letter, = equations[0].free_symbols
+        return [{letter: one} for one in apart if _holds(replace(told, relations=[each for each in told.relations if each is not equations[0]]), {letter: one}) is not False]
+    # Where the letters asked for come out by themselves, the others need not be known.
+    if len(equations) == 1 and set(letters) < equations[0].free_symbols and len(letters) == 1:
+        alone = _whole_numbers_apart(equations[0], letters[0]) or sp.solve(equations[0].lhs - equations[0].rhs, letters[0])
+        if alone and not any(one.free_symbols for one in alone):
+            return _kept(told, [{letters[0]: one} for one in alone], settled_by=False)
+    unknown = sorted(set().union(*(one.free_symbols for one in equations)) | set(letters), key=str) if equations else sorted(letters, key=str)
+    if equations:
+        apart = _whole_numbers_apart(equations[0], unknown[0]) if len(equations) == len(unknown) == 1 else None
+        came = [{unknown[0]: one} for one in apart] if apart is not None else [dict(one) for one in sp.solve([one.lhs - one.rhs for one in equations], unknown, dict=True)]
+    else:
+        came = []
+    if equations and came and all(set(letters) <= set(one) and not any(value.free_symbols for value in one.values()) for one in came):
+        return _kept(told, came, settled_by=True)
+    return _searched(told, unknown, equations, came)
+
+
+def _kept(told: Told, came: Sequence[dict[Any, Any]], *, settled_by: bool) -> list[dict[Any, Any]]:
+    kept = []
+    for one in came:
+        holds = _holds(told, one)
+        if holds is None and settled_by:
+            raise NoOneValueError("something stated is not settled by the solution")
+        if holds is not False:
+            kept.append(one)
+    # The numbers that are not real are meant where there are no others: x³ = 8 is asked for its 2, z⁴ = −4 for all four.
+    return [one for one in kept if not any(value.is_real is False for value in one.values())] or kept
+
+
+def _tidied(equation: Any) -> Any:
+    """An equation without what stands on both of its sides, and one of powers of numbers as one of their exponents."""
+    import sympy as sp
+
+    if not isinstance(equation, sp.Eq):
+        return equation
+    letters = equation.free_symbols
+    # A root of an odd kind is undone by its power, whatever the sign of what is under it.
+    roots = [one for one in sp.preorder_traversal(sp.Tuple(equation.lhs, equation.rhs)) if one.is_Pow and one.exp.is_Rational and one.exp.p == 1 and one.exp.q % 2 and one.exp.q > 1 and one.free_symbols]
+    if len(set(roots)) == 1:
+        root = sp.Dummy("r")
+        without = (equation.lhs - equation.rhs).xreplace({roots[0]: root})
+        if without.free_symbols == {root} and len(values := sp.solve(without, root)) == 1:
+            return _tidied(sp.Eq(roots[0].base, values[0] ** roots[0].exp.q, evaluate=False))
+    exponents = [one for one in sp.preorder_traversal(sp.Tuple(equation.lhs, equation.rhs)) if one.is_Pow and one.exp.free_symbols]
+    if exponents and all(one.base.is_number and one.base.is_positive for one in exponents):
+        def is_product(side: Any) -> bool:
+            return all(one in exponents or one.is_number and one.is_positive for one in sp.Mul.make_args(side))
+        if is_product(equation.lhs) and is_product(equation.rhs):
+            primes = [one for side in (equation.lhs, equation.rhs) for one in sp.Mul.make_args(side)]
+            whole = sum((1 if at < len(sp.Mul.make_args(equation.lhs)) else -1) * (one.exp * _log(one.base) if one in exponents else _log(one)) for at, one in enumerate(primes))
+            return sp.Eq(sp.expand(whole), 0, evaluate=False)
+    try:
+        gap = sp.expand(equation.lhs - equation.rhs)
+    except (TypeError, AttributeError):
+        return equation
+    if gap == 0:
+        return sp.true
+    if gap.is_number:
+        return sp.false if sp.simplify(gap) != 0 else sp.true
+    return sp.Eq(gap, 0, evaluate=False) if gap.free_symbols < letters else equation
+
+
+def _odd_roots_apart(equation: Any) -> list[Any] | None:
+    """The solutions of an equation with a cube root, or another odd one, beside other roots. Each odd root is a number of its own that
+    its power undoes, so what stands under it may be below nothing. None where there is no such root."""
+    import sympy as sp
+
+    whole = sp.Tuple(equation.lhs, equation.rhs)
+    roots = {one for one in sp.preorder_traversal(whole) if one.is_Pow and one.exp.is_Rational and one.exp.q > 1 and one.free_symbols}
+    odd = sorted((one for one in roots if one.exp.q % 2), key=str)
+    if not odd or len(roots) < 2:
+        return None
+    letter, = equation.free_symbols
+    stands = {one: sp.Dummy(f"r{at}", real=True) for at, one in enumerate(odd)}
+    parts = [(equation.lhs - equation.rhs).xreplace({one: each ** one.exp.p for one, each in stands.items()}), *(each ** one.exp.q - one.base for one, each in stands.items())]
+    came = sp.solve(parts, [letter, *stands.values()], dict=True)
+    return list(dict.fromkeys(value for one in came if (value := sp.simplify(one.get(letter, letter))).is_real and not value.free_symbols))
+
+
+def in_fractions(value: Any) -> Any:
+    """``value`` with each decimal in it as the fraction it is written for: 0.3 as 3/10. Everything else in it stays as it was."""
+    import sympy as sp
+
+    return value.xreplace({one: sp.Rational(str(one)) for one in value.atoms(sp.Float)})
+
+
+def _log(number: Any) -> Any:
+    import sympy as sp
+
+    return sp.expand_log(sp.log(sp.powsimp(in_fractions(number))), force=True)
+
+
+def _whole_numbers_apart(equation: Any, letter: Any) -> list[Any] | None:
+    """The solutions of an equation in which a number is rounded down or up: the rounded number is gone through, and each is put back."""
+    import sympy as sp
+
+    rounded = [one for one in equation.atoms(sp.floor, sp.ceiling) if one.args[0] == letter]
+    if len(rounded) != 1 or equation.free_symbols != {letter} or equation.atoms(sp.floor, sp.ceiling) != set(rounded):
+        return None
+    whole = sp.Dummy("k", integer=True)
+    found = []
+    for one in sp.solve(equation.lhs.xreplace({rounded[0]: whole}) - equation.rhs.xreplace({rounded[0]: whole}), letter):
+        for number in range(-1000, 1001):
+            value = one.subs(whole, number)
+            if value.is_real and rounded[0].func(value) == number:
+                found.append(value)
+    return found
+
+
+def _searched(told: Told, unknown: Sequence[Any], equations: Sequence[Any], came: Sequence[dict[Any, Any]]) -> list[dict[Any, Any]]:
+    """Whole numbers that fit, gone through where each letter lies between two ends."""
+    import sympy as sp
+
+    spans = {letter: _span(told, letter) for letter in unknown}
+    free = [letter for letter, span in spans.items() if span is not None]
+    rest = [letter for letter in unknown if spans[letter] is None]
+    if not free:
+        raise NoOneValueError("the letters are not settled")
+    size = math.prod(max(0, spans[one][1] - spans[one][0] + 1) for one in free)
+    if size > FURTHEST:
+        raise NoOneValueError("too many to go through")
+    found = []
+    for numbers in itertools.product(*(range(spans[one][0], spans[one][1] + 1) for one in free)):
+        known: dict[Any, Any] = {one: sp.Integer(value) for one, value in zip(free, numbers, strict=True)}
+        if rest:
+            left = [one.subs(known) for one in equations]
+            if any(one in (False, sp.false) for one in left):
+                continue
+            left = [one for one in left if one not in (True, sp.true)]
+            answers = sp.solve([one.lhs - one.rhs for one in left], rest, dict=True) if left else []
+            if any(set(one) != set(rest) or any(value.free_symbols for value in one.values()) for one in answers) or not left:
+                raise NoOneValueError("the letters are not settled")
+        else:
+            answers = [{}]
+        for one in answers:
+            holds = _holds(told, {**known, **one})
+            if holds is None:
+                raise NoOneValueError("something stated is not settled")
+            if holds:
+                found.append({**known, **one})
+    return found
+
+
+def _span(told: Told, letter: Any) -> tuple[int, int] | None:
+    import sympy as sp
+
+    things = told.things.get(letter)
+    if things is None or not things.whole or things.listed is not None:
+        return None
+    low = things.low
+    high = things.high
+    for relation in told.relations:
+        if isinstance(relation, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) and relation.free_symbols == {letter}:
+            region = relation.as_set()
+            inf, sup = region.inf, region.sup
+            low = inf if inf.is_finite and (low is None or inf > low) else low
+            high = sup if sup.is_finite and (high is None or sup < high) else high
+    # Positive numbers in a sum or a product with positive weights are none of them above the whole of it.
+    if low is not None and high is None:
+        for relation in told.relations:
+            if not isinstance(relation, sp.Eq) or letter not in relation.free_symbols:
+                continue
+            for one, other in ((relation.lhs, relation.rhs), (relation.rhs, relation.lhs)):
+                if other.is_number and other.is_real and all((told.things.get(each) or Things(each)).low is not None and told.things[each].low >= 0 for each in one.free_symbols if each in told.things) \
+                        and set(one.free_symbols) <= set(told.things):
+                    at_least = one.subs({each: told.things[each].low for each in one.free_symbols - {letter}})
+                    grown = sp.Poly(at_least, letter) if at_least.is_polynomial(letter) else None
+                    if grown is not None and grown.degree() > 0 and all(each >= 0 for each in grown.all_coeffs()) and sp.Poly(one, *one.free_symbols).coeffs() and min(sp.Poly(one, *one.free_symbols).coeffs()) >= 0:
+                        top = 0
+                        while at_least.subs(letter, top + 1) <= other and top < FURTHEST:
+                            top = top * 2 + 1
+                        while at_least.subs(letter, top) > other and top > 0:
+                            top -= max(1, top // 64)
+                        high = top + max(1, top // 32) if high is None else min(high, top + max(1, top // 32))
+    if low is None or high is None:
+        return None
+    return math.ceil(low), math.floor(high)

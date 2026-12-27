@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from core.language.drawings_in_text import Arc, Drawing, Line, Point
 
-__all__ = ["Figure", "NARROWER", "figure_drawn"]
+__all__ = ["Figure", "NARROWER", "figure_drawn", "figure_of_corners"]
 
 #: Each kind of figure and the kinds it is one of, the nearest first, as geometry defines them.
 NARROWER: dict[str, tuple[str, ...]] = {
@@ -57,7 +57,7 @@ def figure_drawn(drawing: Drawing) -> Figure | None:
     corners = _true_corners([one.start for one in lines] + ([] if closed else [lines[-1].end]), closed)
     if not closed:
         return Figure(frozenset({"line"}), 0, "It is one straight line.") if len(corners) == 2 else None
-    return _with_corners(corners, drawing.off) if len(corners) > 2 else None
+    return figure_of_corners(corners, drawing.off) if len(corners) > 2 else None
 
 
 # ── joining the pieces ─────────────────────────────────────────────────
@@ -114,7 +114,7 @@ def _true_corners(points: list[Point], closed: bool) -> list[Point]:
 # ── figures with corners ───────────────────────────────────────────────
 
 
-def _with_corners(corners: list[Point], off: float) -> Figure | None:
+def figure_of_corners(corners: list[Point], off: float) -> Figure | None:
     count = len(corners)
     sides = [_way(corners[at], corners[(at + 1) % count]) for at in range(count)]
     if count > 4:
