@@ -504,11 +504,12 @@ program's later items ran on it:
   the reader runs through her resident worker with her model identity, steering
   generation and geometry checked on 416 recorded requests.
 
-**Kept procedures (G09, closed 17 October).** See
+**Kept procedures (G09, closed 17 October, open again since 27 December).** See
 [Knowledge, procedures and learning in use](#knowledge-procedures-and-learning-in-use).
-Attempt 6 held as preregistered and again once every changed row was read:
-29 gained to 0 lost on 444 fresh requests (*p* 3.7e-9), held-out math 13 to 0
-and planning 16 to 0 ([result](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)). Attempt 5 had
+Attempt 6 read 29 gained to 0 lost on 444 fresh requests in October. Her drafts
+had been decoded in groups that read filler. Asked again without it, 12 of the
+gains stand: held-out math 8 to 0 and planning 4 to 0, and planning misses its
+bar ([result](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)). Attempt 5 had
 met its criteria too, but 13 of its 38 gains were grading artifacts
 ([result](docs/evidence/G09_PROCEDURES_RESULT_5_2026-10-17.md)).
 
@@ -541,10 +542,10 @@ met its criteria too, but 13 of its 38 gains were grading artifacts
 
 | What was tested | Verdict |
 |---|---|
-| Broad reasoning gain under G09’s registered criterion | **BEING CHECKED** since 26 December. Padding affected the comparison drafts. The 17 October verdict on attempt 6 was **CLOSED**. For kept procedures on held-out tasks, after row review, 29 gained, 0 lost (*p* = 3.7e-9). The gains comprised 13 math and 16 planning tasks. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
+| Broad reasoning gain under G09’s registered criterion | **REOPENED** on 27 December. Padding had affected the comparison drafts of attempt 6. With the 35 lost drafts asked again and read, 12 gained, 0 lost (*p* = 4.9e-4). Math holds its bar at 8 to 0 and planning misses it at 4 to 0. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
 | Unrestricted open-ended reasoning or transfer to competition mathematics | **NOT ESTABLISHED** by G09; its route admitted no MATH test problem |
 | Static fusion of the learned RLC mechanism into the backbone weights | **NOT CLAIMED** by these results |
-| Frontier performance against named contemporary systems (G12) | **OPEN**; G09 does not answer this separate comparison |
+| Frontier performance against named contemporary systems (G12) | **OPEN**. The whole of her is [scored on eight benchmarks](docs/evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md). The matched comparison with her model alone is finished on one of them |
 
 #### Native semantic selection
 
@@ -680,8 +681,8 @@ eligible-request receipt.
 
 That typed semantic-serving experiment is limited to its admitted task grammar;
 it does not establish open-ended reasoning, static fusion or frontier
-performance. G09’s later kept-procedure experiment separately passed its
-registered broad-gain criterion on math and planning, as recorded above.
+performance. G09’s later kept-procedure experiment is a separate one. It holds
+its bar on math and misses it on planning, as recorded above.
 The typed semantic lane admits requests through an answer-blind parser;
 unsupported language does not reach that lane.
 
@@ -772,11 +773,12 @@ Before drafting, the chat path looks for a procedure by wording or meaning.
 A match by meaning has an extra check. The model restates the request in the
 procedure's terms, and the restatement must carry the request's numbers.
 
-In G09 attempt 6, procedures helped on 13 held-out math requests and 16
-planning requests, with zero losses in either domain. The math gains were
-mostly large primes and factorizations that exhausted the model's thinking
-budget. The planning gains came when drafts lost track of a vehicle. G09 met
-its criterion on these domains. The meaning route admitted zero competition
+In G09 attempt 6, procedures helped on 8 held-out math requests and 4
+planning requests, with zero losses in either domain, once the drafts that had
+read filler were asked again. The math gains are large primes and
+factorizations that exhausted the model's thinking budget. The planning gains
+came when drafts lost track of a vehicle or a crate. G09's criterion holds on math and
+misses on planning. The meaning route admitted zero competition
 math problems in that attempt, leaving transfer there open.
 [The resident 27B results](#since-october-the-resident-27b)
 

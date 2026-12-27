@@ -110,7 +110,7 @@ The following claims are classified as **not proven** due to local environment o
 
 ### G. Recurrent-Depth Intelligence Gain
 * **Status**: `not proven`
-* **Evidence**: The July reflex A/B found identical accuracy at loops=1 and loops=2. The later frozen-loop campaigns found no gain at 1.5B and a negative point estimate at 32B. Typed semantic-machine and kept-procedure gains are separate mechanisms; G09’s closure does not establish gain from repeated backbone layers. [Current programme summary](RECURSIVE_LATENT_CORTEX.md).
+* **Evidence**: The July reflex A/B found identical accuracy at loops=1 and loops=2. The later frozen-loop campaigns found no gain at 1.5B and a negative point estimate at 32B. Typed semantic-machine and kept-procedure gains are separate mechanisms; G09’s gain does not establish gain from repeated backbone layers. [Current programme summary](RECURSIVE_LATENT_CORTEX.md).
 
 ### H. Arbitrary Reverse Engineering
 * **Status**: `strictly bounded`
@@ -155,10 +155,12 @@ are recorded here so the capability is never *casually* overclaimed.
 
 ## 5. Current research outcomes are separate claims
 
-G09 passed its registered broad-reasoning-gain criterion on held-out math and
-planning kinds: after row review, 29 gained and 0 lost on 444 fresh requests
-([attempt 6](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)). This positive
-claim must not be grouped into a blanket “broad gain not claimed” statement.
+G09’s attempt 6 gained 12 and lost 0 on 444 fresh requests, once the drafts
+that had read filler were asked again on 27 December
+([result](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)). Held-out math holds
+the registered bar at 8 to 0. Planning misses it at 4 to 0, so G09 is open.
+The math result is a measured gain and isn't covered by a blanket “broad gain not
+claimed” statement.
 Unrestricted reasoning, competition-mathematics transfer, static fusion of
 RLC into the backbone and frontier performance are separate claims.
 

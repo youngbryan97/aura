@@ -291,41 +291,41 @@
       ]
     },
     "reasoning.g09_status": {
-      "value": "BEING CHECKED",
+      "value": "REOPENED",
       "owner": "docs/AURA_1_0_MASTER_TODO.md G09 and attempt-6 result",
       "restated_in": [
         {
           "file": "docs/AURA_1_0_MASTER_TODO.md",
-          "pattern": "- \\[x\\] G09[^\\n]*\\n  (BEING CHECKED)"
+          "pattern": "- \\[ \\] G09[^\\n]*\\n  (REOPENED)"
         },
         {
           "file": "README.md",
-          "pattern": "^\\| Broad reasoning gain under G09[^\\n]*\\*\\*(BEING CHECKED)\\*\\*"
+          "pattern": "^\\| Broad reasoning gain under G09[^\\n]*\\*\\*(REOPENED)\\*\\*"
         },
         {
           "file": "docs/RECURSIVE_LATENT_CORTEX.md",
-          "pattern": "^\\| \\*\\*Broad reasoning gain under G09[^\\n]*\\*\\*(BEING CHECKED)\\*\\* "
+          "pattern": "^\\| \\*\\*Broad reasoning gain under G09[^\\n]*\\*\\*(REOPENED)\\*\\* "
         },
         {
           "file": "CLAIMS_NOT_SUPPORTED.md",
-          "pattern": "\\* \\*\\*Status\\*\\* is `(BEING CHECKED)` under G09"
+          "pattern": "\\* \\*\\*Status\\*\\* is `(REOPENED)` under G09"
         }
       ],
       "contradicted_by": [
         {
           "file": "README.md",
           "pattern": "(?i)^\\|[^\\n]*broad reasoning gain, fusion, frontier performance[^\\n]*\\|[^\\n]*NOT CLAIMED",
-          "reason": "the blanket denial erases G09’s passed registered criterion"
+          "reason": "the blanket denial erases G09’s measured gain"
         },
         {
           "file": "docs/RECURSIVE_LATENT_CORTEX.md",
           "pattern": "(?i)^\\|[^\\n]*broad reasoning gain, fusion, frontier performance[^\\n]*\\|[^\\n]*NOT CLAIMED",
-          "reason": "the blanket denial erases G09’s passed registered criterion"
+          "reason": "the blanket denial erases G09’s measured gain"
         },
         {
           "file": "HOW_IT_WORKS.md",
           "pattern": "broad gain is still running \\(G09\\)",
-          "reason": "G09 closed on 17 October"
+          "reason": "attempt 6 ended on 17 October"
         },
         {
           "file": "CLAIMS_NOT_SUPPORTED.md",
@@ -335,24 +335,24 @@
       ]
     },
     "reasoning.g09_reviewed_gains": {
-      "value": "29",
+      "value": "12",
       "owner": "docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md reviewed primary result",
       "restated_in": [
         {
           "file": "docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md",
-          "pattern": "^\\| Primary \\| (\\d+) gained, 0 lost"
+          "pattern": "^\\*\\*(\\d+) gains stand, 8 in mathematics"
         },
         {
           "file": "README.md",
-          "pattern": "after row review, (\\d+) gained, 0 lost"
+          "pattern": "asked again and read, (\\d+) gained, 0 lost"
         },
         {
           "file": "docs/RECURSIVE_LATENT_CORTEX.md",
-          "pattern": "after row review, (\\d+) gained, 0 lost"
+          "pattern": "asked again and read, (\\d+) gained, 0 lost"
         },
         {
           "file": "CLAIMS_NOT_SUPPORTED.md",
-          "pattern": "once every changed row was read: (\\d+) gained, 0 lost"
+          "pattern": "every changed row was read: (\\d+) gained, 0 lost"
         }
       ]
     },

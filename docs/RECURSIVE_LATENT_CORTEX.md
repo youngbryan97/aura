@@ -53,10 +53,11 @@ fine-tuned), with a reader learned from its hidden states:
 - [G10](evidence/G10_READER_QUALIFICATION_2026-10-07.md), closed 7 October: the
   reader qualified through her resident worker on 416 recorded requests.
 
-G09, broad reasoning gain, closed on 17 October: procedures her model writes
-and keeps by evidence beat her own answers on held-out kinds in math and
-planning, [attempt 6](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md) 29 gained
-to 0 lost once every changed row was read (p 3.7e-9). G12, frontier
+G09, broad reasoning gain, closed on 17 October and is open again since
+27 December. Procedures her model writes and keeps by evidence beat her own
+answers by 12 to 0 in [attempt 6](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md),
+once the drafts that had read filler were asked again. That holds the bar on
+held-out math and misses it on planning. G12, frontier
 performance, is held until the end of the list by choice.
 
 ## Earlier evidence boundary, 2026-09-08
@@ -161,7 +162,7 @@ preregistered campaigns with committed seeds.
 | **Recurrence-native backbone training** | **OPEN for broad gain.** The CP566/CP1011 semantic-machine results do not establish that training the resident backbone to repeat its middle layers caused those gains. That path needs its own matched behavioral evidence. |
 | **Native decoder semantic selection** | **RESEARCH ONLY (2026-09-25).** Source-only native suffix adaptation selects 45/50 correct programs on a frozen wording bank versus incumbent 41/50 and matched unfitted 27/50, with five gains and one regression. A separate whole-graph contrast checkpoint returns 38/50, with three gains and six regressions. Neither is promotable under the non-regression requirement. These are candidate-selection measurements, not freely decoded public answers, fresh-family transfer, recurrence gain or frontier qualification. [Complete evidence](evidence/G03_NATIVE_DECODER_SEMANTICS_2026-09-25.md). |
 | **Learned hidden-state reader on the resident 27B** | **SUPPORTED, BOUNDED (2026-10-07).** G04: held-out vocabulary 33 vs 21, depth 54 vs 8, family 62 vs 47 on fresh requests with execution unavailable. G05: public answers 48 vs 29 (p 1.9e-6). G06: lesions cost 27 to 0 and 35 to 0. G10: qualified through her resident worker. |
-| **Broad reasoning gain under G09’s registered criterion** | **BEING CHECKED** since 26 December. Padding affected the comparison drafts. The 17 October verdict on attempt 6 was **CLOSED**. For kept procedures on held-out tasks, after row review, 29 gained, 0 lost (*p* = 3.7e-9). The gains comprised 13 math and 16 planning tasks. [Result and limits](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
+| **Broad reasoning gain under G09’s registered criterion** | **REOPENED** on 27 December. Padding had affected the comparison drafts of attempt 6. With the 35 lost drafts asked again and read, 12 gained, 0 lost (*p* = 4.9e-4). Math holds its bar at 8 to 0 and planning misses it at 4 to 0. [Result and limits](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
 | **Unrestricted open-ended reasoning / competition mathematics transfer** | **NOT ESTABLISHED.** G09’s route admitted no MATH test problem; passing its two-domain criterion does not establish these wider claims. |
 | **Static fusion of the learned RLC mechanism** | **NOT CLAIMED** by these results; this differs from the persona model’s recorded fusion. |
 | **Frontier performance (G12)** | **OPEN.** The named-system comparison is a separate ledger item. |

@@ -15,7 +15,7 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1030 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1031 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
@@ -291,7 +291,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-788 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+789 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -788,6 +788,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Qualified package continuity and replay](evidence/G11_REQUALIFICATION_CONTINUITY_2026-09-21.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [G12: her performance against named current baselines, with resources stated](evidence/G12_FRONTIER_EVALUATION_2026-10-07.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [G12: the named systems' published numbers, as read on 14 October 2026](evidence/G12_NAMED_BASELINES_READ_2026-10-14.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
+| [G12: the whole of her on eight benchmarks (27 December 2026)](evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [G13 public RLC claim reconciliation](evidence/G13_RLC_PUBLIC_CLAIMS_2026-09-08.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [Autonomous repair and three-attempt replay, 5 October 2026](evidence/GENERAL_CONTROL_DEMO_2026-10-05.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [General environment research application, 10 October 2026](evidence/GENERAL_ENVIRONMENT_RESEARCH_APPLICATION_2026-10-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |

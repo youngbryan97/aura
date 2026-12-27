@@ -142,3 +142,34 @@ cannot stand until those drafts have been asked again with the fault repaired (`
   a part in that.
 
 If a bar is missed, G09 opens again.
+
+## What came back (27 December 2026)
+
+**12 gains stand, 8 in mathematics and 4 in planning. The bar for planning is missed, so G09 is open again.** The drafts were graded at
+14:03 on 27 December, after the hour set for every score.
+
+| Criterion | Gained, lost | p | Bar | Holds |
+| --- | --- | --- | --- | --- |
+| Primary, both domains | 12, 0 | 4.9e-4 | p < 0.0083 | yes |
+| Breadth: math | 8, 0 | 0.0078 | p < 0.0083 | yes |
+| Breadth: planning | 4, 0 | 0.125 | p < 0.0083 | **no** |
+
+| Kind | Asked again | Right now, by the grader | Read by hand | Gains that stand |
+| --- | ---: | ---: | ---: | ---: |
+| Logistics | 11 | 9 | 10 | 1 |
+| Depots | 11 | 8 | 8 | 3 |
+| Place value | 1 | 1 | 1 | 0 |
+| Is it prime | 4 | 0 | 0 | 4 |
+| Prime factors | 6 | 2 | 2 | 4 |
+| Next term of a sequence | 2 | 2 | 2 | 0 |
+
+- **Mathematics:** all eight that stand are drafts that spent 32,768 tokens and gave no answer. Her model now gets every problem right on 21 of
+  the 27 kinds, and 334 of 351 in all, where the kept programs reach 342.
+- **Planning:** each of the five plans marked wrong was replayed step by step. Depots 429 unloads a crate that it has already taken off the truck. Depots 494 loads
+  a truck that has driven away. Depots 466 puts a crate on a pallet that isn't clear. Logistics 141 loads an airplane that isn't there yet. In Logistics
+  243 the first plan fails at its second step, the reply says so and starts over, and the 44 steps that follow reach the goal. A
+  revision like that counted as right in October (instance 192), so it counts here.
+- By the grader alone it is 13 to 0, with planning 5 to 0 at p 0.0625. That misses the bar too.
+- With the harness mended, her model solves 89 of the 93 planning problems by itself. That leaves too little room for a gain of the size the bar asks for.
+
+The rows, the grader's output and the rule are in `~/.aura/rlc-evidence/g09-a6-again-20261226`.

@@ -6042,9 +6042,10 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   repairs containment false positives, disjoint-task causal attribution, and
   baseline-dependent task filtering in the retrieval/depth diagnostic. The
   68-test focused pass does not qualify a model or close campaign verification.
-- [x] G09 Establish broad reasoning gain; bounded synthetic success is not this.
-  BEING CHECKED 2026-12-26: her drafts in attempt 6 were decoded in groups that read filler, so the 35 that
-  lost are asked again (end of the result page). It opens again if a bar is missed.
+- [ ] G09 Establish broad reasoning gain; bounded synthetic success is not this.
+  REOPENED 2026-12-27 ([what came back](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)): her drafts in attempt 6
+  were decoded in groups that read filler. The 35 that lost were asked again with that mended, and 23 are right. The gain
+  is 12 to 0 (p 4.9e-4): math 8 to 0 (p 0.0078) holds its bar, planning 4 to 0 (p 0.125) misses it.
   CLOSED 2026-10-17 ([result](evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)), attempt 6 as preregistered,
   and read row by row before it was written. 444 fresh requests, one grader for both arms: registered 35
   gained to 0 lost (p 5.8e-11); as read, with six valid Depots plans the graders missed removed, 29 to 0
@@ -6244,6 +6245,8 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   that configuration; the earlier evidence has not been relabeled.
 - [ ] G12 Evaluate frontier performance against named current baselines on
   independent broad tasks, with resource and tool access reported fairly.
+  2026-12-27: the whole of her is scored on eight benchmarks ([result](evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md)).
+  The matched comparison with her model alone is finished on MATH-500 only (145 against 142 of 150, p 0.25). IFBench and BBEH Mini remain.
 - [x] G13 Update public RLC documentation to precisely match measured claims.
   Closed 2026-09-08: [public claim reconciliation](evidence/G13_RLC_PUBLIC_CLAIMS_2026-09-08.md).
   README and RLC guides distinguish typed-machine evidence, backbone recurrence,
