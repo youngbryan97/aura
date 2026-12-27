@@ -153,7 +153,7 @@ def test_a_question_about_her_on_a_page_is_answered_with_the_record_in_front_of_
     assert all("MARK" not in prompt for prompt in seen), "a page of mechanics is not about her"
 
 
-def test_unmeasurable_question_screen_returns_to_whole_page_decision(monkeypatch):
+def test_a_question_screen_she_cannot_place_herself_on_says_so(monkeypatch):
     import asyncio
 
     from core.skills.sovereign_browser import SovereignBrowserSkill
@@ -163,4 +163,4 @@ def test_unmeasurable_question_screen_returns_to_whole_page_decision(monkeypatch
         ("first", [{"name": "A"}]), ("second", [{"name": "B"}]),
     ])
     monkeypatch.setattr(skill, "_measure_where_she_stands", lambda _options: None)
-    assert asyncio.run(skill._answer_each_question("goal", {}, [], None)) is None
+    assert asyncio.run(skill._answer_each_question("goal", {}, [], None)) == {"error": "browser_question_placement_unmeasured"}

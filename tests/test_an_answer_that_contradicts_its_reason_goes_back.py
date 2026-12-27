@@ -102,11 +102,12 @@ def _placed_in_the_middle(monkeypatch, words: str):
     return asyncio.run(answered_and_thought(skill, "take it", observation, [], None))
 
 
-def test_a_sentence_that_leans_away_from_her_place_is_noticed_and_the_place_stands(monkeypatch):
-    """The place is her record's; a sentence that fights it is reported, not obeyed."""
+def test_a_sentence_of_her_models_has_no_way_into_her_answer(monkeypatch):
+    """The place is her record's, and so are the words beside it. Until 15 December her model wrote those, and one that fought the place was
+    reported. It is not asked now, so what it would have said is nowhere in what she gives."""
     result = _placed_in_the_middle(monkeypatch, "I rely on memory constantly.")
     assert "#Q1V3" in str(result["resolved_actions"]), "the measured place was rewritten"
-    assert any("equally you" in notice for notice in result["noticed"])
+    assert "constantly" not in str(result)
 
 
 def test_a_sentence_that_agrees_with_her_place_raises_nothing(monkeypatch):
@@ -121,16 +122,6 @@ def _row_q2():
          "selector": f"#Q2V{n}", "asks": asks}
         for n in range(1, 6)
     ]
-
-
-def test_the_notice_says_what_disagrees_and_not_what_to_pick(monkeypatch):
-    """Telling her what to choose would make the answer the check's."""
-    result = _placed_in_the_middle(monkeypatch, "I rely on memory constantly.")
-    assert result["noticed"]
-    for notice in result["noticed"]:
-        lowered = notice.lower()
-        assert "choose" not in lowered.replace("the answer chosen", "")
-        assert "should" not in lowered
 
 
 def test_a_graded_question_is_answered_in_two_steps():
