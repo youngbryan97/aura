@@ -8,6 +8,7 @@ A request that wants anything else as well is left open.
 from __future__ import annotations
 
 import functools
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -90,7 +91,8 @@ def _given(text: str) -> list[_Given]:
         # "Sort New York, Rome ..." and "Sort fig, pear ...": what stands before the first and after the last may belong to the request.
         starts = [one.start(), *([one.start() + one[0].index(" ") + 1] if " " in one[0].split(",")[0] else [])]
         ends = [one.end(), *([one.start() + one[0].rindex(" ")] if " " in one[0].split(", ")[-1] else [])]
-        found.extend(_Given(*_taken_apart(text[start:end]), (start, end)) for start in starts for end in ends)
+        # The mark that ends the sentence is no part of its last word.
+        found.extend(_Given(*_taken_apart(text[start:end].rstrip(".") if not text[end:].strip() else text[start:end]), (start, end)) for start in starts for end in ends)
     return [one for one in found if one.items]
 
 
@@ -326,7 +328,10 @@ def _stated_order(text: str, match: re.Match[str]) -> Spelled | None:
     if (not 2 <= len(letters) <= 64 or len(set(letters)) != len(letters)
             or any(len(one) != 1 or not one.isalpha() for one in letters)):
         return None
-    question = match["question"].strip()
+    return _by_an_alphabet(text, match["question"].strip(), letters)
+
+
+def _by_an_alphabet(text: str, question: str, letters: Sequence[str]) -> Spelled | None:
     if any(c in question.rstrip("?! .") for c in ".;?!"):
         return None
     alphabet = {letter: rank for rank, letter in enumerate(letters)}
@@ -335,7 +340,7 @@ def _stated_order(text: str, match: re.Match[str]) -> Spelled | None:
     quotes = tuple(_QUOTED.finditer(question))
     if len(quotes) > 1 and all(
         re.fullmatch(r"\s*(?:,\s*(?:and\s+|or\s+)?|and\s+|or\s+)\s*", question[left.end():right.start()], re.I)
-        for left, right in zip(quotes, quotes[1:])
+        for left, right in itertools.pairwise(quotes)
     ):
         items = tuple(next(word for word in match.groups() if word is not None) for match in quotes)
         given_words.append(_Given(items, ", ", (quotes[0].start(), quotes[-1].end())))
@@ -349,10 +354,27 @@ def _stated_order(text: str, match: re.Match[str]) -> Spelled | None:
     return None
 
 
+def _by_an_alphabet_told(text: str) -> Spelled | None:
+    """What comes of the words by an alphabet the sentence before tells of."""
+    from core.cognition.an_alphabet_told import alphabet_told, what_is_asked_of_it
+    from core.language.action_authority import action_source
+
+    told, stop, question = text.strip().partition(". ")
+    if not stop or (letters := alphabet_told(told)) is None or not action_source(text).allows(0, len(text)) or (asked := what_is_asked_of_it(question.strip())) is None:
+        return None
+    came = _by_an_alphabet(text, asked[0], letters)
+    if came is None or asked[1] is None:
+        return came
+    (span, answer), = came.answers
+    return Spelled(((span, asked[1].join(answer.split(", " if ", " in answer else None))),), came.how)
+
+
 def asked_of_words(text: str) -> Spelled | None:
     """What is asked of the words ``text`` gives, where that is all it asks."""
     if len(text) <= 4096 and (stated := _STATED_ALPHABET.fullmatch(text.strip())):
         return _stated_order(text, stated)
+    if len(text) <= 4096 and "alphabet" in text.casefold() and (came := _by_an_alphabet_told(text)):
+        return came
     came = set()
     kept = None
     for given in _given(text):

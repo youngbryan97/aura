@@ -101,6 +101,8 @@ from core.cognition.settled_from_the_words import (
     GOT_TO,
     FILLING_IN,
     FREED,
+    GONE_OVER,
+    HELD_LONGEST,
     MARKED,
     PLANNED,
     AMOUNTS,
@@ -543,6 +545,18 @@ async def how_words_are_written(concern: Concern) -> Worked | None:
     return await _read_and_settled(SPELLED, concern)
 
 
+@a_way_she_can(GONE_OVER.producer, "goes over somebody's working step by step and names the first step that does not follow from the task and the steps before it",
+               available=lambda concern: bool(GONE_OVER.parts(concern.what)), exact_input=True)
+async def the_first_mistake(concern: Concern) -> Worked | None:
+    return await _read_and_settled(GONE_OVER, concern)
+
+
+@a_way_she_can(HELD_LONGEST.producer, "finds the longest meeting everybody can be at, from their diaries and what each allows or asks, and how many such there are",
+               available=lambda concern: bool(HELD_LONGEST.parts(concern.what)), exact_input=True)
+async def the_longest_they_all_have(concern: Concern) -> Worked | None:
+    return await _read_and_settled(HELD_LONGEST, concern)
+
+
 @a_way_she_can(PUT_RIGHT.producer, "puts a table right from what is told of how it was written down wrongly, and works out what is asked of it",
                available=lambda concern: bool(PUT_RIGHT.parts(concern.what)), exact_input=True)
 async def what_the_table_should_have_said(concern: Concern) -> Worked | None:
@@ -586,7 +600,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, PUT_RIGHT, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, HELD_LONGEST, PUT_RIGHT, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER, GOT_TO):
     _reads_words(_reader)
 

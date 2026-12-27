@@ -227,8 +227,9 @@ def _on_the_calendar(request: str) -> ReadThrough | None:
 
 def _of_free_time(request: str) -> ReadThrough | None:
     from core.cognition.when_it_is_free import asked_when_free
+    from core.cognition.when_they_can_all_meet import asked_when_all_can
 
-    return asked_when_free(request)
+    return asked_when_free(request) or asked_when_all_can(request)
 
 
 def _of_places_and_times(request: str) -> ReadThrough | None:
@@ -242,6 +243,18 @@ def _of_a_damaged_table(request: str) -> ReadThrough | None:
     from core.cognition.a_table_and_its_mistakes import asked_of_a_table_told_wrongly
 
     return asked_of_a_damaged_table(request) or asked_of_a_table_told_wrongly(request)
+
+
+def _of_the_longest_meeting(request: str) -> ReadThrough | None:
+    from core.cognition.the_longest_they_can_meet import asked_for_the_longest
+
+    return asked_for_the_longest(request)
+
+
+def _of_a_working(request: str) -> ReadThrough | None:
+    from core.cognition.a_working_gone_over import asked_for_the_mistake
+
+    return asked_for_the_mistake(request)
 
 
 def _of_a_drawing(request: str) -> ReadThrough | None:
@@ -624,9 +637,11 @@ SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
+GONE_OVER = _Whole("going over somebody's working", _of_a_working)
 CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
 PUT_RIGHT = _Whole("putting a table right that was written down wrongly", _of_a_damaged_table)
+HELD_LONGEST = _Whole("finding the longest time everybody has", _of_the_longest_meeting)
 PLANNED = _Whole("planning where to be and when", _of_places_and_times)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
