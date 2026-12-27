@@ -249,9 +249,16 @@ def _of_related_quantities(request: str) -> ReadThrough | None:
 
 
 def _of_event_order(request: str) -> ReadThrough | None:
+    from core.cognition.events_in_time import asked_what_came_first
     from core.cognition.stated_event_order import asked_of_event_order
 
-    return asked_of_event_order(request)
+    return asked_of_event_order(request) or asked_what_came_first(request)
+
+
+def _of_a_draw(request: str) -> ReadThrough | None:
+    from core.cognition.stated_samples import asked_about_sample
+
+    return asked_about_sample(request)
 
 
 def _of_words(request: str) -> ReadThrough | None:
@@ -310,7 +317,7 @@ def _the_question_alone(reader: Reader, before: str, asking: str, problem: Hasha
     from core.cognition.working_out_how import what_is_asked
 
     kept = asking
-    for words, at in reversed(what_is_asked(asking)):
+    for _, at in reversed(what_is_asked(asking)):
         if at and reader.reads(f"{before} {asking[:at]}".strip()) == problem:
             kept = asking[:at]
         else:
@@ -554,7 +561,8 @@ class _Counted:
         return () if told is None else tuple(self._part(request, told, at, {}) for at in range(len(told.asked)))
 
     def _part(self, request: str, told: Tallied, at: int, meanings: Mapping[str, str]) -> SettledPart:
-        from core.cognition.how_many_of_a_kind import come_to, one_of
+        from core.cognition.how_many_of_a_kind import come_to
+        from core.cognition.how_many_of_a_kind import one_of
 
         asked, problem = told.asked[at], told.problem()
         came, = come_to({**problem, "asked": [problem["asked"][at]]}, meanings)
@@ -588,6 +596,7 @@ SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
+CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)

@@ -1,0 +1,499 @@
+"""The words a question of numbers is made of, and what each says of a number: that it is prime, that 7 goes into it, how far it reaches.
+
+Her grammar says what part of speech a word is, and WordNet says which operation or which kind of number a noun names. What is written in
+TeX is read by its own grammar (``core/reasoning/mathematics_in_tex.py``).
+"""
+from __future__ import annotations
+
+import functools
+import re
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from core.reasoning.mathematics_in_tex import Written, read_tex
+from core.reasoning.numbers_described import OPERATIONS, all_of
+from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told
+from core.reasoning.tex_and_its_words import Named, NotReadError
+from core.utils.english_cardinals import read_spoken_integer
+
+__all__ = ["BOUNDS", "ORDINALS", "PLACE", "PLACES", "SAME_THING", "TESTS", "Condition", "LeftError", "State", "Way", "Word", "asks_for", "compared", "counted", "definitions", "divides", "end_of_two", "gone_on", "holds_where", "is_a_collection", "is_a_power", "is_power_of", "is_prime", "is_value", "kind_named", "member_of", "moved_to", "names_what_is_written", "not_so", "number_in", "operation_named", "tex_of", "verb_is", "which_end", "with_this", "words_of"]
+
+
+_MATH = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)|(?<!\\)\$((?:\\\$|[^$])+?)(?<!\\)\$|(\\begin\{(?:align|equation|gather)\*?\}.+?\\end\{(?:align|equation|gather)\*?\})", re.DOTALL)
+
+
+ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
+
+PLACES = {"unit": 0, "one": 0, "ten": 1, "hundred": 2, "thousand": 3}
+
+
+#: How the letters begin that stand for things a text describes and gives no letter to.
+PLACE = "n__"
+
+
+class LeftError(ValueError):
+    """Something in the question is not followed."""
+
+
+@dataclass(frozen=True, slots=True)
+class Word:
+    """A word as her grammar reads it: how it is written, its dictionary form, its part of speech, and the mathematics it stands for."""
+
+    text: str
+    lemma: str
+    tag: str
+    tex: str = ""
+    begins: bool = False
+
+    @property
+    def low(self) -> str:
+        return self.text.lower()
+
+
+@dataclass(frozen=True)
+class Condition:
+    """Something said to hold: relations between expressions, and tests of numbers put in for letters. ``whole`` where only a whole
+    number, and no less than ``low``, can pass them."""
+
+    relations: tuple[Any, ...] = ()
+    tests: tuple[tuple[frozenset[Any], Test], ...] = ()
+    whole: bool = False
+    low: Any | None = None
+
+    def __add__(self, other: Condition) -> Condition:
+        lows = [one for one in (self.low, other.low) if one is not None]
+        return Condition(self.relations + other.relations, self.tests + other.tests, self.whole or other.whole, max(lows) if lows else None)
+
+
+@dataclass(frozen=True)
+class State:
+    """What has been read so far."""
+
+    relations: tuple[Any, ...] = ()
+    tests: tuple[tuple[frozenset[Any], Test], ...] = ()
+    things: Mapping[Any, Things] = field(default_factory=dict)
+    functions: Mapping[str, Any] = field(default_factory=dict)
+    division: tuple[Any, Any] | None = None
+    spoken: tuple[tuple[str, tuple[Any, ...]], ...] = ()
+    asked: tuple[Any, ...] | None = None
+    form: tuple[str, Any] | None = None
+    #: The sequence spoken of: which kind it is, its first term, and what is added or multiplied by each time.
+    row: tuple[str, Any, Any] | None = None
+    #: The figures spoken of, the last named last, and the units their measures were told in.
+    figures: tuple[Any, ...] = ()
+    units: frozenset[str] = frozenset()
+    fresh: int = 0
+
+    def told(self) -> Told:
+        return Told(list(self.relations), dict(self.things), list(self.tests), dict(self.functions))
+
+    def holding(self, cond: Condition) -> State:
+        return replace(self, relations=self.relations + tuple(one for one in cond.relations if one not in self.relations), tests=self.tests + cond.tests)
+
+
+@dataclass(frozen=True)
+class _Operation:
+    """An operation still waiting for what it is of."""
+
+    name: str
+
+
+# ---- words
+
+# Algebra typed as it comes, with no marks round it: "3x - 7 = 11".
+_TERM = r"\(*\s*(?:\d+(?:\.\d+)?\s?[a-z]?|[a-z]\([^()\s]{1,12}\)|[a-z])(?:\^\d+)?\s*\)*"
+_TYPED = re.compile(rf"(?<![\w$.,'-]){_TERM}(?:\s*(?:[-+*/=^]|[<>]=?)\s*{_TERM})+(?![\w$'])")
+
+
+def _tex_spans(text: str) -> Iterator[tuple[int, int, str]]:
+    marked = False
+    for one in _MATH.finditer(text):
+        marked = True
+        yield one.start(), one.end(), next(group for group in one.groups() if group is not None)
+    if marked:
+        return
+    typed = [one for one in _TYPED.finditer(text) if re.search(r"[a-z]", one[0]) and one[0].count("(") == one[0].count(")") and not re.search(r"[a-z]{2}", one[0])]
+    letters = {letter for one in typed for letter in re.findall(r"[a-z]", one[0])} or set(re.findall(r"(?<!\d )(?<![\w'$.-])([xyznk])(?![\w'$-])", text))
+    if not letters:
+        return
+    # A letter standing alone is one of theirs when they are written in it.
+    alone = re.compile(rf"(?<![\w'$.-])\d*[{''.join(sorted(letters))}](?:\([^()\s]{{1,12}}\))?(?![\w'$-])")
+    spans = [(one.start(), one.end()) for one in typed]
+    spans += [(one.start(), one.end()) for one in alone.finditer(text) if not any(low <= one.start() < high for low, high in spans)]
+    for low, high in sorted(spans):
+        said = text[low:high]
+        yield low, low + len(said.rstrip()), said.strip().replace("*", " \\cdot ")
+
+
+def words_of(text: str) -> list[list[Word]]:
+    """The sentences of ``text`` as words, with each piece of mathematics standing as one of them."""
+    from core.language.english_grammar import parse
+
+    text = re.sub(r"\\\$\s*(\d)", r"\1", re.sub(r"\$\s*\\\$\s*([\d.,]+)\s*\$", r"\1 dollars", text))
+    stands: dict[str, str] = {}
+    out, last = [], 0
+    for low, high, tex in _tex_spans(text):
+        out.append(text[last:low])
+        plain = tex.strip()
+        after = text[high:high + 1]
+        if re.fullmatch(r"\d+", plain):
+            out.append(plain)
+        else:
+            tail = plain[-1] if plain[-1:] in (".", ",", ";", "?") else ""
+            name = "X" + "".join(chr(97 + int(one)) for one in f"{len(stands) + 1}")
+            stands[name] = plain
+            out.append(f" {name} {tail} " if low == last and last or after.isalpha() or tail else name)
+        last = high
+    out.append(text[last:])
+    whole = " ".join("".join(out).split())
+    # A word written large only because a sentence begins with it is read as it is written elsewhere.
+    whole = re.sub(r"(^|[.?!:]\s+)([A-Z])(?=[a-z]+\b)(?!\w*\b(?<=X)[a-z])", lambda one: one[0] if re.match(r"X[a-j]+\b", whole[one.start(2):]) else one[1] + one[2].lower(), whole)
+    read = parse(whole)
+    if read is None:
+        raise LeftError("no grammar")
+    sentences: list[list[Word]] = [[]]
+    begins = True
+    for one in read:
+        if not one.text.strip():
+            continue
+        if one.text in stands:
+            sentences[-1].append(Word(one.text, one.text, "MATH", stands[one.text], begins))
+        else:
+            sentences[-1].append(Word(one.text, one.lemma_.lower(), one.tag_, "", begins))
+        begins = False
+        if one.text in (".", "?", "!"):
+            sentences.append([])
+            begins = True
+    return [one for one in sentences if any(word.tag not in (".", ":", ",") for word in one)]
+
+
+# ---- what a word means in mathematics
+
+_OF_NUMBERS = ("number", "quantity", "statistic", "mathematical_relation", "mathematical_statement", "ratio", "mathematical_process", "set")
+
+
+@functools.lru_cache(maxsize=4096)
+def _senses(noun: str) -> frozenset[int]:
+    """The senses of a noun that are of numbers."""
+    from core.language.what_a_word_names import _nouns, is_a
+
+    nouns = _nouns()
+    return frozenset() if nouns is None else frozenset(one for one in nouns.senses(noun) if any(is_a(one, kind) for kind in _OF_NUMBERS))
+
+
+@functools.lru_cache(maxsize=4096)
+def operation_named(noun: str) -> str | None:
+    """Which operation a noun names: "greatest common factor" names what "greatest common divisor" does, as WordNet has them for one."""
+    name = noun.replace("_", " ")
+    names = OPERATIONS.keys() or OPERATIONS["sum"] and OPERATIONS.keys()
+    if name in names:
+        return name
+    mine = _senses(noun)
+    if not mine:
+        return None
+    for one in names:
+        if mine & _senses(one.replace(" ", "_")):
+            return one
+    # An average is what a mean is said to be.
+    return "mean" if any(noun in _defined_by(sense) for sense in _senses("mean")) or "mean" in noun.split("_") else None
+
+
+def _defined_by(sense: int) -> list[str]:
+    from core.language.what_a_word_names import _nouns
+
+    nouns = _nouns()
+    return [] if nouns is None else re.findall(r"[a-z]+", nouns.definition_at(sense).split(" of ")[0].lower())
+
+
+_KINDS = ("integer", "number", "prime", "digit", "multiple", "divisor", "power", "value", "solution", "square", "cube", "pair")
+
+
+@functools.lru_cache(maxsize=4096)
+def kind_named(noun: str) -> str | None:
+    if noun in _KINDS:
+        return noun
+    mine = _senses(noun)
+    for one in ("divisor", "solution", "integer", "prime", "multiple", "digit"):
+        if mine & _senses(one):
+            return one
+    return None
+
+
+@functools.lru_cache(maxsize=1024)
+def verb_is(verb: str, other: str) -> bool:
+    from core.language.what_a_word_names import _verbs
+
+    verbs = _verbs()
+    return verb == other or verbs is not None and bool(set(verbs.senses(verb)) & set(verbs.senses(other)))
+
+
+@functools.lru_cache(maxsize=1024)
+def asks_for(verb: str) -> bool:
+    """Whether a verb asks for something to be found out or said."""
+    from core.language.what_a_word_names import can_be_reckoning
+
+    return any(verb_is(verb, one) for one in ("find", "determine", "calculate", "evaluate", "state")) or bool(can_be_reckoning(verb)) and any(verb_is(verb, one) for one in ("name", "give"))
+
+
+@functools.lru_cache(maxsize=256)
+def which_end(word: str) -> int:
+    """1 for a word that asks for the greatest, -1 for one that asks for the least, 0 for another."""
+    from core.language.what_a_word_names import degree_of, opposites
+
+    if word in ("most", "maximum"):
+        return 1
+    if word in ("least", "minimum", "fewest"):
+        return -1
+    for base in degree_of(word) or ():
+        if base in ("large", "great", "big", "high"):
+            return 1
+        if (opposites(base) or frozenset()) & {"large", "great", "big", "high", "many"}:
+            return -1
+    return 0
+
+
+# ---- things that hold of a number
+
+def holds_where(expression: Any, test: Callable[[Any], bool]) -> Condition:
+    """That a test holds of what an expression comes to."""
+    def tried(known: dict[Any, Any]) -> bool:
+        value = expression.subs(known) if expression.free_symbols else expression
+        if value.free_symbols:
+            raise NoOneValueError("a letter that is left open")
+        return bool(test(value))
+    return Condition(tests=((frozenset(expression.free_symbols), tried),))
+
+
+def divides(by: Any, number: Any) -> Condition:
+    from core.reasoning.numbers_described import polynomials_divided
+
+    if by.free_symbols and number.free_symbols and not by.is_Symbol and (left := polynomials_divided(by, number)) is not None:
+        return Condition(tuple(left))
+    def tried(known: dict[Any, Any]) -> bool:
+        one, other = by.subs(known), number.subs(known)
+        if one.free_symbols or other.free_symbols:
+            raise NoOneValueError("a letter that is left open")
+        return bool(one != 0 and one.is_integer and (OPERATIONS["remainder"](other, abs(one)) == 0 if other.is_integer else False))
+    reach: tuple[Any, ...] = ()
+    if by.is_Symbol and number.is_Integer and number != 0:
+        import sympy as sp
+
+        reach = sp.Ge(by, -abs(number)), sp.Le(by, abs(number))  # nothing larger goes into it
+    return Condition(reach, ((frozenset(by.free_symbols | number.free_symbols), tried),), whole=bool(reach or number.is_Symbol and not by.free_symbols))
+
+
+def is_prime(value: Any) -> bool:
+    import sympy as sp
+
+    return bool(value.is_Integer and value > 1 and sp.isprime(int(value)))
+
+
+def is_a_power(value: Any, by: int) -> bool:
+    import sympy as sp
+
+    if not value.is_Integer or value < 0 and by % 2 == 0:
+        return False
+    root, exact = sp.integer_nthroot(abs(int(value)), by)
+    return bool(exact)
+
+
+#: What an adjective says of a number. Each is the engine's own test under its own name.
+TESTS: dict[str, Callable[[Any], bool]] = {
+    "even": lambda one: one.is_Integer and one % 2 == 0, "odd": lambda one: one.is_Integer and one % 2 == 1, "prime": is_prime,
+    "composite": lambda one: bool(one.is_Integer and one > 1 and not is_prime(one)), "whole": lambda one: bool(one.is_Integer), "integral": lambda one: bool(one.is_Integer),
+    "rational": lambda one: bool(one.is_rational), "real": lambda one: bool(one.is_real),
+}
+
+
+BOUNDS = {"positive": (1, None), "negative": (None, -1), "nonnegative": (0, None), "nonpositive": (None, 0), "natural": (1, None)}
+
+
+SAME_THING = frozenset({"possible", "distinct", "different", "such", "given", "following", "real", "total", "only", "quadratic", "above"})
+
+
+def with_this(things: Things, cond: Condition) -> Things:
+    """The same things with something said of the letter that stands for one of them."""
+    import sympy as sp
+
+    low = high = None
+    tests: list[Test] = [test for _, test in cond.tests]
+    for relation in cond.relations:
+        if isinstance(relation, (sp.Lt, sp.Le, sp.Gt, sp.Ge, sp.Eq)) and relation.free_symbols == {things.letter}:
+            try:
+                region = relation.as_set() if not isinstance(relation, sp.Eq) else sp.solveset(relation, things.letter, sp.S.Reals)
+                low = region.inf if region.inf.is_finite else low
+                high = region.sup if region.sup.is_finite else high
+            except (NotImplementedError, AttributeError, TypeError, ValueError):
+                pass
+        tests.append(lambda known, relation=relation: _settled_so(relation.subs(known)))
+    kept = things.also(*tests, low=low, high=high, said=things.said + cond.relations)
+    if cond.low is not None:
+        kept = kept.also(low=cond.low)
+    return replace(kept, whole=True) if cond.whole else kept
+
+
+def _settled_so(relation: Any) -> bool:
+    from core.reasoning.numbers_that_fit import _so
+
+    came = _so(relation)
+    if came is None:
+        raise NoOneValueError("a letter that is left open")
+    return came
+
+
+def member_of(value: Any, things: Things) -> Condition:
+    """That a value is one of the things described."""
+    if things.listed is not None:
+        return holds_where(value, lambda one: one in things.listed)
+    letters = frozenset(value.free_symbols)
+
+    def tried(known: dict[Any, Any]) -> bool:
+        one = value.subs(known)
+        if one.free_symbols:
+            raise NoOneValueError("a letter that is left open")
+        if things.whole and not one.is_integer or things.low is not None and one < things.low or things.high is not None and one > things.high:
+            return False
+        return all(test({**known, things.letter: one}) for test in things.tests)
+    return Condition(tests=((letters, tried),), whole=things.whole and value.is_Symbol, low=things.low if value.is_Symbol else None)
+
+
+# ---- the grammar
+
+Way = tuple[Any, int, State]
+
+
+# ---- helpers of the grammar
+
+def is_value(one: Any) -> bool:
+    import sympy as sp
+
+    return isinstance(one, (sp.Expr, sp.MatrixBase))
+
+
+@functools.lru_cache(maxsize=512)
+def tex_of(tex: str, functions: frozenset[str]) -> Written | None:
+    try:
+        found = read_tex(tex.rstrip(" .,;?"), functions=functions)
+    except NotReadError:
+        return None
+    if found.units or any(isinstance(one, Named) or one is ... for one in found.statements):
+        return None
+    return found
+
+
+def gone_on(found: Sequence[Any]) -> tuple[Any, ...] | None:
+    """Values set side by side, with those that "..." stands for put in where they go on evenly."""
+    if ... not in found:
+        return tuple(found) if all(map(is_value, found)) else None
+    at = found.index(...)
+    before, after = found[:at], found[at + 1:]
+    if at < 2 or not after or not all(one is not ... and is_value(one) and one.is_Integer for one in (*before, *after)):
+        return None
+    step = before[1] - before[0]
+    many = (after[-1] - before[0]) / step + 1 if step != 0 else 0
+    if not getattr(many, "is_Integer", False) or not len(before) + len(after) <= many <= 100_000:
+        return None
+    whole = tuple(before[0] + step * one for one in range(int(many)))
+    return whole if whole[:at] == tuple(before) and whole[-len(after):] == tuple(after) else None
+
+
+@functools.lru_cache(maxsize=1024)
+def is_a_collection(noun: str) -> bool:
+    from core.language.what_a_word_names import _nouns, is_a
+
+    nouns = _nouns()
+    return nouns is not None and any(is_a(one, kind) for one in nouns.senses(noun)[:3] for kind in ("collection", "list", "sequence"))
+
+
+@functools.lru_cache(maxsize=1024)
+def names_what_is_written(noun: str) -> bool:
+    """Whether a noun can name a piece of mathematics that stands after it: "the expression ...", "the number ..."."""
+    from core.language.what_a_word_names import _nouns, is_a
+
+    nouns = _nouns()
+    return nouns is not None and any(is_a(one, kind) for one in nouns.senses(noun)
+                                     for kind in ("mathematical_statement", "number", "mathematical_relation", "variable", "quantity", "mathematical_notation", "set"))
+
+
+def end_of_two(word: str) -> int:
+    from core.language.what_a_word_names import degree_of, opposites
+
+    if which_end(word):
+        return which_end(word)
+    for base in degree_of(word) or ():
+        if base in ("large", "great", "big"):
+            return 1
+        if (opposites(base) or frozenset()) & {"large", "great", "big"}:
+            return -1
+    return 0
+
+
+def number_in(words: Sequence[Word], at: int) -> tuple[int | None, int]:
+    word = words[at]
+    if word.text.isdigit():
+        return int(word.text), at + 1
+    many = read_spoken_integer(word.low) if word.tag == "CD" else None
+    return many, at + 1
+
+
+def is_power_of(one: Any, base: int) -> bool:
+    if not one.is_Integer or one < 1:
+        return False
+    number = int(one)
+    while number % base == 0:
+        number //= base
+    return number == 1
+
+
+def not_so(cond: Condition) -> Condition:
+    """That not all of what a condition says holds."""
+    import sympy as sp
+
+    from core.reasoning.numbers_that_fit import _so
+
+    if len(cond.relations) == 1 and not cond.tests and isinstance(cond.relations[0], (sp.Lt, sp.Le, sp.Gt, sp.Ge)):
+        one = cond.relations[0]
+        other = {sp.Lt: sp.Ge, sp.Le: sp.Gt, sp.Gt: sp.Le, sp.Ge: sp.Lt}[type(one)]
+        return Condition((other(one.lhs, one.rhs, evaluate=False),))
+
+    letters = frozenset().union(*(one.free_symbols for one in cond.relations), *(one for one, _ in cond.tests))
+
+    def tried(known: dict[Any, Any]) -> bool:
+        return not (all(_so(one.subs(known)) is True for one in cond.relations) and all(test(known) for _, test in cond.tests))
+    return Condition(tests=((letters, tried),))
+
+
+def moved_to(test: Test, old: Any, new: Any) -> Test:
+    return lambda known: test({**known, old: known[new]})
+
+
+def compared(size: int, sign: str, many: Any) -> bool:
+    return {"==": size == many, ">=": size >= many, "<=": size <= many, ">": size > many, "<": size < many}[sign]
+
+
+def counted(one: Any, things: Things, test: Callable[[int], bool]) -> Condition:
+    """How many of the things there are where the letters stand for numbers."""
+    def tried(known: dict[Any, Any]) -> bool:
+        value = one.subs(known)
+        if not value.is_Integer:
+            return False
+        bound = replace(things, high=abs(value) if things.high is None else things.high, low=things.low if things.low is not None else 1)
+        return bool(test(len(all_of(bound, known))))
+    return Condition(tests=((frozenset(one.free_symbols), tried),))
+
+
+def definitions(cond: Condition, known: Mapping[str, Any]) -> tuple[dict[str, Any], Condition]:
+    """Relations that define a function, apart from those that state something."""
+    import sympy as sp
+
+    functions, rest = {}, []
+    for one in cond.relations:
+        side = one.lhs
+        if isinstance(one, sp.Eq) and isinstance(side, sp.core.function.AppliedUndef) and all(each.is_Symbol for each in side.args) and len(set(side.args)) == len(side.args) \
+                and side.func.__name__ not in functions and side.func.__name__ not in known:
+            functions[side.func.__name__] = (side.args, one.rhs)
+        else:
+            rest.append(one)
+    return functions, Condition(tuple(rest), cond.tests)

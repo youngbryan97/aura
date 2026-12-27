@@ -100,6 +100,7 @@ from core.cognition.settled_from_the_words import (
     FILLING_IN,
     FREED,
     MARKED,
+    CHANCED,
     PUT_TOGETHER,
     RELATED_QUANTITIES,
     ROUTED,
@@ -236,6 +237,7 @@ async def _put_to(engine: str, form: type[BaseModel], concern: Concern) -> Worke
 
 _NATIVE_FORMS: dict[str, tuple[str, type[BaseModel]]] = {}
 _NATIVE_SURFACES: dict[str, Callable[[str], dict[str, Any] | None]] = {}
+_OF_A_WHOLE_FIELD: set[str] = set()
 _READ_WORDS: dict[str, ReadsWords] = {}
 
 
@@ -244,10 +246,11 @@ def native_problem_form(backend: str) -> tuple[str, type[BaseModel]] | None:
     return _NATIVE_FORMS.get(backend)
 
 
-def native_surface_readings(said: str) -> tuple[tuple[str, dict[str, Any]], ...]:
-    """Only a registered specialist may bind its own complete public input."""
+def native_surface_readings(said: str, *, of_a_whole_field: bool = False) -> tuple[tuple[str, dict[str, Any]], ...]:
+    """Only a registered specialist may bind its own complete public input. The ones that read any question of a whole field are asked by
+    themselves, by whoever has found that nothing made for the request takes it."""
     return tuple((backend, inputs) for backend, reader in _NATIVE_SURFACES.items()
-                 if (inputs := reader(said)) is not None)
+                 if (backend in _OF_A_WHOLE_FIELD) is of_a_whole_field and (inputs := reader(said)) is not None)
 
 
 def ways_that_read_words() -> tuple[ReadsWords, ...]:
@@ -301,11 +304,15 @@ def _changes_read(said: str) -> dict[str, Any] | None:
 
 def _counts_read(said: str) -> dict[str, Any] | None:
     """What ``said`` tells each one has, where it asks nothing but how many of a kind there are."""
-    from core.cognition.how_many_of_a_kind import what_each_has
+    from core.cognition.how_many_of_a_kind import come_to, what_each_has
     from core.cognition.settled_from_the_words import asks_nothing_else
 
     told = what_each_has(said)
-    return told.problem() if told is not None and asks_nothing_else(said, COUNTED.parts(said)) else None
+    if told is None or not asks_nothing_else(said, COUNTED.parts(said)):
+        return None
+    problem = told.problem()
+    come_to(problem)
+    return problem
 
 
 def _comparisons_read(said: str) -> dict[str, Any] | None:
@@ -316,12 +323,14 @@ def _comparisons_read(said: str) -> dict[str, Any] | None:
 
 def _exact_way(
     engine: str, form: type[BaseModel], name: str, purpose: str, *,
-    read_surface: Callable[[str], dict[str, Any] | None] | None = None,
+    read_surface: Callable[[str], dict[str, Any] | None] | None = None, of_a_whole_field: bool = False,
 ) -> Callable:
     _NATIVE_FORMS[engine] = name, form
+    if of_a_whole_field:
+        _OF_A_WHOLE_FIELD.add(engine)
     if read_surface is not None:
         _NATIVE_SURFACES[engine] = read_surface
-    return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine,
+    return a_way_she_can(name, purpose, exact_input=True, input_form=form, backend=engine, of_a_whole_field=of_a_whole_field,
                          available=lambda concern: _problem(engine, form, concern) is not None)
 
 
@@ -516,6 +525,12 @@ async def how_words_are_written(concern: Concern) -> Worked | None:
     return await _read_and_settled(SPELLED, concern)
 
 
+@a_way_she_can(CHANCED.producer, "counts every way of drawing some things from others at random, and in how many of them what is hoped for comes about",
+               available=lambda concern: bool(CHANCED.parts(concern.what)), exact_input=True)
+async def what_the_chance_is(concern: Concern) -> Worked | None:
+    return await _read_and_settled(CHANCED, concern)
+
+
 @a_way_she_can(ROUTED.producer, "finds and checks the fastest route from a supplied network of connections",
                available=lambda concern: bool(ROUTED.parts(concern.what)), exact_input=True)
 async def find_fastest_route(concern: Concern) -> Worked | None:
@@ -535,7 +550,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, RELATED_QUANTITIES,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER):
     _reads_words(_reader)
 
