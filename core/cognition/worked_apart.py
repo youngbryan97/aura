@@ -35,7 +35,11 @@ from core.cognition.finite_transition_answer import (
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 from core.cognition.predicate_reading import solve_predicate_question
 from core.cognition.whole_question_problem import replay_with_resident_reader, work_whole_question
-from core.cognition.finite_relational_problem import transfer_finite_relational_problem, work_finite_relational_problem
+from core.cognition.finite_relational_problem import (
+    transfer_finite_relational_problem,
+    work_finite_relational_induction,
+    work_finite_relational_problem,
+)
 
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
 
@@ -1710,6 +1714,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "whole question reasoning": work_whole_question,
     "finite relational question": work_finite_relational_problem,
     "finite relational transfer": transfer_finite_relational_problem,
+    "finite relational induction": work_finite_relational_induction,
     "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,

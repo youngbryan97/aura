@@ -1,7 +1,7 @@
 """Evaluate positive conjunctive queries over a finite, sourced relation."""
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -46,7 +46,7 @@ def _extend(atom: Atom, fact: Fact, bindings: dict[Variable, str]) -> dict[Varia
 
 def query(
     facts: Sequence[Fact], atoms: Sequence[Atom], outputs: tuple[Variable, ...], *,
-    max_probes: int = 30_000,
+    max_probes: int = 30_000, fixed: Mapping[Variable, str] | None = None,
 ) -> tuple[Witness, ...]:
     """Project all answers, keeping one supporting tuple of facts per answer.
 
@@ -54,19 +54,24 @@ def query(
     plan can change with the sizes of the relation buckets. Missing facts
     establish only absence from the supplied relation.
     """
-    if not 1 <= len(atoms) <= 12 or len(facts) > 512 or not 1 <= len(outputs) <= 8 or max_probes < 1:
+    if not 1 <= len(atoms) <= 128 or len(facts) > 512 or not 1 <= len(outputs) <= 8 or max_probes < 1:
         raise QueryLimit("The relational question is outside the bounded query.")
     variables = {term for atom in atoms for term in atom.terms if isinstance(term, Variable)}
-    if not set(outputs) <= variables:
-        raise ValueError("Every answer variable must occur in a relation.")
+    bound = dict(fixed or {})
+    if not set(outputs).union(bound) <= variables:
+        raise ValueError("Every answer and pinned variable must occur in a relation.")
     indexed: dict[tuple[str, int], list[Fact]] = defaultdict(list)
     for fact in facts:
         indexed[(fact.predicate, len(fact.values))].append(fact)
     buckets = [indexed[(atom.predicate, len(atom.terms))] for atom in atoms]
+    if bound:
+        buckets = [[fact for fact in bucket if _extend(atom, fact, bound) is not None]
+                   for atom, bucket in zip(atoms, buckets, strict=True)]
     order = sorted(range(len(atoms)), key=lambda index: len(buckets[index]))
     probes = 0
     found = {}
     chosen = {}
+    fully_pinned = set(outputs) <= bound.keys()
 
     def search(depth: int, bindings: dict[Variable, str]) -> None:
         nonlocal probes
@@ -83,8 +88,10 @@ def query(
             if extended is not None:
                 chosen[index] = fact
                 search(depth + 1, extended)
+                if fully_pinned and found:
+                    return
 
-    search(0, {})
+    search(0, bound)
     return tuple(found[values] for values in sorted(found))
 
 

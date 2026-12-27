@@ -6,8 +6,9 @@ from collections.abc import Mapping
 from math import factorial, prod
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from core.reasoning.relational_induction import PointedRelations, RelationalPattern, predict_fitting_queries
 from core.reasoning.relational_query import Atom, Fact, QueryLimit, Variable, query, verifies_witness
 
 Symbol = Annotated[str, Field(min_length=1, max_length=128)]
@@ -33,13 +34,49 @@ class RelationPattern(_Form):
 
 class FiniteRelationalProblem(_Form):
     facts: list[RelationRow] = Field(min_length=1, max_length=512)
-    constraints: list[RelationPattern] = Field(min_length=1, max_length=12)
+    constraints: list[RelationPattern] = Field(min_length=1, max_length=128)
     answers: list[Symbol] = Field(min_length=1, max_length=8)
 
 
 class FiniteRelationalTransfer(_Form):
     source: FiniteRelationalProblem
     target_facts: list[RelationRow] = Field(min_length=1, max_length=128)
+
+
+class RelationalExample(_Form):
+    facts: list[RelationRow] | None = Field(default=None, max_length=128, exclude_if=lambda value: value is None)
+    passage: str | None = Field(default=None, min_length=1, max_length=4096, exclude_if=lambda value: value is None)
+    focus: list[Symbol] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def one_inventory(self) -> RelationalExample:
+        if (self.facts is None) == (self.passage is None):
+            raise ValueError("An example needs either supplied facts or a complete passage.")
+        return self
+
+    def pointed_relations(self) -> PointedRelations:
+        if self.passage is None:
+            return PointedRelations(tuple(_facts(self.facts or [])), tuple(self.focus))
+        from core.cognition.stated_references import read_stated_relation_inventory
+
+        if (facts := read_stated_relation_inventory(self.passage)) is None:
+            raise ValueError("The full example passage could not be bound to asserted relationships.")
+        names = {value for row in facts for value in row.values}
+        focused = []
+        for term in self.focus:
+            name = " ".join(term.casefold().split())
+            if name not in names:
+                name = name.removeprefix("the ")
+            if name not in names:
+                raise ValueError("Each focus in a passage must name an observed participant.")
+            focused.append(name)
+        return PointedRelations(facts, tuple(focused))
+
+
+class FiniteRelationalInduction(_Form):
+    positives: list[RelationalExample] = Field(min_length=1, max_length=8)
+    negatives: list[RelationalExample] = Field(min_length=1, max_length=8)
+    target: RelationalExample
 
 
 def _facts(rows: list[RelationRow]) -> list[Fact]:
@@ -50,6 +87,49 @@ def _query(problem: FiniteRelationalProblem) -> tuple[list[Atom], tuple[Variable
     atoms = [Atom(pattern.relation, tuple(Variable(term.variable) if isinstance(term, QueryVariable) else term
                                          for term in pattern.terms)) for pattern in problem.constraints]
     return atoms, tuple(Variable(name) for name in problem.answers)
+
+
+def _pattern_record(pattern: RelationalPattern) -> dict[str, Any]:
+    return {
+        "answers": [variable.name for variable in pattern.outputs],
+        "constraints": [
+            {"relation": atom.predicate, "terms": [{"variable": term.name} for term in atom.terms]}
+            for atom in pattern.atoms
+        ],
+    }
+
+
+def work_finite_relational_induction(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    spec = FiniteRelationalInduction.model_validate({k: value for k, value in given.items() if k != "within_s"})
+    result = predict_fitting_queries(tuple(example.pointed_relations() for example in spec.positives),
+                                   tuple(example.pointed_relations() for example in spec.negatives),
+                                   spec.target.pointed_relations())
+    evidence = {
+        "status": "proved" if result.judgment in {"supported", "excluded"} else "unresolved",
+        "scope": "constant-free conjunctive queries on the supplied finite relations",
+        "judgment": result.judgment,
+    }
+    if result.basis is not None:
+        evidence["positive_pattern"] = _pattern_record(result.basis)
+    if result.with_target is not None:
+        evidence["target_included_pattern"] = _pattern_record(result.with_target)
+    if result.witness is not None:
+        source = "target" if result.negative_index is None else f"negative:{result.negative_index}"
+        example = spec.target if result.negative_index is None else spec.negatives[result.negative_index]
+        support = ({"spans": [list(fact.source) for fact in result.witness.facts]} if example.passage is not None
+                   else {"rows": [fact.source[0] for fact in result.witness.facts]})
+        evidence["correspondence"] = {"source": source, **support}
+    answer = {
+        "supported": "Every conjunctive rule that fits the examples includes the target.",
+        "excluded": "Every conjunctive rule that fits the examples excludes the target.",
+        "underdetermined": "Two conjunctive rules fit the examples and disagree about the target.",
+        "inconsistent": "No conjunctive rule of this form fits the examples.",
+        "bounded": "The search ended before settling what the examples imply.",
+    }[result.judgment]
+    return ", ".join(spec.target.focus), answer, (
+        "I checked the product of the positive examples, and when needed the product with the target included, "
+        "against the supplied facts."
+    ), evidence
 
 
 def work_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:

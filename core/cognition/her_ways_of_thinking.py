@@ -116,7 +116,7 @@ from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStra
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.transition_account import TransitionAccount, transition_account_source
 from core.cognition.whole_question_problem import WholeQuestionProblem, read_whole_question
-from core.cognition.finite_relational_problem import FiniteRelationalProblem, FiniteRelationalTransfer
+from core.cognition.finite_relational_problem import FiniteRelationalInduction, FiniteRelationalProblem, FiniteRelationalTransfer
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -545,6 +545,12 @@ async def matching_relations(concern: Concern) -> Worked | DeferredWork | None:
             "discovers complete relation correspondences and rechecks the transported question in the target")
 async def transferring_relations(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite relational transfer", FiniteRelationalTransfer, concern)
+
+
+@_exact_way("finite relational induction", FiniteRelationalInduction, "reasoning from labeled relation examples",
+            "checks whether conjunctive rules fitting the supplied facts agree about a new example")
+async def inducing_relations(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite relational induction", FiniteRelationalInduction, concern)
 
 
 @_exact_way("grid", takes.Grid, FILLING_IN.producer,

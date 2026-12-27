@@ -86,6 +86,21 @@ feasible assignment, and necessity needs a refutation for each way to violate
 the claim. Both are checked against the original inequalities. Contradictory
 premises and a search that produces no proof or witness stay unresolved.
 
+The same evaluator checks what labeled examples imply about an unseen case.
+Aura constructs the product of the positive fact inventories. It checks that
+the product excludes each negative, then checks the target. If necessary it
+adds the target as a hypothetical positive and checks whether any negative
+would have to come with it. When both readings fit, it returns the two rules
+that disagree. The result covers constant-free conjunctive queries over the
+supplied finite relations. It makes no claim about unstated relations or
+arbitrary English. Inputs can be structured fact rows or passages whose
+asserted relationships were fully bound. When the product is too large,
+Aura can use a checked correspondence to remove a redundant positive example.
+The resulting rule uses the same input format as the ordinary relational
+solver, which can apply it to another inventory. A verdict stays open if
+necessary search still exceeds its bound.
+[Ten Cate and Dalmau on product homomorphisms](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ICDT.2015.161)
+
 The isolated chat endpoint and pure readers have local regression coverage.
 The Ubuntu workflow runs the mathematical readers with the app closed.
 The signed app and the 410-question practice run still need verification on
