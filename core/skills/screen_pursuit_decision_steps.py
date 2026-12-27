@@ -359,6 +359,31 @@ def _carry_rules_from_a_world_like_it(
         )
 
 
+def what_she_cannot_foretell(available: Any, observation: Any) -> Any:
+    """The acts whose outcome here is not known yet, where what she plays waits for her and she has kept what came of each act
+    (core/skills/playing_what_waits.py); all of them where every one is known. LIVE 2026-12-27 she pressed one shape of a puzzle ten
+    times running, and it did each time what it had done the first."""
+    from core.agency.what_i_can_do_here import what_is_clicked
+    from core.skills.playing_what_waits import LEARNS_BESIDE
+
+    beside = LEARNS_BESIDE.get()
+    if beside is None:
+        return available
+    from .screen_pursuit_bearings import where_to_click
+
+    def known(name: str) -> bool:
+        clicked = what_is_clicked(name)
+        if not clicked:
+            return bool(beside.knows_what_comes_of(name.strip().lower()))
+        at = where_to_click(observation, clicked)
+        if at is None:
+            return False
+        left, top, wide, tall = observation.get("bounds") or (0.0, 0.0, *beside.seat.page_size)
+        return bool(beside.knows_what_comes_of("press", (left + at[0] * wide, top + at[1] * tall)))
+
+    return [one for one in available if not known(one.name)] or available
+
+
 def _borrow_from_the_world_it_is_most_like(
     *,
     knows: Any,
@@ -377,35 +402,58 @@ def _borrow_from_the_world_it_is_most_like(
     And when her own rule settles, the look in front of her then is kept as
     this world's shape, for the next world that might be like it.
     """
+    look = _worth_asking_by(knows=knows, laid_out=laid_out, like_it=like_it)
+    if look is not None:
+        _lend_what_was_found(_most_like_of_all_she_knows(look, like_it), knows=knows, like_it=like_it, world=world)
+
+
+def _borrow_beside_her_play(*, knows: Any, laid_out: Any, like_it: Any, world: Any) -> None:
+    """The same, with her play going on meanwhile: what it finds is lent at the first act after it is found.
+
+    LIVE 2026-12-27: she keeps thousands of worlds, and at a new game she stood still for a minute until each that could be the
+    closest had been lined up with it. What is lent this way is worth a fiftieth of a fresh start. Nothing waits for it.
+    """
+    import asyncio
+
+    asking = like_it.get("asking")
+    if asking is not None:
+        if not asking.done():
+            return
+        like_it["asking"] = None
+        _lend_what_was_found(asking.result(), knows=knows, like_it=like_it, world=world)
+    look = _worth_asking_by(knows=knows, laid_out=laid_out, like_it=like_it)
+    if look is not None:
+        like_it["asking"] = asyncio.ensure_future(asyncio.to_thread(_most_like_of_all_she_knows, look, like_it))
+
+
+def _worth_asking_by(*, knows: Any, laid_out: Any, like_it: Any) -> Any:
+    """The look to ask by, where it shows more than the last and her own rule is still unsettled; else None."""
     if laid_out is None or not laid_out.occupied() or knows.rules is None:
-        return
-    from core.agency.the_world_it_is_most_like import (
-        graph_to_memory,
-        lend_to,
-        lent,
-        most_like,
-        shape_of,
-        solved_worlds,
-    )
+        return None
+    from core.agency.the_world_it_is_most_like import graph_to_memory, shape_of
 
     look = shape_of(laid_out)
     if knows.rules.rule() is not None:
         if look.relations and not like_it.get("shape"):
             like_it["shape"] = graph_to_memory(look)
-        return
+        return None
     if like_it.get("lent") or like_it.get("carried"):
-        return
+        return None
     if len(look.relations) <= int(like_it.get("asked_at") or 0):
-        return
+        return None
     like_it["asked_at"] = len(look.relations)
+    return look
+
+
+def _most_like_of_all_she_knows(look: Any, like_it: Any) -> Any:
+    """The kept world shaped most like this look, with what is kept of it; None where none is."""
+    from core.agency.the_world_it_is_most_like import most_like, solved_worlds
     from core.runtime.what_she_learned import (
         kept_worlds,
         recall,
         says_nothing_of,
         when_each_was_written,
     )
-
-    from .screen_pursuit import logger
 
     if "solved" not in like_it:
         like_it["solved"] = {
@@ -419,15 +467,26 @@ def _borrow_from_the_world_it_is_most_like(
         {name: graph for name, (graph, _knew) in solved.items()},
         teaches={name: str(knew.get("_teaches") or "") for name, (_g, knew) in solved.items()},
     )
-    if likeness is None:
+    return None if likeness is None else (likeness, solved[likeness.world][1])
+
+
+def _lend_what_was_found(found: Any, *, knows: Any, like_it: Any, world: Any) -> None:
+    """What the closest world teaches, lent where her own rule is still unsettled."""
+    if found is None or knows.rules is None or knows.rules.rule() is not None:
         return
+    from core.agency.the_world_it_is_most_like import lend_to, lent
+    from core.runtime.what_she_learned import recall
+
+    from .screen_pursuit import logger
+
+    likeness, knew = found
     given = lent(recall(likeness.world), likeness)      # her own copy of that one: what is kept is not for changing
     if not lend_to(knows.rules, given, world):
         return
     like_it["lent"] = likeness.world
     # Said by what a person calls it, never by the name it is filed under: LIVE 2026-10-09 she read out
     # 'her-own-browser-https-archive-org-details-food-bash'.
-    called = str(solved[likeness.world][1].get("_called") or "") or _a_name_to_say(likeness.world)
+    called = str(knew.get("_called") or "") or _a_name_to_say(likeness.world)
     # Lent on any likeness that clears its control, at little trust, for her own moves to keep or overturn; and not
     # said. The measure cannot carry a claim made aloud: a lander scored 0.80 against a food fight (0.60 scrambled) and
     # one game of numbers 0.81 against another (0.56), so what it calls alike may be anything. LIVE 2026-10-11 she

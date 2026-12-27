@@ -288,7 +288,13 @@ def most_like(
         return None
     there = solved[world]
     rng = random.Random(f"{world}:{len(here.relations)}:{len(there.relations)}")
-    controls = [_shared(here, scrambled(there, rng))[0] for _ in range(copies)]
+    controls: list[float] = []
+    # A match has to stand above all but this many of the copies, so once more of them have come level there is nothing to find out.
+    may_reach = copies - math.ceil(CLEARS * copies)
+    for _ in range(copies):
+        controls.append(_shared(here, scrambled(there, rng))[0])
+        if sum(control >= score for control in controls) > may_reach:
+            return None
     likeness = Likeness(
         world=world,
         score=score,

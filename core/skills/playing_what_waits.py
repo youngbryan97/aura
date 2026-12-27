@@ -10,8 +10,10 @@ Which keys there are, how far along she is and whether it is lost are read from 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import logging
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -34,8 +36,12 @@ from core.skills.sovereign_browser_guide import words_of_the_page
 
 logger = logging.getLogger("Aura.PlayingWhatWaits")
 
-__all__ = ["HerSeat", "how_far_it_says", "played_as_it_waits"]
+__all__ = ["LEARNS_BESIDE", "NO_FURTHER", "HerSeat", "how_far_it_says", "played_as_it_waits", "sits_down_to"]
 
+#: Why she makes room for the rest of her: it still waits, and she has ended no stage of it for as long as her turn is.
+NO_FURTHER = "I get no further with it for now"
+#: Her play of a thing that waits while another part of her has the page, which learns from what that part does.
+LEARNS_BESIDE: contextvars.ContextVar[Any] = contextvars.ContextVar("a_play_that_learns_beside", default=None)
 #: How long she watches it stand still before she takes it to be waiting for her, in seconds.
 STANDS_STILL_S = 1.0
 #: How long she waits for something to be drawn where nothing is yet.
@@ -96,6 +102,7 @@ class HerSeat:
     #: How many pixels a square of the drawing is wide, by the finest that has been seen in it.
     wide: int = 0
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    page_size: tuple[float, float] = (0.0, 0.0)
     #: How long it took to answer each act that it answered, and how long each pause was between two changes of one act.
     answers: list[float] = field(default_factory=list)
     pauses: list[float] = field(default_factory=list)
@@ -110,7 +117,7 @@ class HerSeat:
         from core.perception.what_her_page_shows import the_page_size
         from core.skills.screen_pursuit_on_a_page import OnAPage, _pictures_of
 
-        wide, tall = await the_page_size(self.page)
+        wide, tall = self.page_size = await the_page_size(self.page)
         left, top, right, bottom = self.band
         self.box = left * wide, top * tall, (right - left) * wide, (bottom - top) * tall
         self._eyes, self._hand = await _pictures_of(self.page, self.band), OnAPage(page=self.page, name="her own browser")
@@ -231,19 +238,29 @@ async def played_as_it_waits(page: Any, band: tuple[float, float, float, float],
     """Play what the page draws where it waits for her; None where it does not, or where she found nothing she can do in it.
     ``begin_again`` begins the page's thing again where no key of its own does. For each stage she ends she has ``for_a_stage``
     seconds from then on, where that is more than what is left: she stops where she gets no further, and not where she does."""
-    seat = HerSeat(page, band)
-    await seat.sit()
+    play = await sits_down_to(page, band, begin_again, for_a_stage)
+    if play is None:
+        return None
     try:
-        drawn = await _stands_still(seat)
-        if drawn is None:
-            return None
-        play = _Play(seat, begin_again, for_a_stage=for_a_stage)
-        await play.opens(drawn)
-        logger.info("it waits for her: %s squares, keys %s, pointer %s", play.world.picture.shape, play.world.keys, play.world.presses)
         await play.on(ends_at)
         return play.came_to()
     finally:
+        await play.seat.leave()
+
+
+async def sits_down_to(page: Any, band: tuple[float, float, float, float], begin_again: Any, for_a_stage: float = 0.0) -> _Play | None:
+    """Her play of what the page draws, not begun yet; None where it does not stand still, or is not drawn on squares. Whoever asked
+    for it leaves its seat."""
+    seat = HerSeat(page, band)
+    await seat.sit()
+    drawn = await _stands_still(seat)
+    if drawn is None:
         await seat.leave()
+        return None
+    play = _Play(seat, begin_again, for_a_stage=for_a_stage)
+    await play.opens(drawn)
+    logger.info("it waits for her: %s squares, keys %s, pointer %s", play.world.picture.shape, play.world.keys, play.world.presses)
+    return play
 
 
 def _told(fault: Exception, where: str) -> None:
@@ -305,9 +322,13 @@ class _Play:
         if said is not None:
             self.stage, self.of = said
 
-    async def on(self, ends_at: float) -> None:
-        looked_again, ended = 0, len(self.stages)
+    async def on(self, ends_at: float, turn: float = 0.0) -> None:
+        """Plays on until it is over, or the time is. With a ``turn``, also until she has ended no stage for that many seconds."""
+        looked_again, ended, further, self.stopped = 0, len(self.stages), time.monotonic(), ""
         while time.monotonic() < ends_at:  # on the clock of whoever gave it that time
+            if turn and time.monotonic() - further >= turn:
+                self.stopped = NO_FURTHER
+                return
             act = await asyncio.to_thread(self.world.next)
             if looked_again < LOOKS_AGAIN and not await self._still_as_read():
                 looked_again += 1
@@ -331,7 +352,58 @@ class _Play:
             if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
                 return
             if len(self.stages) > ended:
-                ended, ends_at = len(self.stages), max(ends_at, time.monotonic() + self.for_a_stage)
+                ended, further = len(self.stages), time.monotonic()
+                ends_at = max(ends_at, further + self.for_a_stage)
+
+    async def looks_up(self) -> bool:
+        """What is drawn now, taken in where another part of her has had the page and it is not as she last saw it. False where it no
+        longer waits for her."""
+        seen = await self.seat.looks()
+        if seen is not None and np.array_equal(seen, self.drawn):
+            return True
+        drawn = await self.seat.at_rest(self.drawn, monotonic_time())
+        picture = None if drawn is None else self.seat.squares(drawn)
+        if drawn is None or picture is None:
+            self.stopped = "it no longer waits for me"
+            return False
+        self.before, was = None, self.stage
+        self.drawn, self.says = drawn, await self.seat.words()
+        self._how_far()
+        if self.stage > was:
+            self.stages.append(len(self.acts))
+        if picture.shape != self.world.picture.shape:
+            self._looks_closer(picture)
+        else:
+            await asyncio.to_thread(self.world.see, picture, self.stage)
+        return True
+
+    def _square(self, at: tuple[float, float]) -> tuple[int, int] | None:
+        """The square of the drawing at a place in the page's pixels; None beside it."""
+        (left, top, wide, tall), (rows, columns) = self.seat.box, self.world.picture.shape
+        square = math.floor((at[1] - top) / tall * rows), math.floor((at[0] - left) / wide * columns)
+        return square if 0 <= square[0] < rows and 0 <= square[1] < columns else None
+
+    def knows_what_comes_of(self, key: str, at: tuple[float, float] | None = None) -> bool:
+        """Whether that act has been done before on what is drawn now. What waits for her does the same again, so there is nothing
+        to find out by it. What only counts her acts is no part of it."""
+        square = None if at is None else self._square(at)
+        came, now = self.world.came, self.world.picture
+        if at is not None and square is None:
+            return False
+        same = self.world.counts if self.world.counts.shape == now.shape else np.zeros(now.shape, bool)
+        return any(act == Act(key, square) and (was := came[n][1]).shape == now.shape and bool(((was == now) | same).all())
+                   for n, (act, _picture, _stage, _over) in enumerate(came[1:]) if act is not None)
+
+    async def saw(self, key: str, at: tuple[float, float] | None, began: float) -> None:
+        """An act of another part of her, and what came of it, learned from as one of her own. ``at`` is where it was, in the page's pixels."""
+        square = None if at is None else self._square(at)
+        if at is not None and square is None:
+            await self.looks_up()  # beside the drawing: no act in it
+            return
+        drawn = await self.seat.at_rest(self.drawn, began)
+        self.acts.append({"key": key, "at": square, "why": "another part of me"})
+        self.before = None
+        await self._came_of(Act(key, square), drawn, begins_again=False)
 
     async def _keep(self) -> None:
         """What she knows is copied now and then, and what she does since is kept beside it."""
@@ -341,7 +413,7 @@ class _Play:
             self.before = _Kept(world, monotonic_time() - now, monotonic_time())
         self.before.stage = self.stage
 
-    async def _came_of(self, act: Act, drawn: np.ndarray | None) -> bool:
+    async def _came_of(self, act: Act, drawn: np.ndarray | None, begins_again: bool = True) -> bool:
         """What came of an act is read and learned from. False where the play ends with it."""
         from core.language.how_a_game_ended import declares_a_win, how_it_ended
 
@@ -368,7 +440,7 @@ class _Play:
             logger.info("stage %s of %s after %s acts", was, self.of, len(self.acts))
         if over:
             self.lost += 1
-            return await self._again()
+            return begins_again and await self._again()
         return True
 
     async def _still_as_read(self) -> bool:

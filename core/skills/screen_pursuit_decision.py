@@ -37,7 +37,9 @@ from .screen_pursuit_decision_reading import (  # noqa: F401  (re-exported: they
     the_pixels_show_a_grid,
 )
 from .screen_pursuit_decision_steps import (  # noqa: F401  (re-exported: they were defined here)
+    _borrow_beside_her_play,
     _borrow_from_the_world_it_is_most_like,
+    what_she_cannot_foretell,
     _carry_rules_from_a_world_like_it,
     _grade_how_soon_she_came_back,
     _hold_the_rule_to_its_prediction,
@@ -1132,6 +1134,7 @@ async def decide_the_next_move(
                 logger.info("%s", ruled_out)
 
         available = _decide_the_next_move_act_has_done(available, knows, laid_out, reaches, responds, stretch)
+        available = what_she_cannot_foretell(available, observation)
 
         # Has she been anywhere LIKE this before.
         #
@@ -1180,10 +1183,7 @@ async def decide_the_next_move(
             )
         # And, where nothing of its kind was there to carry, the world she
         # solved that is shaped most like this one.
-        # Every world she has kept may be read for it, so it is not done on the loop that everything else of hers runs on.
-        await asyncio.to_thread(
-            _borrow_from_the_world_it_is_most_like, knows=knows, laid_out=laid_out, like_it=like_it, world=world,
-        )
+        _borrow_beside_her_play(knows=knows, laid_out=laid_out, like_it=like_it, world=world)
 
         # Where each move would lead, when she has worked out how this
         # moves and there is anything to prefer one future over another by.

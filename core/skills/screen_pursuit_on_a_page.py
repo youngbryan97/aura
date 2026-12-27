@@ -37,6 +37,7 @@ from core.perception.recording_the_frames_and_inputs import (
 )
 from core.runtime.errors import record_degradation
 from core.runtime.page_gateway import get_page_gateway, page_script
+from core.runtime.wall_clock import monotonic_time
 from core.runtime.what_stops_it import current
 from core.verify import invariant
 
@@ -439,7 +440,8 @@ class OnAPage:
         context.check()
         from .screen_pursuit_as_it_happens import AS_IT_HAPPENS
 
-        reflexes = AS_IT_HAPPENS.get()
+        reflexes, beside = AS_IT_HAPPENS.get(), await _whoever_learns_beside()
+        began = monotonic_time()
         watching = self.watching
         window = watching.begin_act(name) if watching is not None else None
         delivered = False
@@ -464,6 +466,8 @@ class OnAPage:
             self._invalidate_cursor_samples()
             if window is not None:
                 watching.finish_act(window, delivered)
+        if beside is not None:
+            await beside.saw(name, None, began)
         return True
 
     async def press_many(self, keys: Sequence[str]) -> int:
@@ -509,6 +513,7 @@ class OnAPage:
                 self._invalidate_cursor_samples()
                 return False
             x, y = found
+        beside, began = await _whoever_learns_beside(), monotonic_time()
         watching = self.watching
         window = None
         delivered = False
@@ -545,6 +550,8 @@ class OnAPage:
             except (ValueError, TypeError, RuntimeError, OverflowError) as exc:
                 record_degradation('cursor_material_exploration', exc, action='forgetting history after completed input')
                 self._material_presses.entries = ()
+        if beside is not None:
+            await beside.saw("press", (left + x * wide, top + y * tall), began)
         return True
 
     #: The steps a carry is made in, and the pause between them: a page sees the pointer travel with the button down,
@@ -708,6 +715,15 @@ def it_was_answered(changed: bool | None, observation: dict[str, Any]) -> bool |
 
 
 #: The page a hand-over is playing on, for as long as it plays.
+async def _whoever_learns_beside() -> Any:
+    """Her play of a thing that waits, where another part of her has the page now: what is done to it teaches her there too
+    (core/skills/playing_what_waits.py). None where there is none, or where what is drawn does not stand still for her to read."""
+    from core.skills.playing_what_waits import LEARNS_BESIDE
+
+    beside = LEARNS_BESIDE.get()
+    return beside if beside is not None and await beside.looks_up() else None
+
+
 HER_OWN_PAGE: contextvars.ContextVar[OnAPage | None] = contextvars.ContextVar(
     "aura_her_own_page", default=None
 )

@@ -372,10 +372,8 @@ async def _on_the_drawing(browser: Any, goal: str, observation: Mapping[str, Any
         context.on("page", closing.opened)
     try:
         _PLAYED_HERE.add(_address(url))
-        waited = await _played_where_it_waits(page, band, goal, url)
-        if waited is not None:
-            return {**step, **waited}
-        played = await _played(page, band, goal, url, {**step, "runtime_contract": observation.get("runtime_contract") or {}})
+        step["runtime_contract"] = observation.get("runtime_contract") or {}
+        played = await _played_by_all_of_her(page, band, goal, url, step) or await _played(page, band, goal, url, step)
         if played.get("completed") or played.get("stopped_because"):
             _SHARE_BEGAN.pop(_address(url), None)
         return played
@@ -415,26 +413,70 @@ class _Closing:
             _tell("The game opened another tab of its own; I closed it and went back to the game.")
 
 
-async def _played_where_it_waits(page: Any, band: tuple[float, float, float, float], goal: str, url: str) -> dict[str, Any] | None:
-    """What stands still until she acts, played act by act; None where the page's thing goes by itself, or gave her nothing."""
-    from core.language.how_a_game_ended import asks_to_win
-    from core.skills.playing_what_waits import played_as_it_waits
+async def _played_by_all_of_her(page: Any, band: tuple[float, float, float, float], goal: str, url: str,
+                                step: dict[str, Any]) -> dict[str, Any] | None:
+    """What stands still until she acts, played by all of her that can play: act by act by what works a waiting world out, and by
+    everything that plays any other page, turn about. Whichever gets on in it keeps the page, and where it gets no further for a
+    round it makes room for the other. What either does, both have seen. None where the page's thing goes by itself, or gave her nothing.
 
-    if not asks_to_win(goal):
+    LIVE 2026-12-27 the wording of the request picked one of the two, and the other was never asked: told to win a puzzle, she
+    looked nothing up and remembered nothing; told to play it, she did not work it out.
+    """
+    import logging
+    import time
+
+    from core.language.how_a_game_ended import asks_to_win
+    from core.language.what_counts_as_done import terms_asked
+    from core.skills.playing_what_waits import LEARNS_BESIDE, NO_FURTHER, sits_down_to
+
+    if terms_asked(goal).made_once:
         return None
     asked = _how_many_asked(goal)
-    share = max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / asked)
+    share = max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / asked) if asks_to_win(goal) else _one_run_s()
     # Asked for one game, she goes on for as long as she gets on in it. Of several each has its share, and none takes from the next.
-    played: dict[str, Any] | None = await played_as_it_waits(
-        page, band, goal, _the_share_ends(url, share, share), lambda: _from_the_top(page, band), for_a_stage=share if asked == 1 else 0.0)
-    if played is not None:
+    for_a_stage = share if asked == 1 else 0.0
+    ends_at = _the_share_ends(url, share, share)
+    play = await sits_down_to(page, band, lambda: _from_the_top(page, band), for_a_stage)
+    if play is None:
+        return None
+    keep: dict[str, Any] = {}
+    others: dict[str, Any] = {}
+    try:
+        while time.monotonic() < ends_at:
+            acts, stages = len(play.acts), len(play.stages)
+            await play.on(ends_at, turn=ROUND_S)
+            if not play.seat.answered:
+                return None
+            if len(play.stages) > stages:
+                ends_at = max(ends_at, time.monotonic() + for_a_stage)
+            if play.ended or time.monotonic() >= ends_at:
+                break
+            logging.getLogger("Aura.PlayedByAllOfHer").info("%s stages in %s acts, and now %s: the rest of her has it", len(play.stages), len(play.acts), play.stopped)
+            stages, beside = len(play.stages), LEARNS_BESIDE.set(play)
+            try:
+                others = await _played(page, band, goal, url, step, until=min(ends_at, time.monotonic() + ROUND_S), keep=keep)
+            finally:
+                LEARNS_BESIDE.reset(beside)
+            if others.get("completed") or play.ended or not await play.looks_up():
+                break
+            if len(play.stages) > stages:
+                ends_at = max(ends_at, time.monotonic() + for_a_stage)
+            logging.getLogger("Aura.PlayedByAllOfHer").info("the rest of her came to %s stages; %s acts in all", len(play.stages), len(play.acts))
+            if len(play.acts) == acts:
+                break  # neither of them found anything to do in it
         _SHARE_BEGAN.pop(_address(url), None)
-    return played
+        came = play.came_to() or {}
+        if play.stopped == NO_FURTHER:
+            came["stopped_because"] = "its share of the time is up"
+        return {**step, **others, **came} if not others.get("completed") else {**step, **came, **others}
+    finally:
+        await play.seat.leave()
 
 
 async def _played(page: Any, band: tuple[float, float, float, float], goal: str, url: str,
-                  step: dict[str, Any]) -> dict[str, Any]:
-    """The runs of one game, until it is won, the time is up, or it cannot be gone on with."""
+                  step: dict[str, Any], until: float | None = None, keep: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The runs of one game, until it is won, the time is up, or it cannot be gone on with. Where it is one turn of several at
+    the same game it goes on ``until`` then, and ``keep`` is what the turns before it left her."""
     import time
 
     from core.agency.a_page_gone_blank import GONE_BLANK
@@ -464,9 +506,12 @@ async def _played(page: Any, band: tuple[float, float, float, float], goal: str,
     # be carried on until its end is reached, it has all of it.
     share = PLAY_UNTIL_WON_S if terms.until_the_end else max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / _how_many_asked(goal))
     deadline = _the_share_ends(url, share, share if until_won or limit > 1 else _one_run_s())
+    if until is not None:
+        deadline = until
     contract = step.get("runtime_contract") or {}
-    keep: dict[str, Any] = {"required_edges": contract.get("required_edges") or [], "all_of_it_ends": deadline,
-                            "edge_provenance": contract.get("provenance") or "", "stock": await _a_stocktaking(goal, page)}
+    keep = {} if keep is None else keep
+    keep |= {"required_edges": contract.get("required_edges") or [], "all_of_it_ends": deadline,
+             "edge_provenance": contract.get("provenance") or "", "stock": keep.get("stock") or await _a_stocktaking(goal, page)}
     keep['attempt_observation'] = AttemptObservation(time.time())
     runs: list[dict[str, Any]] = []
     moves: list[Any] = []
@@ -557,7 +602,7 @@ async def _played(page: Any, band: tuple[float, float, float, float], goal: str,
         # The round's own clock stops a little before the slice's end: a round that ran most of its slice ran out of it.
         # Looked at before a round with no end of its own is taken as the last: LIVE 2026-10-07 this came after that
         # break, could never be reached, and a game was left after four minutes with nothing said.
-        if (until_won and run["ended"] != "won" and not reflexes.over_because
+        if (until_won and until is None and run["ended"] != "won" and not reflexes.over_because
                 and monotonic_time() - started >= ROUND_S - 20.0 and monotonic_time() < deadline):
             # A game in turns that is taking hers is going on, whatever is gained in it: LIVE 2026-10-11 a draughts
             # game was begun again from the top in its fourth minute, she having made thirty moves in it.
@@ -601,7 +646,11 @@ async def _played(page: Any, band: tuple[float, float, float, float], goal: str,
                 result['stopped_because'] = 'the next attempt did not begin'
                 break
             band = next_band
-    if time.monotonic() >= deadline - RAN_OUT_WITHIN_S and not any(r["ended"] == "won" for r in runs) and not result.get("stopped_because"):
+    if until is not None:
+        # One turn of several: how it stands is said once they are all over.
+        if not any(r["ended"] == "won" for r in runs):
+            result["stopped_because"] = result.get("stopped_because") or "its turn is up"
+    elif time.monotonic() >= deadline - RAN_OUT_WITHIN_S and not any(r["ended"] == "won" for r in runs) and not result.get("stopped_because"):
         result["stopped_because"] = await _said_as_the_time_ran_out(page, band, terms, runs, moves, reflexes, keep)
     elif until_won and not any(r["ended"] == "won" for r in runs) and not result.get("stopped_because"):
         # Played to be won and stopped short of it, with no end said: an end is said, and the page is not begun again.
