@@ -428,6 +428,8 @@ class MadeOfAPart:
                 continue
             if box not in self.was_shown and not learned.made_alone:
                 continue
+            if learned.part(picture).shape != meant.shape:
+                continue
             if (learned.part(picture) == meant).all():
                 self.made.add((box, meant.tobytes()))
                 continue
@@ -450,7 +452,12 @@ class MadeOfAPart:
                 hidden[top:top + tall, left:left + wide] = True
             learned = self._learned[box] = _Learned(box, hidden)
         for number in range(learned.told, len(self.seen)):
-            learned.saw(*self.seen[number], in_this_stage=number >= self.earlier)
+            doing, before, after = self.seen[number]
+            if before.shape != counts.shape or after.shape != counts.shape:
+                # A stage of another size: nothing in it lies where it does here.
+                learned.told += 1
+                continue
+            learned.saw(doing, before, after, in_this_stage=number >= self.earlier)
         if not learned.holds and self.earlier and not learned.afresh:
             # It goes otherwise in this stage.
             learned = self._learned[box] = _Learned(box, learned.hidden, afresh=True, told=self.earlier)

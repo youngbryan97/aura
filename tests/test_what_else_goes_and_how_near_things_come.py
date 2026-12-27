@@ -79,6 +79,15 @@ def test_the_state_with_a_thing_nearest_to_its_own_outline_is_gone_on_from():
     assert near.nearest(states) == set() and near.going_by is None
 
 
+def test_one_that_has_been_moved_itself_marks_no_place_for_another_like_it():
+    """Two alike, one of which lay still most of the time and was moved in the end: neither is where the other is to go."""
+    near, other = HowNear(), _thing(["88", "8."])
+    seen = {bytes([number]): [(HERS, (2, 2 + number)), (other, (2, 12)), (POST, (9, 9))] for number in range(6)}
+    _saw(near, {**seen, bytes([6]): [(HERS, (2, 7)), (other, (2, 14)), (POST, (9, 9))]})
+    near.cost(9)
+    assert near.nearest(list(seen)) == set() and near.going_by is None
+
+
 def test_a_stage_that_ended_where_it_was_nearest_lets_that_reading_go_first():
     near, ring = HowNear(), _thing(["78", "7."])
     _saw(near, {bytes([number]): [(HERS, (2, 2 + number)), (ring, (2, 12)), (POST, (9, 9))] for number in range(6)})

@@ -18,7 +18,7 @@ logger = logging.getLogger("Aura.AWorldThatWaits")
 __all__ = ["LearnsWhatAKeyDoes"]
 
 #: The ideas that are for finding out what an act does. What they try is untried, so none of it was in vain.
-FINDS_OUT = frozenset({"_where_something_is_untried", "_press_what_is_new", "_find_out_what_makes_the_part"})
+FINDS_OUT = frozenset({"_where_something_is_untried", "_press_what_is_new", "_find_out_what_makes_the_part", "_try_each_key"})
 
 
 def _stayed_behind(whole: dict[Place, int], went: Together, after: np.ndarray) -> bool:
@@ -172,6 +172,7 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             self.this_go = 0 if new else self.this_go + 1
             if not self.plan:
                 self.in_vain_by[self.by] += self.this_go
+                self.goes_in_vain[self.by] += self.this_go > 0
                 self.this_go = 0
 
     def _as_they_were_before_they_came_out(self, picture: np.ndarray) -> None:

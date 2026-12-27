@@ -140,6 +140,9 @@ class HowNear:
         sizes = {outline: (max(down for down, _ in outline) + 1, max(across for _, across in outline) + 1) for outline in goes}
         found = []
         for kind, places in still.items():
+            if kind in goes.get(kind.outline, ()):
+                # It has lain elsewhere too, so it is one of those that are moved, and marks no place for another.
+                continue
             if len(kind.drawn) > 1 and kind.outline in goes:
                 found.append((("outline", kind), (frozenset(goes[kind.outline]), places, lies)))
             if (hollow := _hollow_of(kind)) is not None:

@@ -57,6 +57,7 @@ def test_a_press_that_lost_the_stage_comes_last_until_something_else_lies_there(
 
 def test_ideas_that_came_to_nothing_wait_until_as_much_has_been_spent_on_what_is_untried():
     world, idea = _looking_at(_tiles()), WorldThatWaits._press_what_is_new
+    world.goes_in_vain[idea.__name__] = 2
     world.in_vain_by[idea.__name__] = A_FEW - 1
     assert not world._has_had_its_share(idea)
     world.in_vain_by[idea.__name__] = A_FEW
@@ -67,6 +68,7 @@ def test_ideas_that_came_to_nothing_wait_until_as_much_has_been_spent_on_what_is
 
 def test_an_idea_that_has_cost_nothing_does_not_wait_for_those_that_have():
     world = _looking_at(_tiles())
+    world.goes_in_vain["_go_everywhere"] = 2
     world.in_vain_by["_go_everywhere"] = 10 * A_FEW
     assert world._has_had_its_share(WorldThatWaits._go_everywhere) and not world._has_had_its_share(WorldThatWaits._press_what_is_new)
 
@@ -74,9 +76,18 @@ def test_an_idea_that_has_cost_nothing_does_not_wait_for_those_that_have():
 def test_what_a_stage_has_ended_by_may_cost_her_a_few_more():
     world, idea = _looking_at(_tiles()), WorldThatWaits._press_what_is_new
     world.ended_by = [idea.__name__]
+    world.goes_in_vain[idea.__name__] = 2
     world.in_vain_by[idea.__name__] = A_FEW
     assert not world._has_had_its_share(idea)
     world.in_vain_by[idea.__name__] = A_FEW + 1
+    assert world._has_had_its_share(idea)
+
+
+def test_one_long_way_that_came_to_nothing_is_no_proof_against_an_idea():
+    world, idea = _looking_at(_tiles()), WorldThatWaits._go_everywhere
+    world.in_vain_by[idea.__name__], world.goes_in_vain[idea.__name__] = 10 * A_FEW, 1
+    assert not world._has_had_its_share(idea)
+    world.goes_in_vain[idea.__name__] = 2
     assert world._has_had_its_share(idea)
 
 

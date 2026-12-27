@@ -38,6 +38,11 @@ THING = 1000
 Held = tuple[Shape, Place] | None
 
 
+def _lies_at(there: np.ndarray, place: Place) -> bool:
+    """Whether it is drawn there. A thing partly covered, or partly off the picture, has squares that are not."""
+    return 0 <= place[0] < there.shape[0] and 0 <= place[1] < there.shape[1] and bool(there[place])
+
+
 @dataclass
 class Floor:
     """What stands still, for one shape going about on it. What each place would meet is read once. ``picture`` holds the
@@ -112,14 +117,14 @@ class Floor:
             down, across = np.nonzero(there)
             shut = {place for part in parts if not part.isdisjoint(met) for place in part} | met
             for place in kind.squares((top := int(down.min()), left := int(across.min()))):
-                if (place[0] - top, place[1] - left) not in shut and there[place]:
+                if (place[0] - top, place[1] - left) not in shut and _lies_at(there, place):
                     one[place] = 1
         against = self.rules.came_against.get(kind.colours)
         if not against or against >= kind.colours or kind in self.rules.deadly:
             return
         down, across = np.nonzero(there)
         for place, colour in kind.squares((int(down.min()), int(across.min()))).items():
-            if colour not in against and not self.rules.kept_out[colour] and there[place]:
+            if colour not in against and not self.rules.kept_out[colour] and _lies_at(there, place):
                 one[place] = 1
 
 

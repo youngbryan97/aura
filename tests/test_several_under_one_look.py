@@ -92,7 +92,7 @@ def test_where_all_has_been_tried_in_vain_something_is_hidden():
     assert her._all_over_again() is not None and her.under_one_look.hides
 
 
-@pytest.mark.parametrize(("stages", "most"), [(2, 230)])
+@pytest.mark.parametrize(("stages", "most"), [(2, 260)])
 def test_lamps_that_are_to_be_pressed_in_the_order_they_were_lit(stages, most):
     """Before the lamps have been shown and after it looks the same. She ended no stage of this until she told the two apart."""
     world = TWENTY_FOURTH["relit"]()

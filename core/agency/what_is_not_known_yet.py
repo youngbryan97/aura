@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Callable
+from math import ldexp
 
 import numpy as np
 
@@ -424,11 +425,15 @@ class FindsOut(TriesWhatIsNew):
         if beside is not None:
             self.why = "beside a thing she has not pressed beside"
             return Act("press", beside)
+        foretold: list[Place] = []
         # Where a press has done something before one where it has not, and there the one that has been silent the least.
         for patch in sorted(choices, key=lambda one: (0 if one.middle in self.answered_at else self.silent_at[one.middle], self.comes_next.how_far_off(state, one.middle))):
             if patch.kind in self.buttons.values():
                 continue
-            if self._answers(patch) and patch.middle not in here and not self.known.is_foretold(patch.middle, self.picture) and not self._is_foretold_of_the_part(patch.middle) and (patch.middle in self.answered_at or self.silent_at[patch.middle] < SEVERAL):
+            if self._answers(patch) and patch.middle not in here and (patch.middle in self.answered_at or self.silent_at[patch.middle] < SEVERAL):
+                if self.known.is_foretold(patch.middle, self.picture) or self._is_foretold_of_the_part(patch.middle):
+                    foretold.append(patch.middle)
+                    continue
                 self.why = "a thing that answers, not pressed as things stand"
                 return Act("press", patch.middle)
         did = self.pressed.get(A_CELL) or Counter()
@@ -439,6 +444,10 @@ class FindsOut(TriesWhatIsNew):
             if self._ends_may_tell(patch) and (end := next((end for end in self._ends_of(patch) if end not in here), None)) is not None:
                 self.why = "an end of something long"
                 return Act("press", end)
+        if foretold:
+            # What it draws is known. What the whole then comes to is not, and it is one act from here.
+            self.why = "a thing that answers as is known, not pressed as things stand"
+            return Act("press", foretold[0])
         return None
 
     def _next_to_one_that_answers(self, choices: list[Patch]) -> Patch | None:
@@ -497,14 +506,13 @@ class FindsOut(TriesWhatIsNew):
         likely = {state: left for state in self.open if (left := self._left_to_do(state)) is not None}
         if not likely:
             return None
-        # Begin where things lie or look most as they may be meant to, and by turns where it is the least far to go.
+        # Begin where things lie or look most as they may be meant to, and by turns where it is the least far to go. That they look so is a
+        # guess, and the stage is not begun again for it.
         wanted = self.near.nearest([state for state, (rank, _act) in likely.items() if rank <= 1])
         way, again = self._way_to(wanted, here) if wanted else None, False
-        if wanted and way is None and self.began != here:
-            way, again = self._way_to(wanted, self.began), True
         if way is None:
             self.near.going_by = None
-        most = 0.0
+        most = -1.0
         for best in sorted({rank for rank, _act in likely.values()}) if way is None else ():
             # What led to a state once need not lead there now. Of what can be come to, what promises the most that is new for what it costs.
             those = {state for state, (rank, _act) in likely.items() if rank == best}
@@ -529,9 +537,13 @@ class FindsOut(TriesWhatIsNew):
         return self._go_on()
 
     def _how_likely_new(self, rank: int) -> float:
-        """How often an act that likely has come to something new here, taking it that it would once and once would not."""
-        rank = min(rank, UNLIKELY)
-        return (self.new_of[rank] + 1) / (self.tries_of[rank] + 2)
+        """How often an act that likely has come to something new here. Before one is tried, it is taken that it would half as often as the one
+        that stands before it: that order is what is known of them till then."""
+        often = 1.0
+        for one in range(min(rank, UNLIKELY) + 1):
+            often = (self.new_of[one] + often) / (self.tries_of[one] + 2)
+        # The least likely are counted as one kind, and still have their order.
+        return ldexp(often, -max(rank - UNLIKELY, 0))
 
     def _to_where_it_is_untried(self, wanted: set[bytes]) -> Act | None:
         """The way from here to where she stood in one of those states, looking as she looks now, for the key that was not tried there:

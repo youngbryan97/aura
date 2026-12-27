@@ -73,7 +73,7 @@ def the_dark(before: np.ndarray, after: np.ndarray, steps: Iterable[Step], own: 
             was, then = _laid(np.where(largest, 1, 0), np.where(now, 1, 0), (-down, -across))
             looked, looks = _laid(before, after, (-down, -across))
             on = was == 1
-            if (lies != largest).sum() <= (_laid(largest, lies, (-down, -across))[1] != (was == 1)).sum():
+            if lies.any() and (lies != largest).sum() <= (_laid(largest, lies, (-down, -across))[1] != (was == 1)).sum():
                 # It lies more as it lay than a step on. What changed in it is no light that went.
                 continue
             if on.sum() < LIT * before.size or not (then[on] == 1).all():

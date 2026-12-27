@@ -57,6 +57,7 @@ class LearnsHowAStageEnds(LearnsWhatAKeyDoes):
         self.lost.clear()
         self.often_from.clear()
         self.in_vain_by.clear()
+        self.goes_in_vain.clear()
         self.went_to_try = self.this_go = 0
         self.goes_too.begin()
         self.led_to_fit.clear()

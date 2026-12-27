@@ -220,6 +220,8 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: By what she was going by: how many acts have come to nothing she had not had before her on this stage, how many
     #: acts it was that went to try what was untried, and how many of the present go have come to nothing new yet.
     in_vain_by: Counter[str] = field(default_factory=Counter)
+    #: And in how many goes at it.
+    goes_in_vain: Counter[str] = field(default_factory=Counter)
     this_go: int = 0
     near: HowNear = field(default_factory=HowNear)
     went_to_try: int = 0

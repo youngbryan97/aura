@@ -109,7 +109,9 @@ class WorldThatWaits(LeavesOneInHerPlace):
 
         Together they may cost her a few such acts, and after that no more than she has spent on trying what is untried: then those that
         have come to nothing here wait, and none she cannot be talked out of keeps her from finding out the rest. What a stage has ended by may
-        cost her a few by itself."""
+        cost her a few by itself. One long way that came to nothing is no proof against an idea: it waits only after a second."""
+        if self.goes_in_vain[look.__name__] < 2:
+            return False
         spent = self.in_vain_by[look.__name__]
         return spent > (A_FEW if look.__name__ in self.ended_by else 0) and sum(self.in_vain_by.values()) >= A_FEW + self.went_to_try
 
@@ -161,6 +163,7 @@ class WorldThatWaits(LeavesOneInHerPlace):
         if waits:
             # Nothing is left to try but what has had its share.
             self.in_vain_by.clear()
+            self.goes_in_vain.clear()
             return self._next()
         if again:
             # Nothing else is left. What she has done over and over may yet come out otherwise.
