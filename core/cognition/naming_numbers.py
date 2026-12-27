@@ -168,6 +168,11 @@ class Descriptions(SaidOfNumbers):
                         import sympy as sp
 
                         yield (sp.Max if end > 0 else sp.Min)(*values), at, state
+                        # A definite comparison over this collection has
+                        # consumed its head. Do not also invent an unbound
+                        # collection of numbers with the same head.
+                        if at == len(self.words):
+                            return
                     break
         if kind is None:
             return

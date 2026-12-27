@@ -23,6 +23,7 @@ from core.cognition.what_a_number_is_like import Likenesses
 from core.cognition.what_numbers_come_to import answer_of, the_pick
 from core.cognition.words_of_numbers import (
     Condition,
+    LeftError,
     State,
     Way,
     Word,
@@ -156,6 +157,23 @@ class _Reader(_Sayings):
         for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state), mine.of_a_row(0, state)):
             if at == last:
                 yield came
+        # Conjunctions may be inside an operand. Only split when both
+        # sides are independently complete requests, and retain both
+        # interpretations for the agreement check.
+        for i in range(1, last-1):
+            if mine.word(i).tag != "CC" or mine.word(i).low != "and":
+                continue
+            end = i - int(mine.word(i-1).text == ",")
+            for first, stop in _Reader(self.words[:end], self.functions)._asked(0, state):
+                if stop == end:
+                    for second, final in mine._asked(i+1, first):
+                        if final == last:
+                            yield second
+        if (state.asked and state.asked[0] == "value" and self.words[-1].text == "?"
+                and mine.said(0, "and")):
+            for value, stop, after in mine.value(1, state.next_question()):
+                if stop == last and is_value(value):
+                    yield replace(after, asked=("value", value))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         word = self.word(at)
@@ -217,7 +235,7 @@ class _Reader(_Sayings):
             yield from self._written_as(at, state)
             if any(one.lemma == "answer" for one in self.words[at:]):
                 return
-        for asked, then, now in self._request(at, state):
+        for asked, then, now in self._request(at, state.next_question()):
             came = replace(now, asked=asked)
             yield came, then
             if self.said(then, "in", "terms", "of") and asked[0] == "value":
@@ -262,8 +280,6 @@ class _Reader(_Sayings):
             _ = moved
 
     def _request(self, at: int, state: State) -> Iterator[Way]:
-        while self.word(at).tag == "RB" and self.word(at + 1).tag in ("VB", "RB", "NN", "NNP", "VBP"):
-            at += 1
         word = self.word(at)
         if self.said(at, "how", "many"):
             yield from self._how_many(at + 2, state)
@@ -438,6 +454,8 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
     functions = functions_named_in(text)
     states = [State()]
     for words in sentences:
+        lost = tuple(d for word in words if word.tag == "MATH" and (part := tex_of(word.tex, functions))
+                     for d in part.cancelled_divisors())
         found: list[State] = []
         for state in states:
             try:
@@ -446,9 +464,12 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
                 found.extend(itertools.islice(_Reader(words, functions).sentence(state), _WAYS + 1 - len(found)))
                 if len(found) > _WAYS:
                     return None
+            except LeftError:
+                return None
             except (NoOneValueError, TypeError, AttributeError, RecursionError):
                 continue
-        states = found
+        states = [replace(row, required_nonzero=tuple(dict.fromkeys((*row.required_nonzero, *lost))))
+                  for row in found] if lost else found
         if not states:
             return None
     states = [one for one in states if one.asked is not None]
@@ -457,18 +478,21 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
 
 def come_to(read: InNumbers) -> tuple[str, str] | None:
     """The answer every reading comes to and how it was found. None where they part, or where one of them comes to nothing."""
-    answers: set[str] = set()
+    answers: set[tuple[str, ...]] = set()
     for state in read.ways:
         try:
-            answer = answer_of(state, read.text)
+            answer = tuple(answer_of(part, read.text) for part in (*state.earlier, state))
         except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError, ZeroDivisionError, KeyError, IndexError, OverflowError, RecursionError) as why:
             logger.debug("one way of reading it comes to nothing: %s", why)
             return None
-        if not answer:
+        if not all(answer):
             return None
         answers.add(answer)
         if len(answers) > 1:
             return None
     if len(answers) != 1:
         return None
-    return next(iter(answers)), "Every word of the question was read, and what it asks for was worked out exactly."
+    outputs, = answers
+    if len(outputs) > 1:
+        return "\n".join(f"{i}. {s}" for i, s in enumerate(outputs, 1)), "The results are in question order."
+    return outputs[0], "Every word of the question was read, and what it asks for was worked out exactly."

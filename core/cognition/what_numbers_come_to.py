@@ -57,6 +57,11 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     assert state.asked is not None
     kind, what = state.asked[0], state.asked[1]
     told = state.told()
+    if state.required_nonzero:
+        from core.cognition.polynomial_domain import defined_on_every_solution
+
+        if not defined_on_every_solution(state.required_nonzero, state.relations):
+            raise NoOneValueError("a simplified divisor may have been zero")
     if len(state.units) > 1:
         raise NoOneValueError("more units than one")
     if state.figures and kind == "value" and (came := _of_a_figure(what, state)) is not None:

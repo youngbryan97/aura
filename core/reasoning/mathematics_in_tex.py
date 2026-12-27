@@ -50,6 +50,26 @@ class Written:
     base: int = 0
     units: list[str] = field(default_factory=list)
     listed: bool = False
+    denominators: list[Any] = field(default_factory=list)
+
+    def require_nonzero(self, divisor: Any) -> None:
+        if divisor == 0:
+            raise NotReadError("a division by nothing")
+        if getattr(divisor, "free_symbols", None) and divisor not in self.denominators:
+            if len(self.denominators) >= 16:
+                raise NotReadError("too many symbolic divisors")
+            self.denominators.append(divisor)
+
+    def cancelled_divisors(self) -> tuple[Any, ...]:
+        """Return domain restrictions that simplification may have erased."""
+        if not self.denominators:
+            return ()
+        import sympy as sp
+
+        visible = {term.base for statement in self.statements for term in sp.preorder_traversal(statement)
+                   if isinstance(term, sp.Pow) and term.exp.is_negative}
+        return tuple(d for d in self.denominators if any(f not in visible for f in sp.Mul.make_args(d)
+                                                        if f.free_symbols))
 
 
 class _Reader:
@@ -310,8 +330,7 @@ class _Reader:
             elif token in ("/", "\\div", ":"):
                 self.take()
                 other = self.power()
-                if other == 0:
-                    raise NotReadError("a division by nothing")
+                self.out.require_nonzero(other)
                 value = value / other
                 factors.append(1 / other)
                 cut.append((self.at, self.at))
@@ -379,6 +398,8 @@ class _Reader:
                 exponent = self.group()
                 if isinstance(value, tuple) or isinstance(exponent, tuple):
                     raise NotReadError("a power of a point")
+                if exponent.is_nonpositive and not getattr(value, "is_Matrix", False):
+                    self.out.require_nonzero(value)
                 value = value ** exponent if getattr(value, "is_Matrix", False) else _pow(value, exponent)
             elif token in ("\\degree",):
                 self.take()
@@ -411,8 +432,7 @@ class _Reader:
             return sp.floor(value) if token == "\\lfloor" else sp.ceiling(value)
         if token == "\\frac":
             above, below = self.group(), self.group()
-            if below == 0:
-                raise NotReadError("a division by nothing")
+            self.out.require_nonzero(below)
             return above / below
         if token == "\\sqrt":
             index = sp.Integer(2)

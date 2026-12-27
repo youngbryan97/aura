@@ -38,6 +38,17 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 complete mathematical turns
+
+The ordinary grammar keeps up to eight questions with their own output
+forms and the premises available when each was asked. Agreement compares
+every answer in order. A definite comparison can reuse an earlier
+collection. A divisor lost during symbolic simplification carries a
+separate proof obligation through the Floor polynomial compiler. The
+[turn tests](../tests/test_mathematical_turn.py) include dropped questions,
+an elliptical continuation, and division by zero after cancellation.
+This covers a subset of algebraic operations and conversational fragments.
+
 ### December 27 exact real witnesses
 
 Equations can force a rational answer even when every solution has

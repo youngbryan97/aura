@@ -1,0 +1,97 @@
+"""Follow the exact answer vector, including earlier questions and definedness."""
+from dataclasses import replace
+
+import pytest
+import sympy as sp
+
+from core.cognition.mathematics_asked import read_mathematics, work_out_mathematics
+from core.cognition.polynomial_domain import defined_on_every_solution
+from core.cognition.what_a_phrase_comes_to import InNumbers, asked_in_numbers, come_to, words_of
+from core.cognition.words_of_numbers import State
+
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
+
+def result(text):
+    read = asked_in_numbers(words_of(text), text)
+    answer = read and come_to(read)
+    return answer and answer[0]
+
+
+@pytest.mark.parametrize("text, outputs", [
+    ("Find $2+3$. Find $7+9$.", ["5", "16"]),
+    ("Let $x=4$. What is $x^2$? What is $x^3$?", ["16", "64"]),
+    ("What is $3+4$? And $11+9$?", ["7", "20"]),
+    ("Find $2+3$ and find $7+8$.", ["5", "15"]),
+    ("Let $x=5$. Find $x^2$. What is $x^3$? And $x+7$?", ["25", "125", "12"]),
+    ("The sum of two consecutive even integers is 46. What is the smaller number? "
+     "What is the larger number?", ["22", "24"]),
+    ("What is the greatest common divisor of 24 and 18? What is the product of 2 and 9?", ["6", "18"]),
+    ("Find $3/4$. Express your answer as a decimal. Find $3/4$.", ["0.75", r"\frac{3}{4}"]),
+])
+def test_every_question_in_order_with_its_own_output_type(text, outputs):
+    inputs = read_mathematics(text)
+    assert inputs
+    assert work_out_mathematics(inputs)[1].splitlines() == [f"{i}. {v}" for i, v in enumerate(outputs, 1)]
+
+
+@pytest.mark.parametrize("text", [
+    "If $x=0$, what is $x/x$?",
+    "If $x^2=4$, what is $(x-2)/(x-2)$?",
+    r"If $x=0$, what is $\frac{x^2}{x}$?",
+    r"If $x=0$, what is $x x^{-1}$?",
+    "If $x=0$, what is $x^0$?",
+    "What is $x/x$?",
+    "If $x=0$, what is $x/x$? What is $2+3$?",
+    "What is $2+3$? If $x=0$, what is $x/x$?",
+    "What is $m+n$? What is $6+7$?",
+    "Never compute $3+4$.",
+    "Approximately compute $3+4$.",
+    "Find $2+3$. Do not find $7+9$.",
+    "Find $2+3$ and send that to the printer.",
+    "What is $2+3$? And open my messages?",
+    "Find $2+3$. " * 9,
+])
+def test_undefined_or_unread_parts_cannot_leave_a_partial_answer(text):
+    assert result(text) is None
+
+
+def test_cancelled_denominators_are_checked_for_all_solutions():
+    assert result("If $x^2=2$, what is $x/x$?") == "1"
+    assert result("If $x=7$, what is $x^2/x$?") == "7"
+    a, b = sp.symbols("a b")
+    assert defined_on_every_solution((a, b), (sp.Eq(a*b, 6),))
+    assert not defined_on_every_solution((b,), (sp.Eq(a*b, 0),))
+    assert not defined_on_every_solution((b,), (sp.Eq(b, 5), sp.Eq(b, 6)))
+    assert not defined_on_every_solution((sp.sin(b),), (sp.Eq(b, 1),))
+
+
+def test_readings_must_agree_on_every_component_even_if_the_last_one_matches():
+    final = State(asked=("value", sp.Integer(9)))
+    earlier = State(asked=("value", sp.Integer(4)))
+    x = replace(final, earlier=(earlier,))
+    y = replace(final, earlier=(replace(earlier, asked=("value", sp.Integer(3))),))
+    assert come_to(InNumbers((x, y))) is None
+    assert come_to(InNumbers((x, final))) is None
+    assert come_to(InNumbers((x, x)))[0] == "1. 4\n2. 9"
+
+
+def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
+    words = [w for part in words_of("Xb is a door. Find $2+3$.") for w in part]
+    assert [w.tex for w in words if w.tag == "MATH"] == ["2+3"]
+    assert any(w.text == "Xb" and w.tag != "MATH" for w in words)
+
+
+@pytest.mark.asyncio
+async def test_the_chat_support_route_keeps_both_readings(monkeypatch):
+    from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_supporting_evidence as support
+
+    text = "Let $x=4$. What is $x^2$? What is $x^3$?"
+    monkeypatch.setattr(support, "time_for_supporting_read", lambda _: 60.0)
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="numbers", turn_id=turn.turn_id):
+        await support._keep_what_a_reader_of_the_field_works_out(text)
+        reply = support.complete_supported_reply(text)
+        assert "1. 16" in reply and "2. 64" in reply

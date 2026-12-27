@@ -85,6 +85,16 @@ class State:
     figures: tuple[Any, ...] = ()
     units: frozenset[str] = frozenset()
     fresh: int = 0
+    earlier: tuple[State, ...] = ()
+    required_nonzero: tuple[Any, ...] = ()
+
+    def next_question(self) -> State:
+        """Retain the earlier question with the facts and output form it had."""
+        if self.asked is None:
+            return self
+        if len(self.earlier) >= 7:
+            raise LeftError("too many requests in a single reading")
+        return replace(self, earlier=(*self.earlier, replace(self, earlier=())), asked=None, form=None)
 
     def told(self) -> Told:
         return Told(list(self.relations), dict(self.things), list(self.tests), dict(self.functions))
@@ -133,6 +143,7 @@ def words_of(text: str) -> list[list[Word]]:
 
     text = re.sub(r"\\\$\s*(\d)", r"\1", re.sub(r"\$\s*\\\$\s*([\d.,]+)\s*\$", r"\1 dollars", text))
     stands: dict[str, str] = {}
+    occupied = set(re.findall(r"X[a-j]+\b", text))
     out, last = [], 0
     for low, high, tex in _tex_spans(text):
         out.append(text[last:low])
@@ -143,6 +154,8 @@ def words_of(text: str) -> list[list[Word]]:
         else:
             tail = plain[-1] if plain[-1:] in (".", ",", ";", "?") else ""
             name = "X" + "".join(chr(97 + int(one)) for one in f"{len(stands) + 1}")
+            while name in occupied or name in stands:
+                name += "a"
             stands[name] = plain
             out.append(f" {name} {tail} " if low == last and last or after.isalpha() or tail else name)
         last = high
