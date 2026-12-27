@@ -64,6 +64,8 @@ def test_what_each_one_has_is_counted_by_kind(asked, answer):
     # What is grown and eaten is a thing, and so is the plant it grows on: an onion is a bulb, a plant and a vegetable at once.
     ("I have a yam, two onions, a carrot and a lamp. How many vegetables do I have?", "You have 4 vegetables."),
     ("I have a chicken, an onion and a pig. How many animals do I have?", "You have 2 animals."),
+    ("Ola bought two apples, a chair and five pears. How many pieces of fruit did she buy?", "Ola has 7 pieces of fruit."),
+    ("I packed two shirts, a novel, a map and a jacket. How many items of clothing did I pack?", "You have 3 items of clothing."),
     ("I have three apple cores and a pear. How many fruits do I have?", "You have 1 fruit."),
     # A head of lettuce is one lettuce. It is no head of cattle, and an apple's core is no apple.
     ("I have a head of broccoli, two lettuce heads and three stalks of celery. How many vegetables do I have?", "You have 6 vegetables."),

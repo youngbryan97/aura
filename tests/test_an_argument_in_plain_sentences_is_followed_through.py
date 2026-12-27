@@ -150,6 +150,7 @@ def test_what_follows_is_worked_out(text, came_to):
     "The door was open. Ben closed the door. Is the door open?",
     "The light was off. Mia pressed the switch. Was the light off?",
     "Birds fly. Penguins are birds. Do penguins fly?",
+    "Birds can fly. Penguins are birds. Can penguins fly?",
     "Most cats are friendly. Tom is a cat. Is Tom friendly?",
     "Mia is a nurse. All nurses are kind. She left the hospital. Is Mia kind?",
     "Somebody who is late pays a fine. Mia is late. Does Mia pay a fine?",

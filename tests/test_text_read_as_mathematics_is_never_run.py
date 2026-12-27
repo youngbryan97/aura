@@ -110,14 +110,19 @@ def test_equations_are_solved_and_expressions_made_simple():
 def test_no_part_of_her_reads_text_by_running_it_as_mathematics():
     """SymPy's own readers of text evaluate it. What reads mathematics here is read_as_mathematics."""
     import ast
+    from unicodedata import normalize
 
-    root, found = Path(__file__).resolve().parents[1], []
+    root, found, forbidden = Path(__file__).resolve().parents[1], [], {"sympify", "parse_expr", "nsimplify"}
     for folder in ("core", "interface", "skills"):
         for path in (root / folder).rglob("*.py"):
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = path.read_text(encoding="utf-8")
+            # Python takes a name in the letters it normalizes to, so a file that holds none of them so written calls none.
+            if not any(name in (text if text.isascii() else normalize("NFKC", text)) for name in forbidden):
+                continue
+            for node in ast.walk(ast.parse(text)):
                 name = getattr(node, "func", None)
                 called = getattr(name, "attr", getattr(name, "id", "")) if isinstance(node, ast.Call) else ""
-                if called in {"sympify", "parse_expr", "nsimplify"}:
+                if called in forbidden:
                     found.append(f"{path.relative_to(root)}:{node.lineno}")
     assert found == []
 

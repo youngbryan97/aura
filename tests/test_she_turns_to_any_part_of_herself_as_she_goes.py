@@ -30,6 +30,11 @@ def _way(name: str, what_for: str, found=None, takes_s: float = 0.0, in_tasks=No
     return AWay(name, what_for, invoke, frozenset(in_tasks) if in_tasks else None)
 
 
+#: Of so many directions no two drawn at random are near each other. Among 32, whether the nearest way cleared the bar hung on how many
+#: ways she had that day.
+DIRECTIONS = 256
+
+
 @pytest.fixture
 def no_skills(monkeypatch):
     from core.container import ServiceContainer
@@ -44,7 +49,7 @@ def meaning(monkeypatch):
 
     def vectors(texts):
         rng = np.random.default_rng(len(texts))
-        return [placed.get(t, rng.standard_normal(32)) for t in texts]
+        return [placed.get(t, rng.standard_normal(DIRECTIONS)) for t in texts]
 
     monkeypatch.setattr("core.cognition.evidence_relevance.vectors_if_ready", vectors)
     return placed
@@ -67,7 +72,7 @@ def _ways_for_meaning(placed, concern_text: str, near: str, n: int = 60) -> tupl
     rng = np.random.default_rng(3)
     ways = [_way(f"way {i}", f"what way {i} is for") for i in range(n)]
     for way in ways:
-        placed[way.what_for] = rng.standard_normal(32)
+        placed[way.what_for] = rng.standard_normal(DIRECTIONS)
     placed[concern_text] = placed[next(w.what_for for w in ways if w.name == near)] + 0.01
     return tuple(ways)
 
@@ -103,8 +108,8 @@ def test_where_nothing_stands_out_she_goes_on_as_she_is_and_her_model_is_not_ask
     rng = np.random.default_rng(9)
     offered = tuple(_way(f"way {i}", f"for {i}") for i in range(60))
     for way in offered:
-        meaning[way.what_for] = rng.standard_normal(32)
-    meaning[concern.what] = rng.standard_normal(32)
+        meaning[way.what_for] = rng.standard_normal(DIRECTIONS)
+    meaning[concern.what] = rng.standard_normal(DIRECTIONS)
     way, _heard = asyncio.run(considered(concern, offered))
     assert way is None and her_model == []
 
