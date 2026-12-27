@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from core.language.measured_speech import measured_speech
 from core.language.quantity_relations import require_point_observations
 from core.learning.measurement_words import measurement_text
-from core.learning.prose_observations import valid_label
+from core.learning.prose_observations import read_named_values, valid_label
 from core.learning.repeated_observations import PassageReading
 
 _SLOT = re.compile(r"\bhow\s+(?:many|much)\b|(?<!\S)[+-]?[0-9]{1,10}(?!\S)", re.I)
@@ -31,6 +31,17 @@ class Role:
 
     def name(self) -> str:
         return " ".join(part for part in (self.context, self.before, "□", self.after) if part)
+
+    def identity(self) -> tuple[str, ...]:
+        """Count an assignment once, even when its article, case or copula changes."""
+        if not self.after:
+            try:
+                label, = read_named_values(self.before + " 0")
+            except ValueError:
+                pass
+            else:
+                return self.context, label
+        return self.context, self.before.casefold(), self.after.casefold()
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +151,10 @@ def has_explicit_measurements(text: str, passage: PassageReading) -> bool:
         except ValueError:
             continue
         for item in quantities:
-            if item.role in roles:
+            identity = item.role.identity()
+            if identity in roles:
                 raise ValueError("A repeated frame assigns multiple values to one measurement.")
-            roles.add(item.role)
+            roles.add(identity)
             directed |= bool(item.role.context)
     return directed and passage.sentences_per_case == 1
 
@@ -315,7 +327,7 @@ def align_measurements(
     if following is not None and len(later := _sentence(text, following)) > len(first):
         first = later
     roles = tuple(item.role for item in first)
-    if not 2 <= len(roles) <= max_inputs + 1 or len(set(roles)) != len(roles):
+    if not 2 <= len(roles) <= max_inputs + 1 or len({role.identity() for role in roles}) != len(roles):
         raise ValueError("Each field needs a distinct, bounded role.")
     if min_observations < 4 and (sum(not role.context for role in roles) != 1
                                  or not all(valid_label(role.after) for role in roles)):

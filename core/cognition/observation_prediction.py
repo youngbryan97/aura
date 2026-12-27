@@ -144,7 +144,9 @@ def _transfer_roles(text: str, passage: PassageReading) -> tuple[tuple[str, ...]
         # Preserve named measurements even when other sentences in the
         # same passage describe unnamed quantities.
         columns = []
-        for sentence in re.split(r"\.|\s+and\s+", frame, flags=re.I):
+        # Read one conjunct at a time. A duplicate in a compound assignment
+        # must survive as a collision, never as two anonymous columns.
+        for sentence in re.split(r"[.,;]\s*(?:and\s+)?|\s+and\s+", frame, flags=re.I):
             try:
                 columns.extend(read_named_values(sentence))
             except ValueError:

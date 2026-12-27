@@ -26,6 +26,23 @@ DIFFERENCE = (
 )
 
 
+@pytest.mark.parametrize("alternate", ["the radius is", "Radius is", "THE Radius was", "radius was"])
+@pytest.mark.parametrize("join", [", ", "; ", " and ", ". "])
+def test_a_weaker_column_reader_cannot_rescue_two_assignments_to_one_role(alternate, join):
+    rows = [f"radius is {i}{join}{alternate} {2*i}" for i in (1, 2, 4, 5, 7, 11)]
+    text = ". ".join([*rows, f"radius is 10{join}{alternate} how many?"])
+    assert not read_observation_prediction(text)
+    assert predict_from_observations({"text": text})[3]["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("denial", ["cannot", "can not", "can't", "can’t", "could not"])
+def test_a_repeated_denial_is_not_a_measurement_even_with_a_short_question(denial):
+    rows = [f"Given {i} reels, I {denial} get {2*i} clips" for i in (2, 4, 5, 7, 11, 14)]
+    text = ". ".join([*rows, "10 reels. How many clips?"])
+    assert not read_observation_prediction(text)
+    assert predict_from_observations({"text": text})[3]["status"] == "unresolved"
+
+
 def test_unseen_roles_are_inferred_before_the_program_is_chosen():
     for text, result in ((REQUEST, 72), (DIFFERENCE, -13)):
         given = {"text": "  " + text + "   "}

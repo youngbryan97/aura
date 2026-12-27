@@ -26,7 +26,7 @@ _APPROXIMATE = re.compile(
 )
 _TAIL = re.compile(r"\b(?:or (?:more|less|fewer|so|above|below)|at (?:least|most)|give or take)\b")
 _UNASSERTED = re.compile(
-    r"\b(?:never|not|neither|nor|without|no|might|maybe|possibly|probably|suppose|unless)\b|n['’]t\b"
+    r"\b(?:never|not|cannot|neither|nor|without|no|might|maybe|possibly|probably|suppose|unless)\b|n['’]t\b"
 )
 _MODAL = re.compile(r"\b(?:may|could|would|should|can)\b")
 _NOUN_CONTEXT = re.compile(r"\b(?:a|the|each|every|per|one|\d+) $")
