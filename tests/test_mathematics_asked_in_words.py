@@ -126,12 +126,14 @@ def test_a_reader_of_the_whole_field_takes_no_request_from_her_other_routes():
     # What somebody else is said to have asked is not asked of her.
     ('Her note says "What is the greatest common divisor of 36 and 60?"', ""),
 ])
-async def test_in_a_turn_only_what_it_finishes_is_kept(asked, reply):
+async def test_in_a_turn_only_what_it_finishes_is_kept(monkeypatch, asked, reply):
     from core.conversation.supporting_evidence import has_supporting_reply_evidence
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from interface.routes import chat_supporting_evidence as support
 
+    # What is kept is asked here, not how fast this machine is while other tests run on it.
+    monkeypatch.setattr(support, "time_for_supporting_read", lambda _most: 60.0)
     turn = TurnOutcome(origin="user_chat")
     with bind_turn(turn), bind_turn_evidence_custody(session_id="s", turn_id=turn.turn_id):
         await support._keep_what_a_reader_of_the_field_works_out(asked)
