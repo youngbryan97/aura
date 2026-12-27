@@ -5,6 +5,7 @@ from .sovereign_browser_rounds import (  # noqa: F401  (re-exported: they were d
 import asyncio
 import hashlib
 import logging
+import os
 import random
 import re
 import time
@@ -448,6 +449,15 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
 
     def _pick_browser_type(self, preference: str = "auto") -> str:
         return preference if preference in self._browser_types else "chromium"
+
+    @staticmethod
+    def _in_a_window(mode: str) -> bool:
+        """A pursuit is worked in a window, where it can be watched and stopped. A runtime started without a screen of its own opens none.
+
+        LIVE 2026-12-27: a copy started that way opened one over a person's work. What they typed went into the game she was
+        playing and took its page away, and they could not type where they meant to.
+        """
+        return mode == "pursue" and os.environ.get("AURA_HEADLESS") != "1"
 
     async def _create_browser(
         self, preference: str = "auto", *, visible: bool = False
@@ -1038,7 +1048,7 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
             # 1. Try High-Fidelity Playwright (Phantom)
             try:
                 browser = await self._create_browser(
-                    params.browser_type, visible=(params.mode == "pursue")
+                    params.browser_type, visible=self._in_a_window(params.mode)
                 )
 
                 if params.mode == "search":

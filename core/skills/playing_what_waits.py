@@ -171,7 +171,8 @@ class HerSeat:
                     steps.append(now - changed)
                 else:
                     self.answers.append(now - began)
-                last, changed, share = seen, now, max(share, float((seen != before).any(-1).mean()))
+                # A look that is of another size came another way, by a picture of the window where the drawing cannot be read: all of it is new.
+                last, changed, share = seen, now, max(share, float((seen != before).any(-1).mean()) if seen.shape == before.shape else 1.0)
                 rests = self._whole_rest(steps)
                 if self.watched >= self.to_watch and share <= self.largest:
                     # One look takes as long as it takes: on a busy computer a moment has to hold a few of them all the same.

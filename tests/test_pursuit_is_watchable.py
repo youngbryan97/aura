@@ -13,17 +13,28 @@ import inspect
 from core.skills.sovereign_browser import SovereignBrowserSkill
 
 
-def test_a_pursuit_opens_a_window_and_a_search_does_not():
+def test_a_pursuit_opens_a_window_and_a_search_does_not(monkeypatch):
     """Momentary reads stay out of the way; work the owner asked for is seen."""
-    source = inspect.getsource(SovereignBrowserSkill)
-    assert 'visible=(params.mode == "pursue")' in source, (
+    monkeypatch.delenv("AURA_HEADLESS", raising=False)
+    assert SovereignBrowserSkill._in_a_window("pursue"), (
         "pursue must open a visible browser: a long task nobody can see is a "
         "long task nobody can stop"
     )
+    assert not SovereignBrowserSkill._in_a_window("search")
+    assert "visible=self._in_a_window(params.mode)" in inspect.getsource(SovereignBrowserSkill._execute_browser)
     signature = inspect.signature(SovereignBrowserSkill._create_browser)
     assert signature.parameters["visible"].default is False, (
         "search and browse must stay headless"
     )
+
+
+def test_a_runtime_without_a_screen_opens_no_window(monkeypatch):
+    """Its window would come up over somebody's work and take what they type."""
+    monkeypatch.setenv("AURA_HEADLESS", "1")
+    assert not SovereignBrowserSkill._in_a_window("pursue")
+    # The desktop app says it has one.
+    monkeypatch.setenv("AURA_HEADLESS", "0")
+    assert SovereignBrowserSkill._in_a_window("pursue")
 
 
 def test_each_round_is_narrated_as_it_happens():

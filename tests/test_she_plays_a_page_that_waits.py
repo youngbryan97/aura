@@ -392,3 +392,18 @@ async def test_a_stage_she_has_ended_gives_her_its_time_for_the_next(monkeypatch
     play._came_of = came_of
     await play.on(50.0)
     assert len(play.acts) == acts
+
+
+@pytest.mark.asyncio
+async def test_a_look_of_another_size_is_a_change_and_no_fault(monkeypatch):
+    """Where the drawing cannot be read any more she looks at a picture of the window, and on a fine screen that is twice as wide."""
+    monkeypatch.setattr(waits, "AT_REST_S", 0.05)
+
+    class Eyes:
+        async def from_one_place(self):
+            return np.full((128, 128, 3), 7, np.uint8)
+
+    seat = waits.HerSeat(page=None, band=(0.0, 0.0, 1.0, 1.0), _eyes=Eyes())
+    drawn = await seat.at_rest(np.zeros((64, 64, 3), np.uint8), waits.monotonic_time())
+    assert drawn is not None and drawn.shape == (128, 128, 3)
+    assert len(seat.answers) == 1
