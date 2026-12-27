@@ -1,0 +1,41 @@
+[
+ {
+  "question": "a dozen donuts, 30 kinds",
+  "one at a time": 531441000000000000,
+  "true": 7898654920,
+  "hers": [
+   "orbits"
+  ],
+  "ms": 29.81254190672189
+ },
+ {
+  "question": "three donuts, 4 kinds",
+  "one at a time": 64,
+  "true": 20,
+  "formula": 20,
+  "hers": [
+   "orbits"
+  ],
+  "ms": 0.38612494245171547
+ },
+ {
+  "question": "paint a block, 3 colors",
+  "one at a time": 729,
+  "true": 57,
+  "listed": 57,
+  "hers": [
+   "orbits"
+  ],
+  "ms": 2.4065410252660513
+ },
+ {
+  "question": "paint a block, 10 colors",
+  "one at a time": 1000000,
+  "true": 43450,
+  "listed": 43450,
+  "hers": [
+   "orbits"
+  ],
+  "ms": 2.288250019773841
+ }
+]

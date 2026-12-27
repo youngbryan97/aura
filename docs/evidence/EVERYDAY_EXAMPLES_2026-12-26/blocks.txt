@@ -1,0 +1,4 @@
+125 places 73 goals 272 moves
+{"('one', 'one')": 48, "('none', 'none')": 73, "('several', 'several')": 25} pairings and carried plans right 48 wrong 0 longest shortest plan 12 ms middle 5.5 most 19.3
+one 6.5 ms
+{'pick up A': 'attack A', 'stack A on B': 'overcome A from B', 'put down A': 'succumb A', 'unstack A from B': 'feast A from B'} True 32

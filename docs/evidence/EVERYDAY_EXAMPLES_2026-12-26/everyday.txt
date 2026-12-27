@@ -1,0 +1,15 @@
+{"job": "split a 76.20 bill five ways with an 18.5 percent tip", "answer": 1806, "symbols": 20, "steps": 49}
+{"job": "is 1900 a leap year", "answer": 0, "symbols": 20, "steps": 29}
+{"job": "is 2000 a leap year", "answer": 1, "symbols": 20, "steps": 18}
+{"job": "is 2026 a leap year", "answer": 0, "symbols": 20, "steps": 37}
+{"job": "is 2028 a leap year", "answer": 1, "symbols": 20, "steps": 37}
+{"job": "alphabetical order of six names", "answer": ["Ana", "Ben", "Lucia", "Maya", "Omar", "Theo"], "symbols": 154, "steps": 1345}
+{"job": "brighten a picture of 144 dots", "answer": "list", "symbols": 56, "steps": 9109}
+{"job": "typo check on 79927398713 (digits last to first)", "answer": 1, "symbols": 69, "steps": 732}
+{"job": "the same with two digits swapped", "answer": 0, "symbols": 69, "steps": 732}
+{"job": "shortest drive between two of six towns", "answer": 20, "symbols": 114, "steps": 129807}
+{"job": "take 1, 2 or 3 of 8 matches: does the first player win", "answer": 0, "symbols": 69, "steps": 4466}
+{"job": "take 1, 2 or 3 of 9 matches: does the first player win", "answer": 1, "symbols": 69, "steps": 4503}
+{"job": "take 1, 2 or 3 of 10 matches: does the first player win", "answer": 1, "symbols": 69, "steps": 9016}
+{"job": "how many times 'the' is in a line of nine words", "answer": 3, "symbols": 49, "steps": 501}
+{"job": "what is left of a 200,000 loan after a year at 6 percent, paying 1,300 a month (cents)", "answer": 19629928, "symbols": 47, "steps": 663}

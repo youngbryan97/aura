@@ -1,0 +1,10 @@
+taxi checked Derived add(in1, mul(in0, in2)). It reproduced 6 supplied examples and 2 distinct checks.
+    {"expression": "add(in1, mul(in0, in2))", "depth": 2, "sha": "sha256:44e8b702bb0b0ab7bc1e39c0c1c547677039468364fe5498cbc2ad2576a23915", "instructions": [["mul", [0, 2]], ["add", [1, 3]]]}
+plumber checked Derived add(in2, mul(in0, in1)). It reproduced 6 supplied examples and 2 distinct checks.
+    {"expression": "add(in2, mul(in0, in1))", "depth": 2, "sha": "sha256:42e8d96f3b1407dc60fff0962cc4a30b0e13434c35014e4aa6d0b874fedac9de", "instructions": [["mul", [0, 1]], ["add", [2, 3]]]}
+parcel checked Derived add(mul(in1, in2), neg(in0)). It reproduced 6 supplied examples and 2 distinct checks.
+    {"expression": "add(mul(in1, in2), neg(in0))", "depth": 3, "sha": "sha256:13d9ed94c46e471c53c1c0ed6ae6a67d6c3fa2c8fb4c9980df7149caae6b3a6d", "instructions": [["mul", [1, 2]], ["neg", [0]], ["add", [3, 4]]]}
+taxi plumber checked The procedures have the same canonical computation structure and agree on 16 distinct observed inputs. More than one input correspondence satisfies the proof.
+   {'same_structure': True, 'same_integer_polynomial': False, 'checked_inputs': 16, 'counterexample': None, 'role_alignment_unique': False}
+taxi parcel open No type-preserving input correspondence could be proved for the named procedures.
+   {}
