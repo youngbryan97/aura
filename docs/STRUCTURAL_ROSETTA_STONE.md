@@ -58,6 +58,13 @@ before passing values to the next operation. The
 wordings, solution sets with the same variable name, and operand order.
 They do not establish coverage of unrestricted prose.
 
+The correspondence checker can also carry a polynomial proof to renamed
+coordinates and reordered equations. Coefficients, powers and the role of
+the requested expression keep their meaning. The checker transports the
+witness and the identity, then verifies them on the receiving equations.
+Question continuation tries this with the derivation from the original
+question. [Proof transfer tests](../tests/test_polynomial_proof_transfer.py)
+
 | Case | What held |
 |---|---|
 | State representations in 30 generated worlds | Each 40-state world reduced to at most 10 classes. Outcomes, distances and optimal action sets agreed with an independent uncompressed solve in the tested worlds. [Fixture results](F25_SYMBOLIC_REASONING_PLAN.md#learning-state-representations-from-complete-transition-observations) |

@@ -37,16 +37,18 @@ class _Inventory:
         return len(self.objects) + len(self.predicates)
 
 
-def _incidence(rows: Collection[Row]) -> _Inventory:
+def _incidence(rows: Collection[Row], *, fixed_predicates: bool = False) -> _Inventory:
     objects = tuple(sorted({value for _, values in rows for value in values}))
     predicates = tuple(sorted({name for name, _ in rows}))
     object_index = {value: i for i, value in enumerate(objects)}
     predicate_index = {name: i for i, name in enumerate(predicates, start=len(objects))}
-    colors = [0] * len(objects) + [1] * len(predicates)
+    predicate_colors = list(range(1, len(predicates) + 1)) if fixed_predicates else [1] * len(predicates)
+    colors = [0] * len(objects) + predicate_colors
+    first_row_color = len(predicates) + 1 if fixed_predicates else 2
     links: list[list[tuple[int, int]]] = [[] for _ in colors]
     for name, values in sorted(rows):
         vertex = len(links)
-        colors.append(2 + len(values))
+        colors.append(first_row_color + len(values))
         endpoints = [predicate_index[name], *(object_index[value] for value in values)]
         links.append(list(enumerate(endpoints)))
         for position, other in enumerate(endpoints):
@@ -99,12 +101,16 @@ def _individualize(
 def exact_correspondences(
     source: Collection[Row], target: Collection[Row], *, max_mappings: int = 128, work_limit: int = 2_000_000,
     query_symbols: tuple[Collection[str], Collection[str]] | None = None,
+    fixed_predicates: bool = False,
 ) -> CorrespondenceSearch:
     """Enumerate exact bijections, optionally keeping one witness per query-symbol binding."""
     if max_mappings < 1 or work_limit < 1:
         raise ValueError("correspondence search limits must be positive")
     source, target = set(source), set(target)
-    left, right = _incidence(source), _incidence(target)
+    left = _incidence(source, fixed_predicates=fixed_predicates)
+    right = _incidence(target, fixed_predicates=fixed_predicates)
+    if fixed_predicates and left.predicates != right.predicates:
+        return CorrespondenceSearch((), True, 0)
     if (len(left.objects), len(left.predicates), len(source)) != (len(right.objects), len(right.predicates), len(target)):
         return CorrespondenceSearch((), True, 0)
     step_cost = sum(1 + len(row) for row in (*left.links, *right.links))

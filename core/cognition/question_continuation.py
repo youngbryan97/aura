@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from core.cognition.stated_labels import asked_about_labels
-from core.cognition.stated_polynomials import _REQUEST, asked_about_polynomials
+from core.cognition.stated_polynomials import PolynomialReading, _REQUEST, asked_about_polynomials
 from core.cognition.stated_quantities import asked_about_quantities
 from core.cognition.stated_references import statement_spans
 from core.language.action_authority import action_source
@@ -19,7 +19,8 @@ def _quantities(original: str, current: str) -> str | None:
         return None
     ((a, b), _), = prior.answers
     replacement = original[:a] + current + original[b:]
-    new = asked_about_quantities(replacement) or asked_about_polynomials(replacement)
+    retained = prior.derivation if isinstance(prior, PolynomialReading) else None
+    new = asked_about_quantities(replacement) or asked_about_polynomials(replacement, prior=retained)
     if new is None:
         return None
     # No second premise may ride along in an apparent new question.

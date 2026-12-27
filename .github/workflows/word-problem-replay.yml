@@ -23,6 +23,8 @@ on:
       - tests/test_real_condition.py
       - tests/test_polynomial_projections.py
       - core/reasoning/polynomial_consequence.py
+      - core/reasoning/polynomial_proof_transfer.py
+      - tests/test_polynomial_proof_transfer.py
       - core/reasoning/quadratic_witness.py
       - tests/test_quadratic_witness.py
       - core/reasoning/defined_quotient.py
@@ -79,6 +81,7 @@ jobs:
             tests/test_stated_quantities.py tests/test_stated_inequalities.py tests/test_stated_routes.py \
             tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
             tests/test_polynomial_consequence.py tests/test_defined_quotient.py \
+            tests/test_polynomial_proof_transfer.py \
             tests/test_quadratic_witness.py tests/test_polynomial_projections.py tests/test_real_condition.py \
             tests/test_integer_polynomial_extreme.py \
             tests/test_stated_coordinates.py \

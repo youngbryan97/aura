@@ -19,6 +19,7 @@ from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel
 from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 from core.reasoning.defined_quotient import prove_quotient_value, quotient_system
 from core.reasoning.polynomial_consequence import Polynomial, prove_polynomial_value
+from core.reasoning.polynomial_proof_transfer import PolynomialDerivation, transfer_polynomial_proof
 
 _CLAUSE = re.compile(r"(?:[^\n.!?;]|\.(?=\d))+[.!?;]?")
 _REQUEST = re.compile(r"(?:what (?:is|would be)|how much is|find|calculate|evaluate|determine)\s+(?:the value of )?(.+)", re.I)
@@ -41,6 +42,7 @@ class PolynomialReading:
     how: str
     certificate: dict[str, Any]
     resolved: bool = True
+    derivation: PolynomialDerivation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,7 +293,7 @@ def _clauses(text: str) -> list[tuple[str, tuple[int, int]]]:
     return result
 
 
-def asked_about_polynomials(text: str) -> PolynomialReading | None:
+def asked_about_polynomials(text: str, *, prior: PolynomialDerivation | None = None) -> PolynomialReading | None:
     """Read complete clauses, then prove the requested value over all solutions."""
     if not 0 < len(text) <= 2048 or text.count("?") > 1:
         return None
@@ -330,7 +332,12 @@ def asked_about_polynomials(text: str) -> PolynomialReading | None:
         }
         if bottom is not None:
             return _quotient_reading(chart, query[0], premises, target, divisor, bottom, certificate)
-        proof = prove_polynomial_value(premises, target, len(chart.labels))
+        transferred = transfer_polynomial_proof(prior, premises, target) if prior is not None else None
+        if transferred is not None:
+            certificate["correspondence"] = {"axes": list(transferred.axes), "premises": list(transferred.premises)}
+            proof = transferred.proof
+        else:
+            proof = prove_polynomial_value(premises, target, len(chart.labels))
     except (ValueError, ArithmeticError, FloorResourceLimit, OutOfFuel, Stuck, RecursionError):
         return None
     if proof is None:
@@ -340,4 +347,5 @@ def asked_about_polynomials(text: str) -> PolynomialReading | None:
         ((query[0], str(proof.value / divisor)),),
         explain_identity(tuple(chart.labels), premises, target, divisor, proof),
         certificate,
+        derivation=PolynomialDerivation(premises, target, proof),
     )
