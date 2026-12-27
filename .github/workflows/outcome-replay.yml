@@ -147,8 +147,34 @@ jobs:
         with:
           name: sandboxed-measurements
           path: browser-measurements.xml
+  browser-replay:
+    # Give Chromium startup and trials their own execution window.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0 snowballstemmer==3.0.1 \
+            playwright==1.58.0 Pillow==12.2.0 scipy==1.17.1 psutil==7.2.2 pydantic-settings==2.14.2
+          python -m playwright install --with-deps chromium
+      - name: Replay sensor fusion and offline Chromium trials
+        run: |
+          export AURA_STATE_ROOT="$RUNNER_TEMP/browser-trial-state"
+          export AURA_LOG_DIR="$RUNNER_TEMP/browser-trial-logs"
+          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-browser.xml \
+            tests/test_browser_observation_trials.py tests/test_scaled_pixel_trials.py tests/test_palette_pixel_trials.py \
+            tests/test_route_fragments.py tests/test_extra_controls.py tests/test_multimodal_sync.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outcome-browser
+          path: outcome-browser.xml
   replay:
-    # Playwright 1.58.0 has Chromium dependencies for Ubuntu 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
@@ -206,16 +232,8 @@ jobs:
             tests/test_learned_layout.py tests/test_layout_inquiry.py tests/test_labelled_sequences.py \
             tests/test_object_observations.py tests/test_object_forecasts.py tests/test_kept_procedure_goal.py \
             tests/test_active_procedure_acquisition.py -k 'not owner_route and not registered_worker and not selected_observations'
-      - name: Replay sensor fusion and offline Chromium trials
-        shell: bash
-        run: |
-          python -m pip install playwright==1.58.0 Pillow==12.2.0 scipy==1.17.1 psutil==7.2.2 pydantic-settings==2.14.2
-          python -m playwright install --with-deps chromium
-          export AURA_STATE_ROOT="$RUNNER_TEMP/browser-trial-state"
-          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-browser.xml \
-            tests/test_browser_observation_trials.py tests/test_scaled_pixel_trials.py tests/test_palette_pixel_trials.py \
-            tests/test_route_fragments.py tests/test_extra_controls.py tests/test_multimodal_sync.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: outcome-replay
           path: |
@@ -225,4 +243,3 @@ jobs:
             outcome-compound.xml
             outcome-prose.xml
             outcome-measurements.xml
-            outcome-browser.xml
