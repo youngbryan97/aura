@@ -55,6 +55,20 @@ def confirmed_route_table(discovery: Any, caption: str) -> ObservedBrowserTable 
         terminal = "table:" + canonical_request_hash(table.cells())
         if path is None or trace.states[path[-1]].observation != terminal:
             return None
+        # Tie the recorded instruments to each fresh observation. A visual
+        # candidate list must stay open even if a route worked repeatedly.
+        steps = [trace.states[state] for state in path[:-1]]
+        methods = ["pixels" if row.legal_actions is None else "controls" for row in steps]
+        if discovery.get("instrument") == "adaptive":
+            if (discovery.get("require_closed_inventory") is not False
+                    or discovery.get("action_instruments") != methods
+                    or any(not row.observation.startswith(method + ":")
+                           for row, method in zip(steps, methods, strict=True))):
+                return None
+        elif ("instrument" in discovery or "action_instruments" in discovery or "pixels" in methods
+              or any(not row.observation.startswith("{") for row in steps)):
+            # Older native-only trials have unprefixed JSON control readings.
+            return None
         if replay.get("basis") == "repeated_route":
             if (replay.get("acquisition_sha256") != acquisition["receipt_sha256"]
                     or acquisition.get("replayed_success") != {

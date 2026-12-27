@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from core.runtime.chat_delivery_journal import canonical_request_hash
-from tests.test_browser_measurements import CAPTION, DOCUMENT, HIDDEN
+from tests.test_browser_measurements import CAPTION, DOCUMENT, HIDDEN, PAINTED
 
 
 def test_instruction_line_alone_selects_discovery_and_columns():
@@ -26,8 +26,8 @@ def test_instruction_line_alone_selects_discovery_and_columns():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("altered", [False, True])
-@pytest.mark.parametrize("steps", [0, 1, 2])
-async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, steps):
+@pytest.mark.parametrize(("steps", "painted"), [(0, False), (1, False), (2, False), (2, True)])
+async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypatch, altered, steps, painted):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from core.skills.browser_workflow import BrowserWorkflowSkill
@@ -46,7 +46,7 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
     if steps:
         single = ('<button onclick="document.querySelector(\'main\').hidden=false">Show table</button>'
                   f"<main hidden>{DOCUMENT}</main>")
-        document = single if steps == 1 else HIDDEN.strip()
+        document = single if steps == 1 else (PAINTED if painted else HIDDEN).strip()
         source = f'Find the table “{CAPTION}”, then learn “remainder”.\n{document}'
 
     async def execute(name, arguments, **context):
@@ -54,6 +54,8 @@ async def test_owner_route_keeps_only_a_checked_browser_rule(tmp_path, monkeypat
         assert context["extra_context"]["authorised_effect_scope"] == "sandboxed_compute"
         result = await BrowserWorkflowSkill().safe_execute(arguments, {})
         assert result["effect_verified"], result
+        if painted:
+            assert result["receipt"]["discovery"]["action_instruments"] == ["controls", "pixels"]
         if altered:
             receipt = result["receipt"]
             receipt["observation"]["rows"][0][0] = "600"

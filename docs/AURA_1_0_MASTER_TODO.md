@@ -453,6 +453,14 @@ The replay must match every intermediate observation, the actions
 and every cell before the numbers can teach a procedure. The trial
 has no access to a signed-in browser or a remote service.
 
+A discovery run can follow an ordinary control to a canvas and try
+locations suggested by its pixels. A successful path must repeat from
+a fresh session. The final check reads the visible named table again
+and compares every cell, even when the canvas remains on the page.
+The receipt records how each action was found. Pixel candidates leave
+the set of possible actions open. The [Chromium checks](../tests/test_browser_measurements.py)
+include changed numbers on replay and an altered action record.
+
 When a native page marks a region busy during an update, the trial
 resamples it briefly without sending another action. Text and table
 cells shown during that update cannot satisfy the goal. A control

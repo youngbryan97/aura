@@ -39,6 +39,30 @@ HIDDEN = f"""
 <div hidden>{DOCUMENT}</div>
 """
 
+PAINTED = """
+<button>Open instrument</button>
+<div hidden>""" + DOCUMENT + """</div>
+<script>
+  document.querySelector('button').onclick = function () {
+    const panel = document.createElement('canvas');
+    panel.width = 410;
+    panel.height = 123;
+    this.replaceWith(panel);
+    const ctx = panel.getContext('2d');
+    ctx.fillRect(34, 22, 42, 49);
+    ctx.fillStyle = '#6745ae';
+    ctx.fillRect(173, 22, 81, 49);
+    panel.onclick = e => {
+      if (e.offsetX > 173 && e.offsetX < 254 && e.offsetY > 22 && e.offsetY < 71) {
+        document.querySelector('div').hidden = false;
+      } else {
+        document.body.replaceChildren();
+      }
+    };
+  };
+</script>
+"""
+
 
 async def learn(document):
     return await learn_browser_measurements(document, CAPTION, "remainder")
@@ -125,6 +149,25 @@ def _rehash(record):
     record["receipt_sha256"] = canonical_request_hash({k: v for k, v in record.items() if k != "receipt_sha256"})
 
 
+def test_discovery_can_follow_a_painted_choice_but_only_table_cells_supply_the_rule():
+    assert not asyncio.run(learn(PAINTED))["ok"]
+    result = asyncio.run(learn_browser_measurements(PAINTED, CAPTION, "remainder", discover=True))
+    assert result["ok"] and result["effect_verified"], result
+    receipt = result["receipt"]
+    route = receipt["discovery"]
+    assert route["action_instruments"] == ["controls", "pixels"]
+    assert route["acquisition"]["model"]["status"] == "unresolved"
+    start, panel, end = route["replay"]["observations"]
+    assert len(start["legal_actions"]) == 1 and panel["legal_actions"] is None
+    assert end["observation"] == "table:" + canonical_request_hash(route["observed_table"])
+    assert end["legal_actions"] == [] and end["terminal"] == 1
+    assert verified_browser_rule(receipt, PAINTED, CAPTION, "remainder", discover=True) == receipt["procedure"]
+    assert verified_browser_rule(receipt, PAINTED, CAPTION, "remainder") is None
+    route["action_instruments"][1] = "controls"
+    _rehash(route)
+    assert confirmed_route_table(route, CAPTION) is None
+
+
 @pytest.mark.parametrize("document", [HIDDEN, HIDDEN.replace(DOCUMENT, LINKED)])
 def test_find_table_requires_permission_and_repeated_actions_and_content(document):
     static = asyncio.run(learn(document))
@@ -161,7 +204,8 @@ def test_one_route_with_a_complete_inventory_binds_the_replayed_policy():
     assert confirmed_route_table(route, CAPTION) is None
 
 
-def test_same_caption_different_values_on_reopening_cannot_supply_examples():
+@pytest.mark.parametrize("painted", [False, True])
+def test_same_caption_different_values_on_reopening_cannot_supply_examples(painted):
     from core.cognition.browser_observation_trials import run_browser_observation_trial
     from core.cognition.browser_table_observation import TableGoal
     from core.making.experiment_browser import open_experiment_browser, open_trial_document, trial_context
@@ -173,13 +217,14 @@ def test_same_caption_different_values_on_reopening_cannot_supply_examples():
             async def load(page):
                 nonlocal visits
                 visits += 1
-                data = DOCUMENT if visits <= 2 else DOCUMENT.replace("<td>6", "<td>8")
+                data = DOCUMENT if visits % 2 else DOCUMENT.replace("<td>6", "<td>8")
                 document = """<button onclick="document.querySelector('div').hidden=false">View</button>"""
-                return await open_trial_document(browser, page, document + f"<div hidden>{data}</div>",
-                                                 source="test.browser_measurements")
+                markup = PAINTED.replace(DOCUMENT, data) if painted else document + f"<div hidden>{data}</div>"
+                return await open_trial_document(browser, page, markup, source="test.browser_measurements")
 
             result = await run_browser_observation_trial(
                 lambda: trial_context(browser), load, surface_goal=TableGoal(caption=CAPTION),
+                observation="adaptive" if painted else "controls",
             )
             assert visits >= 3
             assert result["status"] == "unresolved" and "observed_table" not in result, result

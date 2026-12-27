@@ -201,13 +201,12 @@ class _Episode:
             from core.learning.observed_procedure import MAX_ROWS
             from core.learning.semantic_program_ir import MAX_SEMANTIC_PROGRAM_INPUTS
 
-            reading, actions = _inventory(raw)
+            reading, actions = (canonical_request_hash(raw), {}) if text_only else _inventory(raw)
             self.table = await self.read_table(self.surface_goal.caption, MAX_ROWS * 2, MAX_SEMANTIC_PROGRAM_INPUTS + 1)
-            if self.table is None:
-                return reading, actions, False
-            # Include every cell in the terminal observation. A different
-            # table on replay must fail even if the same title is visible.
-            return "table:" + canonical_request_hash(self.table.cells()), {}, True
+            if self.table is not None:
+                # Both instruments stop at precisely the same observation.
+                return "table:" + canonical_request_hash(self.table.cells()), {}, True
+            return reading, actions, False
         if text_only:
             if self.surface_goal is None:
                 raise TraceReadStopped("missing_surface_goal", {})
@@ -240,6 +239,9 @@ class _Episode:
 
     async def observe(self) -> PublicObservation:
         self.reading, self.actions, self.reached = await self._settled_control_read()
+        return self._control_observation()
+
+    def _control_observation(self) -> PublicObservation:
         terminal = 1 if self.reached else -1 if not self.actions else None
         return PublicObservation(StateObservation(
             observation=self.reading, legal_actions=sorted(self.actions) if terminal is None else [], terminal=terminal,
@@ -349,7 +351,9 @@ class _PixelEpisode(_Episode):
             except (OSError, ValueError) as exc:
                 raise TraceReadStopped("unconfirmed_pixel_goal", {}) from exc
         else:
-            _, _, reached = await super().read(text_only=True)
+            reading, _, reached = await super().read(text_only=True)
+            if reached and isinstance(self.surface_goal, TableGoal):
+                return reading, {}, True
         self.check_scope()
         return fingerprint, {name: _PixelPoint(*point) for name, point in proposals.items()}, reached
 
@@ -358,6 +362,10 @@ class _PixelEpisode(_Episode):
 
     async def observe(self) -> PublicObservation:
         self.reading, self.actions, self.reached = await self._observation_read()
+        # Keep a complete native inventory when the measurement trial has
+        # one. Screenshot proposals below remain an open set of hints.
+        if isinstance(self.surface_goal, TableGoal) and (self.reached or self.reading.startswith("controls:")):
+            return self._control_observation()
         return PublicObservation(
             StateObservation(observation=self.reading, terminal=1 if self.reached else None),
             () if self.reached else tuple(sorted(self.actions)),
@@ -377,11 +385,15 @@ class _AdaptiveEpisode(_PixelEpisode):
             if str(exc) not in {"unsupported_surface", "incomplete_control_inventory"}:
                 raise
         else:
-            if reached or actions:
+            if reached and isinstance(self.surface_goal, TableGoal):
+                return reading, {}, True
+            if reached or actions or isinstance(self.surface_goal, TableGoal):
                 return "controls:" + canonical_request_hash(reading), actions, reached
         # Scope errors, changed handles, ambiguous labels and unsupported
         # paint never license a retry. The pixel path checks scope again.
         frame, actions, reached = await super().read()
+        if reached and isinstance(self.surface_goal, TableGoal):
+            return frame, {}, True
         return "pixels:" + frame, actions, reached
 
     @staticmethod
@@ -480,8 +492,8 @@ async def run_browser_observation_trial(
         raise ValueError("pixel trials require an independent stored or pixel goal and an open inventory")
     if observation == "adaptive":
         conditions = surface_goal.conditions if isinstance(surface_goal, AllSurfaceGoals) else (surface_goal,)
-        if close_inventory or not all(isinstance(goal, VisibleTextGoal) for goal in conditions):
-            raise ValueError("adaptive trials require visible text and an open inventory")
+        if close_inventory or not all(isinstance(goal, (VisibleTextGoal, TableGoal)) for goal in conditions):
+            raise ValueError("adaptive trials require visible text or a table and an open inventory")
     episode_type = {"controls": _Episode, "pixels": _PixelEpisode, "adaptive": _AdaptiveEpisode}[observation]
     episode = episode_type(context_factory, load, storage_key, expected_value, surface_goal=surface_goal)
     loop = asyncio.get_running_loop()

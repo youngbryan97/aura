@@ -55,7 +55,7 @@ async def learn_browser_measurements(document: str, caption: str, outcome: str, 
 
                 discovery = await run_browser_observation_trial(
                     lambda: trial_context(browser), load, surface_goal=TableGoal(caption=caption),
-                    memory=FiniteOutcomeMemory.for_conversation(),
+                    memory=FiniteOutcomeMemory.for_conversation(), observation="adaptive",
                 )
                 initial = confirmed_route_table(discovery, caption)
                 if initial is None:
