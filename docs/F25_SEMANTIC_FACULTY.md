@@ -105,6 +105,16 @@ Each desktop step has its own dispatch identity before durable storage is
 attempted. If storage fails, two operations at the same step index still
 have separate observed outcomes in the ongoing exchange. The durable
 receipt identifier is present only after a successful write.
+An aggregate is omitted from the conversation's tool account only when its
+identified step receipts already give the same disposition and evidence
+grade. Another dispatch using the same tool still has its own account.
+The highlight adapter reports a refusal before dispatch separately from a
+failure whose effect cannot be confirmed after invoking the overlay.
+
+The observed-task evaluator's worker receipt is replayed from the supplied
+traces without reading or updating the outcome library. The replay checks
+the fitted model, coverage, baseline comparison, and rendered answer.
+Changing a held-out count and recomputing its digest still fails the replay.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |

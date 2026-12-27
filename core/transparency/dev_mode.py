@@ -215,6 +215,7 @@ class DevMode:
         from core.runtime.recorded_action import recorded_action
         from core.runtime.tool_result_contracts import (
             observed_input_dispatch,
+            receipt_verifies_effect,
             tool_execution_outcome,
             tool_result_is_deferred,
         )
@@ -258,17 +259,20 @@ class DevMode:
                 # "requested_effect_observed_but_unconfirmed" (live 13 and 16 November 2026, and 17 November at 01:59
                 # after a ring drawn in 0.03 s).
                 steps = [step for step in result.get("receipts") or () if isinstance(step, dict)]
+                step_dispatches = tuple(identity for step in steps
+                                        if isinstance(identity := step.get("dispatch_id") or step.get("durable_receipt_id"), str)
+                                        and identity)
+                observed = (all(receipt_verifies_effect(step, adapter_output=True) for step in steps) if steps else (
+                    result.get("effect_verified") is True
+                    or result.get("postcondition_verified") is True
+                    or result.get("verification") in ("observed", "verified", "postcondition_verified")
+                ))
                 effect_observed = (
                     returned.succeeded is True
                     and result.get("simulated") is not True
                     and result.get("dry_run") is not True
                     and not result.get("already_true_at_the_start")
-                    and (
-                        result.get("effect_verified") is True
-                        or result.get("postcondition_verified") is True
-                        or result.get("verification") in ("observed", "verified", "postcondition_verified")
-                        or (bool(steps) and all(step.get("effect_verified") is True for step in steps))
-                    )
+                    and observed
                 )
                 verification = str(result.get("verification") or "tool_result")
                 if outcome.startswith("unknown:"):
@@ -287,6 +291,7 @@ class DevMode:
                     mirror_to_turn=trace.requested_effect,
                     executor_result=result if returned.succeeded is True else None,
                     dispatch_id=trace.dispatch_id,
+                    step_dispatches=step_dispatches if len(step_dispatches) == len(steps) else (),
                 )
             except Exception as exc:  # never let bookkeeping break a tool result
                 # The tool result stands. A receipt recorder that throws on

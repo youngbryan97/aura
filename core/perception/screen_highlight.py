@@ -84,6 +84,7 @@ class HighlightResult:
     matched_text: str = ""
     #: The window it was looked for in, as the window server names it ("Finder: bryan").
     window: str = ""
+    input_dispatched: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +93,8 @@ class HighlightResult:
             "reason": self.reason,
             "matched": self.matched_text[:120],
             "window": self.window[:160],
+            **({"input_dispatched": self.input_dispatched} if self.input_dispatched is not None else {}),
+            **({"manual_reconciliation_required": True} if not self.shown and self.input_dispatched is None else {}),
             "rect": (
                 None
                 if self.rect is None
@@ -324,11 +327,11 @@ async def highlight(
     if not (requested or invited):
         # ``invited``: she is keeping the person company, where pointing is hers (Bryan, 15 November 2026).
         return HighlightResult(
-            shown=False, reason="highlighting is only done when asked for, or while keeping company"
+            shown=False, reason="highlighting is only done when asked for, or while keeping company", input_dispatched=False,
         )
     if _suppressed():
         # The same suppression that stops her speaking stops her drawing.
-        return HighlightResult(shown=False, reason="proactivity is suppressed")
+        return HighlightResult(shown=False, reason="proactivity is suppressed", input_dispatched=False)
     if rate_limited():
         # Enforced HERE rather than left to callers. The limiter existed and
         # was exported and tested, and nothing on the drawing path called it,
@@ -336,7 +339,7 @@ async def highlight(
         # false of the feature. A rectangle that reappears faster than the eye
         # settles is not pointing, it is flickering.
         return HighlightResult(
-            shown=False, reason="a highlight was drawn a moment ago"
+            shown=False, reason="a highlight was drawn a moment ago", input_dispatched=False,
         )
 
     from core.perception.ambient_presence import is_private_context
@@ -349,7 +352,7 @@ async def highlight(
     if is_private_context(app, title):
         # Drawing on a private window means having located something in it.
         return HighlightResult(
-            shown=False, reason="a private window is in the foreground"
+            shown=False, reason="a private window is in the foreground", input_dispatched=False,
         )
 
     looked = time.monotonic()
@@ -363,11 +366,12 @@ async def highlight(
             shown=False,
             reason="could not locate it in the accessibility tree; describing it instead",
             window=window,
+            input_dispatched=False,
         )
 
     current = await asyncio.to_thread(foreground)
     if current != (app, title) or not (app and title) or _suppressed():
-        return HighlightResult(shown=False, reason="the observed window no longer admits the highlight")
+        return HighlightResult(shown=False, reason="the observed window no longer admits the highlight", input_dispatched=False)
 
     area = _screen_area()
     if area and rect.area / area > MAX_SCREEN_FRACTION:
@@ -376,6 +380,7 @@ async def highlight(
             shown=False,
             reason="the match covers most of the screen, which points at nothing",
             rect=rect,
+            input_dispatched=False,
         )
 
     seconds = min(MAX_DURATION_S, max(0.5, float(duration_s)))
@@ -399,6 +404,7 @@ async def highlight(
         rect=rect,
         matched_text=str(needle),
         window=window,
+        input_dispatched=True if drawn else None,
     )
 
 
@@ -432,14 +438,15 @@ def pointing_receipt(needle: str, result: HighlightResult) -> dict[str, Any]:
     """A pointing as a desktop step's receipt: drawn or not, where, and in which window. The desktop task emits it as
     it emits every step's (core/skills/desktop_task.py), which puts it on the turn's effect ledger and in the record of
     what she did in the turn that her model reads (core/conversation/surface_disposition.py, what_she_did_this_turn)."""
-    where = result.to_dict().get("rect") or {}
+    measured = result.to_dict()
+    where = measured.get("rect") or {}
     inside = f", in the window {result.window}" if result.window else ""
     evidence = (f"drew a rectangle around {needle!r} at x {where.get('x')}, y {where.get('y')}, "
                 f"{where.get('width')} by {where.get('height')}{inside}" if result.shown else
                 f"did not draw a rectangle around {needle!r}: {result.reason}{inside}")
     return {"index": 1, "action": "highlight_on_screen", "object": needle, "reason": "point at what was asked about",
             "expect": f"a rectangle around {needle!r}", "ok": result.shown, "effect_verified": result.shown,
-            "effect_evidence": evidence, "result": result.to_dict()}
+            "effect_evidence": evidence, "result": measured}
 
 
 _AS_HER_WORDS_LAND: set[asyncio.Task[Any]] = set()
@@ -499,6 +506,8 @@ async def point_as_asked(objective: str) -> dict[str, Any] | None:
                "pointing_refused_because": "" if result.shown else result.reason}
     if not result.shown:
         payload["error"] = result.reason
+    payload.update({key: receipt["result"][key] for key in ("input_dispatched", "manual_reconciliation_required")
+                    if key in receipt["result"]})
     return payload
 
 

@@ -167,3 +167,50 @@ def test_identical_operations_are_distinct_when_the_execution_ids_differ(bound_t
         assert record_tool_receipt("read", action="inspect", ok=True, effect_observed=True, dispatch_id=identity)
     assert [r["dispatch_id"] for r in turn_tool_receipts()] == ["first", "second"]
     assert bound_turn.finalize().requested_effects == ("inspect", "inspect")
+
+
+@pytest.mark.asyncio
+async def test_step_summaries_only_replace_their_own_dispatches(bound_turn, admitted_custody):
+    from core.conversation.surface_disposition import turn_tool_receipts, what_she_did_this_turn
+    from core.epistemics.what_her_record_refutes import lines_of_the_turn
+    from core.transparency.dev_mode import DevMode
+
+    mode = DevMode()
+    assert record_tool_receipt(
+        "desktop_task", action="write_text_file", object_ref="/tmp/record.txt", ok=True,
+        effect_observed=True, evidence="observed the draft", dispatch_id="draft-first",
+    )
+    first = await mode.record_tool_execution("desktop_task", {})
+    await mode.complete_tool_execution(first, {
+        "ok": True, "receipts": [{"dispatch_id": "draft-first", "ok": True, "effect_verified": True}],
+    })
+    other = await mode.record_tool_execution("desktop_task", {})
+    await mode.complete_tool_execution(other, {"ok": False, "error": "A second dispatch could not reach its window"})
+    transcript = what_she_did_this_turn()
+    assert "done: observed the draft" in transcript
+    assert "failed: A second dispatch could not reach its window" in transcript
+    assert transcript.count("- desktop_task") == 2
+
+    assert record_tool_receipt(
+        "desktop_task", action="write_text_file", object_ref="/tmp/record.txt", ok=True,
+        effect_observed=True, evidence="observed the draft", dispatch_id="draft-second",
+    )
+    claims = lines_of_the_turn(turn_tool_receipts(), act_of=lambda action: "wrote a file" if action == "write_text_file" else "")
+    assert [line.dispatch_id for line in claims if line.acted_on] == ["draft-first", "draft-second"]
+
+
+@pytest.mark.asyncio
+async def test_an_unobserved_child_cannot_verify_its_parent_effect(bound_turn, admitted_custody):
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.transparency.dev_mode import DevMode
+
+    mode = DevMode()
+    trace = await mode.record_tool_execution("desktop_task", {})
+    await mode.complete_tool_execution(trace, {
+        "ok": True, "effect_verified": True,
+        "receipts": [{"dispatch_id": "unobserved", "ok": True, "effect_verified": True,
+                      "result": {"input_dispatched": False}}],
+    })
+    summary, = turn_tool_receipts()
+    assert summary["dispatch_id"] == trace.dispatch_id and summary["effect_observed"] is False
+    assert not turn_has_verified_effect()

@@ -36,7 +36,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from core.runtime.tool_result_contracts import tool_receipt_is_unconfirmed
+from core.runtime.tool_result_contracts import receipt_verifies_effect, tool_receipt_is_unconfirmed
 from core.runtime.turn_outcome import VerificationGrade, current_turn
 
 __all__ = [
@@ -49,25 +49,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-
-def receipt_verifies_effect(receipt: Mapping[str, Any], *, adapter_output: bool = False) -> bool:
-    """Check a verified step receipt or an adapter's explicit observation."""
-    if receipt.get("ok") is not True or (adapter_output and receipt.get("effect_verified") is not True):
-        return False
-    if tool_receipt_is_unconfirmed(receipt):
-        return False
-    layer: Any = receipt
-    seen: set[int] = set()
-    while isinstance(layer, Mapping):
-        if (id(layer) in seen or layer.get("ok") is False or layer.get("effect_verified") is False
-                or layer.get("effect_observed") is False or layer.get("input_dispatched") is False
-                or layer.get("simulated") is True
-                or layer.get("dry_run") is True or layer.get("already_true_at_the_start")):
-            return False
-        seen.add(id(layer))
-        layer = layer.get("result")
-    return True
 
 
 def step_effect_custody(receipt: Mapping[str, Any]) -> dict[str, Any]:

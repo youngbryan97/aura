@@ -105,6 +105,7 @@ class RecordLine:
     acted_on: str = ""
     #: What the work a call is about was asked to make so, where the record has it not so yet (or, turned over, so).
     fact: str = ""
+    dispatch_id: str = ""
 
     def said(self) -> str:
         """The line in her first person, as the reader reads it."""
@@ -195,7 +196,8 @@ def lines_of_the_turn(receipts: Iterable[Mapping[str, Any]], *, not_called: Iter
         act = " ".join(str(act_of(action or tool) or "").split()) if act_of is not None else ""
         outcome = _effect_status(receipt, requires_observation=bool(act and acted_on))
         line = RecordLine(named, outcome, came_to[:_CAME_TO_CHARS], does(tool),
-                          act=act, acted_on=acted_on if act else "")
+                          act=act, acted_on=acted_on if act else "",
+                          dispatch_id=str(receipt.get("dispatch_id") or ""))
         if line not in lines:
             lines.append(line)
         # What the work the call is about was asked to make so and is not so yet, each a fact of the record

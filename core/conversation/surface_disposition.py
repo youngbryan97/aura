@@ -46,7 +46,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from typing import Any
 
@@ -222,6 +222,7 @@ def record_tool_receipt(
     not_so: Any = (),
     executor_result: Mapping[str, Any] | None = None,
     dispatch_id: str = "",
+    step_dispatches: Sequence[str] = (),
 ) -> bool:
     """Record one structured effect under the exact active turn custody.
 
@@ -291,6 +292,7 @@ def record_tool_receipt(
         "vouches_for": str(vouches_for or "")[:32],
         "recorded_at": time.time(),
         **({"dispatch_id": dispatch_id} if dispatch_id else {}),
+        **({"step_dispatches": list(step_dispatches)} if 0 < len(step_dispatches) <= 64 else {}),
         **({"as_made": dict(as_made)} if isinstance(as_made, dict) else {}),
         **({"not_so": [" ".join(str(x).split())[:300] for x in list(not_so)[:12] if str(x).strip()]} if not_so else {}),
     }
@@ -333,28 +335,33 @@ def turn_tool_receipts() -> tuple[dict[str, Any], ...]:
 WHAT_SHE_DID_THIS_TURN = "## WHAT SHE DID IN THIS TURN"
 
 
+def _receipt_status(receipt: Mapping[str, Any]) -> str:
+    if receipt.get("input_dispatched") is False:
+        return "not dispatched"
+    if tool_receipt_is_unconfirmed(receipt):
+        return "unconfirmed"
+    return "done" if receipt.get("ok") is True else "failed"
+
+
 def _this_turns_receipts() -> list[tuple[tuple[str, str, str, str, str], dict[str, Any]]]:
     """Each receipt of a call this turn, under what the call was and what it came to."""
     receipts = [receipt for receipt in turn_tool_receipts()[:16] if isinstance(receipt, dict)]
-    # A lane records each of its steps under its own name with the step's action (core/epistemics/turn_effects.py), and
-    # the dispatcher records the call itself under the same name with no action of its own
-    # (core/transparency/dev_mode.py). Where its steps are recorded they say what the call came to, and the call is
-    # not a second one: LIVE 17 November 2026, 02:41, one pointing reached her model as two desktop_task calls.
-    with_steps = {str(receipt.get("tool")) for receipt in receipts
-                  if str(receipt.get("action") or receipt.get("tool")) != str(receipt.get("tool"))}
+    details: dict[tuple[str, str], set[tuple[str, bool]]] = {}
+    for step in receipts:
+        if (identity := step.get("dispatch_id")) and step.get("action") != step.get("tool"):
+            grade = _receipt_status(step), step.get("effect_observed") is True
+            details.setdefault((str(step["tool"]), identity), set()).add(grade)
     kept: list[tuple[tuple[str, str, str, str, str], dict[str, Any]]] = []
     for receipt in receipts:
         came_to = " ".join(str(receipt.get("observed_content") or receipt.get("evidence") or "").split())[:300]
         tool = str(receipt.get("tool") or "a tool")
         action = str(receipt.get("action") or "")
-        if action in {"", tool} and tool in with_steps and not receipt.get("object_ref"):
+        status = _receipt_status(receipt)
+        grade = status, receipt.get("effect_observed") is True
+        children = receipt.get("step_dispatches") or ()
+        if (children and action in {"", tool} and not receipt.get("object_ref") and not receipt.get("as_made")
+                and all(details.get((tool, identity)) == {grade} for identity in children)):
             continue
-        if receipt.get("input_dispatched") is False:
-            status = "not dispatched"
-        elif tool_receipt_is_unconfirmed(receipt):
-            status = "unconfirmed"
-        else:
-            status = "done" if receipt.get("ok") is True else "failed"
         key = (tool, "" if action == tool else action, str(receipt.get("object_ref") or ""), status, came_to)
         kept.append((key, receipt))
     return kept

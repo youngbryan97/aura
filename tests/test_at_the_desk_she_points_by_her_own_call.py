@@ -102,13 +102,15 @@ def test_a_ring_that_was_not_drawn_says_why(monkeypatch):
     from core.perception import screen_highlight
 
     async def highlight(needle, **kwargs):
-        return screen_highlight.HighlightResult(shown=False, reason="a private window is in the foreground")
+        return screen_highlight.HighlightResult(shown=False, reason="a private window is in the foreground",
+                                                input_dispatched=False)
 
     monkeypatch.setattr(screen_highlight, "highlight", highlight)
 
     result = asyncio.run(PointAtOnScreenSkill().execute({"words": "Back"}, {}))
 
     assert result["ok"] is False and result["error"] == "a private window is in the foreground"
+    assert result["input_dispatched"] is False
 
 
 class _HerCortex:

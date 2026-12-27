@@ -86,6 +86,25 @@ def tool_receipt_is_unconfirmed(receipt: Mapping[str, Any]) -> bool:
     return False
 
 
+def receipt_verifies_effect(receipt: Mapping[str, Any], *, adapter_output: bool = False) -> bool:
+    """Check a verified step receipt or an adapter's explicit observation."""
+    if receipt.get("ok") is not True or (adapter_output and receipt.get("effect_verified") is not True):
+        return False
+    if tool_receipt_is_unconfirmed(receipt):
+        return False
+    layer: Any = receipt
+    seen: set[int] = set()
+    while isinstance(layer, Mapping):
+        if (id(layer) in seen or layer.get("ok") is False or layer.get("effect_verified") is False
+                or layer.get("effect_observed") is False or layer.get("input_dispatched") is False
+                or layer.get("simulated") is True
+                or layer.get("dry_run") is True or layer.get("already_true_at_the_start")):
+            return False
+        seen.add(id(layer))
+        layer = layer.get("result")
+    return True
+
+
 def observed_input_dispatch(result: object) -> bool | None:
     """Return the explicit dispatch observation when every layer agrees."""
     observations = {

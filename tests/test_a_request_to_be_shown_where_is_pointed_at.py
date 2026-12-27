@@ -20,7 +20,8 @@ def _drawn(monkeypatch, shown: bool):
         assert kwargs.get("requested") is True
         if shown:
             return HighlightResult(shown=True, reason="drawn", rect=Rect(795, 287, 36, 36), matched_text=needle)
-        return HighlightResult(shown=False, reason="could not locate it in the accessibility tree; describing it instead")
+        return HighlightResult(shown=False, reason="could not locate it in the accessibility tree; describing it instead",
+                               input_dispatched=False)
 
     monkeypatch.setattr(screen_highlight, "highlight", highlight)
 
@@ -92,7 +93,7 @@ async def test_the_desktop_task_points_where_nothing_else_is_asked(monkeypatch):
     assert f"done: {DREW}" in told, told
 
 
-@pytest.mark.parametrize("shown,said", [(True, f"done: {DREW}"), (False, f"failed: {DID_NOT}")])
+@pytest.mark.parametrize("shown,said", [(True, f"done: {DREW}"), (False, f"not dispatched: {DID_NOT}")])
 @pytest.mark.asyncio
 async def test_through_her_own_capability_engine_what_it_came_to_is_still_hers_to_say(monkeypatch, tmp_path, shown,
                                                                                       said):
@@ -186,7 +187,7 @@ async def test_a_ring_she_drew_is_drawn_again_as_her_reply_is_served(monkeypatch
         record_verified_effects([screen_highlight.pointing_receipt(
             "back button", HighlightResult(shown=True, reason="drawn", rect=Rect(824, 316, 36, 36)))])
         record_verified_effects([screen_highlight.pointing_receipt(
-            "submit button", HighlightResult(shown=False, reason="could not locate it"))])
+            "submit button", HighlightResult(shown=False, reason="could not locate it", input_dispatched=False))])
         _mark_http_turn_served(TurnOutcome(turn_id="t-land"), JSONResponse(
             {"response": "Done. I drew a rectangle around the back button in your Finder window."}))
         await asyncio.gather(*screen_highlight._AS_HER_WORDS_LAND)

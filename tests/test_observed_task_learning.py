@@ -819,14 +819,23 @@ def test_fitted_numeric_projection_transfers_to_unseen_measurements_and_actions(
 async def test_native_evaluator_preserves_the_measured_numeric_range():
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
     from core.cognition.observed_task_learning import evaluate_observed_task
+    from core.cognition.worked_apart import passes_required_replay
+    from core.runtime.chat_delivery_journal import canonical_request_hash
 
     spec = _numeric_margin_trial()
+    backend = "observed task evaluation"
+    inputs = spec.model_dump(mode="json")
     native = await work_out_native_problem(json.dumps({
-        "schema": "aura.native_problem.v1", "backend": "observed task evaluation",
-        "inputs": spec.model_dump(mode="json"),
+        "schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs,
     }), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
     assert native is not None and native.complete
     assert native.receipt["worker_evidence"] == evaluate_observed_task(spec)
+    receipt = native.receipt
+    original = (receipt["asked"], receipt["answer"], receipt["method"], receipt["worker_evidence"])
+    assert passes_required_replay(backend, inputs, original)
+    forged = {**original[3], "holdout": {**original[3]["holdout"], "scored": 7}}
+    forged["receipt_sha256"] = canonical_request_hash({key: value for key, value in forged.items() if key != "receipt_sha256"})
+    assert not passes_required_replay(backend, inputs, (*original[:3], forged))
 
 
 def test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world(tmp_path):

@@ -128,6 +128,8 @@ def test_an_unlocatable_element_is_refused_not_guessed(monkeypatch):
 
     assert result.shown is False
     assert "could not locate" in result.reason
+    assert result.to_dict()["input_dispatched"] is False
+    assert "manual_reconciliation_required" not in result.to_dict()
     assert result.rect is None, (
         "a rectangle was produced for something that could not be located"
     )
@@ -280,6 +282,8 @@ def test_a_broken_overlay_degrades_to_words(monkeypatch):
 
     assert result.shown is False
     assert "overlay failed" in result.reason
+    assert result.to_dict()["manual_reconciliation_required"] is True
+    assert "input_dispatched" not in result.to_dict()
 
 
 def test_repeated_highlights_are_rate_limited():

@@ -964,13 +964,13 @@ def _grounded_finite_trace(given: Mapping[str, Any]) -> _EngineAnswer:
     return asked, "the capture model remains open", detail, result
 
 
-def _observed_task_evaluation(given: Mapping[str, Any]) -> _EngineAnswer:
+def _observed_task_evaluation(given: Mapping[str, Any], *, use_memory: bool = True) -> _EngineAnswer:
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.observed_task_learning import (
         ObservedTaskEvaluation, describe_observed_task_evaluation, evaluate_observed_task,
     )
 
-    memory = FiniteOutcomeMemory()
+    memory = FiniteOutcomeMemory() if use_memory else None
     asked = "fit an outcome evaluator from the observed trials"
     spec = ObservedTaskEvaluation.model_validate({key: value for key, value in given.items() if key != "within_s"})
     try:
@@ -1718,6 +1718,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite relational induction": work_finite_relational_induction,
     "finite order position": settle_order_position,
     "finite order count": settle_order_count,
+    "observed task evaluation": lambda given: _observed_task_evaluation(given, use_memory=False),
     "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
