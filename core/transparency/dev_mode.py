@@ -15,6 +15,7 @@ security boundaries.
 import asyncio
 import logging
 import time
+from uuid import uuid4
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
@@ -62,6 +63,7 @@ class ToolExecutionTrace:
     execution_time_ms: float = 0.0
     origin: str = "unknown"
     requested_effect: bool = True
+    dispatch_id: str = ""
     _progress_activity: ToolActivity | None = field(default=None, repr=False, compare=False)
     
     def to_dict(self) -> dict[str, Any]:
@@ -158,6 +160,7 @@ class DevMode:
             status="running",
             origin=origin,
             requested_effect=requested_effect,
+            dispatch_id=uuid4().hex,
         )
         
         # A turn running a tool is a turn that is working.
@@ -283,6 +286,7 @@ class DevMode:
                     evidence=str(result.get("evidence") or result.get("error") or ""),
                     mirror_to_turn=trace.requested_effect,
                     executor_result=result if returned.succeeded is True else None,
+                    dispatch_id=trace.dispatch_id,
                 )
             except Exception as exc:  # never let bookkeeping break a tool result
                 # The tool result stands. A receipt recorder that throws on

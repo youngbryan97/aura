@@ -548,6 +548,7 @@ class TurnOutcome:
         observed: str,
         *,
         verification: VerificationGrade = VerificationGrade.OBSERVED,
+        requested: str | None = None,
     ) -> None:
         """Record what was actually seen to happen.
 
@@ -560,7 +561,7 @@ class TurnOutcome:
             existing = self._effects.get(key)
             self._effects[key] = EffectClaim(
                 name=key,
-                requested=existing.requested if existing else "",
+                requested=(existing.requested if existing else "") if requested is None else requested,
                 observed=str(observed),
                 verification=verification,
                 at=time.time(),

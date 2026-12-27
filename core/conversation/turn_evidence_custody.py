@@ -115,6 +115,8 @@ def _the_same_call(one: dict[str, Any], other: dict[str, Any]) -> bool:
         return False
     if tool_receipt_is_unconfirmed(one) != tool_receipt_is_unconfirmed(other):
         return False
+    if (one.get("dispatch_id") or other.get("dispatch_id")) and one.get("dispatch_id") != other.get("dispatch_id"):
+        return False
     made, also_made = one.get("as_made"), other.get("as_made")
     call_id = made.get("id") if isinstance(made, dict) else None
     other_id = also_made.get("id") if isinstance(also_made, dict) else None

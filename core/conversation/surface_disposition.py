@@ -184,7 +184,6 @@ def _mirror_effect_onto_the_turn(
         return
     try:
         confirmed = ok and effect_observed and not unconfirmed
-        outcome.declare_effect(name, action or name)
         if confirmed:
             status = "verified"
         elif unconfirmed or ok:
@@ -195,6 +194,7 @@ def _mirror_effect_onto_the_turn(
             name,
             evidence or f"{action or name}: {status}",
             verification=VerificationGrade.OBSERVED if confirmed else VerificationGrade.ASSERTED,
+            requested=action or name,
         )
     except RuntimeError:
         # The turn finalized underneath us. Late evidence cannot change a
@@ -220,6 +220,7 @@ def record_tool_receipt(
     as_made: Any = None,
     not_so: Any = (),
     executor_result: Mapping[str, Any] | None = None,
+    dispatch_id: str = "",
 ) -> bool:
     """Record one structured effect under the exact active turn custody.
 
@@ -273,35 +274,39 @@ def record_tool_receipt(
         )
         return False
     record_decision("tool_receipt.custody", admitted=True)
+    channels = captured_output_channels(executor_result)
+    row = {
+        "receipt_id": uuid.uuid4().hex,
+        **({"captured_output": channels} if channels else {}),
+        "tool": name[:128],
+        "action": str(action or name).strip()[:128],
+        "object_ref": " ".join(str(object_ref or "").split())[:500],
+        "ok": ok is True,
+        "effect_observed": effect_observed is True,
+        **({"input_dispatched": input_dispatched} if isinstance(input_dispatched, bool) else {}),
+        "verification": " ".join(str(verification or "").split())[:160],
+        "evidence": " ".join(str(evidence or "").split())[:1000],
+        "observed_content": str(observed_content or "")[:16000],
+        "vouches_for": str(vouches_for or "")[:32],
+        "recorded_at": time.time(),
+        **({"dispatch_id": dispatch_id} if dispatch_id else {}),
+        **({"as_made": dict(as_made)} if isinstance(as_made, dict) else {}),
+        **({"not_so": [" ".join(str(x).split())[:300] for x in list(not_so)[:12] if str(x).strip()]} if not_so else {}),
+    }
+    if not custody.append_receipt(row):
+        return False
     if mirror_to_turn:
+        effect_key = f"tool:{row['tool']}:{row['action'][:64]}"
+        if dispatch_id:
+            effect_key = f"{effect_key}:{dispatch_id}"
         _mirror_effect_onto_the_turn(
-            f"tool:{name}:{str(action or name).strip()[:64]}",
-            str(action or name).strip()[:128],
-            ok=ok is True and input_dispatched is not False,
-            effect_observed=effect_observed is True,
-            evidence=" ".join(str(evidence or "").split())[:1000],
+            effect_key, row["action"],
+            ok=row["ok"] and input_dispatched is not False,
+            effect_observed=row["effect_observed"],
+            evidence=row["evidence"],
             unconfirmed=tool_receipt_is_unconfirmed({"verification": verification}),
         )
-    channels = captured_output_channels(executor_result)
-    return custody.append_receipt(
-        {
-            "receipt_id": uuid.uuid4().hex,
-            **({"captured_output": channels} if channels else {}),
-            "tool": name[:128],
-            "action": str(action or name).strip()[:128],
-            "object_ref": " ".join(str(object_ref or "").split())[:500],
-            "ok": ok is True,
-            "effect_observed": effect_observed is True,
-            **({"input_dispatched": input_dispatched} if isinstance(input_dispatched, bool) else {}),
-            "verification": " ".join(str(verification or "").split())[:160],
-            "evidence": " ".join(str(evidence or "").split())[:1000],
-            "observed_content": str(observed_content or "")[:16000],
-            "vouches_for": str(vouches_for or "")[:32],
-            "recorded_at": time.time(),
-            **({"as_made": dict(as_made)} if isinstance(as_made, dict) else {}),
-            **({"not_so": [" ".join(str(x).split())[:300] for x in list(not_so)[:12] if str(x).strip()]} if not_so else {}),
-        }
-    )
+    return True
 
 
 def fenced_tool_observation(receipt: Mapping[str, Any]) -> bool:
@@ -475,6 +480,8 @@ def bounded_turn_tool_receipts() -> list[dict[str, Any]]:
         }
         if isinstance(raw.get("input_dispatched"), bool):
             item["input_dispatched"] = raw["input_dispatched"]
+        if raw.get("dispatch_id"):
+            item["dispatch_id"] = str(raw["dispatch_id"])[:64]
         if isinstance(channels := raw.get("captured_output"), dict):
             item["captured_output"] = {
                 name: value if isinstance(value, str) and len(value) <= 1500 else None

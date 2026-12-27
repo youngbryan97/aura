@@ -86,3 +86,35 @@ def test_nothing_is_recorded_without_a_bound_turn(admitted_custody):
     assert current_turn() is None
     assert record_tool_receipt("code_repl", ok=True, action="run_code") is True
     assert turn_has_verified_effect() is False
+
+
+@pytest.mark.asyncio
+async def test_real_dispatch_identity_keeps_distinct_results_in_the_same_turn(bound_turn, admitted_custody):
+    from core.conversation.surface_disposition import bounded_turn_tool_receipts
+    from core.transparency.dev_mode import DevMode
+
+    observer = DevMode()
+    first = await observer.record_tool_execution("assemble", {"target": "left"})
+    second = await observer.record_tool_execution("assemble", {"target": "right"})
+    checked = {"ok": True, "effect_verified": True, "evidence": "joined"}
+    await observer.complete_tool_execution(first, checked)
+    await observer.complete_tool_execution(first, checked)
+    await observer.complete_tool_execution(second, {"ok": False, "error": "jammed"})
+    effects = {claim.name.rsplit(":", 1)[-1]: claim for claim in bound_turn.effects()}
+    assert set(effects) == {first.dispatch_id, second.dispatch_id}
+    assert effects[first.dispatch_id].is_confirmed and not effects[second.dispatch_id].is_confirmed
+    receipts = bounded_turn_tool_receipts()
+    assert [(row["dispatch_id"], row["object_ref"]) for row in receipts] == [
+        (first.dispatch_id, "left"), (second.dispatch_id, "right"),
+    ]
+    bound_turn.mark_served("The left join verified. The right join jammed.")
+    assert bound_turn.finalize().status.value == "partially_succeeded"
+
+
+def test_identical_operations_are_distinct_when_the_execution_ids_differ(bound_turn, admitted_custody):
+    from core.conversation.surface_disposition import turn_tool_receipts
+
+    for identity in ("first", "first", "second"):
+        assert record_tool_receipt("read", action="inspect", ok=True, effect_observed=True, dispatch_id=identity)
+    assert [r["dispatch_id"] for r in turn_tool_receipts()] == ["first", "second"]
+    assert bound_turn.finalize().requested_effects == ("inspect", "inspect")
