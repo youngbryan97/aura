@@ -20,7 +20,8 @@ Critical invariant:
     prioritization, and self-regulation.
 
 Integration points:
-  - Called from AgencyCore.pulse() every heartbeat
+  - The metabolic cycle samples the body independently of discretionary action.
+  - AgencyCore shares that cadence when it runs between cycles.
   - Collects RuntimeBody observations from orchestrator/runtime
   - Returns ExperienceState that routes to downstream systems
   - Tracks attachment events for bond model
@@ -198,6 +199,8 @@ class PhenomenalIntegrator:
         # async step() and the thread-pool _pulse_blocking() paths so concurrent
         # pulses cannot interleave a stateful step or clobber last_state.
         self._engine_lock = threading.Lock()
+        self._heartbeat_lock = threading.Lock()
+        self._last_heartbeat_start: float | None = None
 
     @classmethod
     def _create_instance(cls) -> "PhenomenalIntegrator":
@@ -652,6 +655,25 @@ class PhenomenalIntegrator:
         except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
             logger.exception("pulse_from_orchestrator failed: %s", exc)
             return None
+
+    def heartbeat_if_due(
+        self, *, orchestrator: Any, person_key: Optional[str] = None,
+    ) -> Optional[ExperienceState]:
+        """Share one minute pulse across the metabolic and agency workers.
+
+        Keep ownership on the worker until it exits, even if the coroutine
+        waiting for it is cancelled. Never queue stale body samples.
+        """
+        if not self._heartbeat_lock.acquire(blocking=False):
+            return None
+        try:
+            now = time.monotonic()
+            if self._last_heartbeat_start is not None and now - self._last_heartbeat_start < 60.0:
+                return None
+            self._last_heartbeat_start = now
+            return self._pulse_blocking(orchestrator=orchestrator, person_key=person_key)
+        finally:
+            self._heartbeat_lock.release()
 
     def _pulse_blocking(
         self,

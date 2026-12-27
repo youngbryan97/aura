@@ -344,6 +344,15 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             _record_metabolic_degradation(exc, action="allostasis pulse skipped this cycle")
             logger.debug("Allostasis pulse unavailable: %s", exc)
 
+    async def _sample_body(self, orch):
+        """Sample existing readings even when there is no initiative to arbitrate."""
+        try:
+            sample = getattr(orch, "sample_body_heartbeat", None)
+            if callable(sample):
+                await sample()
+        except _METABOLIC_BOUNDARY_ERRORS as exc:
+            _record_metabolic_degradation(exc, action="body observation skipped this cycle")
+
     @property
     def orch(self):
         """Authoritative lazy resolution of orchestrator from container."""
@@ -398,6 +407,7 @@ class MetabolicCoordinator(_TriggersTheImpulses):
             orch = self.orch
             if not orch:
                 return False
+            await self._sample_body(orch)
             kernel = getattr(orch, 'kernel', None)
             volition = getattr(kernel, 'volition_level', 0) if kernel else 0
 

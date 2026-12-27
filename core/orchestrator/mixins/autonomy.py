@@ -322,6 +322,21 @@ class AutonomyMixin:
         return True
 
     # ── Deep Agency Pulse ──────────────────────────
+    async def sample_body_heartbeat(self) -> None:
+        """Advance the existing body integration without calling the action loop."""
+        from core.runtime.background_policy import background_loop_start_reason
+
+        if background_loop_start_reason("metabolic.body_observation"):
+            return
+        from core.affect.phenomenal_integration import get_phenomenal_integrator
+
+        integrator = await get_phenomenal_integrator()
+        agency = getattr(self, "_agency_core", None)
+        await asyncio.to_thread(
+            integrator.heartbeat_if_due, orchestrator=self,
+            person_key=getattr(agency, "current_user_key", None),
+        )
+
     async def _pulse_agency_core(self):
         """Evaluate all 7 agency pathways and dispatch the winning action."""
         # ── UNIFIED WILL GATE ────────────────────────────────────────

@@ -70,6 +70,77 @@ def sources(monkeypatch):
     return state, comparator, damage
 
 
+@pytest.mark.asyncio
+async def test_a_throttled_metabolic_cycle_observes_without_dispatching(monkeypatch):
+    from threading import get_ident
+    from unittest.mock import AsyncMock
+
+    from core.affect.phenomenal_integration import heartbeat_evidence
+    from core.agency.agency_core import AgencyCore
+    from core.coordinators.metabolic_coordinator import MetabolicCoordinator
+    from core.orchestrator.mixins.autonomy import AutonomyMixin
+    from core.runtime import background_policy
+
+    state, _, _ = sources(monkeypatch)
+    state.identity.stability = 0.25
+    worker = []
+    pump = SimpleNamespace(heartbeat_sensory_observations=lambda: worker.append(get_ident()) or {"novelty": 0.34})
+    host = SimpleNamespace(kernel=SimpleNamespace(volition_level=1), perceptual_pump=pump)
+    host.sample_body_heartbeat = lambda: AutonomyMixin.sample_body_heartbeat(host)
+    agency = host._agency_core = SimpleNamespace(orch=host, current_user_key="internal")
+    coordinator = object.__new__(MetabolicCoordinator)
+    coordinator._orch, coordinator._is_processing = host, False
+    coordinator._is_saturated = lambda _: True
+    for name in ("_scavenge_idle_model_vram", "_allostasis_pulse", "_continuity_checkpoint"):
+        setattr(coordinator, name, AsyncMock())
+    coordinator._process_metabolic_tasks = AsyncMock(side_effect=AssertionError("started discretionary work"))
+    monkeypatch.setattr(PhenomenalIntegrator, "_instance", None)
+    monkeypatch.setattr(background_policy, "background_loop_start_reason", lambda _: "proof_run_active")
+    assert not await coordinator.process_cycle()
+    assert PhenomenalIntegrator._instance is None
+    monkeypatch.setattr(background_policy, "background_loop_start_reason", lambda _: "")
+    assert not await coordinator.process_cycle()
+    first = heartbeat_evidence()
+    assert first["measured_inputs"]["continuity"] == 0.25
+    assert first["measured_inputs"]["novelty"] == 0.34 and "internal" not in str(first)
+    assert len(worker) == 1 and worker[0] != get_ident()
+    engine = PhenomenalIntegrator._instance
+    assert AgencyCore._phenomenal_pulse_blocking(agency, engine) is None
+    assert not await coordinator.process_cycle()
+    assert len(worker) == 1
+    engine._last_heartbeat_start -= 61
+    state.identity.stability = 0.86
+    assert not await coordinator.process_cycle()
+    latest = heartbeat_evidence()
+    assert latest["step"] == first["step"] + 1 and latest["measured_inputs"]["continuity"] == 0.86
+    coordinator._process_metabolic_tasks.assert_not_awaited()
+
+
+def test_an_overlapping_worker_cannot_queue_a_second_heartbeat(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    engine = PhenomenalIntegrator()
+    entered, release = Event(), Event()
+
+    def held(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        return "finished"
+
+    monkeypatch.setattr(engine, "_pulse_blocking", held)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(engine.heartbeat_if_due, orchestrator=None)
+        try:
+            assert entered.wait(5)
+            engine._last_heartbeat_start -= 61
+            assert engine.heartbeat_if_due(orchestrator=None) is None
+        finally:
+            release.set()
+        assert pending.result() == "finished"
+    assert engine.heartbeat_if_due(orchestrator=None) == "finished"
+
+
 def test_prior_outcomes_move_the_heartbeat_in_both_directions(monkeypatch):
     state, comparator, damage = sources(monkeypatch)
     engine = PhenomenalIntegrator()

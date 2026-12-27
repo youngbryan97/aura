@@ -1260,9 +1260,8 @@ class AgencyCore:
         """Blocking wrapper for phenomenal pulse. Runs on thread pool."""
         try:
             # This is blocking and runs on a thread, so it won't starve the event loop
-            state = integrator._pulse_blocking(
+            state = integrator.heartbeat_if_due(
                 orchestrator=self.orch,
-                event_label="heartbeat",
                 person_key=getattr(self, "current_user_key", None),
             )
             return state
