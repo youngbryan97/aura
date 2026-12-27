@@ -275,6 +275,12 @@ def _of_words(request: str) -> ReadThrough | None:
     return asked_of_words(request)
 
 
+def _of_amounts(request: str) -> ReadThrough | None:
+    from core.cognition.amounts_in_a_story import asked_of_amounts
+
+    return asked_of_amounts(request)
+
+
 def _told_in_a_table(request: str) -> ReadThrough | None:
     from core.cognition.what_a_table_says import asked_of_a_table
 
@@ -605,6 +611,7 @@ DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
 CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
+AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)

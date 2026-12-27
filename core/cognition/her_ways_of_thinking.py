@@ -102,6 +102,7 @@ from core.cognition.settled_from_the_words import (
     FILLING_IN,
     FREED,
     MARKED,
+    AMOUNTS,
     CHANCED,
     PUT_TOGETHER,
     RELATED_QUANTITIES,
@@ -540,6 +541,12 @@ async def how_words_are_written(concern: Concern) -> Worked | None:
     return await _read_and_settled(SPELLED, concern)
 
 
+@a_way_she_can(AMOUNTS.producer, "writes the amounts a story tells of as equations, who has how much more or how many times as much, and works out the one that is asked for",
+               available=lambda concern: bool(AMOUNTS.parts(concern.what)), exact_input=True)
+async def what_the_amounts_come_to(concern: Concern) -> Worked | None:
+    return await _read_and_settled(AMOUNTS, concern)
+
+
 @a_way_she_can(CHANCED.producer, "counts every way of drawing some things from others at random, and in how many of them what is hoped for comes about",
                available=lambda concern: bool(CHANCED.parts(concern.what)), exact_input=True)
 async def what_the_chance_is(concern: Concern) -> Worked | None:
@@ -565,7 +572,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, CHANCED, RELATED_QUANTITIES,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER, GOT_TO):
     _reads_words(_reader)
 
