@@ -22,7 +22,7 @@ from core.agency.the_rules_of_a_waiting_world import (
     how_it_looks,
     square_of,
 )
-from core.agency.what_a_key_does_to_her import LearnsWhatAKeyDoes
+from core.agency.what_a_stage_ended_by import LearnsHowAStageEnds
 from core.agency.what_is_there import A_PART, STILL_KNOWN, Act
 from core.agency.what_lies_there_then import Floor
 from core.perception.a_picture_that_waits import Change, what_changed
@@ -31,13 +31,8 @@ logger = logging.getLogger("Aura.AWorldThatWaits")
 
 __all__ = ["LearnsFromHerActs"]
 
-#: The looks that serve an end, and are no finding out: what a stage ended by of these comes first in the next.
-SERVING = frozenset({"_bring_like_parts_together", "_put_it_where_it_fits", "_turn_them", "_do_as_is_shown", "_press_it_there", "_make_one_like_another",
-                     "_go_for_an_end", "_send_them_there", "_take_what_can_be_taken", "_put_with_what_it_goes_with", "_put_what_is_in_hand", "_do_there_what_ended_the_last",
-                     "_do_beside_what_ended_the_last", "_set_each_place"})
 
-
-class LearnsFromHerActs(LearnsWhatAKeyDoes):
+class LearnsFromHerActs(LearnsHowAStageEnds):
     """One such world, and what every act in it has shown."""
 
     def acted(self, act: Act, picture: np.ndarray, stage: int, over: bool = False) -> Change:
@@ -46,71 +41,7 @@ class LearnsFromHerActs(LearnsWhatAKeyDoes):
         done, act = act, self.by_name(act, before)
         self._what_there_is()
         if stage != self.stage:
-            logger.info("a stage ended after %s, going for %s", act, self.why)
-            if self.by in SERVING:
-                self.ended_by = [self.by, *(name for name in self.ended_by if name != self.by)]
-            if self.going_for is not None and self.going_for not in self.ended:
-                self.ended.append(self.going_for)
-            self.ended += [end for end in self._brought_by(act.key) if end not in self.ended]
-            if (onto := self._coming_onto(act.key) - self.rules.pushed) and onto not in self.ended_on:
-                self.ended_on.append(onto)
-            self.left_lying |= {kind for kind, _at in self.things} - onto
-            for kind in onto:
-                if isinstance(kind, Shape):
-                    self.rules.opening.let_her_in(kind, self.rules.taken_now)
-            self._what_it_was_led_to(act.key)
-            if self.rules.by_look.holds and self.rules.by_look.now is not None and (known := self.rules.by_look.comes_to(self.rules.by_look.now[0], act.key)) is not None:
-                self.rules.by_look.ended_as.add(known[1])
-            self.open.clear()
-            self.lost_at.clear()
-            self.silent_at.clear()
-            self.pressed_once.clear()
-            self.comes_next.begin()
-            self.under_one_look.forget()
-            self.ran_out_at.clear()
-            self.was_about = None
-            self.in_vain.clear()
-            self.writing.begin()
-            self.answered_at.clear()
-            self.buttons_at.clear()
-            self.tried.clear()
-            self.lost.clear()
-            self.often_from.clear()
-            self.begun_from.clear()
-            self.stood_in.clear()
-            self.stopped.clear()
-            self.turning.ended()
-            self.turning.begin()
-            self.carrying_round.begin()
-            self.filling.begin()
-            self.in_hand.ended(act.at, self.picture)
-            if act.at is None and self.body is not None and self.rules.step(act.key) is None and self._goes_from_place_to_place():
-                self.does_there.ends(act.key, before, self.at, self._her_size(), self.ground)
-                self.does_beside.ends(act.key, before, self.at, self._her_size(), self._where_things_stand())
-            self.does_there.begin()
-            self.matching.ended()
-            self.matching.begin()
-            self.growing.begin()
-            self.clearing.begin()
-            if act.at is not None:
-                self.shown.pressed(act.at, before, before, self.ground)
-            self.shown.ended(before, self.ground)
-            self.copying.ended()
-            self.each_place.ended()
-            self.painting.ended()
-            if self.by == "_walk_till_all_are_alike":
-                self.coming.ended()
-            if self.by == "_bring_them_round":
-                self.going_round.ended()
-            self.joining.ended()
-            if act.at is not None:
-                self.sending.ended(act.at, before)
-                self.leaping.pressed(act.at, self._things_in(before), [], before == self.ground, ended=True)
-            self.shown.begin()
-            self.running_down.begin()
-            self.ends_there.clear()
-            self.sets_out.clear()
-            self.turned.clear()
+            self._a_stage_ended(act, before)
             self.see(picture, stage)
             return Change()
         change = what_changed(before, picture, ground=self.ground)
