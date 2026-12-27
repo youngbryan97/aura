@@ -13,6 +13,7 @@ on:
       - core/reasoning/counting_samples.py
       - core/reasoning/relational_query.py
       - core/reasoning/relational_correspondence.py
+      - core/reasoning/typed_graph_labeling.py
       - core/cognition/finite_relational_problem.py
       - core/reasoning/linear_arithmetic.py
       - core/reasoning/linear_modal.py
@@ -26,6 +27,7 @@ on:
       - tests/test_stated_routes.py
       - tests/test_stated_samples.py
       - tests/test_relational_query.py
+      - tests/test_typed_graph_labeling.py
       - tests/test_relational_induction.py
       - tests/test_partial_order.py
       - tests/test_order_count.py
@@ -53,7 +55,7 @@ jobs:
             --junitxml=word-problem-replay.xml \
             tests/test_stated_quantities.py tests/test_stated_inequalities.py tests/test_stated_routes.py \
             tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
-            tests/test_partial_order.py tests/test_order_count.py
+            tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

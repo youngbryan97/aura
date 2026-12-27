@@ -8,12 +8,11 @@ values, interpretations, and contexts change.
 
 from __future__ import annotations
 
-import itertools
 import json
 import math
 import re
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,6 +27,7 @@ from core.cognition.structure_mapping import (
 )
 
 from core.language.contextual_usage import ScopedProposition
+from core.reasoning.typed_graph_labeling import canonical_typed_relations
 
 type Proposition = str | ScopedProposition
 
@@ -76,39 +76,14 @@ class RelationalCase:
     @property
     def shape_key(self) -> tuple:
         """Canonical graph shape, invariant to entity names and declaration order."""
-        names = tuple(name for name, _kind in self.entities)
-        kinds = {name: kind for name, kind in self.entities}
+        positions = {name: index for index, (name, _) in enumerate(self.entities)}
+        kinds = tuple(kind for _, kind in self.entities)
         rows = tuple(
-            (relation, names.index(left), names.index(right))
+            (relation, positions[left], positions[right])
             for relation, left, right in self.relations
         )
-        groups = tuple(
-            tuple(i for i, name in enumerate(names) if kinds[name] == kind)
-            for kind in sorted(set(kinds.values()))
-        )
-
-        def orders(
-            index: int = 0, prefix: tuple[int, ...] = ()
-        ) -> Iterator[tuple[int, ...]]:
-            if index == len(groups):
-                yield prefix
-                return
-            for part in itertools.permutations(groups[index]):
-                yield from orders(index + 1, prefix + part)
-
-        # The lexicographically smallest typed tuple is sorted. Only entities
-        # with the same type can exchange positions in its canonical order.
-        best = None
-        for permutation in orders():
-            inverse = {old: new for new, old in enumerate(permutation)}
-            typed = tuple(kinds[names[old]] for old in permutation)
-            edges = tuple(
-                sorted((relation, inverse[left], inverse[right]) for relation, left, right in rows)
-            )
-            candidate = (typed, edges, _words(self.goal))
-            if best is None or candidate < best:
-                best = candidate
-        return best
+        typed, edges = canonical_typed_relations(kinds, rows)
+        return typed, edges, _words(self.goal)
 
     @property
     def invariant_facts(self) -> tuple[tuple[str, str], ...]:
@@ -528,9 +503,10 @@ class RelationalGeneralizer:
                                 evidence, source_id, source_group_id)
         if not interpretation.hypothesis.strip():
             raise ValueError("interpretations need hypotheses")
-        key = (case.shape_key, interpretation.hypothesis)
+        shape = case.shape_key
+        key = (shape, interpretation.hypothesis)
         candidate = self._candidates.setdefault(
-            key, PrincipleCandidate(case.shape_key, interpretation.hypothesis)
+            key, PrincipleCandidate(shape, interpretation.hypothesis)
         )
         for previous in candidate.records:
             if previous.evidence == record.evidence:
@@ -542,7 +518,7 @@ class RelationalGeneralizer:
         candidate.records.append(record)
         if self.procedural_generalizer is not None:
             features = frozenset(
-                ["shape=" + json.dumps(case.shape_key)]
+                ["shape=" + json.dumps(shape)]
                 + ["fact=" + json.dumps(fact) for fact in case.invariant_facts]
             )
             self.procedural_generalizer.record(
@@ -552,7 +528,7 @@ class RelationalGeneralizer:
             candidate.revisions.append(outcome)
             if self.concept_engine is not None:
                 self.concept_engine.observe_prediction_error(
-                    ["relational", *map(str, case.shape_key[0])], 1.0, context=context_id
+                    ["relational", *map(str, shape[0])], 1.0, context=context_id
                 )
         self._continuity[case.context] = (*self._continuity[case.context], case.case_id)
         return candidate
