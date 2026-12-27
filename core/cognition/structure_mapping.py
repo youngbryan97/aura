@@ -348,33 +348,13 @@ def _grown_alignment(
                 matches.append((relation, candidate, pairs))
         if not matches:
             continue
-        support = {
-            index: sum(
-                1 for other, (_r, _c, pairs) in enumerate(matches)
-                if other != index and set(pairs) & set(matches[index][2])
-            )
-            for index in range(len(matches))
-        }
+        support = _how_many_agree([pairs for _r, _c, pairs in matches])
         order = sorted(
             range(len(matches)),
             key=lambda index: (-matches[index][0].order, -support[index], index),
         )
         for seed in order[:_SEEDS_WHEN_GROWING]:
-            mapping = _consistent({}, matches[seed][2]) or {}
-            grew = True
-            while grew:
-                grew = False
-                for touching in (True, False):
-                    for index in order:
-                        pairs = matches[index][2]
-                        if touching and not any(a in mapping for a, _b in pairs):
-                            continue
-                        merged = _consistent(mapping, pairs)
-                        if merged is not None and merged != mapping:
-                            mapping = merged
-                            grew = True
-                    if grew:
-                        break
+            mapping = _grown_from(matches[seed][2], [matches[index][2] for index in order])
             score, systematicity, matched = _score(source, target, mapping, reading)
             candidate = Alignment(
                 mapping=dict(mapping), matched=tuple(matched), score=score,
@@ -385,6 +365,52 @@ def _grown_alignment(
                     best.score, best.systematicity):
                 best = candidate
     return best
+
+
+def _how_many_agree(matches: Sequence[tuple[tuple[str, str], ...]]) -> list[int]:
+    """For each match, how many of the others pair some object with the same one it does.
+
+    Looked up by the pair and not by holding every match against every other: LIVE 2026-12-27 that took 57 of the 60 seconds
+    in which a new game was held against the worlds she had kept.
+    """
+    holding: dict[tuple[str, str], set[int]] = {}
+    for index, pairs in enumerate(matches):
+        for pair in pairs:
+            holding.setdefault(pair, set()).add(index)
+    agree = []
+    for pairs in matches:
+        first, *others = {pair: holding[pair] for pair in pairs}.values() or [set()]
+        if len(others) == 1:
+            small, large = sorted((first, others[0]), key=len)
+            agree.append(len(first) + len(others[0]) - sum(index in large for index in small) - 1)
+        else:
+            agree.append(max(0, len(first.union(*others)) - 1))
+    return agree
+
+
+def _grown_from(seed: tuple[tuple[str, str], ...], matches: Sequence[tuple[tuple[str, str], ...]]) -> dict[str, str]:
+    """The mapping grown from one match by every other that is consistent with it: those that share an object with what it holds
+    first, over and over, and any others once none of them is left. One that no longer fits never fits again, nor does one that
+    is held already add anything, so each is let go of as soon as that is known."""
+    mapping, taken = dict(seed), {target: source for source, target in seed}
+    left = list(matches)
+    grew = True
+    while grew:
+        grew = False
+        for touching in (True, False):
+            still = []
+            for pairs in left:
+                if touching and not any(source in mapping for source, _target in pairs):
+                    still.append(pairs)
+                    continue
+                if all(mapping.get(source, target) == target and taken.get(target, source) == source for source, target in pairs):
+                    for source, target in pairs:
+                        if source not in mapping:
+                            mapping[source], taken[target], grew = target, source, True
+            left = still
+            if grew:
+                break
+    return mapping
 
 
 def _consistent(

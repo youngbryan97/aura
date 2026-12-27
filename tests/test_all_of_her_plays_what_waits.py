@@ -12,7 +12,7 @@ import pytest
 from core.skills import playing_what_waits as waits
 from core.skills import sovereign_browser_drawing as drawing
 from core.skills.screen_pursuit_decision_steps import what_she_cannot_foretell
-from core.skills.screen_pursuit_on_a_page import OnAPage
+from core.skills.screen_pursuit_on_a_page import LEARNS_BESIDE, OnAPage
 from tests.fixtures.worlds_that_wait import WORLDS
 from tests.test_she_plays_a_page_that_waits import COLOURS, PAGE, Drawn
 
@@ -57,7 +57,7 @@ async def test_both_play_it_however_it_is_asked_for(asked, monkeypatch):
     turns = []
 
     async def the_rest_of_her(page, band, goal, url, step, until=None, keep=None):
-        play = waits.LEARNS_BESIDE.get()
+        play = LEARNS_BESIDE.get()
         assert play is not None and until is not None
         keep.setdefault("turns", []).append(len(play.acts))
         turns.append(keep["turns"])
@@ -71,7 +71,7 @@ async def test_both_play_it_however_it_is_asked_for(asked, monkeypatch):
     came = await _with_a_page(world, lambda page, band: drawing._played_by_all_of_her(page, band, asked, "http://a.example/puzzle", {}))
     assert world.won and came["won"], (came, turns)
     assert len(turns) >= 3 and turns[0] is turns[-1]  # what one turn left her, the next has
-    assert waits.LEARNS_BESIDE.get() is None
+    assert LEARNS_BESIDE.get() is None
 
 
 @pytest.mark.asyncio
@@ -80,30 +80,24 @@ async def test_what_another_part_of_her_does_is_learned_from_and_not_done_again(
 
     async def does(page, band):
         play = await waits.sits_down_to(page, band, None)
-        held = waits.LEARNS_BESIDE.set(play)
+        held = LEARNS_BESIDE.set(play)
         try:
             hand = OnAPage(page=page, name="her own browser")
-            acts = [SimpleNamespace(name=name) for name in ("up", "down", 'click "the shape"')]
-            seen = {"layout": []}
-            assert what_she_cannot_foretell(acts, seen) == acts
-            # A wall in her way: nothing comes of it, so the picture is the same and the act is known on it.
-            for name in ("up", "down", "left", "right"):
-                was = play.world.picture.copy()
-                assert await hand.press(name)
-                if (play.world.picture == was).all():
-                    assert play.knows_what_comes_of(name)
-                    left = what_she_cannot_foretell([SimpleNamespace(name=name), *acts[2:]], seen)
-                    assert [one.name for one in left] == ['click "the shape"']
-                    return len(play.acts)
+            offered = [SimpleNamespace(name=name) for name in ("up", "down", "tab", 'click "the shape"')]
+            # The page is worked with four keys. What it is not worked with is not offered.
+            assert [one.name for one in what_she_cannot_foretell(offered, {"layout": []})] == ["up", "down"]
             for _step in range(12):
                 was = play.world.picture.copy()
                 assert await hand.press("up")
                 if (play.world.picture == was).all():
-                    assert play.knows_what_comes_of("up") and not play.knows_what_comes_of("space")
+                    # A wall in her way: the picture is the same, and what comes of the key on it is known.
+                    assert play.knows_what_comes_of("up")
+                    assert [one.name for one in what_she_cannot_foretell(offered, {"layout": []})] == ["down"]
+                    assert what_she_cannot_foretell(offered[:1], {"layout": []}) == []
                     return len(play.acts)
             raise AssertionError("no wall was come to")
         finally:
-            waits.LEARNS_BESIDE.reset(held)
+            LEARNS_BESIDE.reset(held)
             await play.seat.leave()
 
     assert await _with_a_page(world, does) == world.acts
@@ -113,6 +107,7 @@ async def test_what_another_part_of_her_does_is_learned_from_and_not_done_again(
 async def test_she_makes_room_where_she_gets_no_further(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(waits, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(waits, "monotonic_time", lambda: clock[0])
 
     async def nothing(*_what):
         return True

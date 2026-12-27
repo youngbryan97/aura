@@ -39,7 +39,6 @@ from .screen_pursuit_decision_reading import (  # noqa: F401  (re-exported: they
 from .screen_pursuit_decision_steps import (  # noqa: F401  (re-exported: they were defined here)
     _borrow_beside_her_play,
     _borrow_from_the_world_it_is_most_like,
-    what_she_cannot_foretell,
     _carry_rules_from_a_world_like_it,
     _grade_how_soon_she_came_back,
     _hold_the_rule_to_its_prediction,
@@ -53,6 +52,7 @@ from .screen_pursuit_decision_steps import (  # noqa: F401  (re-exported: they w
     _report_the_progress_made,
     marked_down,
     remember_the_pick,
+    what_she_cannot_foretell,
 )
 
 if TYPE_CHECKING:  # the return annotation only; the runtime import
@@ -1135,6 +1135,9 @@ async def decide_the_next_move(
 
         available = _decide_the_next_move_act_has_done(available, knows, laid_out, reaches, responds, stretch)
         available = what_she_cannot_foretell(available, observation)
+        if not available:
+            no_move["because"] = "she knows what comes of every act there is here"
+            return None
 
         # Has she been anywhere LIKE this before.
         #

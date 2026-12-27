@@ -361,27 +361,29 @@ def _carry_rules_from_a_world_like_it(
 
 def what_she_cannot_foretell(available: Any, observation: Any) -> Any:
     """The acts whose outcome here is not known yet, where what she plays waits for her and she has kept what came of each act
-    (core/skills/playing_what_waits.py); all of them where every one is known. LIVE 2026-12-27 she pressed one shape of a puzzle ten
-    times running, and it did each time what it had done the first."""
+    (core/skills/playing_what_waits.py); none where every one is known. LIVE 2026-12-27 she pressed one shape of a puzzle ten times
+    running, and it did each time what it had done the first."""
     from core.agency.what_i_can_do_here import what_is_clicked
-    from core.skills.playing_what_waits import LEARNS_BESIDE
+    from .screen_pursuit_on_a_page import LEARNS_BESIDE
 
     beside = LEARNS_BESIDE.get()
     if beside is None:
         return available
     from .screen_pursuit_bearings import where_to_click
+    from .screen_pursuit_surface import PRESSABLE_KEYS
 
     def known(name: str) -> bool:
         clicked = what_is_clicked(name)
         if not clicked:
-            return bool(beside.knows_what_comes_of(name.strip().lower()))
+            key = name.strip().lower()
+            return key not in PRESSABLE_KEYS or bool(beside.knows_what_comes_of(key))
         at = where_to_click(observation, clicked)
         if at is None:
-            return False
+            return not beside.world.presses
         left, top, wide, tall = observation.get("bounds") or (0.0, 0.0, *beside.seat.page_size)
         return bool(beside.knows_what_comes_of("press", (left + at[0] * wide, top + at[1] * tall)))
 
-    return [one for one in available if not known(one.name)] or available
+    return [one for one in available if not known(one.name)]
 
 
 def _borrow_from_the_world_it_is_most_like(

@@ -10,7 +10,6 @@ Which keys there are, how far along she is and whether it is lost are read from 
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import copy
 import logging
 import math
@@ -36,12 +35,10 @@ from core.skills.sovereign_browser_guide import words_of_the_page
 
 logger = logging.getLogger("Aura.PlayingWhatWaits")
 
-__all__ = ["LEARNS_BESIDE", "NO_FURTHER", "HerSeat", "how_far_it_says", "played_as_it_waits", "sits_down_to"]
+__all__ = ["NO_FURTHER", "HerSeat", "how_far_it_says", "played_as_it_waits", "sits_down_to"]
 
 #: Why she makes room for the rest of her: it still waits, and she has ended no stage of it for as long as her turn is.
 NO_FURTHER = "I get no further with it for now"
-#: Her play of a thing that waits while another part of her has the page, which learns from what that part does.
-LEARNS_BESIDE: contextvars.ContextVar[Any] = contextvars.ContextVar("a_play_that_learns_beside", default=None)
 #: How long she watches it stand still before she takes it to be waiting for her, in seconds.
 STANDS_STILL_S = 1.0
 #: How long she waits for something to be drawn where nothing is yet.
@@ -324,9 +321,9 @@ class _Play:
 
     async def on(self, ends_at: float, turn: float = 0.0) -> None:
         """Plays on until it is over, or the time is. With a ``turn``, also until she has ended no stage for that many seconds."""
-        looked_again, ended, further, self.stopped = 0, len(self.stages), time.monotonic(), ""
+        looked_again, ended, further, self.stopped = 0, len(self.stages), monotonic_time(), ""
         while time.monotonic() < ends_at:  # on the clock of whoever gave it that time
-            if turn and time.monotonic() - further >= turn:
+            if turn and monotonic_time() - further >= turn:
                 self.stopped = NO_FURTHER
                 return
             act = await asyncio.to_thread(self.world.next)
@@ -352,8 +349,8 @@ class _Play:
             if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
                 return
             if len(self.stages) > ended:
-                ended, further = len(self.stages), time.monotonic()
-                ends_at = max(ends_at, further + self.for_a_stage)
+                ended, further = len(self.stages), monotonic_time()
+                ends_at = max(ends_at, time.monotonic() + self.for_a_stage)
 
     async def looks_up(self) -> bool:
         """What is drawn now, taken in where another part of her has had the page and it is not as she last saw it. False where it no
@@ -384,12 +381,14 @@ class _Play:
         return square if 0 <= square[0] < rows and 0 <= square[1] < columns else None
 
     def knows_what_comes_of(self, key: str, at: tuple[float, float] | None = None) -> bool:
-        """Whether that act has been done before on what is drawn now. What waits for her does the same again, so there is nothing
-        to find out by it. What only counts her acts is no part of it."""
+        """Whether that act has been done before on what is drawn now, or is none that the thing is worked with. What waits for her
+        does the same again, so there is nothing to find out by it. What only counts her acts is no part of it."""
         square = None if at is None else self._square(at)
         came, now = self.world.came, self.world.picture
         if at is not None and square is None:
             return False
+        if not (self.world.presses if at is not None else key in self.world.keys):
+            return True  # it is not worked with that
         same = self.world.counts if self.world.counts.shape == now.shape else np.zeros(now.shape, bool)
         return any(act == Act(key, square) and (was := came[n][1]).shape == now.shape and bool(((was == now) | same).all())
                    for n, (act, _picture, _stage, _over) in enumerate(came[1:]) if act is not None)

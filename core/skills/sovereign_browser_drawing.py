@@ -427,7 +427,8 @@ async def _played_by_all_of_her(page: Any, band: tuple[float, float, float, floa
 
     from core.language.how_a_game_ended import asks_to_win
     from core.language.what_counts_as_done import terms_asked
-    from core.skills.playing_what_waits import LEARNS_BESIDE, NO_FURTHER, sits_down_to
+    from core.skills.playing_what_waits import NO_FURTHER, sits_down_to
+    from core.skills.screen_pursuit_on_a_page import LEARNS_BESIDE
 
     if terms_asked(goal).made_once:
         return None

@@ -714,16 +714,19 @@ def it_was_answered(changed: bool | None, observation: dict[str, Any]) -> bool |
     return bool(changed) and observation.get("answered") is not False
 
 
-#: The page a hand-over is playing on, for as long as it plays.
-async def _whoever_learns_beside() -> Any:
-    """Her play of a thing that waits, where another part of her has the page now: what is done to it teaches her there too
-    (core/skills/playing_what_waits.py). None where there is none, or where what is drawn does not stand still for her to read."""
-    from core.skills.playing_what_waits import LEARNS_BESIDE
+#: Her play of a thing that waits (core/skills/playing_what_waits.py) while another part of her has the page. It is kept here because
+#: every act on a page asks for it, and to load her player at the first act of a page made that act late.
+LEARNS_BESIDE: contextvars.ContextVar[Any] = contextvars.ContextVar("a_play_that_learns_beside", default=None)
 
+
+async def _whoever_learns_beside() -> Any:
+    """Who learns from what is done to the page now, besides who does it. None where there is nobody, or where what is drawn does not
+    stand still to be read."""
     beside = LEARNS_BESIDE.get()
     return beside if beside is not None and await beside.looks_up() else None
 
 
+#: The page a hand-over is playing on, for as long as it plays.
 HER_OWN_PAGE: contextvars.ContextVar[OnAPage | None] = contextvars.ContextVar(
     "aura_her_own_page", default=None
 )
