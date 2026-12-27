@@ -441,10 +441,14 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
         found: list[State] = []
         for state in states:
             try:
-                found += itertools.islice(_Reader(words, functions).sentence(state), _WAYS)
+                # One more derivation is evidence the frontier is incomplete.
+                # A surviving prefix cannot establish unanimous agreement.
+                found.extend(itertools.islice(_Reader(words, functions).sentence(state), _WAYS + 1 - len(found)))
+                if len(found) > _WAYS:
+                    return None
             except (NoOneValueError, TypeError, AttributeError, RecursionError):
                 continue
-        states = found[:_WAYS]
+        states = found
         if not states:
             return None
     states = [one for one in states if one.asked is not None]
@@ -453,12 +457,18 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
 
 def come_to(read: InNumbers) -> tuple[str, str] | None:
     """The answer every reading comes to and how it was found. None where they part, or where one of them comes to nothing."""
-    answers: dict[str, None] = {}
+    answers: set[str] = set()
     for state in read.ways:
         try:
-            answers.setdefault(answer_of(state, read.text))
+            answer = answer_of(state, read.text)
         except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError, ZeroDivisionError, KeyError, IndexError, OverflowError, RecursionError) as why:
             logger.debug("one way of reading it comes to nothing: %s", why)
+            return None
+        if not answer:
+            return None
+        answers.add(answer)
+        if len(answers) > 1:
+            return None
     if len(answers) != 1:
         return None
     return next(iter(answers)), "Every word of the question was read, and what it asks for was worked out exactly."

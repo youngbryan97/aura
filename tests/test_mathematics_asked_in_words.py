@@ -53,6 +53,37 @@ def test_what_can_be_read_in_two_ways_is_answered_only_where_both_agree():
     assert _said("How many positive integers less than 200 are divisible by 2, 3 and 5?") == "6"
 
 
+def test_unsettled_interpretation_cannot_vote_by_abstaining():
+    from sympy import Integer, Symbol
+
+    from core.cognition.what_a_phrase_comes_to import InNumbers
+    from core.cognition.words_of_numbers import State
+
+    fixed = State(asked=("value", Integer(7)))
+    free = State(asked=("value", Symbol("z")))
+    assert come_to(InNumbers((fixed, fixed), "Find $z$."))[0] == "7"
+    assert come_to(InNumbers((fixed, free), "Find $z$.")) is None
+    assert come_to(InNumbers((free, fixed), "Find $z$.")) is None
+
+
+def test_a_function_name_and_a_sample_are_different_types_of_range():
+    question = "Let $g(t) = t^2 + 3$. What is the range of $g$?"
+    readings = asked_in_numbers(words_of(question), question)
+    assert readings and all(state.asked[1][0] == "range" for state in readings.ways)
+    assert come_to(readings)[0] == r"[3,\infty)"
+    assert _said("What is the range of 2, 3 and 11?") == "9"
+
+
+def test_ambiguity_budget_is_shared_and_overflow_leaves_the_question_open(monkeypatch):
+    from core.cognition import what_a_phrase_comes_to as phrase
+    from core.cognition.words_of_numbers import State
+
+    monkeypatch.setattr(phrase, "_WAYS", 2)
+    monkeypatch.setattr(phrase._Reader, "sentence", lambda self, state: iter((State(asked=("value", 1)),) * 2))
+    assert len(asked_in_numbers([[]]).ways) == 2
+    assert asked_in_numbers([[], []]) is None
+
+
 @pytest.mark.parametrize(("tex", "comes_to"), [(r"\frac{3}{4} + \frac14", "1"), (r"2^{10}", "1024"), (r"\sqrt{50}", "5*sqrt(2)"), (r"\binom{6}{2}", "15"), (r"\log_2 32", "5")])
 def test_tex_is_read_by_its_own_grammar(tex, comes_to):
     (came,) = read_tex(tex).statements

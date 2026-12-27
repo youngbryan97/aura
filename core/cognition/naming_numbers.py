@@ -212,6 +212,10 @@ class Descriptions(SaidOfNumbers):
 
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:
+            # A declared function without arguments is not a scalar or
+            # collection of numbers. Its image is handled by _reach_of.
+            if any(getattr(value, "is_Symbol", False) and str(value) in now.functions for value in values):
+                return
             try:
                 came = worked_by_name(name, values)
                 if isinstance(came, tuple):
