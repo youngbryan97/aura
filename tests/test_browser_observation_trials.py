@@ -271,6 +271,56 @@ def test_compare_an_evaluator_on_a_separate_verified_form(tmp_path: Path) -> Non
     asyncio.run(run())
 
 
+def test_browser_evaluator_learns_a_numeric_split_from_separate_closed_trials(tmp_path: Path) -> None:
+    def form(caption: str, count: int, rejected: int) -> str:
+        return f"""
+        <main id="surface"></main>
+        <script>
+        function stop() {{ surface.textContent = '{caption} closed'; }}
+        function choices(count, stage, lead, next) {{
+            surface.replaceChildren();
+            for (let index = 0; index < count; index++) {{
+                const control = document.createElement('button');
+                control.textContent = '{caption} ' + stage + ' ' + index;
+                control.onclick = index === 0 ? lead : next;
+                surface.append(control);
+            }}
+        }}
+        function finish() {{ localStorage.setItem('{caption}', 'confirmed'); stop(); }}
+        function review() {{ choices({count}, 'review', finish, stop); }}
+        function discard() {{ choices({rejected}, 'discard', stop, stop); }}
+        choices({count}, 'start', review, discard);
+        </script>
+        """
+
+    async def observe(name, count, rejected):
+        async with _host(tmp_path, form(name, count, rejected)) as (fresh, load, _):
+            checked = await run_browser_observation_trial(
+                fresh, load, storage_key=name, expected_value="confirmed", history_depth=3,
+                observation_budget=100, close_inventory=True,
+            )
+        assert checked["status"] == "verified", checked["reason"]
+        return checked
+
+    async def run():
+        first = await observe("Survey", 5, 2)
+        second = await observe("Catalogue", 7, 2)
+        third = await observe("Workshop", 6, 1)
+        report = compare_browser_trial_outcomes(first, third, additional_training=[second])
+        evidence = report["evaluation"]
+        assert report["additional_training_trials"] == [second["receipt_sha256"]]
+        assert evidence["feature_fields"] == [["available"]]
+        assert evidence["numeric_projection"] == {"split": "7/2", "range": ["2", "7"]}
+        held = evidence["holdout"]
+        assert held["scored"] == 2 and held["observations"] == 3
+        assert held["unsupported_classes"] == ["outside the measured numeric range"]
+        assert held["mean_absolute_error"] == 0 < held["baseline_mean_absolute_error"]
+        with pytest.raises(ValueError, match="training traces must use distinct"):
+            compare_browser_trial_outcomes(first, third, additional_training=[first])
+
+    asyncio.run(run())
+
+
 def test_visible_groups_bind_repeated_action_labels_in_an_unfamiliar_form(tmp_path: Path) -> None:
     async def run() -> None:
         markup = """

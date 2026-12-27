@@ -941,6 +941,14 @@ third task. These are empirical estimates from a bounded model family.
 [Least-squares regression trees](https://stat154.berkeley.edu/fall-2026/lectures/unit4/unit4_cart.html) ·
 [Blocked validation](https://research.wright.edu/en/publications/cross-validation-strategies-for-data-with-temporal-spatial-hierar/)
 
+The browser trial runner accepts up to three additional training forms
+with their own storage goals. Each form is explored and replayed in fresh
+Chromium contexts. In a three-form regression, Aura selected a numeric
+split on the number of available controls. The third form had six
+controls in its actionable states, a count absent from training. The
+frozen evaluator scored both of those states correctly and withheld a
+prediction for a one-control state below the measured range.
+
 The acquisition, held-out scoring, outcome transfer, and separate
 connection verification also ran on clean Linux with repository-authored
 transactions. [Hosted SQLite replay](https://github.com/youngbryan97/aura/actions/runs/51119621125)

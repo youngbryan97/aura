@@ -110,6 +110,34 @@ def test_a_refused_custody_write_cannot_confirm_an_effect(bound_turn, admitted_c
 
 
 @pytest.mark.asyncio
+async def test_distinct_desktop_steps_keep_their_identity_when_persistence_fails(
+    bound_turn, admitted_custody, monkeypatch,
+):
+    from core.conversation.surface_disposition import turn_tool_receipts
+    from core.runtime import receipts
+    from core.skills import desktop_task
+
+    def unavailable():
+        raise OSError("offline receipt store")
+
+    monkeypatch.setattr(receipts, "get_receipt_store", unavailable)
+    monkeypatch.setattr(desktop_task, "record_degradation", lambda *_args, **_kwargs: None)
+    step = {"action": "open_app", "index": 0, "ok": True, "effect_verified": True}
+    first, second = dict(step), dict(step)
+    for measurement in (first, second, second):
+        await desktop_task.DesktopTaskSkill._emit_durable_step_receipt(
+            measurement, objective="observe the window", planner="declared procedure",
+        )
+
+    admitted = turn_tool_receipts()
+    assert len(admitted) == 2
+    assert admitted[0]["dispatch_id"] != admitted[1]["dispatch_id"]
+    assert (admitted[0]["dispatch_id"], admitted[1]["dispatch_id"]) == (first["dispatch_id"], second["dispatch_id"])
+    assert all("durable_receipt_id" not in measurement for measurement in (first, second))
+    assert len(bound_turn.effects()) == 2
+
+
+@pytest.mark.asyncio
 async def test_real_dispatch_identity_keeps_distinct_results_in_the_same_turn(bound_turn, admitted_custody):
     from core.conversation.surface_disposition import bounded_turn_tool_receipts
     from core.transparency.dev_mode import DevMode

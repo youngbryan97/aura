@@ -101,6 +101,10 @@ Chat effect ledgers accept an effect only after the receipt is admitted to
 the exchange that owns the ledger. The same check applies to direct tool
 calls and desktop steps. A refused receipt or a receipt attached to a
 different bound exchange cannot certify a turn outcome.
+Each desktop step has its own dispatch identity before durable storage is
+attempted. If storage fails, two operations at the same step index still
+have separate observed outcomes in the ongoing exchange. The durable
+receipt identifier is present only after a successful write.
 
 | Surface | Current connection | Evidence still needed |
 | --- | --- | --- |

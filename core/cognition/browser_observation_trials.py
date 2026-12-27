@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -595,12 +595,13 @@ async def run_browser_observation_trial(
 
 def compare_browser_trial_outcomes(
     training: dict[str, Any], later: dict[str, Any], *, feature_fields: list[list[str]] | None = None,
+    additional_training: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Score an outcome estimate on readings from a second browser trial.
 
     The adapter must have acquired a closed inventory and verified a fresh
-    replay for each trial. The evaluator rechecks both finite models and
-    fits its features only on the training trial. Its scores cannot certify
+    replay for each trial. The evaluator rechecks the finite models and
+    fits its features only on the training trials. Its scores cannot certify
     dispatch or substitute for the browser's independent storage check.
     """
     def checked_trace(trial: dict[str, Any]) -> FiniteTraceSpec:
@@ -613,15 +614,21 @@ def compare_browser_trial_outcomes(
             raise ValueError("outcome comparison requires a closed trial with verified replay")
         return FiniteTraceSpec.model_validate(trial["acquisition"]["trace"])
 
+    if len(additional_training) > 3 or (additional_training and feature_fields is not None):
+        raise ValueError("additional trials require field discovery and at most four training trials")
     source = checked_trace(training)
+    extra = [checked_trace(trial) for trial in additional_training]
     holdout = checked_trace(later)
     evaluation = evaluate_observed_task(ObservedTaskEvaluation(
         trace=source, holdout=ObservedTaskProjection(trace=holdout),
         feature_fields=feature_fields, discover_feature_fields=feature_fields is None,
+        additional_training=extra or None,
     ))
     result = {
         "schema": "aura.browser_trial_outcome_transfer.v1",
         "training_trial": training["receipt_sha256"], "evaluation_trial": later["receipt_sha256"],
         "evaluation": evaluation,
     }
+    if additional_training:
+        result["additional_training_trials"] = [trial["receipt_sha256"] for trial in additional_training]
     return {**result, "receipt_sha256": canonical_request_hash(result)}

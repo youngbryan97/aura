@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1_048_576
 
 
-async def _run(staged: Path, later: Path | None, args: argparse.Namespace) -> dict[str, Any]:
+async def _run(staged: Path, later: Path | None, repeats: list[tuple[Path, str, str]],
+               args: argparse.Namespace) -> dict[str, Any]:
     from playwright.async_api import Error as PlaywrightError
     from playwright.async_api import async_playwright
 
@@ -55,10 +56,15 @@ async def _run(staged: Path, later: Path | None, args: argparse.Namespace) -> di
                     "reason": trial["reason"], "chromium": browser.version, "trial": trial,
                 }
                 if later is not None and trial["status"] == "verified":
+                    training_trials = [await observe(path, key, value) for path, key, value in repeats]
                     evaluation = await observe(later, args.comparison_key, args.comparison_value)
                     report["comparison_trial"] = evaluation
+                    if training_trials:
+                        report["additional_training_trials"] = training_trials
                     try:
-                        report["comparison"] = compare_browser_trial_outcomes(trial, evaluation)
+                        report["comparison"] = compare_browser_trial_outcomes(
+                            trial, evaluation, additional_training=training_trials,
+                        )
                     except ValueError as exc:
                         report.update(status="unresolved", reason=str(exc))
                 return report
@@ -90,17 +96,25 @@ def main() -> int:
     parser.add_argument("--comparison", type=Path, help="A separate local HTML form for outcome evaluation")
     parser.add_argument("--comparison-key", help="Expected localStorage key in the second trial")
     parser.add_argument("--comparison-value", help="Expected localStorage value in the second trial")
+    parser.add_argument("--additional-training", action="append", nargs=3, default=[],
+                        metavar=("DOCUMENT", "KEY", "VALUE"), help="A further local training form and its verified goal")
     args = parser.parse_args()
     supplied = (args.comparison, args.comparison_key, args.comparison_value)
     if any(item is not None for item in supplied) and any(item is None for item in supplied):
         parser.error("provide the comparison document, key, and value together")
+    if len(args.additional_training) > 3 or (args.additional_training and args.comparison is None):
+        parser.error("additional training requires a comparison and at most three additional forms")
     sys.path.insert(0, str(ROOT))
     receipt: dict[str, Any] = {"schema": "aura.browser_observation_trial.v1", "python": platform.python_version()}
     try:
         payload = _read_document(args.document)
         later_payload = _read_document(args.comparison) if args.comparison else None
-        if later_payload == payload:
-            raise ValueError("the second trial must use a different document")
+        extra = [(_read_document(Path(path)), key, value) for path, key, value in args.additional_training]
+        documents = [payload, *(data for data, _, _ in extra)]
+        if later_payload is not None:
+            documents.append(later_payload)
+        if len(set(documents)) != len(documents):
+            raise ValueError("each trial must use a different document")
         receipt["document_sha256"] = hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory(prefix="aura-browser-trial-") as directory, redirect_stdout(sys.stderr):
             root = Path(directory).resolve()
@@ -108,13 +122,19 @@ def main() -> int:
                               AURA_LOG_DIR=str(root / "logs"), OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
             staged = root / "document" / "trial.html"
             staged.parent.mkdir()
-            staged.write_bytes(payload)
-            later = None
+            repeats = [(staged.with_name(f"training-{index}.html"), key, value)
+                       for index, (_, key, value) in enumerate(extra, 1)]
+            later = staged.with_name("comparison.html") if later_payload is not None else None
+            paths = [staged, *(path for path, _, _ in repeats)]
+            if later is not None:
+                paths.append(later)
+            for path, data in zip(paths, documents, strict=True):
+                path.write_bytes(data)
+            if extra:
+                receipt["additional_training_document_sha256"] = [hashlib.sha256(data).hexdigest() for data, _, _ in extra]
             if later_payload is not None:
-                later = staged.with_name("comparison.html")
-                later.write_bytes(later_payload)
                 receipt["comparison_document_sha256"] = hashlib.sha256(later_payload).hexdigest()
-            receipt.update(asyncio.run(_run(staged, later, args)))
+            receipt.update(asyncio.run(_run(staged, later, repeats, args)))
     except (ValueError, OSError, ImportError) as exc:
         print(exc, file=sys.stderr)
         receipt.update(status="unresolved", reason=type(exc).__name__)

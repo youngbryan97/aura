@@ -11,6 +11,7 @@ import urllib.parse
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -2389,6 +2390,9 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
         planner: str,
         tool: str = "computer_use",
     ) -> None:
+        # Each step keeps its own identity even when the durable store is unavailable.
+        if not receipt.get("dispatch_id"):
+            receipt["dispatch_id"] = uuid4().hex
         try:
             from core.epistemics.turn_effects import step_effect_custody
             from core.runtime.receipts import ToolExecutionReceipt, get_receipt_store
@@ -2413,6 +2417,7 @@ class DesktopTaskSkill(_ReadsTheObjective, _ResearchesBeforeItWrites, BaseSkill)
                 status=status,
                 output_digest=cls._digest_payload(receipt.get("result") or {}),
                 verification_evidence={
+                    "dispatch_id": receipt["dispatch_id"],
                     "step_index": receipt.get("index"),
                     "action": receipt.get("action"),
                     "critical": receipt.get("critical", True),

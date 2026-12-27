@@ -151,7 +151,8 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
         action = str(receipt.get("action") or "").strip()
         if not action:
             continue
-        identity = receipt.get("durable_receipt_id") or receipt.get("index", index)
+        dispatch_id = receipt.get("dispatch_id") or receipt.get("durable_receipt_id") or ""
+        identity = dispatch_id or receipt.get("index", index)
         name = f"{lane}:{action}:{identity}"
         fields = step_effect_custody(receipt)
         verified = fields["effect_observed"]
@@ -165,7 +166,7 @@ def record_verified_effects(receipts: Any, *, lane: str = "desktop_task") -> int
             # The ledger below owns this effect. Custody supplies the same
             # account to chat even when the ledger is absent.
             admitted = record_tool_receipt(
-                lane, **fields, mirror_to_turn=False, dispatch_id=str(receipt.get("durable_receipt_id") or ""),
+                lane, **fields, mirror_to_turn=False, dispatch_id=str(dispatch_id),
             ) or admitted
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
             logger.debug("turn surface receipt unavailable for %s: %s", action, exc)
