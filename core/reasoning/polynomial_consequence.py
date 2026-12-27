@@ -11,7 +11,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations_with_replacement
-from math import isqrt, prod
+from math import prod
+
+from core.reasoning.quadratic_witness import Scalar, Surd, evaluate_exact, multiply, plus, roots, valid
 
 type Powers = tuple[int, ...]
 type Polynomial = Mapping[Powers, int]
@@ -27,15 +29,21 @@ _MAX_BITS = 768
 @dataclass(frozen=True, slots=True)
 class PolynomialValue:
     value: Fraction
-    point: tuple[Fraction, ...]
+    point: tuple[Scalar, ...]
     multiples: tuple[tuple[int, Powers, Fraction], ...]
     power: int = 1
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        record = {
             "value": str(self.value), "point": list(map(str, self.point)), "power": self.power,
             "multiples": [[index, list(powers), str(coefficient)] for index, powers, coefficient in self.multiples],
         }
+        if any(type(x) is Surd for x in self.point):
+            record["coordinates"] = [
+                [str(x.base), str(x.scale), x.radicand] if type(x) is Surd else [str(x), "0", 1]
+                for x in self.point
+            ]
+        return record
 
 
 def _bounded(x: Fraction) -> bool:
@@ -54,7 +62,9 @@ def _admitted(premises: tuple[Polynomial, ...], target: Polynomial, width: int) 
                                        for p, c in row.items()) for row in (*premises, target)))
 
 
-def _evaluate(row: Polynomial, at: tuple[Fraction, ...]) -> Fraction:
+def _evaluate(row: Polynomial, at: tuple[Scalar, ...]) -> Fraction | None:
+    if any(type(x) is Surd for x in at):
+        return evaluate_exact(row, at)
     return sum((c * prod(x**d for x, d in zip(at, powers, strict=True) if d)
                 for powers, c in row.items()), Fraction())
 
@@ -62,10 +72,10 @@ def _evaluate(row: Polynomial, at: tuple[Fraction, ...]) -> Fraction:
 def verifies_polynomial_value(
     premises: tuple[Polynomial, ...], target: Polynomial, proof: PolynomialValue,
 ) -> bool:
-    """Verify a rational witness and a universal identity without re-running elimination."""
+    """Verify a real witness and a universal identity without re-running elimination."""
     width = len(proof.point)
     if (not _admitted(premises, target, width) or not _bounded(proof.value)
-            or not all(map(_bounded, proof.point)) or len(proof.multiples) > _MAX_ROWS):
+            or not all(valid(x, _MAX_BITS) for x in proof.point) or len(proof.multiples) > _MAX_ROWS):
         return False
     if any(_evaluate(row, proof.point) != 0 for row in premises) or _evaluate(target, proof.point) != proof.value:
         return False
@@ -122,31 +132,31 @@ def _add[K](a: dict[K, Fraction], b: dict[K, Fraction], scale: Fraction, budget:
             a.pop(key, None)
 
 
-def _roots(coefficients: dict[int, Fraction]) -> tuple[Fraction, ...]:
-    c, b, a = (coefficients.get(i, Fraction()) for i in range(3))
-    if not a:
-        return (-c / b,)
-    disc = b*b - 4*a*c
-    if disc < 0:
-        return ()
-    d = Fraction(isqrt(disc.numerator), isqrt(disc.denominator))
-    if d*d != disc:
-        return ()
-    return tuple(dict.fromkeys(((-b + d) / (2*a), (-b - d) / (2*a))))
+type _Substitution = dict[Powers, Scalar]
 
 
-def _point(rows: tuple[_Row, ...], unbound: tuple[int, ...], known: dict[int, Fraction],
-           budget: _Budget) -> tuple[Fraction, ...] | None:
+def _point(rows: tuple[Mapping[Powers, Scalar], ...], unbound: tuple[int, ...], known: dict[int, Scalar],
+           budget: _Budget) -> tuple[Scalar, ...] | None:
     """Find a point by triangular substitution. Failure says nothing about feasibility."""
-    narrowed: list[_Row] = []
+    narrowed: list[_Substitution] = []
     choice = None
+    fields = tuple(dict.fromkeys(x.radicand for x in known.values() if type(x) is Surd))
     for row in rows:
-        budget.spend(len(row) + 1)
-        reduced: _Row = {}
+        budget.spend(3 * len(row) + 1)
+        reduced: _Substitution = {}
         for powers, coefficient in row.items():
-            factor = prod(value ** powers[i] for i, value in known.items() if powers[i])
+            value = coefficient
+            for i, x in known.items():
+                for _ in range(powers[i]):
+                    value = multiply(value, x)
             key = tuple(0 if i in known else d for i, d in enumerate(powers))
-            _add(reduced, {key: coefficient}, Fraction(factor), budget)
+            value = plus(reduced.get(key, Fraction()), value)
+            if not valid(value, _MAX_BITS):
+                raise _LimitError
+            if value:
+                reduced[key] = value
+            else:
+                reduced.pop(key, None)
         if not reduced:
             continue
         active = {i for p in reduced for i in unbound if p[i]}
@@ -162,7 +172,7 @@ def _point(rows: tuple[_Row, ...], unbound: tuple[int, ...], known: dict[int, Fr
         return tuple(known.get(i, Fraction()) for i in range(len(known) + len(unbound)))
     if choice:
         _, axis, polynomial = choice
-        options = _roots(polynomial)
+        options = roots(polynomial, fields)
     else:
         # Free coordinates need only one extension. These probes never
         # participate in the proof of uniqueness.
@@ -170,7 +180,7 @@ def _point(rows: tuple[_Row, ...], unbound: tuple[int, ...], known: dict[int, Fr
         options = (Fraction(0), Fraction(1), Fraction(-1))
     rest = tuple(i for i in unbound if i != axis)
     for value in options:
-        if _bounded(value):
+        if valid(value, _MAX_BITS):
             found = _point(tuple(narrowed), rest, {**known, axis: value}, budget)
             if found is not None:
                 return found
@@ -237,10 +247,18 @@ def _search(premises: tuple[Polynomial, ...], target: Polynomial, width: int) ->
                 continue
             power = 2
         if point is None:
-            point = _point(tuple(row for row, _ in basis.values()), tuple(range(width)), {}, budget)
+            try:
+                point = _point(tuple(row for row, _ in basis.values()), tuple(range(width)), {}, budget)
+            except ArithmeticError:
+                # A monomial multiple can mix otherwise independent
+                # radicals. The original equations suffice for existence.
+                rows = tuple({p: Fraction(c) for p, c in eq.items()} for eq in premises)
+                point = _point(rows, tuple(range(width)), {}, budget)
         if point is None:
             continue
         value = _evaluate(target, point)
+        if value is None:
+            return None
         if power == 2:
             if square is None:
                 difference = {p: Fraction(c) for p, c in target.items()}
@@ -264,6 +282,6 @@ def prove_polynomial_value(
         return None
     try:
         proof = _search(premises, target, width)
-    except _LimitError:
+    except (_LimitError, ArithmeticError):
         return None
     return proof if proof and verifies_polynomial_value(premises, target, proof) else None

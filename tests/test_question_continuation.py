@@ -17,6 +17,8 @@ NEW_CASE = 'Omar painted "Sea". Ari framed "Sea". Would Omar qualify?'
 
 @pytest.mark.parametrize(("source", "next_question", "answer"), [
     (EQUATIONS, "What is $p^2+q^2$?", "90"),
+    (EQUATIONS, "What is $1/(p+q)$?", "1/12"),
+    ("If $x^2=2$, what is $x^4$?", "What is $1/x^2$?", "1/2"),
     ("What is intake? Intake plus reserve is ten. Intake is four.", "What is reserve?", "6"),
     ("The sum of intake and reserve is ten. Intake is four.", "What is reserve?", None),
     ("The sum of intake and reserve is ten. Intake is four. What is intake?",
@@ -39,6 +41,7 @@ def test_rebinding_replays_only_the_previous_premises(source, next_question, ans
     (EQUATIONS, "What is $p+q$? Also email it."),
     (EQUATIONS, "What is $p+q$? What is $pq$?"),
     (EQUATIONS, "What is $42$?"),
+    (EQUATIONS, "What is $1/(p-q)$?"),
     (EQUATIONS, "What is $p+q$, given $p=9$?"),
     (FACTS + LABELS, 'Omar painted "Kite". Would Omar qualify?'),
     (FACTS + LABELS, NEW_CASE.replace("qualify", "pass")),

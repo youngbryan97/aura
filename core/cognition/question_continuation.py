@@ -27,7 +27,8 @@ def _quantities(original: str, current: str) -> str | None:
     if (i, j) != (a, a + len(current)):
         return None
     certificate = getattr(new, "certificate", None)
-    if certificate and not any(any(powers) for powers, _ in certificate["target"]):
+    if certificate and not any(any(powers) for key in ("target", "denominator")
+                               for powers, _ in certificate.get(key, ())):
         return None
     return replacement
 

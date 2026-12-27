@@ -38,6 +38,18 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 exact real witnesses
+
+Equations can force a rational answer even when every solution has
+irrational coordinates. Search can now retain a rational part and one
+square root per coordinate. Verification expands those coordinates by
+the binomial theorem and checks the original equations before accepting
+the polynomial identity. The [checks](../tests/test_quadratic_witness.py)
+compare symmetric answers against an independent integer recurrence.
+Search can still decline nested radicals, mixed extensions, and
+irrational targets. Follow-up questions can use a previously defined
+variable in the denominator subject to the same nonzero proof.
+
 ### December 27 constrained sequences
 
 Spelling inventories, codes and fair coin events share a finite state
@@ -55,8 +67,7 @@ The same equations can determine an endpoint from a midpoint, locate
 a sensor from offsets, or prove just one coordinate of a moving point.
 The reader requires a consistent placement and a polynomial identity
 for each requested value. Reflection and projection require a proved
-nonzero line length. Current limits include five points and rational
-placement witnesses.
+nonzero line length. The present limit is five points per construction.
 
 [Construction checks](../tests/test_stated_coordinates.py) compare
 generated examples with independent vector arithmetic. The questions
