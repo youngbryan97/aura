@@ -295,6 +295,13 @@ class NamesWhatIsDone(SeesWhatIsThere):
         steps = [step for key in self.keys if (step := self.rules.step(key))]
         return bool(steps) and all((down == 0 or abs(down) >= self.hers.tall) and (across == 0 or abs(across) >= self.hers.wide) for down, across in steps)
 
+    def _is_foretold_of_the_part(self, place: Place) -> bool:
+        return self._goes_by_a_part() and self.made_of_a_part.is_foretold(("press", place), self.picture, self.counts, self.near.parts_shown())
+
+    def _goes_by_a_part(self) -> bool:
+        """Whether a part of the picture is to be made as it is shown, by what she does from outside it."""
+        return (self.body is None or not self._goes_from_place_to_place()) and self.made_of_a_part.is_asked_for(self.picture, self.counts, self.near.parts_shown())
+
     def _her_size(self) -> tuple[int, int]:
         return self.hers.tall, self.hers.wide
 

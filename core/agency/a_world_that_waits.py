@@ -33,7 +33,7 @@ OFTEN_ENOUGH = 3
 #: How many acts an idea may come to nothing for on one stage before it has to wait its turn.
 A_FEW = 12
 #: The looks that only find something out, and go for no end she knows.
-FINDS_OUT = frozenset({"_press_what_is_new", "_go_to_each_thing", "_try_again_what_kept_her_out", "_go_everywhere", "_where_something_is_untried"})
+FINDS_OUT = frozenset({"_find_out_what_makes_the_part", "_press_what_is_new", "_go_to_each_thing", "_try_again_what_kept_her_out", "_go_everywhere", "_where_something_is_untried"})
 
 
 def went_wrong(fault: Exception, where: str) -> None:
@@ -136,7 +136,7 @@ class WorldThatWaits(LeavesOneInHerPlace):
         go_on = (self._go_on, self._try_it_on_what_she_is_on)
         waits = {look for look in (*looks, self._try_a_key_in_this_look, self._put_them_together, self._make_way, self._leave_one_there) if look != self._where_something_is_untried
                  and self._has_had_its_share(look)}
-        before = (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._lead_it_where_it_fits, self._put_them_together, self._make_way,
+        before = (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._make_the_part_as_shown, self._find_out_what_makes_the_part, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._lead_it_where_it_fits, self._put_them_together, self._make_way,
                   self._be_rid_of_what_undoes_it, self._leave_one_there, self._take_them_all_and_end)
         for look in (*before, *(look for look in first if look not in before), *(look for look in looks if look not in (*before, *first))):
             if look in waits:

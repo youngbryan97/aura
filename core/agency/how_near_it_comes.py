@@ -169,6 +169,15 @@ class HowNear:
                     found.append((("look", look, box, times), np.kron(np.frombuffer(look, some.dtype).reshape(tall, wide), np.ones((times, times), some.dtype))))
         return found
 
+    def parts_shown(self) -> list[tuple[Box, np.ndarray, Box]]:
+        """The parts that have not always looked the same, each with a still picture of how it may be meant to look and where that is: what is drawn as
+        large first."""
+        found = []
+        for (_look, look, box, times), what in sorted((one for one in self._all() if one[0][0] == "look"), key=lambda one: one[0][3]):
+            size = box[2] // times, box[3] // times
+            found += [(box, what, lies) for lies, seen in self.shown.items() if lies[2:] == size and seen.most_common(1)[0][0] == look and self._lie_apart(lies, box)][:1]
+        return found
+
     @staticmethod
     def _lie_apart(one: Box, two: Box) -> bool:
         return one[0] + one[2] <= two[0] or two[0] + two[2] <= one[0] or one[1] + one[3] <= two[1] or two[1] + two[3] <= one[1]

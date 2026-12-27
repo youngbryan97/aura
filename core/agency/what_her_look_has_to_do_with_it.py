@@ -120,14 +120,14 @@ class GoesByHerLook(GoesOnThere):
 
     def _try_a_key_in_this_look(self) -> Act | None:
         """A key that she has not tried as she looks now."""
-        if not self.rules.by_look.holds or self.body is None or (key := self._not_tried_in(self._her_look(), self.at)) is None:
+        if not self.rules.by_look.holds or self.body is None or (key := self._not_tried_in(self._her_look(), self.at)) is None or self._goes_by_a_part():
             return None
         self.why = f"{key} has not been tried in this look"
         return Act(key)
 
     def _try_a_key_in_another_look(self) -> Act | None:
         """The nearest way to where she has a look, or stands, in which a key can be tried that has not been."""
-        if not self.rules.by_look.holds or self.body is None:
+        if not self.rules.by_look.holds or self.body is None or self._goes_by_a_part():
             return None
         world, now, _numbers = self._world()
         return self._take(world.way(now, self._keys_that_go(), lambda _was, then, _key, _sure: self._not_tried_in(then.look, then.at) is not None),

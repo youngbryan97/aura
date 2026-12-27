@@ -185,6 +185,34 @@ class BringsAbout(BringsThingsThere):
         on = None if self.presses or self.body is None else in_the_middle(self.body, self.at)
         return self._press_all(lambda picture: self.copying.next(picture, on)) or self._write_it_as_shown()
 
+    def _make_the_part_as_shown(self) -> Act | None:
+        """What makes a part of the picture look as it is shown to, where she can work that out from what her acts have made of it."""
+        shown = self.near.parts_shown()
+        if (doing := self.made_of_a_part.next(self.picture, self.counts, shown)) is None:
+            if self.began == self.state(self.picture) or self.begun_again >= TRIED_AT or not self.made_of_a_part.could_from_the_first(self.counts, shown):
+                return None
+            self.begun_again += 1
+            self.why = "a part of the picture could be made as it is shown from the beginning, and no more from here"
+            return Act("restart")
+        act = Act(*doing)
+        if (self.state(self.picture), act) in self.this_time:
+            # What was to come of it did not.
+            self.rounds += 1
+            if self.rounds > TRIED_AT:
+                return None
+        self.why = "to make a part of the picture as it is shown"
+        return act
+
+    def _find_out_what_makes_the_part(self) -> Act | None:
+        """What tells her most of what her acts make of such a part. Where she goes about from place to place there is too much to be found
+        out that way."""
+        if not self._goes_by_a_part():
+            return None
+        if (doing := self.made_of_a_part.to_find_out(self.picture, self.counts, self.near.parts_shown(), self.keys)) is None:
+            return None
+        self.why = "what this does to a part that is shown how to be"
+        return Act(*doing)
+
     def _write_it_as_shown(self) -> Act | None:
         """The same where a press writes further off than where it is: from how things are, or else from how the stage began."""
         if not self.presses or self.drawn_now is None:

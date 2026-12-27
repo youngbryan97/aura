@@ -100,6 +100,7 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
             return change
         if act.key != "restart":
             self.running_down.saw(before, picture, self.counts)
+            self.made_of_a_part.saw((act.key, act.at), before, picture)
         body, was, does, took = self.body, self.at, self._what_is_done(act), Counter(self.took)
         bare = self._but_for_her() if body is not None else before
         self.brought.clear()

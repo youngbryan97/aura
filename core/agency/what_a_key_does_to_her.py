@@ -18,7 +18,7 @@ logger = logging.getLogger("Aura.AWorldThatWaits")
 __all__ = ["LearnsWhatAKeyDoes"]
 
 #: The ideas that are for finding out what an act does. What they try is untried, so none of it was in vain.
-FINDS_OUT = frozenset({"_where_something_is_untried", "_press_what_is_new"})
+FINDS_OUT = frozenset({"_where_something_is_untried", "_press_what_is_new", "_find_out_what_makes_the_part"})
 
 
 def _stayed_behind(whole: dict[Place, int], went: Together, after: np.ndarray) -> bool:

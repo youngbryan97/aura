@@ -428,7 +428,7 @@ class FindsOut(TriesWhatIsNew):
         for patch in sorted(choices, key=lambda one: (0 if one.middle in self.answered_at else self.silent_at[one.middle], self.comes_next.how_far_off(state, one.middle))):
             if patch.kind in self.buttons.values():
                 continue
-            if self._answers(patch) and patch.middle not in here and not self.known.is_foretold(patch.middle, self.picture) and (patch.middle in self.answered_at or self.silent_at[patch.middle] < SEVERAL):
+            if self._answers(patch) and patch.middle not in here and not self.known.is_foretold(patch.middle, self.picture) and not self._is_foretold_of_the_part(patch.middle) and (patch.middle in self.answered_at or self.silent_at[patch.middle] < SEVERAL):
                 self.why = "a thing that answers, not pressed as things stand"
                 return Act("press", patch.middle)
         did = self.pressed.get(A_CELL) or Counter()

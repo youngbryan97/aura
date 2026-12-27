@@ -155,5 +155,47 @@ class LeftBehindAtOnce(LeftBehind):
     every_act = True
 
 
+class Rolled(Waits):
+    """A roller goes round a square from side to side, and colours the half of it that is nearest. The square is to look as the picture in the
+    corner does. What it is dipped in is chosen by a press."""
+
+    keys, presses, wide = ("left", "right", "act"), True, 1
+    #: What makes each picture that is shown: from which side, and with which of the colours.
+    maps = ((("low", 0),), (("top", 1), ("left", 0)), (("right", 0), ("low", 1), ("left", 1)))
+    sides = ("top", "right", "low", "left")
+    halves = {"top": np.s_[:4, :], "right": np.s_[:, 4:], "low": np.s_[4:, :], "left": np.s_[:, :4]}
+    lies = {"top": np.s_[8:11, 12:20], "right": np.s_[12:20, 21:24], "low": np.s_[21:24, 12:20], "left": np.s_[12:20, 8:11]}
+    dips = (OTHER, MARK)
+
+    def begin(self) -> None:
+        self.over = False
+        if self.won:
+            return
+        self.cells, self.her = np.full((32, 32), "."), None
+        self.side, self.dipped = 0, 0
+        self.square, self.shown = np.full((8, 8), LEFT_LYING), np.full((8, 8), LEFT_LYING)
+        for side, colour in self.maps[self.stage]:
+            self.shown[self.halves[side]] = self.dips[colour]
+
+    def over_it(self, picture: np.ndarray) -> None:
+        picture[1:9, 1:9] = self.shown
+        picture[12:20, 12:20] = self.square
+        picture[self.lies[self.sides[self.side]]] = self.dips[self.dipped]
+        for number, colour in enumerate(self.dips):
+            picture[27:30, 4 + 6 * number:7 + 6 * number] = colour
+        picture[31, 4 + 6 * self.dipped:7 + 6 * self.dipped] = HER
+
+    def does(self, key: str, cell: tuple[int, int] | None) -> bool:
+        if cell is not None:
+            for number in range(len(self.dips)):
+                if 27 <= cell[0] < 30 and 4 + 6 * number <= cell[1] < 7 + 6 * number:
+                    self.dipped = number
+        elif key == "act":
+            self.square[self.halves[self.sides[self.side]]] = self.dips[self.dipped]
+        else:
+            self.side = (self.side + (1 if key == "right" else -1)) % len(self.sides)
+        return bool((self.square == self.shown).all())
+
+
 TWENTY_FIFTH: dict[str, type[Waits]] = {"each to its own": EachToItsOwn, "image": Image, "shutter": Shutter, "left behind": LeftBehind,
-                                      "left behind at once": LeftBehindAtOnce}
+                                      "left behind at once": LeftBehindAtOnce, "rolled": Rolled}
