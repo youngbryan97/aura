@@ -1,7 +1,6 @@
 import sys,json
 sys.path.insert(0,"."); 
 from core.learning.observed_procedure import work_observed_procedure as work, compare_checked_procedures as same
-from core.learning.semantic_program_floor import *  # noqa
 def table(cols,out,rows): return "Outcome: "+out+"\n"+",".join(cols+[out])+"\n"+"\n".join(",".join(map(str,r)) for r in rows)+"\n"
 import random
 def rows(f,ranges,n,seed):

@@ -15,7 +15,7 @@ def draw(which):
         pool['bbeh/'+f.split('/')[-2].replace('bbeh_','')]=[(e['input'],e['target'],'') for e in some(ex,6,lambda e:e['input'])]
     for f in sorted(glob.glob(B+'/bbh-src/**/*.json',recursive=True)):
         try: d=json.load(open(f))
-        except Exception: continue
+        except ValueError: continue
         if isinstance(d,dict) and 'examples' in d and isinstance(d['examples'],list) and d['examples'] and 'input' in d['examples'][0]:
             pool['bbh/'+os.path.basename(f)[:-5]]=[(e['input'],e['target'],'') for e in some(d['examples'],5,lambda e:e['input'])]
     for f in sorted(glob.glob(G+'math-train/*.parquet')):

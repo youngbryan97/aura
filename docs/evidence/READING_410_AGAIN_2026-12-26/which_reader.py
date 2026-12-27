@@ -13,7 +13,7 @@ for n in blank:
     k,q,_,_=rows[n]
     for name,read in W._NATIVE_SURFACES.items():
         try: v=read(q)
-        except Exception as e: v=None
+        except Exception: v=None  # noqa: BLE001 - whatever breaks a reader is written down as that
         if v: got[k]['whole: '+name]+=1
 for k in sorted(got): print(k,dict(got[k]))
 print('taken by none of the whole-message readers:',len({rows[n][0] for n in blank}-set(got)),'kinds')

@@ -41,9 +41,9 @@ async def main():
             if n in done: continue
             k,q,a,x=rows[n]; b=time.time()
             try: via,reply,found=await asyncio.wait_for(one(q),30)
-            except Exception as e: via,reply,found='error '+type(e).__name__,None,[]
+            except Exception as e: via,reply,found='error '+type(e).__name__,None,[]  # noqa: BLE001 - whatever breaks a reader is written down as that
             r=dict(n=n,kind=k,via=via,answered=bool(reply),found=len(found),s=round(time.time()-b,2))
-            if k.split('/')[0] not in('musr','planbench'): r|=dict(reply=(reply or '')[-400:],findings=found,target=a,asked=q[-260:] if reply or found else '')
+            if k.split('/')[0] not in('musr','planbench'): r|=dict(reply=(reply or '')[-6000 if k[:5]=='plan/' else -400:],findings=found,target=a,asked=q[-260:] if reply or found else '')
             f.write(json.dumps(r)+'\n'); f.flush()
     print(part,'done',flush=True)
 if __name__=='__main__': asyncio.run(main())

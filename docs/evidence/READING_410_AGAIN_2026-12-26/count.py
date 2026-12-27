@@ -11,6 +11,12 @@ def fits(found,t):
     if re.fullmatch(r'(yes|no|unknown)(, (yes|no|unknown))*',t):
         return [('unknown' if 'not settled' in s else 'no' if 'does not tell' in s else 'yes') for s in re.split(r'(?<=\.)\s+',found.strip())]==t.split(', ')
     return re.findall(r'-?\d+(?:\.\d+)?',found)[-1:]==[t]
+def visits(text): return [(a.split(' and visit')[0],int(d)) for a,d in re.findall(r'(?:Visit|visit|Arrive in|Arriving in) ([^\n]*?) (?:and visit (?:it|[^\n]*?) )?for (\d+) days?',text)]
+def plan(kind,reply,t):
+    """A time is right where it is the one on file, a trip where it is the same towns for as many days in the same order, a day of meetings where it meets as many people."""
+    if kind=='calendar_scheduling': return 'right' if says(reply.split('\n')[0].replace(':',' '),t.split('time:')[-1].replace(':',' ')) else 'WRONG'
+    if kind=='trip_planning': return 'right' if visits(reply)==visits(t)!=[] else 'WRONG'
+    return 'right' if len(re.findall(r'You meet',reply))==len(re.findall(r'You meet',t))>0 else 'WRONG'
 def judge(r,options):
     t=r['target'].strip(); c=r['kind'].split('/')[0]
     if not r['answered']:
@@ -20,6 +26,8 @@ def judge(r,options):
             if (x:=ask(r['whole'])) not in (None,'',False): return 'right' if grade('math500',f'\\boxed{{{getattr(x,"candidate",x)}}}',t)[0] else 'WRONG'
         return 'open'
     reply=r['reply']
+    if c=='plan': return plan(r['kind'].split('/')[1],reply,t)
+    if c=='math' and 'boxed' not in reply: reply=re.split(r'\.\s+Every word of the question was read',reply)[0]  # her answer, without the sentence that says how it was found
     if c=='math': return 'right' if grade('math500',reply if 'boxed' in reply else f'\\boxed{{{reply}}}',t)[0] or says(reply.split('\n')[0],t) else 'WRONG'
     if re.fullmatch(r'\([A-Z]\)',t) and options:
         if t in reply: return 'right'
@@ -29,7 +37,7 @@ def judge(r,options):
     return 'right' if says(reply,t) else 'WRONG'
 v='-v' in sys.argv; rows=[json.loads(l) for f in sys.argv[1:] if f!='-v' for l in open(f)]
 os.chdir(os.path.expanduser('~/.aura/worktrees/turn-worlds')); sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import draw
-Q={w:draw.draw(w) for w in {'first' if 'first' in f else 'new' for f in sys.argv[1:] if f!='-v'}}; q=Q.popitem()[1]
+Q={w:draw.draw(w) for w in {next(w for w in ('first','new','closed') if os.path.basename(f).startswith(w)) for f in sys.argv[1:] if f!='-v'}}; q=Q.popitem()[1]
 by=collections.defaultdict(collections.Counter); tot=collections.Counter()
 for r in sorted(rows,key=lambda r:r['n']):
     if r['kind'].split('/')[0] in('musr','planbench'): w='answered, graded later' if r['answered'] else 'open'

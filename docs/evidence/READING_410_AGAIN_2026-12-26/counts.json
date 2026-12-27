@@ -201,5 +201,792 @@
     "right": 1
    }
   }
+ },
+ "the first 410, readers of 27 December": {
+  "total": {
+   "open": 181,
+   "right": 198,
+   "right, worked out and left to be worded": 15,
+   "WRONG": 4,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 3,
+    "right": 3
+   },
+   "bbeh/object_counting": {
+    "right": 6
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 5,
+    "open": 1
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/word_sorting": {
+    "right": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 3,
+    "open": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "WRONG": 2,
+    "right": 3
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "right": 5
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 10,
+    "right": 4
+   },
+   "math/counting_and_probability": {
+    "open": 12,
+    "right": 2
+   },
+   "math/geometry": {
+    "open": 13,
+    "right": 1
+   },
+   "math/intermediate_algebra": {
+    "open": 11,
+    "right": 3
+   },
+   "math/number_theory": {
+    "open": 12,
+    "right": 2
+   },
+   "math/prealgebra": {
+    "open": 12,
+    "right": 1,
+    "WRONG": 1
+   },
+   "math/precalculus": {
+    "open": 13,
+    "right": 1
+   },
+   "plan/calendar_scheduling": {
+    "right": 5
+   },
+   "plan/meeting_planning": {
+    "right": 5
+   },
+   "plan/trip_planning": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "the second 410, readers of 27 December": {
+  "total": {
+   "open": 187,
+   "right": 192,
+   "right, worked out and left to be worded": 15,
+   "WRONG, worked out and left to be worded": 1,
+   "WRONG": 3,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 3,
+    "right": 2,
+    "open": 1
+   },
+   "bbeh/object_counting": {
+    "right": 3,
+    "open": 3
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 5,
+    "WRONG, worked out and left to be worded": 1
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/word_sorting": {
+    "right": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 3,
+    "open": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "open": 1,
+    "right": 4
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 10,
+    "right": 3,
+    "WRONG": 1
+   },
+   "math/counting_and_probability": {
+    "right": 2,
+    "open": 12
+   },
+   "math/geometry": {
+    "open": 13,
+    "right": 1
+   },
+   "math/intermediate_algebra": {
+    "right": 2,
+    "open": 12
+   },
+   "math/number_theory": {
+    "open": 13,
+    "right": 1
+   },
+   "math/prealgebra": {
+    "open": 12,
+    "right": 2
+   },
+   "math/precalculus": {
+    "open": 12,
+    "WRONG": 1,
+    "right": 1
+   },
+   "plan/calendar_scheduling": {
+    "right": 4,
+    "open": 1
+   },
+   "plan/meeting_planning": {
+    "right": 5
+   },
+   "plan/trip_planning": {
+    "right": 5
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "the sealed 410, readers of 26 December": {
+  "total": {
+   "open": 280,
+   "right, worked out and left to be worded": 18,
+   "right": 99,
+   "WRONG, worked out and left to be worded": 1,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 5,
+    "right": 1
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "open": 3,
+    "right": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 12,
+    "right": 1,
+    "right, worked out and left to be worded": 1
+   },
+   "math/number_theory": {
+    "right": 1,
+    "open": 13
+   },
+   "math/precalculus": {
+    "open": 13,
+    "WRONG, worked out and left to be worded": 1
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "the sealed 410, readers of 27 December": {
+  "total": {
+   "open": 175,
+   "right": 198,
+   "right, worked out and left to be worded": 17,
+   "WRONG, worked out and left to be worded": 2,
+   "WRONG": 6,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 5,
+    "right": 1
+   },
+   "bbeh/object_counting": {
+    "open": 1,
+    "right": 5
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 5,
+    "WRONG, worked out and left to be worded": 1
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/word_sorting": {
+    "right": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "open": 3,
+    "right": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 5
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 8,
+    "right": 6
+   },
+   "math/counting_and_probability": {
+    "WRONG": 1,
+    "open": 12,
+    "right": 1
+   },
+   "math/intermediate_algebra": {
+    "open": 13,
+    "WRONG": 1
+   },
+   "math/number_theory": {
+    "right": 3,
+    "open": 11
+   },
+   "math/prealgebra": {
+    "open": 8,
+    "right": 6
+   },
+   "math/precalculus": {
+    "open": 8,
+    "WRONG": 3,
+    "WRONG, worked out and left to be worded": 1,
+    "right": 2
+   },
+   "plan/calendar_scheduling": {
+    "right": 5
+   },
+   "plan/meeting_planning": {
+    "right": 5
+   },
+   "plan/trip_planning": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "everyday questions at first sight": {
+  "batch 1": {
+   "amounts": {
+    "blank": 6
+   },
+   "chance": {
+    "right": 1,
+    "blank": 4,
+    "WRONG": 1
+   },
+   "counting": {
+    "right": 1,
+    "blank": 5
+   },
+   "math": {
+    "blank": 5,
+    "right": 1
+   },
+   "order": {
+    "blank": 3,
+    "right": 3
+   },
+   "routes": {
+    "right": 5,
+    "blank": 1
+   },
+   "table": {
+    "blank": 4,
+    "right": 2
+   },
+   "time": {
+    "blank": 2,
+    "WRONG": 1,
+    "right": 3
+   }
+  },
+  "batch 2": {
+   "amounts": {
+    "blank": 5,
+    "right": 2
+   },
+   "chance": {
+    "blank": 5,
+    "right": 1
+   },
+   "counting": {
+    "blank": 4,
+    "right": 1
+   },
+   "math": {
+    "right": 4,
+    "blank": 4
+   },
+   "order": {
+    "blank": 6
+   },
+   "places": {
+    "blank": 3,
+    "right": 1
+   },
+   "routes": {
+    "right": 1,
+    "blank": 3
+   },
+   "swaps": {
+    "right": 1,
+    "blank": 1
+   },
+   "table": {
+    "right": 1,
+    "blank": 4
+   },
+   "time": {
+    "right": 4,
+    "blank": 2
+   },
+   "truth": {
+    "blank": 3
+   },
+   "words": {
+    "blank": 1,
+    "right": 3
+   }
+  },
+  "batch 3": {
+   "amounts": {
+    "blank": 5,
+    "WRONG": 1
+   },
+   "chance": {
+    "right": 4,
+    "blank": 2
+   },
+   "counting": {
+    "blank": 5,
+    "right": 1
+   },
+   "math": {
+    "right": 4,
+    "blank": 2
+   },
+   "order": {
+    "right": 1,
+    "blank": 5
+   },
+   "places": {
+    "right": 4,
+    "blank": 2
+   },
+   "routes": {
+    "blank": 4,
+    "WRONG": 2
+   },
+   "swaps": {
+    "right": 1,
+    "blank": 5
+   },
+   "table": {
+    "blank": 6
+   },
+   "time": {
+    "right": 3,
+    "blank": 3
+   },
+   "truth": {
+    "blank": 4,
+    "right": 2
+   },
+   "words": {
+    "right": 6
+   }
+  },
+  "batch 4": {
+   "amounts": {
+    "blank": 3,
+    "right": 3
+   },
+   "chance": {
+    "right": 2,
+    "blank": 4
+   },
+   "counting": {
+    "blank": 2,
+    "right": 4
+   },
+   "math": {
+    "right": 3,
+    "blank": 3
+   },
+   "order": {
+    "right": 4,
+    "blank": 2
+   },
+   "places": {
+    "right": 3,
+    "blank": 3
+   },
+   "routes": {
+    "blank": 6
+   },
+   "swaps": {
+    "blank": 4,
+    "right": 2
+   },
+   "table": {
+    "right": 2,
+    "blank": 3,
+    "WRONG": 1
+   },
+   "time": {
+    "right": 4,
+    "blank": 2
+   },
+   "truth": {
+    "blank": 5,
+    "right": 1
+   },
+   "words": {
+    "right": 4,
+    "blank": 2
+   }
+  }
  }
 }

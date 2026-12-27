@@ -1,8 +1,8 @@
 """Everyday jobs written with the eighteen operations, each run on the floor and beside plain Python."""
 import sys,json,math,itertools
 sys.path.insert(0,".")
-from core.cognition.the_floor_she_stands_on import *
-from core.cognition.the_floor_she_stands_on import Pair,NOTHING
+from core.cognition.the_floor_she_stands_on import (A,BELOW,FST,IF,ISPAIR,L,LEFTOVER,LET,MINUS,N,NIL,NOTHING,OVER,PAIR,PLUS,Pair,SAME,SND,TIMES,V,Y,
+                                                    as_list,build,how_long,run,steps_taken)
 F=5_000_000
 def fold(step,zero,over): # a loop over a list
     return A(Y("go",L("xs",IF(ISPAIR(V("xs")),A(step,FST(V("xs")),A(V("go"),SND(V("xs")))),zero))),over)
