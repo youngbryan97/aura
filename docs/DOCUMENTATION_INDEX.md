@@ -866,7 +866,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [R09 service observation and desktop lifetime](evidence/R09_SERVICE_AND_DESKTOP_LIFETIMES_2026-09-09.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [R09 terminal history and worker cancellation](evidence/R09_TERMINAL_HISTORY_AND_WORKER_STOP_2026-09-08.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [R10 semantic executable examples](evidence/R10_SEMANTIC_EXECUTABLE_EXAMPLES_2026-09-08.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
-| [The 410 questions, asked again on 26 December 2026](evidence/READING_410_AGAIN_2026-12-26/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
+| [The 410 questions, asked again on 26 and 27 December 2026](evidence/READING_410_AGAIN_2026-12-26/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [docs/evidence — historical proofs, closeouts, and research narrative](evidence/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Aura Being Closed Loop v3 — main-15 adapted](evidence/README_BEING_CLOSED_LOOP_V3.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Retained structural state, 10 October 2026](evidence/RETAINED_STRUCTURAL_STATE_2026-10-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
