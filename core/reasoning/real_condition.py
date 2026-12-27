@@ -10,13 +10,9 @@ from collections.abc import Sequence
 from typing import Any
 
 
-def real_region(relations: Sequence[Any], letter: Any) -> Any | None:
+def bounded_polynomial(expression: Any, letter: Any) -> Any:
+    """Check structure before expanding a small exact rational polynomial."""
     import sympy as sp
-
-    if not isinstance(letter, sp.Symbol) or not 1 <= len(relations) <= 24:
-        return None
-    polynomials: dict[Any, Any] = {}
-    budget = 96
 
     def degree_bound(node: Any) -> int:
         if node == letter:
@@ -34,6 +30,23 @@ def real_region(relations: Sequence[Any], letter: Any) -> Any | None:
             raise ValueError("polynomial outside proof budget")
         return degree
 
+    if expression.count_ops() > 48:
+        raise ValueError("expression too large")
+    degree_bound(expression)
+    polynomial = sp.Poly(expression, letter, domain=sp.QQ)
+    if any(max(int(c.p).bit_length(), int(c.q).bit_length()) > 256 for c in polynomial.all_coeffs()):
+        raise ValueError("polynomial outside proof budget")
+    return polynomial
+
+
+def real_region(relations: Sequence[Any], letter: Any) -> Any | None:
+    import sympy as sp
+
+    if not isinstance(letter, sp.Symbol) or not 1 <= len(relations) <= 24:
+        return None
+    polynomials: dict[Any, Any] = {}
+    budget = 96
+
     def collect(node: Any) -> None:
         nonlocal budget
         budget -= 1
@@ -49,15 +62,7 @@ def real_region(relations: Sequence[Any], letter: Any) -> Any | None:
             raise ValueError("not a comparison in one real coordinate")
         if node in polynomials:
             return
-        expression = node.lhs - node.rhs
-        if expression.count_ops() > 48:
-            raise ValueError("expression too large")
-        degree_bound(expression)
-        polynomial = sp.Poly(expression, letter, domain=sp.QQ)
-        if polynomial.degree() > 12 or any(max(int(c.p).bit_length(), int(c.q).bit_length()) > 128
-                                           for c in polynomial.all_coeffs()):
-            raise ValueError("polynomial outside proof budget")
-        polynomials[node] = polynomial
+        polynomials[node] = bounded_polynomial(node.lhs - node.rhs, letter)
 
     def true_at(node: Any, point: Any) -> bool:
         if node in (sp.true, sp.false):

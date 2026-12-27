@@ -445,6 +445,19 @@ def least_or_greatest(expression: Any, told: Told, *, greatest: bool) -> Any:
     things = told.things.get(letter)
     region = sp.S.Reals
     if things is not None:
+        if things.whole and things.listed is None and not things.tests and things.every == 1:
+            from core.reasoning.integer_polynomial_extreme import polynomial_extreme
+
+            if any(row.free_symbols - {letter} for row in told.relations):
+                raise NoOneValueError("bounds use an unsettled quantity")
+            rows = list(told.relations)
+            if things.low is not None:
+                rows.append(sp.Ge(letter, things.low))
+            if things.high is not None:
+                rows.append(sp.Le(letter, things.high))
+            result = polynomial_extreme(expression, letter, rows, greatest=greatest)
+            if result is not None:
+                return _plain(result.value)
         if things.whole or things.listed is not None:
             raise NoOneValueError("whole numbers are gone through")
         region = sp.Interval(things.low if things.low is not None else -sp.oo, things.high if things.high is not None else sp.oo, bool(things.tests), bool(things.tests))

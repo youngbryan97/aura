@@ -83,6 +83,21 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
 
 
 @pytest.mark.parametrize("text, answer", [
+    ("What is the maximum possible sum of two consecutive integers whose product is less than 90?", "17"),
+    ("Determine the largest sum of two consecutive integers whose product is at most 90.", "19"),
+    ("Find the least sum of two consecutive integers whose product is no more than 90.", "-19"),
+    ("What is the greatest possible product of two consecutive positive even integers whose sum is less than 26?", "120"),
+    ("What is the smallest possible sum of two consecutive positive integers whose product is greater than 40?", "13"),
+    ("What is the greatest sum of three consecutive integers whose sum is less than 40 and whose product is greater than 20?", "39"),
+    ("What is the greatest sum of two consecutive positive integers whose product is greater than 40?", None),
+    ("What is the greatest sum of two consecutive positive integers whose product is less than 1?", None),
+    ("What is the greatest sum of two consecutive integers whose product is less than 90 and whose winner is Mira?", None),
+])
+def test_relative_constraints_attach_to_the_collection_used_by_the_objective(text, answer):
+    assert result(text) == answer
+
+
+@pytest.mark.parametrize("text, answer", [
     (r"Solve $y<2\lor y\geq 7$.", r"(-\infty,2) \cup [7,\infty)"),
     (r"Solve for $y$ so that $y<2$ or $y\geq7$.", r"(-\infty,2) \cup [7,\infty)"),
     (r"Find $q^2$ if $q=-6 \text{ or } q=6$.", "36"),

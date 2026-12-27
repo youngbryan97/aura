@@ -293,7 +293,14 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
             row = tuple(first + things.stride * step for step in range(many))
             first_things = replace(things, letter=first, many=None)
             told = dict(state.things)
-            told[first] = with_this(replace(first_things, tests=()), functools.reduce(lambda a, b: a + b, (member_of(one, replace(things, many=None)) for one in row)))
+            if not things.tests and things.every == 1 and things.goes_into is None and things.stride >= 1:
+                # For an increasing affine row a plain interval constrains
+                # its first and last terms. Keep those bounds as data.
+                last_step = (many - 1) * things.stride
+                upper = things.high - last_step if things.high is not None else None
+                told[first] = first_things.also(high=upper)
+            else:
+                told[first] = with_this(replace(first_things, tests=()), functools.reduce(lambda a, b: a + b, (member_of(one, replace(things, many=None)) for one in row)))
             now = replace(state, things=told, spoken=(*state.spoken, (head, row)))
             if len(symbols) == many:
                 for letter, one in zip(symbols[1:], row[1:], strict=True):

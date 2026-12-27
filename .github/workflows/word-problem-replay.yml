@@ -18,6 +18,8 @@ on:
       - core/cognition/polynomial_projections.py
       - core/reasoning/coefficient_identity.py
       - core/reasoning/real_condition.py
+      - core/reasoning/integer_polynomial_extreme.py
+      - tests/test_integer_polynomial_extreme.py
       - tests/test_real_condition.py
       - tests/test_polynomial_projections.py
       - core/reasoning/polynomial_consequence.py
@@ -78,6 +80,7 @@ jobs:
             tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
             tests/test_polynomial_consequence.py tests/test_defined_quotient.py \
             tests/test_quadratic_witness.py tests/test_polynomial_projections.py tests/test_real_condition.py \
+            tests/test_integer_polynomial_extreme.py \
             tests/test_stated_coordinates.py \
             tests/test_finite_strings.py \
             tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py

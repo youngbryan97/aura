@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 integer optimization from relative clauses
+
+Relative clauses can attach constraints to the same collection used in a
+requested maximum or minimum. An increasing row with simple bounds keeps
+those bounds as data. The integer optimizer compares feasible endpoints
+and the integers adjacent to stationary points, and checks the direction
+of each unbounded tail. The [checks](../tests/test_integer_polynomial_extreme.py)
+include direct enumeration on generated examples and a case whose
+optimum is about 10^24 steps from the lower bound.
+
 ### December 27 logical alternatives in mathematical questions
 
 The ordinary reader carries disjunctions in prose and TeX into the same

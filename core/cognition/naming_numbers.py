@@ -69,7 +69,29 @@ class Descriptions(SaidOfNumbers):
         if whose is None and word.low in ("all", "each", "every", "any") and (found := self.math(then, state)) and all(getattr(one, "is_Symbol", False) for one in found):
             if len(found) == 1:
                 yield from self._letter_said_of(found[0], True, 0, then + 1, state)
-        yield from self._named(then, state, whose, definite, plural_ok=True)
+        for value, end, now in self._named(then, state, whose, definite, plural_ok=True):
+            yield value, end, now
+            for next_end, retained in self._possessed_constraint(value, end, now):
+                yield value, next_end, retained
+
+    def _possessed_constraint(self, value: Any, at: int, state: State) -> Iterator[tuple[int, State]]:
+        """Bind a relative clause to the value or collection it modifies."""
+        at += int(self.said(at, "and", "whose"))
+        if not self.said(at, "whose"):
+            return
+        owners = value if isinstance(value, tuple) else (value,)
+        if not owners or not all(map(is_value, owners)):
+            return
+        start = at + 1
+        for cut in range(start + 1, min(start + 9, len(self.words))):
+            if self.word(cut).tag not in ("VB", "VBP", "VBZ", "MD", "VBD"):
+                continue
+            for property_value, end, now in self._headed(self.words[start:cut], cut, state, owners, True, None):
+                if end == cut and is_value(property_value):
+                    for condition, after, last in self.predicate(property_value, cut, now):
+                        retained = last.holding(condition)
+                        yield after, retained
+                        yield from self._possessed_constraint(value, after, retained)
 
     def _an_end_of_them(self, end: int, at: int, state: State) -> Iterator[Way]:
         """"The smallest of them", "the largest of the three numbers", "the smaller": one of those already spoken of."""
@@ -123,9 +145,16 @@ class Descriptions(SaidOfNumbers):
             name = "_".join(one.lemma if at_ == size - 1 else one.low for at_, one in enumerate(run[-size:])) if size > 1 else run[-1].lemma
             before = run[:-size]
             operation = operation_named(name)
-            if operation is not None and all(self._says_nothing(one) for one in before):
-                yield from self._operated(operation, at, state, whose)
-                if size > 1:
+            if operation is not None:
+                modifiers = tuple(one for one in before if not self._says_nothing(one))
+                if not modifiers:
+                    yield from self._operated(operation, at, state, whose)
+                    if size > 1:
+                        return
+                if len(modifiers) == 1 and (direction := which_end(modifiers[0].low)):
+                    for value, then, now in self._operated(operation, at, state, whose):
+                        if is_value(value):
+                            yield ("values", value, direction), then, now
                     return
             if size == 1:
                 break
