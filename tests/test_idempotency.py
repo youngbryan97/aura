@@ -402,5 +402,7 @@ def test_execute_actually_wires_the_ledger_and_the_requirement():
     # The replay is marked by the outcome that knows it was one, and execute
     # hands back what the outcome says.
     assert "outcome.value_saying_so(idempotency_key)" in source
-    ledger = Path("core/runtime/idempotency.py").read_text(encoding="utf-8")
-    assert '"idempotent_replay": True' in ledger
+    from core.runtime.idempotency import IdempotentOutcome
+
+    assert IdempotentOutcome(value={"ok": True}, replayed=True, key="k").value_saying_so("k") == {"ok": True, "idempotent_replay": True, "idempotency_key": "k"}
+    assert IdempotentOutcome(value={"ok": True}, replayed=False, key="k").value_saying_so("k") == {"ok": True}
