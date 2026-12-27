@@ -14,7 +14,10 @@ from core.reasoning.polynomial_consequence import prove_polynomial_value
 
 
 class PolynomialFrame:
-    def __init__(self) -> None:
+    def __init__(self, *, max_power: int = 8) -> None:
+        if not 1 <= max_power <= 64:
+            raise ValueError("power outside compiler range")
+        self.max_power = max_power
         self.chart = _Chart()
         self.symbols: dict[Any, str] = {}
 
@@ -27,8 +30,14 @@ class PolynomialFrame:
             return _Term(self.chart.name(label))
         if isinstance(node, sp.Rational) and max(int(node.p).bit_length(), int(node.q).bit_length()) <= 256:
             return _Term(str(node.p), int(node.q))
-        if isinstance(node, sp.Pow) and isinstance(node.exp, sp.Integer) and 1 <= node.exp <= 8:
-            return self.term(node.base).power(int(node.exp))
+        if isinstance(node, sp.Pow) and isinstance(node.exp, sp.Integer) and 1 <= node.exp <= self.max_power:
+            base = self.term(node.base)
+            if (base.divisor.bit_length() - 1) * int(node.exp) >= 256:
+                raise ValueError("powered coefficient too large")
+            result = base.power(int(node.exp))
+            if result.divisor.bit_length() > 256:
+                raise ValueError("powered coefficient too large")
+            return result
         if isinstance(node, (sp.Add, sp.Mul)):
             result = self.term(node.args[0])
             for child in node.args[1:]:

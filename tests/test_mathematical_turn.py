@@ -82,6 +82,23 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
     assert any(w.text == "Xb" and w.tag != "MATH" for w in words)
 
 
+@pytest.mark.parametrize("text, answer", [
+    ("What is the coefficient of $a^2 b$ in $(a-3b)^3$?", "-9"),
+    ("In the expansion of $(a-3b)^3$, what is the coefficient of $a^2 b$?", "-9"),
+    ("What degree does $(r^2+5)^4$ have?", "8"),
+    ("Find the degree of the polynomial $(r^2+5)^4$.", "8"),
+    ("Let $f(r)=(r^2+5)^4$. What is the degree of $f(r)$?", "8"),
+    ("What constant term does $(t-5)^2$ have?", "25"),
+    ("What is the sum of the coefficients in the expansion of $(1-x)^5$?", "0"),
+    ("Find the coefficient of $a$ in $ab+a$.", None),
+    ("Find the leading coefficient of $(a+b)^2$.", None),
+    ("Find the degree of $x/x$.", None),
+    ("Find the degree of $(t-5)^2$, and tell me who won the race.", None),
+])
+def test_mathematical_objects_bind_through_the_ordinary_grammar(text, answer):
+    assert result(text) == answer
+
+
 @pytest.mark.asyncio
 async def test_the_chat_support_route_keeps_both_readings(monkeypatch):
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody

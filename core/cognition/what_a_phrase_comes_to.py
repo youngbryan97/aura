@@ -219,6 +219,18 @@ class _Reader(_Sayings):
 
     def _asked(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         word = self.word(at)
+        if word.low == "in":
+            # A fronted complement still has to bind to a role in the
+            # request. Reattach the entire constituent and check coverage.
+            for cut in range(at + 2, len(self.words) - 1):
+                if not self.said(cut, ","):
+                    continue
+                attached = _Reader((*self.words[cut + 1:], *self.words[at:cut]), self.functions)
+                for requested, end, now in attached._request(0, state.next_question()):
+                    if end == len(attached.words):
+                        value = requested
+                        yield replace(state.next_question(), asked=value), len(self.words)
+            return
         if word.low in ("if", "when", "given", "suppose", "for", "let", "and") or word.low == "then":
             begins = at + 1 + (1 if self.said(at + 1, "that") else 0)
             if word.low != "then":
@@ -304,6 +316,7 @@ class _Reader(_Sayings):
                     if isinstance(one, Things):
                         for cond, end, last in self.predicate(one.letter, then, now):
                             yield ("value", with_this(one, cond)), end, last
+                yield from self._possessed_value(at + 1, state)
             return
         change = next((one for one in ("simplify", "expand", "factor", "solve", "convert", "express", "round") if verb_is(word.lemma, one)), None)
         step = at + 1
@@ -327,6 +340,18 @@ class _Reader(_Sayings):
             for one, then, now in self.value(step, state):
                 if not (isinstance(one, tuple) and one and self.cond_of(one[0])):
                     yield ("value", one), then, now
+
+    def _possessed_value(self, at: int, state: State) -> Iterator[Way]:
+        """In 'what degree does P have', P supplies the head's missing operand."""
+        for cut in range(at + 1, min(len(self.words), at + 8)):
+            if self.word(cut).lemma != "do" or self.word(cut).tag not in ("VBP", "VBZ"):
+                continue
+            for operand, end, now in self.value(cut + 1, state):
+                if not is_value(operand) or self.word(end).lemma != "have":
+                    continue
+                for value, then, last in self._headed(self.words[at:cut], cut, now, (operand,), True, None):
+                    if then == cut and (is_value(value) or isinstance(value, tuple) and all(map(is_value, value))):
+                        yield ("value", value), end + 1, last
 
     def _how_many(self, at: int, state: State) -> Iterator[Way]:
         for one, then, now in self.noun_phrase(at, state):
@@ -447,6 +472,41 @@ class InNumbers:
 
     ways: tuple[State, ...]
     text: str = ""
+
+
+def selected_numbers(words: Sequence[Word], domain: tuple[int, ...]) -> frozenset[int] | None:
+    """Ground a predicate on an explicitly supplied finite integer domain."""
+    import sympy as sp
+
+    from core.reasoning.numbers_that_fit import _holds
+
+    if not 1 <= len(words) <= 64 or not 1 <= len(domain) <= 1024:
+        return None
+    referent = sp.Dummy("outcome")
+    reader = _Reader(words, frozenset())
+    readings = itertools.chain(reader.predicate(referent, 0, State()), reader.complement(referent, 0, State()))
+    agreement = None
+    try:
+        for index, (condition, end, state) in enumerate(readings):
+            if index >= 32:
+                return None
+            if end != len(words):
+                continue
+            statement = state.holding(condition).told()
+            accepted = set()
+            for number in domain:
+                result = _holds(statement, {referent: sp.Integer(number)})
+                if result is None:
+                    return None
+                if result:
+                    accepted.add(number)
+            selected = frozenset(accepted)
+            if agreement is not None and agreement != selected:
+                return None
+            agreement = selected
+    except (NoOneValueError, TypeError, AttributeError, ValueError, RecursionError):
+        return None
+    return agreement
 
 
 def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InNumbers | None:

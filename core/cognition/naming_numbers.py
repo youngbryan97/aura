@@ -112,6 +112,10 @@ class Descriptions(SaidOfNumbers):
                 yield from self._headed(run, high, state, whose, definite, many if low == begins and many is not None else None)
 
     def _headed(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None, definite: bool, many: Any | None) -> Iterator[Way]:
+        if run[-1].lemma in ("degree", "coefficient") or len(run) > 1 and run[-1].lemma == "term" and run[-2].lemma == "constant":
+            if many is None:
+                yield from self._projection(run, at, state, whose)
+            return
         if run[-1].lemma in ("domain", "range") and self.said(at, "of") and all(self._says_nothing(one) for one in run[:-1]):
             yield from self._reach_of(run[-1].lemma, at + 1, state)
         # The longest name wins: "greatest common divisor" before "divisor".
@@ -177,6 +181,48 @@ class Descriptions(SaidOfNumbers):
         if kind is None:
             return
         yield from self._described(run, kind, at, state, whose, many)
+
+    def _projection(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
+        """Bind the requested monomial separately from the polynomial it belongs to."""
+        from core.cognition.polynomial_projections import expansion
+
+        head = run[-1]
+        modifiers = tuple(w.lemma for w in run[:-1] if not self._says_nothing(w))
+        name = head.lemma
+        if name == "degree" and modifiers in ((), ("total",)):
+            pass
+        elif name == "coefficient" and modifiers == ("lead",) and head.tag != "NNS":
+            name = "leading"
+        elif name == "coefficient" and not modifiers:
+            name = "coefficients" if head.tag == "NNS" else name
+        elif name == "term" and modifiers == ("constant",) and head.tag != "NNS":
+            name = "constant"
+        else:
+            return
+        target = None
+        if name == "coefficient":
+            selected = self.math(at + 1, state)
+            if not self.said(at, "of") or len(selected) != 1:
+                return
+            target = selected[0]
+            at += 2
+        if whose is not None:
+            sources = ((whose[0], at, state),) if len(whose) == 1 else ()
+        elif self.word(at).low in (("in",) if target is not None else ("of", "in")):
+            # An expansion names another representation of the same
+            # object. It can itself be an operand of a subsequent query.
+            at += 1
+            if self.word(at).tag == "DT" and self.word(at + 1).lemma == "expansion" and self.said(at + 2, "of"):
+                at += 3
+            sources = self.value(at, state)
+        else:
+            sources = ()
+        for source, then, now in sources:
+            if not is_value(source):
+                continue
+            expression = now.told().with_functions_worked(source)
+            if (form := expansion(expression)) is not None and (result := form.project(name, target)) is not None:
+                yield result, then, now
 
     def _reach_of(self, name: str, at: int, state: State) -> Iterator[Way]:
         """"The domain of the function f(x) = ...", "the range of f": what may be put into it, or what comes out."""

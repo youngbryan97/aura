@@ -157,6 +157,19 @@ def polynomial_floor_form(
         meter.algebra = None
 
 
+def polynomial_in_scope(code: Code, scope: tuple[str, ...], *, meter: _Meter) -> dict[Monomial, int] | None:
+    """Return exponents in the caller's declaration order, as used to label witnesses.
+
+    build numbers binders from the innermost one. polynomial_floor_form
+    uses that runtime order, as it must for partially bound environments.
+    """
+    form = polynomial_floor_form(code, (None,) * len(scope), meter=meter)
+    if form is None:
+        return None
+    meter.step(len(form) * len(scope))
+    return {powers[::-1]: c for powers, c in form.items() if c}
+
+
 def _symmetric_corner_points(
     axes: list[int], bounds: Sequence[tuple[int, int]],
     terms: Mapping[tuple[int, ...], int], *, meter: _Meter,

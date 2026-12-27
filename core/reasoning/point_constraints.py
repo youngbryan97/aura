@@ -12,7 +12,7 @@ from fractions import Fraction
 from math import isqrt
 from typing import Any
 
-from core.cognition.floor_polynomial import polynomial_floor_form
+from core.cognition.floor_polynomial import polynomial_in_scope
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter
 from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 from core.reasoning.polynomial_consequence import Polynomial, PolynomialValue, prove_polynomial_value
@@ -129,10 +129,10 @@ def _solve(rows: tuple[Relation, ...], request: Relation) -> PointProof | None:
         program = compile_open_integer_expression(expression, scope=scope)
         if not program:
             raise ValueError("Incomplete coordinate program.")
-        form = polynomial_floor_form(program.code, [None] * len(scope), meter=meter)
+        form = polynomial_in_scope(program.code, program.scope, meter=meter)
         if form is None:
             raise ValueError("The expression was not polynomial.")
-        return {key: value for key, value in form.items() if value}
+        return form
 
     premises = []
     evidence = []

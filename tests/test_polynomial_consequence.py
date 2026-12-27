@@ -38,6 +38,14 @@ def test_same_program_contract_for_measurements_choices_and_notation(text, answe
     assert proof["multiples"] and Fraction(proof["value"]) / proof["divisor"] == Fraction(actual)
 
 
+def test_a_named_witness_uses_the_source_variable_order():
+    reading = asked_about_polynomials("x=2. y=7. Find x^2-y.")
+    assert reading.answers[0][1] == "-3"
+    assert reading.certificate["variables"] == ["x", "y"]
+    assert reading.certificate["point"] == ["2", "7"]
+    assert "x = 2, y = 7" in reading.how
+
+
 @pytest.mark.parametrize("text", [
     "x+y=7. x*y=10. Find x.",
     "x+y=8. x+y=7. What is (x+y)^2?",

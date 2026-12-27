@@ -38,6 +38,19 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 polynomial projections and finite totals
+
+The ordinary grammar binds polynomial properties to expressions, declared
+functions, and operands introduced through a question. It uses the same
+expansion to count the totals of independent finite draws. An integer
+substitution checks the full coefficient vector, with a bound that
+prevents different monomials from cancelling each other. The numeric
+predicate grammar selects the totals that satisfy the requested condition.
+Both coordinate and algebra witnesses now keep their declared variable
+order. The [tests](../tests/test_polynomial_projections.py) compare with
+independent expansion and enumeration. The overall 410 score still needs
+a fresh evaluation.
+
 ### December 27 complete mathematical turns
 
 The ordinary grammar keeps up to eight questions with their own output

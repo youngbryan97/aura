@@ -12,7 +12,7 @@ from functools import cache
 from itertools import product
 from typing import Any
 
-from core.cognition.floor_polynomial import polynomial_floor_form
+from core.cognition.floor_polynomial import polynomial_in_scope
 from core.cognition.polynomial_explanation import explain_identity
 from core.cognition.stated_quantities import _at_surface, _expression, _number
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck, _Meter
@@ -175,10 +175,9 @@ class _Chart:
             program = compile_open_integer_expression(term.program, scope=scope)
             if not program or term.divisor.bit_length() > 256:
                 raise ValueError("no compiled expression")
-            form = polynomial_floor_form(program.code, [None] * len(scope), meter=self.meter)
+            form = polynomial_in_scope(program.code, program.scope, meter=self.meter)
             if form is None:
                 raise ValueError("no polynomial")
-            form = {p: c for p, c in form.items() if c}
             if agreed is not None:
                 first, divisor = agreed
                 if first.keys() != form.keys() or any(first[p] * term.divisor != c * divisor for p, c in form.items()):

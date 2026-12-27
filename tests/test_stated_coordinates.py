@@ -41,6 +41,12 @@ def test_equivalent_placements_are_enough_to_certify_the_requested_measure(words
             assert row["multiples"]
 
 
+def test_witness_coordinates_follow_the_names_above_them():
+    reading = asked_about_coordinates("A=(2,6). M=(4,5). M is the midpoint of AB. Find the coordinates of B.")
+    assert reading.certificate["proofs"][0]["point"] == ["2", "6", "4", "5", "6", "4"]
+    assert "A = (2, 6), M = (4, 5), B = (6, 4)" in reading.how
+
+
 @pytest.mark.parametrize("words", [
     "Find the area of triangle ABC. A=(1,2). B=(2,4). C=(3,6).",
     "R is equidistant from (0,0) and (6,0). What are the coordinates of R?",

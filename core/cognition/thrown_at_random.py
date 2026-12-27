@@ -5,7 +5,6 @@ what such a thing has. What numbers a die is hoped to show is read as any other 
 from __future__ import annotations
 
 import functools
-import itertools
 import re
 from collections.abc import Sequence
 from fractions import Fraction
@@ -105,22 +104,37 @@ def _so_many(hope: Sequence[Any], throws: int) -> tuple[int, int] | None:
 
 
 def _of_dice(hope: Sequence[Any], throws: int, faces: int) -> Fraction | None:
-    lows = [one.lower_ for one in hope]
-    if {"sum", "total"} & set(lows) or "add" in {one.lemma_.lower() for one in hope}:
-        if faces ** throws > 50_000:
+    if (bound := _total_predicate(hope)) is not None:
+        from core.cognition.polynomial_projections import independent_totals
+        from core.cognition.what_a_phrase_comes_to import selected_numbers
+        from core.cognition.words_of_numbers import Word
+
+        if not 1 <= faces <= 20 or (counts := independent_totals(tuple(range(1, faces + 1)), throws)) is None:
             return None
-        at = max(at for at, one in enumerate(hope) if one.lower_ in ("sum", "total") or one.lemma_.lower() == "add")
-        wanted = [one for one in hope[at + 1:] if one.pos_ in ("NUM", "ADJ") or one.lower_ in ("than", "least", "most")]
-        number = next((many for one in wanted if (many := _number(one)) is not None), None)
-        if number is None or any(one.pos_ in ("NOUN", "PROPN") and one.lemma_.lower() not in ("sum", "total", "die", "dice", "number", "roll", "two") for one in hope):
-            return None
-        sums = [sum(each) for each in itertools.product(range(1, faces + 1), repeat=throws)]
-        tail = " ".join(lows[at:])
-        fits = (lambda one: one >= number) if re.search(r"\bat least\b", tail) else (lambda one: one <= number) if re.search(r"\bat most\b", tail) else \
-            (lambda one: one > number) if re.search(r"\b(?:more|greater|higher) than\b", tail) else (lambda one: one < number) if re.search(r"\b(?:fewer|less|lower) than\b", tail) else (lambda one: one == number)
-        return Fraction(sum(map(fits, sums)), len(sums))
+        predicate = [Word(w.text, w.lemma_.lower(), w.tag_) for w in bound]
+        selected = selected_numbers(predicate, tuple(counts))
+        return Fraction(sum(counts[n] for n in selected), sum(counts.values())) if selected is not None else None
     if throws != 1:
         return None
     begins = next((at for at, one in enumerate(hope) if one.lower_ in ("getting", "rolling", "throwing", "shows", "show", "is", "get", "roll", "obtaining")), None)
     many = faces_that_fit(" ".join(one.text for one in hope[(begins if begins is not None else -1) + 1:]), faces)
     return None if many is None else Fraction(many, faces)
+
+
+def _total_predicate(words: Sequence[Any]) -> Sequence[Any] | None:
+    """Find a clause whose subject denotes the sum of the throws."""
+    from core.cognition.words_of_numbers import operation_named
+
+    at = 1 if words and words[0].lower_ in ("that", "of") else 0
+    at += int(at < len(words) and words[at].tag_ in ("DT", "PRP$"))
+    if at >= len(words) or not (operation_named(words[at].lemma_.lower()) == "sum" or words[at].lemma_.lower() == "total"):
+        return None
+    at += 1
+    if at < len(words) and words[at].lower_ == "of":
+        at += 1
+        while at < len(words) and (words[at].tag_ in ("DT", "PDT", "PRP$") or words[at].lower_ in ("both", "all")):
+            at += 1
+        if at >= len(words) or words[at].lemma_.lower() not in ("die", "dice", "throw", "roll"):
+            return None
+        at += 1
+    return words[at:] or None
