@@ -190,3 +190,21 @@ def test_a_part_that_something_has_gone_through_is_not_there_to_be_painted():
     before[8:10, 9], after[6:8, 7], after[8:10, 9] = BLUE, BLUE, 0
     pot.made.saw(("up", None), before, after)
     assert not pot.made.is_asked_for(pot.now(), NONE, [(BOX, _part((LOWER, RED)), HANGS)])
+
+
+def test_what_came_otherwise_than_expected_is_no_guide_after_it():
+    """With one colour a key took the pot below, and so it was expected to with another. It went to the left. With a third the first is not gone by."""
+    pot = _Pot()
+    pot.dipped = BLUE
+    pot.pours()
+    pot.dips(RED)
+    pot.goes("right", "low")
+    pot.goes("left", "top")
+    pot.dips(BLUE)
+    learned = pot.made._of(BOX, HANGS, NONE)
+    assert learned.leads(learned.rest(pot.now()), ("right", None)) == learned.rest(_picture(pot.part, "low", BLUE))
+    pot.goes("right", "left")
+    pot.goes("right", "top")
+    pot.dips(7)
+    learned = pot.made._of(BOX, HANGS, NONE)
+    assert learned.leads(learned.rest(pot.now()), ("right", None)) != learned.rest(_picture(pot.part, "low", 7))

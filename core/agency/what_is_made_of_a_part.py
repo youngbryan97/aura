@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import islice
 
 import numpy as np
@@ -48,6 +49,19 @@ def _is_whole(was: np.ndarray, now: np.ndarray, about: np.ndarray) -> bool:
     largest = numbered == int(np.argmax(many_about))
     beside = ndimage.binary_dilation(largest) & ~largest
     return len(np.unique(was[largest])) == len(np.unique(now[largest])) == 1 and not (was[beside] == was[largest][0]).any() and not (now[beside] == now[largest][0]).any()
+
+
+@lru_cache(maxsize=2048)
+def _things_drawn(stood: bytes, shape: tuple[int, int], kind: str) -> dict[Drawn, tuple[int, int]]:
+    """What is of one colour in a picture, by where and how it is drawn: how large it is and its colour, the largest first. The same few pictures
+    are asked about for every part that may be meant, and again whenever the squares that only count are read anew."""
+    picture, drawn = np.frombuffer(stood, kind).reshape(shape), []
+    for colour in np.unique(picture[picture != EDGE]).tolist():
+        numbered, many = ndimage.label(picture == colour)
+        for number, lies in enumerate(ndimage.find_objects(numbered, many), 1):
+            whole = numbered[lies] == number
+            drawn.append(((lies[0].start, lies[1].start, lies[0].stop, whole.tobytes()), (int(whole.sum()), colour)))
+    return dict(sorted(drawn, key=lambda one: (-one[1][0], one[0])))
 
 
 @dataclass
@@ -98,13 +112,14 @@ class _Learned:
 
     def saw(self, doing: Doing, before: np.ndarray, after: np.ndarray, in_this_stage: bool = True) -> None:
         self.told += 1
+        stood = self.rest(before)
+        then = self.rest(after)
+        expected = self._leads.get((stood, doing))
         # Only what is to be expected of that act may be another now.
         for known in (self._expected, self._leads):
             for one in [one for one in known if one[1] == doing]:
                 del known[one]
-        stood = self.rest(before)
-        then = self.rest(after)
-        if (expected := self._leads.get((stood, doing))) is not None and expected[0] != then:
+        if expected is not None and expected[0] != then:
             if expected[1] in self.of_this_stage:
                 self.not_so.add((expected[1], doing))
             else:
@@ -248,24 +263,15 @@ class _Learned:
     def _filled_otherwise(self, one: bytes, other: bytes) -> tuple[int, int] | None:
         """The colour of the largest thing that is filled otherwise in the other, and its colour there. What has gone from its place has not been: what is
         there then goes on around it."""
-        there, here = self._things_of(one), self._things_of(other)
-        size, filled = 0, None
-        for drawn in here.keys() & there.keys():
-            large, now = here[drawn]
-            if large > size and (was := there[drawn][1]) != now:
-                size, filled = large, (was, now)
-        return filled
+        there = self._things_of(one)
+        # They come in the order of their size, so the first that is filled otherwise is the largest.
+        return next(((was[1], now) for drawn, (_large, now) in self._things_of(other).items() if (was := there.get(drawn)) is not None and was[1] != now), None)
 
     def _things_of(self, stood: bytes) -> dict[Drawn, tuple[int, int]]:
-        """What is of one colour there, by where and how it is drawn: how large it is and its colour."""
+        """What is of one colour there, by where and how it is drawn: how large it is and its colour, the largest first."""
         if stood not in self._drawn:
-            picture, drawn = self.rests[stood], {}
-            for colour in np.unique(picture[picture != EDGE]).tolist():
-                numbered, many = ndimage.label(picture == colour)
-                for number, lies in enumerate(ndimage.find_objects(numbered, many), 1):
-                    whole = numbered[lies] == number
-                    drawn[lies[0].start, lies[1].start, lies[0].stop, whole.tobytes()] = int(whole.sum()), colour
-            self._drawn[stood] = drawn
+            picture = self.rests[stood]
+            self._drawn[stood] = _things_drawn(stood, picture.shape, picture.dtype.str)
         return self._drawn[stood]
 
     def leads(self, stood: bytes, doing: Doing) -> bytes | None:
