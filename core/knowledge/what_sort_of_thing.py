@@ -15,6 +15,8 @@ __all__ = ["Sort", "sort_told", "sorts_of", "titled_as"]
 
 #: As much of an article as its first sentence is looked for in.
 _OPENING = 700
+#: As much of a list of the things that go by one name as is read.
+_A_LIST = 6000
 #: How many articles that hold a name are looked at for one that gives it to its subject, and the longest that may take.
 _READ, _WITHIN_S = 150, 1.0
 
@@ -40,7 +42,11 @@ def _sort_said(opening: str, title: str) -> tuple[str, bool]:
     """What the first sentence says its subject is, in its own words: "ancient side blown bamboo flute". "" where it says none.
     Beside it, whether that is of the members of a group the name is given to."""
     from core.language.english_grammar import parse
-    from core.language.what_a_word_names import names_a_kind_of
+    from core.language.what_a_word_names import (
+        first_sense_is_a,
+        names_a_kind_of,
+        things_called,
+    )
 
     # Pronunciations and other names stand in brackets, and some lost their words when the article was kept: "The erhu (; ) is".
     plain = " ".join(re.sub(r"\s*\([^()]*\)", "", re.sub(r"\([^()]*\)", "", opening.rsplit("]]", 1)[-1])).split())
@@ -55,17 +61,49 @@ def _sort_said(opening: str, title: str) -> tuple[str, bool]:
     words: list[Any] = []
     a_group = False
     for one in said[is_at + 1:first.end]:
-        if one.pos_ not in _ENDS_IT and one.text not in ".;:":
+        # "A family of woodwinds and a member of another" says two things of it, and the first is enough.
+        another = one.pos_ == "CCONJ" and bool(words) and words[-1].pos_ in ("NOUN", "PROPN") and one.i + 1 < first.end and said[one.i + 1].pos_ == "DET"
+        if one.pos_ not in _ENDS_IT and one.text not in ".;:" and not another:
             words += [one] if one.pos_ in ("NOUN", "PROPN", "ADJ", "VERB") else []
             continue
         kept, gathered = _up_to_the_thing(words)
+        if kept and one.lower_ == "of" and not things_called(kept[-1].lemma_.lower()) and (of_them := _gathered_after(one, first.end)):
+            # "The lowest member of the guitar family" is one of the guitars.
+            return " ".join(word.lower_ for word in of_them), False
         if kept or not gathered or one.lower_ not in ("of", "for"):
             # A family of instruments is not one: the name is each one's.
             return (" ".join(word.lower_ for word in kept) or _by_her_other_reader(plain, title),
-                    a_group and bool(kept) and names_a_kind_of(kept[-1].lemma_.lower(), "organism"))
+                    # Somebody can be another's instrument, and an instrument is no living thing for that.
+                    a_group and bool(kept) and first_sense_is_a(kept[-1].lemma_.lower(), "organism") is True)
         a_group |= any(names_a_kind_of(word.lower_, "taxonomic_group") for word in gathered) and not any(word.lower_ == "species" for word in gathered)
         words = []
     return " ".join(word.lower_ for word in _up_to_the_thing(words)[0]), a_group
+
+
+def _gathered_after(of: Any, end: int) -> list[Any]:
+    """What a group named after "of" gathers, in its words: "guitar" for "of the guitar family". Empty where no group is named there."""
+    words = []
+    for one in of.doc[of.i + 1:end]:
+        if one.pos_ in _ENDS_IT or one.text in ".;:,":
+            break
+        words += [one] if one.pos_ in ("NOUN", "PROPN", "ADJ") else []
+    return _up_to_the_thing(words)[0] if words and _gathers(words[-1]) else []
+
+
+def _listed_senses(name: str, page: str) -> list[Sort]:
+    """What a list of the things that go by a name says each is: "* Rubab (instrument) or rabab, a plucked instrument"."""
+    found, under = [], ""
+    for line in page.splitlines():
+        if not (item := re.match(r"\*\s*(.+)", line)):
+            # The heading a sense stands under says what it is a sense in: "Music."
+            under = line if line.strip() else under
+            continue
+        named, comma, what = item[1].partition(", ")
+        if not comma or name not in re.findall(r"[a-z]+", named.lower()) or not re.match(r"an? ", what):
+            continue
+        if (said := _sort_said(f"It is {what}", name))[0]:
+            found.append(Sort(said[0], False, frozenset(re.findall(r"[a-z]+", f"{under} {what}".lower())), said[1], True))
+    return found
 
 
 def sort_told(sentence: str, name: str) -> str:
@@ -114,12 +152,15 @@ def sorts_of(names: tuple[str, ...]) -> tuple[tuple[Sort, ...], ...]:
 
     store = get_local_corpus_store()
     families = store.titled_many(names, passage_chars=_OPENING)
-    return tuple(tuple(
+    lists = [name for name in names if any("refer to" in hit.snippet[:120] for hit in families.get(name, ()))]
+    pages = store.titled_many(tuple(lists), passage_chars=_A_LIST) if lists else {}
+    listed = {name: [one for hit in pages.get(name, ()) if "refer to" in hit.snippet[:120] for one in _listed_senses(name, hit.snippet)] for name in lists}
+    return tuple((*(
         Sort(said[0], hit.title in (name[:1].upper() + name[1:], name.title()), frozenset(re.findall(r"[a-z]+", hit.snippet.lower())), said[1], given)
         for given, hits in ((False, families.get(name, ())), (True, _also_called(name, store))) for hit in hits
         # A list of the senses says "may refer to", and its first "is" is about one of them.
         if "refer to" not in hit.snippet[:120] and "(disambiguation)" not in hit.title and (said := _sort_said(hit.snippet, hit.title))[0]
-    ) for name in names)
+    ), *listed.get(name, ())) for name in names)
 
 
 @functools.lru_cache(maxsize=4096)

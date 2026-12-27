@@ -16,13 +16,15 @@ from core.language.what_a_word_names import (
     leaves_it_the_kind_it_was,
     names_a_kind_of,
     one_of_them,
+    nearest_among,
     only_of_the_mind,
+    said_to_be,
     straight_above,
     things_called,
     whole_names_ending_in,
 )
 
-__all__ = ["NEITHER", "CannotTellError", "the_one_it_is", "two_run_together"]
+__all__ = ["NEITHER", "CannotTellError", "the_one_it_is", "the_one_beside", "two_run_together"]
 
 #: What ``the_one_it_is`` gives for a thing that is known and is none of the kinds.
 NEITHER = -1
@@ -94,14 +96,29 @@ def the_one_it_is(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
     return kind_of[met]
 
 
+def the_one_beside(thing: str, kinds: tuple[tuple[str, ...], ...], beside: Sequence[str]) -> int:
+    """Where in ``kinds`` a thing belongs whose name means more than one, by the meaning nearest to what it is named beside."""
+    words = thing.lower().split()
+    name = next((one for at in range(len(words)) if (one := one_of_them(" ".join(words[at:])))), "")
+    others = [found for other in beside if (found := one_of_them(other) or one_of_them(other.split()[-1])) and found != name]
+    if not name or (sense := nearest_among(name, others)) is None:
+        raise CannotTellError(thing, doubtful=True)
+    names = [[one for one_name in kind if (one := one_of_them(one_name))] for kind in kinds]
+    return next((at for at, kind in enumerate(names) if any(is_a(sense, one) for one in kind)), NEITHER)
+
+
 def _with_a_sense_in(name: str, kinds: Sequence[Sequence[str]]) -> bool:
     return any(is_a(sense, one) for sense in things_called(name) for kind in kinds for one in kind)
 
 
 def _could_yet_be_one(name: str, kinds: Sequence[Sequence[str]]) -> bool:
     """Whether a thing none of whose senses is of a kind may be of one all the same, WordNet lacking the sense that was meant."""
-    # A keyboard is put straight under "device", as a musical instrument is, which says too little to call the one not the other.
-    if any(straight_above(name) & straight_above(one) for kind in kinds for one in kind):
+    # A keyboard is put straight under "device", as a musical instrument is, which says too little to call the one not the other. Only
+    # things are asked about: there is a Snake River and a Mobile River, and no snake is a mobile for that.
+    if any(straight_above(name, things_called(name)[:1]) & straight_above(one, things_called(one)) for kind in kinds for one in kind):
+        return True
+    # WordNet puts a plantain with the vegetables and writes that it is a fruit.
+    if any(is_a(sense, "produce") and said_to_be(sense, one) for sense in things_called(name) for kind in kinds for one in kind):
         return True
     # What a plant bears goes by the plant's name: a plantain, a chardonnay grape, a garlic. WordNet has said what an apple tree bears.
     if names_a_kind_of(name, "plant") and not names_a_kind_of(name, "produce") and any(

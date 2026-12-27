@@ -41,12 +41,14 @@ import os
 import re
 import sys
 import zipfile
+from collections.abc import Collection, Iterator
+from fractions import Fraction
 from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing",
-           "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites", "polygons_by_sides",
+__all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing", "nearest_among",
+           "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites", "polygons_by_sides", "said_to_be",
            "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
@@ -110,6 +112,18 @@ class _Nouns:
         end = self.data.find(b"\n", offset)
         fields = self.data[offset:end].split(b" | ", 1)[0].split()
         return [fields[4 + 2 * k].split(b"(", 1)[0].decode().lower() for k in range(int(fields[3], 16))]
+
+    def that_say(self, words: str) -> Iterator[int]:
+        """The senses that have ``words``, in small or large letters, in what WordNet says of them."""
+        lines = set()
+        for written in {words, words.title(), words.capitalize(), words.upper()}:
+            at = self.data.find(written.encode())
+            while at >= 0:
+                start = self.data.rfind(b"\n", 0, at) + 1
+                if start not in lines and b" | " in self.data[start:at]:
+                    lines.add(start)
+                    yield start
+                at = self.data.find(written.encode(), at + 1)
 
     def opposites_at(self, offset: int, word: str) -> set[str]:
         """The words said to be the opposite of ``word`` in the sense at ``offset``."""
@@ -456,10 +470,41 @@ def is_eaten_as_its(plant: str, part: str) -> bool:
 
 
 @functools.lru_cache(maxsize=4096)
-def straight_above(noun: str) -> frozenset[int]:
-    """The senses WordNet puts straight above any sense of ``noun``: "device" for "keyboard". Empty where it does not have it."""
+def straight_above(noun: str, senses: tuple[int, ...] | None = None) -> frozenset[int]:
+    """The senses WordNet puts straight above any sense of ``noun``, or those of ``senses`` where they are given: "device" for
+    "keyboard". Empty where it does not have it."""
     nouns = _nouns()
-    return frozenset(above for at in nouns.senses("_".join(noun.lower().split())) for above in nouns.kinds_above(at)) if nouns else frozenset()
+    if nouns is None:
+        return frozenset()
+    return frozenset(above for at in (nouns.senses("_".join(noun.lower().split())) if senses is None else senses) for above in nouns.kinds_above(at))
+
+
+def said_to_be(sense: int, kind: str) -> bool:
+    """Whether the meaning WordNet writes for the sense at ``sense`` calls it by the word ``kind``, whatever it is put under: a plantain
+    stands with the vegetables, and is written to be a "starchy banana-like fruit"."""
+    nouns = _nouns()
+    return nouns is not None and kind.lower() in re.findall(r"[a-z]+", nouns.definition_at(sense).split(";", 1)[0].lower())
+
+
+@functools.lru_cache(maxsize=4096)
+def _all_above(sense: int) -> frozenset[int]:
+    """The sense itself and every sense it is a kind of, however far up."""
+    nouns, seen, left = _nouns(), set(), [sense]
+    while nouns is not None and left:
+        if (at := left.pop()) not in seen:
+            seen.add(at)
+            left += nouns.kinds_above(at)
+    return frozenset(seen)
+
+
+def nearest_among(noun: str, beside: Collection[str]) -> int | None:
+    """The sense of ``noun`` that shares the narrowest kind with one of the things it is named beside: with walruses and otters a seal
+    is an animal, and with wax and ribbon it is not. How narrow is told by how much of what the sense is it shares, so the finer sorting
+    of living things gives them no start over what is made. Of two as near, the one more often met. None where nothing is shared."""
+    others = {other for name in beside if name != noun for other in things_called(name)[:1]}
+    shared = {sense: Fraction(max((len(_all_above(one)) for other in others for one in _all_above(sense) & _all_above(other)), default=0), len(_all_above(sense)))
+              for sense in things_called(noun)}
+    return max(shared, key=shared.__getitem__) if any(shared.values()) else None
 
 
 @functools.lru_cache(maxsize=1024)

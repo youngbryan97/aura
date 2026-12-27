@@ -96,6 +96,28 @@ def read_spoken_integer(spoken: str) -> int | None:
     return -amount if negative else amount
 
 
+#: The ordinals that are not their cardinal with "th" on it.
+_UNLIKE = {"first": "one", "second": "two", "third": "three", "fifth": "five", "eighth": "eight", "ninth": "nine", "twelfth": "twelve"}
+
+
+def read_spoken_ordinal(spoken: str) -> int | None:
+    """Which place a word or a figure says: "second" is 2, "twenty-first" is 21, "13th" is 13. None where it says none."""
+    said = spoken.casefold().strip()
+    digits = said.rstrip("stndrh")
+    if digits.isdigit() and said[len(digits):] in ("st", "nd", "rd", "th"):
+        return int(digits)
+    before, joint, last = said.rpartition("-")
+    if last in _UNLIKE:
+        last = _UNLIKE[last]
+    elif last.endswith("ieth"):
+        last = f"{last[:-4]}y"
+    elif last.endswith("th"):
+        last = last[:-2]
+    else:
+        return None
+    return read_spoken_integer(f"{before}{joint}{last}")
+
+
 def spoken_integer_spans(text: str, *, measurement_separators: bool = False) -> tuple[tuple[int, int, int], ...]:
     """Keep whole numeral phrases and their original character intervals."""
     matches: list[tuple[int, int, int]] = []
