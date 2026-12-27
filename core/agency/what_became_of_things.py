@@ -117,7 +117,8 @@ class SeesWhatBecameOfThings(GoesByHerLook):
                                or at in tail and kind.colours == {last})]
 
     def _came_out_otherwise(self, looked: Shape, was: Place, went: Place, before: np.ndarray, after: np.ndarray) -> None:
-        """What she is known to push has gone on before her and looks otherwise there: what it came onto has made it so."""
+        """What stood before her has gone on by her step and looks otherwise there: what it came onto has made it so. Of what she is not known
+        to push it is told by its outline, which is there now to the square and is not where she has gone."""
         for number in self._on_the_way(looked, was, went):
             kind, at = self.things[number]
             to = at[0] + went[0], at[1] + went[1]
@@ -125,7 +126,7 @@ class SeesWhatBecameOfThings(GoesByHerLook):
             tall, wide = self._a_place() or (kind.tall, kind.wide)
             top, left = to[0] - max(tall - kind.tall, 0) // 2, to[1] - max(wide - kind.wide, 0) // 2
             low, right = max(top + tall, to[0] + kind.tall), max(left + wide, to[1] + kind.wide)
-            if kind not in self.rules.pushed or kind.shows(before, at) < STILL_KNOWN or kind.shows(after, to) >= STILL_KNOWN or not (
+            if kind in self.rules.entered - self.rules.pushed or kind.shows(before, at) < STILL_KNOWN or kind.shows(after, to) >= STILL_KNOWN or not (
                     0 <= top and low <= after.shape[0] and 0 <= left and right <= after.shape[1]):
                 continue
             place_there = np.full(after.shape, self.ground)
@@ -134,16 +135,19 @@ class SeesWhatBecameOfThings(GoesByHerLook):
             # Where every square is as the one or the other was, the two of them only lie on one another.
             if len(now) <= HALF * len(there) or all(colour in (there.get(place), int(before[place])) for place, colour in now.items()):
                 continue
+            new, lies = Shape.of(now)
+            itself = lies == to and new.outline == kind.outline
+            if kind not in self.rules.pushed and not itself:
+                continue
             under = [one for other, (one, place) in enumerate(self.things) if other != number and one.shows(before, place) >= STILL_KNOWN
-                     and all(top <= down < low and left <= across < right for down, across in one.squares(place)) and len(one.drawn) > HALF * len(there)]
-            new, to = Shape.of(now)
+                     and all(top <= down < low and left <= across < right for down, across in one.squares(place)) and (itself or len(one.drawn) > HALF * len(there))]
             if len(under) > 1 or not under and new not in self.rules.pushed:
                 continue
             self.comes_out.saw(kind, under[0] if under else None, new)
             logger.info("a thing of %s came out as one of %s", sorted(kind.colours), sorted(new.colours))
-            self.things[number] = new, to
-            self.rules.pushed.add(new)
-            self.rules.solid.discard(new)
+            self.things[number] = new, lies
+            self.rules.pushed |= {kind, new}
+            self.rules.solid -= {kind, new}
 
     def _how_it_slides(self, key: str, went: Place) -> None:
         """Gone further than she is long, over something that carries her on until something stops her or it is left behind. What

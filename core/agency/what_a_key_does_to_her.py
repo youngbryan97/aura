@@ -83,7 +83,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         # One that goes where she went and stands there for her is no news either.
         own |= {place for at in self.in_her_place.where_they_go() for place in body.all_of_it(at)}
         by_other_means = {place for kind, at in self.things if kind in self.rules.alive or kind in self.rules.pushed or kind in self.rules.carried
-                          for place in kind.squares(at)}
+                          # What she pushes hides what lies under it, also where it is drawn with nothing in its middle.
+                          for place in (kind.all_of_it(at) if kind in self.rules.pushed else kind.squares(at))}
         to = set() if step is None else body.all_of_it((was[0] + step[0], was[1] + step[1]))
         # What she pushed has gone on, though it does not show where it went: into a pit, with it.
         by_other_means |= {place for kind, at in self.went_from if step is not None and kind in self.rules.pushed
