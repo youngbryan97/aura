@@ -101,6 +101,20 @@ solver, which can apply it to another inventory. A verdict stays open if
 necessary search still exceeds its bound.
 [Ten Cate and Dalmau on product homomorphisms](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ICDT.2015.161)
 
+For transfer across complete inventories, Aura refines partitions of
+objects, predicates, and facts by their incident argument positions. It
+branches only where two or more correspondences still fit. It checks each
+completed bijection against the original inventories and rechecks the
+transferred query in the target. Different target answers or an exhausted
+search leave the transfer open. The regression transports a query across
+forty renamed objects and rejects a change to the direction of one relation.
+When there are too many complete renamings to list, the search can keep one
+exact witness for each distinct binding of the query's predicates and
+constants. All renamings in that group give the same translated query. The
+test covers twenty interchangeable objects with one target query and a
+second case where two predicate bindings produce different answers.
+[McKay and Piperno on refinement and individualization](https://arxiv.org/abs/1301.1493)
+
 The order solver computes every rank a member can occupy in a finite
 precedence graph. It keeps unconstrained members and checks complete orders
 realizing both bounds. A pairwise question with two possible orders keeps

@@ -1,12 +1,13 @@
 """Check compositional joins independently of wording and vocabulary."""
 
 from dataclasses import replace
-from itertools import product
+from itertools import permutations, product
 from random import Random
 
 import pytest
 
 from core.cognition.finite_relational_problem import transfer_finite_relational_problem
+from core.reasoning.relational_correspondence import exact_correspondences
 from core.reasoning.relational_query import Atom, Fact, QueryLimit, Variable, query, verifies_witness
 
 
@@ -130,3 +131,77 @@ def test_symmetry_can_preserve_an_answer_set_or_leave_a_particular_binding_unres
     assert len(consensus["verified_mappings"]) == 2
     disagree = _transfer(source, target, [("reflects", "green", None)])
     assert disagree["reason"] == "ambiguous_mapping" and "solutions" not in disagree
+
+
+def test_partition_refinement_transports_a_query_across_forty_renamed_objects():
+    count = 40
+    source = [("followed_by", f"station {i}", f"station {i + 1}") for i in range(count - 1)]
+    target = [("passes_to", f"stage {count - i}", f"stage {count - i - 1}") for i in range(count - 1)]
+    result = _transfer(source, target[::-1], [("followed_by", "station 17", None)])
+    assert result["status"] == "proved" and result["solutions"] == [["stage 22"]]
+
+    # Change the direction of one middle incidence without removing any object.
+    changed = [*target[:14], ("passes_to", "stage 25", "stage 26"), *target[15:]]
+    rejected = _transfer(source, changed, [("followed_by", "station 17", None)])
+    assert rejected["reason"] == "no_exact_mapping"
+
+
+def test_refinement_and_branching_match_independent_small_bijection_search():
+    universe = [(predicate, (a, b)) for predicate in ("contains", "touches") for a, b in product("abc", repeat=2)]
+    universe += [("contains", (a,)) for a in "abc"]
+    rng = Random(712)
+
+    def fingerprint(objects, predicates):
+        return tuple(sorted(objects.items())), tuple(sorted(predicates.items()))
+
+    def brute(left, right):
+        objects = sorted({value for _, row in left for value in row})
+        target_objects = {value for _, row in right for value in row}
+        predicates = sorted({name for name, _ in left})
+        target_predicates = {name for name, _ in right}
+        if (len(objects), len(predicates)) != (len(target_objects), len(target_predicates)):
+            return set()
+        found = set()
+        for image, names in product(permutations(target_objects), permutations(target_predicates)):
+            values = dict(zip(objects, image, strict=True))
+            labels = dict(zip(predicates, names, strict=True))
+            if {(labels[name], tuple(values[value] for value in row)) for name, row in left} == right:
+                found.add(fingerprint(values, labels))
+        return found
+
+    objects = dict(zip("abc", "zyx", strict=True))
+    predicates = {"contains": "feeds", "touches": "blocks"}
+    for count in range(1, len(universe)):
+        source = set(rng.sample(universe, count))
+        target = {(predicates[name], tuple(objects[value] for value in row)) for name, row in source}
+        unrelated = set(rng.sample(universe, count))
+        for trial in (target, unrelated):
+            result = exact_correspondences(source, trial)
+            assert result.complete
+            assert {fingerprint(item.objects, item.predicates) for item in result.mappings} == brute(source, trial)
+
+
+def test_ambiguous_or_budgeted_correspondences_remain_explicit():
+    source = {("has", (name,)) for name in "abc"}
+    target = {("holds", (name,)) for name in "xyz"}
+    assert len(exact_correspondences(source, target).mappings) == 6
+    cut = exact_correspondences(source, target, max_mappings=1)
+    assert not cut.complete and cut.reason == "mapping_bound" and len(cut.mappings) == 1
+    bounded = exact_correspondences(source, target, work_limit=1)
+    assert not bounded.complete and bounded.reason == "search_bound" and not bounded.mappings
+
+
+def test_interchangeable_entities_count_once_per_distinct_translation_of_the_query():
+    # The other objects can be permuted in over a trillion ways without
+    # changing how the predicate in this query is translated.
+    source = [("holds", f"component {i}") for i in range(20)]
+    target = [("includes", f"part {i}") for i in range(20)]
+    consensus = _transfer(source, target, [("holds", None)])
+    assert consensus["status"] == "proved" and consensus["mapping_scope"] == "one_exact_witness_per_query_binding"
+    assert len(consensus["verified_mappings"]) == 1
+    assert set(map(tuple, consensus["solutions"])) == {(f"part {i}",) for i in range(20)}
+
+    source = [("holds", f"component {i}") for i in range(10)] + [("other holds", f"piece {i}") for i in range(10)]
+    target = [("includes", f"part {i}") for i in range(10)] + [("fits", f"material {i}") for i in range(10)]
+    different = _transfer(source, target, [("holds", None)])
+    assert different["reason"] == "ambiguous_mapping"

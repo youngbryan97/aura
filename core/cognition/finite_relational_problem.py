@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from math import factorial, prod
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -154,7 +153,7 @@ def work_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, str, 
 
 def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Carry a query across complete, exactly checked renamings of its relations."""
-    from core.cognition.structure_mapping import Graph, Relation, map_structures_alternatives
+    from core.reasoning.relational_correspondence import exact_correspondences
 
     spec = FiniteRelationalTransfer.model_validate({k: value for k, value in given.items() if k != "within_s"})
     source, target = _facts(spec.source.facts), _facts(spec.target_facts)
@@ -168,40 +167,39 @@ def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, s
 
     source_rows = {(fact.predicate, fact.values) for fact in source}
     target_rows = {(fact.predicate, fact.values) for fact in target}
-    left = Graph("source", tuple(Relation(name, values) for name, values in sorted(source_rows)))
-    right = Graph("target", tuple(Relation(name, values) for name, values in sorted(target_rows)))
-    if len(left.objects) != len(right.objects) or len(source_rows) != len(target_rows):
+    source_objects = {value for _, row in source_rows for value in row}
+    target_objects = {value for _, row in target_rows for value in row}
+    if len(source_objects) != len(target_objects) or len(source_rows) != len(target_rows):
         return unresolved("different_coverage", "The two relation inventories have different coverage.")
-    target_arities = {(name, len(values)) for name, values in target_rows}
-    source_arities = {(name, len(values)) for name, values in source_rows}
-    candidate_count = prod(
-        1 + sum(any((other, arity) in target_arities for relation, arity in source_arities if relation == name)
-                for other in {relation for relation, _ in target_arities})
-        for name in {relation for relation, _ in source_arities}
-    )
-    if len(left.objects) > 7 or factorial(len(left.objects)) * candidate_count > 100_000:
-        return unresolved("search_bound", "The correspondence search needs a smaller relation inventory.")
 
     try:
         original = query(source, atoms, asked)
-        alternatives = map_structures_alternatives(left, right, max_results=128)
     except QueryLimit:
         return unresolved("query_bound", "The source query reached its search limit.")
-    except ValueError:
-        return unresolved("correspondence_bound", "The available search could not establish a complete correspondence.")
-    if alternatives.truncated:
+    alternatives = exact_correspondences(source_rows, target_rows)
+    by_query = not alternatives.complete
+    if by_query:
+        query_symbols = ({term for atom in atoms for term in atom.terms if isinstance(term, str)},
+                         {atom.predicate for atom in atoms})
+        try:
+            alternatives = exact_correspondences(source_rows, target_rows, query_symbols=query_symbols)
+        except ValueError:
+            return unresolved("unmapped_term", "A query term has no observed counterpart.")
+    if alternatives.reason == "mapping_bound":
         return unresolved("mapping_bound", "Too many correspondences remain to verify the transfer.")
+    if not alternatives.complete:
+        return unresolved("search_bound", "The correspondence search stopped before checking every possibility.")
 
     verified = []
     expected = None
-    for alignment in alternatives.readings:
-        objects, predicates = alignment.mapping, alignment.predicate_mapping
-        if (set(objects) != set(left.objects) or set(objects.values()) != set(right.objects)
-                or set(predicates) != {name for name, _ in source_rows}):
-            continue
-        mapped = {(predicates[name], tuple(objects[value] for value in values)) for name, values in source_rows}
-        if mapped != target_rows:
-            continue
+    # Preserve the original ordering of fully enumerated receipts for replay.
+    ordered = sorted(alternatives.mappings, key=lambda match: (
+        tuple(match.objects[key] for key in sorted(match.objects)),
+        sum(key != value for key, value in match.predicates.items()),
+        tuple(match.predicates[key] for key in sorted(match.predicates)),
+    ))
+    for alignment in ordered:
+        objects, predicates = alignment.objects, alignment.predicates
         try:
             mapped_query = [Atom(predicates[atom.predicate], tuple(objects[value] if isinstance(value, str) else value
                                                                     for value in atom.terms)) for atom in atoms]
@@ -224,6 +222,10 @@ def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, s
         return unresolved("no_exact_mapping", "No exact correspondence preserved the supplied relations.")
     rows = [list(row) for row in sorted(expected)]
     answer = "; ".join(", ".join(row) for row in rows) or "No match in the target relations"
-    return label, answer.rstrip(".") + ".", "Every exact correspondence produced the same directly checked target answer.", {
-        "status": "proved", "solutions": rows, "verified_mappings": verified,
-    }
+    evidence = {"status": "proved", "solutions": rows, "verified_mappings": verified}
+    if by_query:
+        evidence["mapping_scope"] = "one_exact_witness_per_query_binding"
+        method = "Every distinct translation of the query produced the same directly checked target answer."
+    else:
+        method = "Every exact correspondence produced the same directly checked target answer."
+    return label, answer.rstrip(".") + ".", method, evidence

@@ -12,6 +12,8 @@ on:
       - core/reasoning/arrival_paths.py
       - core/reasoning/counting_samples.py
       - core/reasoning/relational_query.py
+      - core/reasoning/relational_correspondence.py
+      - core/cognition/finite_relational_problem.py
       - core/reasoning/linear_arithmetic.py
       - core/reasoning/linear_modal.py
       - core/reasoning/relational_induction.py
