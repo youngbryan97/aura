@@ -207,6 +207,18 @@ def _subject(word: Any) -> Any:
         word = word.head
 
 
+def _named_group(subject: Any) -> frozenset[str]:
+    """A coordinated subject states whose hours the sentence describes."""
+    if subject is None:
+        return frozenset()
+    members = (subject, *subject.conjuncts)
+    if len(members) < 2 or any(member.pos_ != "PROPN" and member.lower_ != "i" for member in members):
+        return frozenset()
+    if any(child.lower_ in {"or", "nor"} for member in members for child in member.children if child.dep_ == "cc"):
+        return frozenset()
+    return frozenset(member.lower_ for member in members)
+
+
 def _told_by(read: Any, at: int) -> Any:
     """The word that tells what the time at ``at`` is of: the last verb or state before it, or the first where none is."""
     telling = [one for one in read if one.pos_ in ("VERB", "AUX") or one.pos_ == "ADJ" and one.dep_ in ("acomp", "conj", "ROOT")]
@@ -252,19 +264,29 @@ def _take_in(sentence: str, times: Sequence[Clock], said: list[_Said]) -> None:
         named = _named(read)
         if not of_a_place and not named and thing and not _is_an_event(subject.lemma_.lower()):
             raise _NotFollowedError("nobody whose time it takes")
-        said.append(_Said(frozenset() if of_a_place else named, subject.lemma_.lower(), of_a_place, had, stretch))
+        group = _named_group(subject) if not of_a_place else frozenset()
+        if group:
+            for member in sorted(group):
+                said.append(_Said(frozenset({member}), member, False, had, stretch))
+        else:
+            said.append(_Said(frozenset() if of_a_place else named, subject.lemma_.lower(), of_a_place, had, stretch))
 
 
 def _that_bear_on(said: Sequence[_Said], read: Any) -> list[_Said]:
     """What was said of those a question asks of, and of the place it asks of."""
     words = {one.lower_ for one in read}
-    asked = frozenset() if words & {"we", "they", "both", "everyone", "everybody", "all"} and not any(one.pos_ == "PROPN" for one in read) else _named(read)
+    roots = [token for token in read if token.dep_ == "ROOT"]
+    group = _named_group(_subject(roots[0])) if len(roots) == 1 else frozenset()
+    collective = words & {"we", "they", "both", "everyone", "everybody", "all"}
+    asked = group or (frozenset() if collective and not any(one.pos_ == "PROPN" for one in read) else _named(read))
     lemmas = words | {one.lemma_.lower() for one in read}
     places = {one.subject for one in said if one.of_a_place}
     if len(places) > 1 and not places & lemmas:
         raise _NotFollowedError("which place is asked of is not said")
     places = places & lemmas or places
     out = [one for one in said if (one.subject in places if one.of_a_place else not asked or not one.people or one.people & asked)]
+    if group and not group <= {name for one in out for name in one.people}:
+        raise _NotFollowedError("a named participant's schedule is missing")
     if not out or asked and not places and not any(one.people & asked for one in out):
         raise _NotFollowedError("nothing is said of them")
     return out

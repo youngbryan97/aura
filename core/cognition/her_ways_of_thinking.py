@@ -528,7 +528,7 @@ for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_D
 
 
 @_exact_way("whole question reasoning", WholeQuestionProblem, "checking a complete stated problem",
-            "checks a stated alphabet, route, quantity relation, event order or dialogue contrast from its original words",
+            "checks a stated alphabet, route, quantity relation, event order, dialogue contrast, sample count or availability",
             read_surface=read_whole_question)
 async def check_whole_question(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("whole question reasoning", WholeQuestionProblem, concern)

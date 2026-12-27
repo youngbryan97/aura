@@ -27,7 +27,7 @@ class Arrival:
 
 
 def _valid(network: tuple[Connection, ...], start: int) -> bool:
-    return (0 <= start <= 100_000 and 1 <= len(network) <= 128
+    return (type(start) is int and start >= 0 and 1 <= len(network) <= 128
             and all(leg.origin and leg.destination and 0 < leg.minutes <= 100_000
                     and (leg.departure is None or 0 <= leg.departure <= 100_000) for leg in network))
 

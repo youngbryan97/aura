@@ -41,13 +41,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 ### December 26 reading and replay
 
 Ordinary chat can send a stated alphabet, route, quantity problem, event
-order, or attributed dialogue contrast to a pure specialist. The worker
+order, dialogue contrast, sampling question, or availability question to a pure specialist. The worker
 reads the complete wording, and the runtime replays the returned answer
 against the same source. The tests use original development examples and
 include unseen route graphs checked against exhaustive paths.
 
 The route checker verifies a feasible journey and an arrival bound across
-the stated network. Exact quantity relations can distinguish a fixed
+the stated network, including journeys with ordered stops. The availability
+reader intersects the named participants' hours and leaves the meeting open
+when a named person's schedule is missing. The sampling checker distinguishes
+draws with and without replacement. Exact quantity relations can distinguish a fixed
 answer from inconsistent or insufficient premises. The dialogue reader
 can point to a repeated claim and an observation available to the speaker.
 The latter is evidence for an interpretation, and intent remains open.

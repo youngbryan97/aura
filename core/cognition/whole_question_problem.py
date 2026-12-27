@@ -20,7 +20,9 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     from core.cognition.stated_event_order import asked_of_event_order
     from core.cognition.stated_quantities import asked_about_quantities
     from core.cognition.stated_routes import asked_for_route
+    from core.cognition.stated_samples import asked_about_sample
     from core.cognition.what_is_asked_of_words import asked_of_stated_alphabet
+    from core.cognition.when_it_is_free import asked_when_free
 
     inputs = {key: value for key, value in given.items() if key != "within_s"}
     text = WholeQuestionProblem.model_validate(inputs).text
@@ -30,8 +32,11 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("exact quantity relations", asked_about_quantities),
         ("event precedences", asked_of_event_order),
         ("attributed dialogue contrast", asked_about_dialogue_contrast),
+        ("counting samples from a stated inventory", asked_about_sample),
+        ("shared availability", asked_when_free),
     )
-    matches = [(name, result) for name, read in available if (result := read(text)) is not None]
+    matches = [(name, result) for name, read in available
+               if (result := read(text)) is not None and len(result.answers) == 1]
     if len(matches) != 1:
         raise ValueError("The complete wording does not select one supported problem.")
     (name, result), = matches

@@ -25,6 +25,10 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "What happened first?", "event precedences", "the door opened"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
      'Was Sami being sarcastic?', "attributed dialogue contrast", "An ironic reading is plausible."),
+    ("A drawer contains 7 copper pins and 3 silver pins. We draw two pins at random without replacement, "
+     "what is the probability of exactly one silver pin?", "counting samples from a stated inventory", "7/15"),
+    ("Ari is free from 9am to noon. Dev is free from 10am to 1pm. Mina is free from 11am to 2pm. "
+     "When can Ari, Dev and Mina meet?", "shared availability", "From 11 a.m. to noon."),
 ])
 async def test_plain_chat_binds_and_delivers_one_replayed_answer(tmp_path, monkeypatch, wording, kind, answer):
     from core.ethics.conscience import Verdict

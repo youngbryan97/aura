@@ -13,6 +13,7 @@ from core.cognition.stated_quantities import asked_about_quantities
     ("The sum of orange and mauve is 25. What is mauve plus orange?", "25"),
     ("The chilled crate equals one third of the warm crate. The warm crate equals 7. What is the chilled crate?", "7/3"),
     ("The sum of wire and cord is 30. Wire is two thirds of cord. What is cord?", "18"),
+    ("What is canvas? Linen is 1/3 of canvas. The total of canvas plus linen is thirty-two.", "24"),
     ("First box is 2 times last box. First box minus last box is 7/3. What is the first box?", "14/3"),
 ])
 def test_natural_relations_compose_without_external_facts(question, value):

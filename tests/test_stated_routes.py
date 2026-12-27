@@ -27,6 +27,27 @@ def test_waiting_and_a_missed_connection_are_included_in_the_answer():
     assert "Old Mill → Garden Gate takes 38 minutes" in missed.answers[0][1]
 
 
+def test_required_stops_can_be_composed_when_the_question_comes_first():
+    text = (
+        "Earliest arrival from Yard to Union via Lab then Pier if we start at 07:00?\n"
+        "Yard to Union takes seven minutes. Yard to Pier takes ten minutes. Yard to Lab takes twenty minutes. "
+        "Lab to Pier departs at 07:25 and arrives at 07:39. Lab to Pier takes an hour and fifteen minutes. "
+        "Pier to Union takes forty minutes."
+    )
+    result = asked_for_route(text)
+    (span, answer), = result.answers
+    assert answer == "Yard → Lab → Pier → Union takes 79 minutes, arriving at 08:19."
+    assert text[slice(*span)].startswith("Earliest arrival")
+    assert "no route" in asked_for_route(text.replace("via Lab then Pier", "via Pier then Lab")).answers[0][1]
+
+
+def test_spoken_duration_is_read_with_the_whole_unit_and_a_closed_relation():
+    text = "Fastest route from Yard to Union? Yard to Union takes two hours and five minutes."
+    assert asked_for_route(text).answers[0][1] == "Yard → Union takes 125 minutes."
+    assert asked_for_route(text.replace("takes two", "takes about two")) is None
+    assert asked_for_route(text.replace("five minutes", "five minutes or longer")) is None
+
+
 @pytest.mark.usefixtures("grammars_loaded")
 def test_the_ordinary_reader_solves_the_given_network():
     from core.cognition.settled_from_the_words import settled_parts

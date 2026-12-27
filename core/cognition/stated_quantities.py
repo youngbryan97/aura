@@ -11,7 +11,7 @@ from fractions import Fraction
 from core.learning.prose_observations import valid_label
 from core.utils.english_cardinals import read_spoken_integer
 
-_ENDS = re.compile(r"[.\n;](?!\d)")
+_ENDS = re.compile(r"\.(?!\d)|[\n;]|(?<=\?)\s+")
 _EQUAL = re.compile(r"(?P<left>.+?)\s+(?:is|equal(?:s)?|was|comes? to)\s+(?P<right>.+)", re.I)
 _QUESTION = re.compile(r"(?:what is|how much is|find)\s+(?P<target>.+?)\?", re.I)
 _COMPARE = re.compile(r"(?P<amount>.+?)\s+(?P<direction>more|less)\s+than\s+(?P<name>.+)", re.I)
@@ -121,7 +121,11 @@ def asked_about_quantities(text: str) -> QuantityAnswer | None:
     clauses = [piece.strip() for piece in _ENDS.split(text) if piece.strip()]
     if not 2 <= len(clauses) <= 17:
         return None
-    question = clauses.pop()
+    questions = [piece for piece in clauses if piece.endswith("?")]
+    if len(questions) != 1:
+        return None
+    question, = questions
+    clauses.remove(question)
     ask = _QUESTION.fullmatch(question)
     if not ask:
         return None

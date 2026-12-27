@@ -91,3 +91,19 @@ def test_it_settles_its_part_of_a_longer_request():
 
     part, = FREED.parts("Ann is busy from 9am to 10am. When is Ann free between 9am and noon? ")
     assert part.answer == "From 10 a.m. to noon." and part.asked == "When is Ann free between 9am and noon"
+
+
+def test_three_named_people_have_to_be_free_for_the_entire_meeting():
+    schedule = ("Ari is free from 9am to 1pm. Dev is free from 10am to 2pm. "
+                "Mina is free from 11am to 12:30pm. Mina is busy from noon to 12:15pm.")
+    assert _said(schedule + " When can Ari, Dev and Mina meet for 30 minutes?") == "From 11 a.m. to noon."
+    assert _said(schedule + " When can all of them meet for 30 minutes?") == "From 11 a.m. to noon."
+    assert _said(schedule + " When can Ari, Dev and Mara meet for 30 minutes?") is None
+
+
+def test_shared_availability_does_not_let_one_person_extend_anothers_hours():
+    schedule = ("Ari and Dev are free from 9am to 11am. Ari is free from 2pm to 4pm. "
+                "Mina is free from 10am to 4pm.")
+    assert _said(schedule + " When can Ari, Dev and Mina meet?") == "From 10 a.m. to 11 a.m."
+    assert _said(schedule + " When can Ari and Mina meet?") == "From 10 a.m. to 11 a.m. and from 2 p.m. to 4 p.m."
+    assert _said(schedule + " When can Dev and Mina meet?") == "From 10 a.m. to 11 a.m."
