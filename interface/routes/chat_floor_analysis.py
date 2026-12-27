@@ -122,7 +122,7 @@ async def _work_observed_native_problem(
                            action="kept the checked result after its activity record failed")
     status = f"native_problem_{answer.receipt['status']}"
     evidence = (digest, answer.receipt["receipt_sha256"]) if answer.complete else ()
-    if evidence and answer.backend in {"prediction from observations", "finite transition account"}:
+    if evidence and answer.backend in {"prediction from observations", "finite transition account", "whole question reasoning"}:
         evidence += ("sha256:" + answer.receipt["source_sha256"],)
     measurement = ""
     worker = answer.receipt.get("worker_evidence") or {}
@@ -514,6 +514,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         return None
     reference = ""
     revision = None
+    resumed_question = False
     recent = []
     if notation is None and allow_named:
         from core.cognition.observation_prediction import (
@@ -573,6 +574,18 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
                 notation, reference = continuation
                 if carry is _continued_prediction:
                     revision = read_input_revision(said)
+        if (notation is None and said.rstrip().endswith("?") and len(said) <= 2048
+                and (custody := current_turn_evidence_custody()) is not None):
+            from interface.routes.chat_question_continuation import HISTORY_LIMIT, continue_from_exchanges
+
+            history = recent or await _recent_completed_conversation_exchanges(
+                current_user_message=said, session_id=scope.session_id, limit=HISTORY_LIMIT, allow_cross_session=False,
+            )
+            if history and (followup := await asyncio.to_thread(
+                continue_from_exchanges, history, said, scope.session_id, custody.turn_id,
+            )) is not None:
+                notation, reference = followup
+                resumed_question = True
     if notation is None and allow_named:
         from interface.routes.chat_joint_measurements import recall_joint_measurements
         from interface.routes.chat_rule_recall import recall_measurement_rule
@@ -588,7 +601,7 @@ async def run_explicit_native_problem(said: str, *, allow_named: bool = True) ->
         return None
     if placed:
         result = replace(result, text=f"{result.text}\n\n{placed}")
-    source = "the supplied problem"
+    source = "the new question and the earlier stated premises" if resumed_question else "the supplied problem"
     if revision is not None:
         result = replace(result, text=_revision_note(revision) + result.text)
         source = "the supplied revision and the earlier measured question"

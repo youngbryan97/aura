@@ -38,6 +38,20 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 follow-up questions about the same premises
+
+A new expression can reuse the equations the speaker supplied. A new
+classification can reuse earlier examples when the new facts are separate
+and leave the learned pattern unchanged. The source is a checked, delivered
+question in the same owner's conversation. Each step reconstructs the
+specialist input from user text and checks it against the recorded digest.
+Assistant text never becomes a premise. The window spans at most five
+earlier exchanges. A change of subject, a gap, or an unresolved answer
+breaks this chain.
+
+The [chat tests](../tests/test_question_continuation.py) exercise two
+three-turn sequences, changed messages, missing history and reversed turns.
+
 ### December 27 category induction in a passage
 
 A reader now separates a repeated classification from the relationships
