@@ -225,16 +225,18 @@ def _controls(words: str) -> tuple[tuple[str, ...], bool]:
     return (tuple(keys), pointer) if keys or pointer else (USUAL, True)
 
 
-async def played_as_it_waits(page: Any, band: tuple[float, float, float, float], goal: str, ends_at: float, begin_again: Any) -> dict[str, Any] | None:
+async def played_as_it_waits(page: Any, band: tuple[float, float, float, float], goal: str, ends_at: float, begin_again: Any,
+                             for_a_stage: float = 0.0) -> dict[str, Any] | None:
     """Play what the page draws where it waits for her; None where it does not, or where she found nothing she can do in it.
-    ``begin_again`` begins the page's thing again where no key of its own does."""
+    ``begin_again`` begins the page's thing again where no key of its own does. For each stage she ends she has ``for_a_stage``
+    seconds from then on, where that is more than what is left: she stops where she gets no further, and not where she does."""
     seat = HerSeat(page, band)
     await seat.sit()
     try:
         drawn = await _stands_still(seat)
         if drawn is None:
             return None
-        play = _Play(seat, begin_again)
+        play = _Play(seat, begin_again, for_a_stage=for_a_stage)
         await play.opens(drawn)
         logger.info("it waits for her: %s squares, keys %s, pointer %s", play.world.picture.shape, play.world.keys, play.world.presses)
         await play.on(ends_at)
@@ -285,6 +287,8 @@ class _Play:
     stopped: str = ""
     #: What she knew before her last act: what came of it is learned anew where it was not over.
     before: _Kept | None = None
+    #: How long she goes on after the end of a stage, at the least, in seconds.
+    for_a_stage: float = 0.0
 
     async def opens(self, drawn: np.ndarray) -> None:
         self.says = await self.seat.words()
@@ -301,7 +305,7 @@ class _Play:
             self.stage, self.of = said
 
     async def on(self, ends_at: float) -> None:
-        looked_again = 0
+        looked_again, ended = 0, len(self.stages)
         while time.monotonic() < ends_at:  # on the clock of whoever gave it that time
             act = await asyncio.to_thread(self.world.next)
             if looked_again < LOOKS_AGAIN and not await self._still_as_read():
@@ -325,6 +329,8 @@ class _Play:
             self.acts.append({"key": act.key, "at": act.at, "why": self.world.why})
             if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
                 return
+            if len(self.stages) > ended:
+                ended, ends_at = len(self.stages), max(ends_at, time.monotonic() + self.for_a_stage)
 
     async def _keep(self) -> None:
         """What she knows is copied now and then, and what she does since is kept beside it."""

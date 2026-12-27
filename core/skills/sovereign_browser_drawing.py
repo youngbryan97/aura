@@ -422,8 +422,11 @@ async def _played_where_it_waits(page: Any, band: tuple[float, float, float, flo
 
     if not asks_to_win(goal):
         return None
-    share = max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / _how_many_asked(goal))
-    played: dict[str, Any] | None = await played_as_it_waits(page, band, goal, _the_share_ends(url, share, share), lambda: _from_the_top(page, band))
+    asked = _how_many_asked(goal)
+    share = max(LEAST_SHARE_S, PLAY_UNTIL_WON_S / asked)
+    # Asked for one game, she goes on for as long as she gets on in it. Of several each has its share, and none takes from the next.
+    played: dict[str, Any] | None = await played_as_it_waits(
+        page, band, goal, _the_share_ends(url, share, share), lambda: _from_the_top(page, band), for_a_stage=share if asked == 1 else 0.0)
     if played is not None:
         _SHARE_BEGAN.pop(_address(url), None)
     return played

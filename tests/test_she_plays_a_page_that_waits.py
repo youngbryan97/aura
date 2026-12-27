@@ -364,3 +364,31 @@ async def test_a_page_where_nothing_is_ever_drawn_is_let_go(monkeypatch):
     seat, clock = _seat(monkeypatch, [])
     assert await waits._stands_still(seat) is None
     assert clock[0] - 100.0 <= waits.IS_DRAWN_S + 0.2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("for_a_stage", "acts"), [(0.0, 5), (50.0, 9)])
+async def test_a_stage_she_has_ended_gives_her_its_time_for_the_next(monkeypatch, for_a_stage, acts):
+    """Each act takes ten seconds and she has fifty. The fourth ends a stage, and nothing after it does."""
+    from types import SimpleNamespace
+
+    clock = [0.0]
+    monkeypatch.setattr(waits, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def nothing(*_what):
+        return True
+
+    seat = SimpleNamespace(does=nothing, at_rest=nothing)
+    world = SimpleNamespace(next=lambda: waits.Act("up"), why="", picture=np.zeros((2, 2)))
+    play = waits._Play(seat, None, world=world, for_a_stage=for_a_stage)
+
+    async def came_of(_act, _drawn):
+        clock[0] += 10.0
+        if len(play.acts) == 4:
+            play.stages.append(4)
+        return True
+
+    play._still_as_read = play._keep = nothing
+    play._came_of = came_of
+    await play.on(50.0)
+    assert len(play.acts) == acts
