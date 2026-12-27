@@ -81,6 +81,7 @@ from core.cognition.lattice_paths import LatticePathSpec
 from core.cognition.lattice_tiles import LatticeTilesSpec
 from core.cognition.numeric_scale import NumericScale, read_numeric_scale_request
 from core.cognition.observation_prediction import ObservationPrediction, read_prediction_or_inquiry
+from core.cognition.mathematics_asked import MathematicsAsked, read_mathematics
 from core.cognition.observed_dynamics import MotionInvestigation
 from core.cognition.observed_task_learning import ObservedTaskEvaluation
 from core.cognition.paired_delimiters import PairedDelimiters, read_paired_delimiters
@@ -376,6 +377,13 @@ async def integer_decision_proof(concern: Concern) -> dict[str, Any] | DeferredW
                "works out an expression exactly, solves an equation, simplifies, differentiates, integrates, or finds what a long sum comes to by a formula")
 async def mathematics(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("mathematics", takes.Mathematics, concern)
+
+
+@_exact_way("mathematics in words", MathematicsAsked, "working out a question of mathematics",
+            "works out what a question of mathematics asked in words comes to: values, counts, equations, primes, digits, divisors, functions",
+            read_surface=read_mathematics, of_a_whole_field=True)
+async def mathematics_in_words(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("mathematics in words", MathematicsAsked, concern)
 
 
 @_exact_way("inequalities", takes.Inequalities, "proving an inequality", "proves whether a limit or bound on quantities follows from other limits on them")

@@ -30,13 +30,13 @@ def directed_equation_input(equation: tuple[str, str]) -> str:
                        "inputs": {"do": "solve", "expression": expression, "unknown": unknown}})
 
 
-def read_native_request(said: str) -> str | None:
-    """Route a complete natural request to one checked pure specialist."""
+def read_native_request(said: str, *, of_a_whole_field: bool = False) -> str | None:
+    """Route a complete natural request to one checked pure specialist made for it, or to one that reads any question of a whole field."""
     from core.cognition.her_ways_of_thinking import native_surface_readings
 
     # A bit of ordinary punctuation or phrasing must never break a tie
     # between two distinct specialists by their registration order.
-    candidates = native_surface_readings(said)
+    candidates = native_surface_readings(said, of_a_whole_field=of_a_whole_field)
     if len(candidates) != 1:
         return None
     (backend, inputs), = candidates
@@ -161,7 +161,7 @@ async def work_out_native_problem(
             words = result.how
         elif backend == "finite predicate reading":
             words = f"**{result.answer}**. {result.how}" if complete else result.how
-        elif backend == "whole question reasoning":
+        elif backend in ("whole question reasoning", "mathematics in words"):
             end = "" if result.answer.endswith((".", "!", "?")) else "."
             words = f"{result.answer}{end} {result.how}"
         elif result.answer.endswith("."):

@@ -1,0 +1,293 @@
+"""What a question of numbers comes to, once it has been read: the value asked for, worked out exactly and written as the question wants it."""
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from core.cognition.words_of_numbers import Condition, State, is_value, with_this
+from core.reasoning.figures_measured import worked_through
+from core.reasoning.numbers_described import (
+    OPERATIONS,
+    all_of,
+    digits_of,
+    first_of,
+    known_outright,
+    least_or_greatest,
+    settled,
+    settled_in,
+)
+from core.reasoning.numbers_that_fit import NoOneValueError, Things, solutions
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["answer_of", "every_one", "the_pick", "values_of", "worked_by_name"]
+
+
+def worked_by_name(name: str, values: Sequence[Any]) -> Any:
+    """An operation put to its values. One put to things that are described waits until they are found."""
+    if len(values) == 1 and isinstance(values[0], tuple) and values[0][:1] != ("pick",):
+        values = values[0]
+    if any(isinstance(one, Things) or isinstance(one, tuple) for one in values) or len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
+                                                                                                                 "greatest common divisor", "least common multiple", "difference"):
+        if len(values) != 1:
+            raise NoOneValueError("more than one kind of thing at once")
+        return "of all", name, values[0]
+    if any(one.free_symbols for one in values) and name in ("remainder", "greatest common divisor", "least common multiple", "median", "mode", "range"):
+        raise NoOneValueError("not settled yet")
+    return OPERATIONS[name](*values)
+
+
+def the_pick(picked: tuple[Any, ...], state: State) -> Any:
+    _, things, end, size = picked
+    if size != 1:
+        raise NoOneValueError("more than one")
+    return first_of(things, 1, from_the_top=end > 0)[0]
+
+
+def _bare(said: str) -> str:
+    return re.sub(r"[^\w+\-/^=<>]", "", said)
+
+
+def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
+    """What ``state`` asks for. An answer that only says over what ``text`` asks for is none: "find m + n" where nothing is said of either."""
+    import sympy as sp
+
+    assert state.asked is not None
+    kind, what = state.asked[0], state.asked[1]
+    told = state.told()
+    if len(state.units) > 1:
+        raise NoOneValueError("more units than one")
+    if state.figures and kind == "value" and (came := _of_a_figure(what, state)) is not None:
+        return _written(came, state)
+    if kind in ("simplify", "expand", "factor"):
+        what = told.with_functions_worked(what)
+        if told.relations:
+            what = settled(what, told)
+        if kind == "expand":
+            return _written(sp.expand(what), state)
+        if kind == "factor":
+            return _written(sp.factor_list(what)[0] and sp.factor(what), state)
+        return _written(_simplest(what), state)
+    if kind == "in terms of":
+        came = _simplest(settled_in(what, told, state.asked[2]))
+        return _written(came, state)
+    if kind == "solve":
+        return _solved(what, state)
+    if isinstance(what, tuple) and what[:1] == ("how many",):
+        kind, what = "how many", what[1]
+    if kind == "how many":
+        return _written(sp.Integer(len(every_one(what, state))), state)
+    if isinstance(what, tuple) and what[:1] in (("domain",), ("range",)):
+        return _region(_reach(what[0], what[1]))
+    if isinstance(what, tuple) and what[:1] == ("the value",):
+        what = what[1]
+    if isinstance(what, tuple) and what[:1] == ("values",):
+        if not what[2] and what[1].is_Symbol and (what[1] not in told.things or not told.things[what[1]].whole) and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations) \
+                and not any(isinstance(one, sp.Eq) for one in told.relations):
+            return _solved((what[1],), state)
+        if what[2] and what[1].is_Symbol and (things := told.things.get(what[1])) is not None and things.whole and not {*told.things} - {what[1]}:
+            for one in told.relations:
+                things = with_this(things, Condition((one,)))
+            things = things.also(*(test for _, test in told.tests))
+            return _written(first_of(things, 1, from_the_top=what[2] > 0, known=known_outright(told))[0], state)
+        if what[2] and (not what[1].is_Symbol or not any(isinstance(one, sp.Eq) for one in told.relations)):
+            try:
+                return _written(least_or_greatest(what[1], told, greatest=what[2] > 0), state)
+            except NoOneValueError:
+                logger.debug("not one letter over the real numbers")
+        found = every_one(what, state)
+        if what[2]:
+            return _written(max(found) if what[2] > 0 else min(found), state)
+        if not found:
+            raise NoOneValueError("none")
+        return ", ".join(_written(one, state) for one in sorted(found, key=lambda one: (float(sp.re(one)), float(sp.im(one)))))
+    if isinstance(what, tuple) and what[:1] == ("pick",):
+        _, things, end, size = what
+        found = first_of(things, size, from_the_top=end > 0, known=known_outright(told))
+        return ", ".join(_written(one, state) for one in found)
+    if isinstance(what, tuple) and what[:1] == ("of all",):
+        _, name, inner = what
+        values = values_of(inner, state)
+        return _written(OPERATIONS[name](*values), state)
+    if isinstance(what, Things):
+        found = every_one(what, state)
+        if not found:
+            raise NoOneValueError("none")
+        return ", ".join(_written(one, state) for one in found)
+    if isinstance(what, tuple):
+        came = tuple(settled(one, told) for one in what)
+        return ", ".join(_written(one, state) for one in came)
+    if getattr(what, "free_symbols", None) and not told.relations and not told.tests and not {*told.things} & what.free_symbols:
+        # Nothing is said of its letters, so what it comes to is said with them.
+        came = _written(_simplest(told.with_functions_worked(what)), state)
+        if _bare(came) in _bare(text):
+            raise NoOneValueError("that is the question over again")
+        return came
+    return _written(settled(what, told), state)
+
+
+def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
+    """The numbers an operation is put to."""
+    import sympy as sp
+
+    if isinstance(inner, Things):
+        if not closed and (inner.listed is None and (inner.low is None or inner.high is None)):
+            return every_one(inner, state)
+        return all_of(inner)
+    if isinstance(inner, tuple) and inner[:1] == ("pick",):
+        _, things, end, size = inner
+        return first_of(things, size, from_the_top=end > 0)
+    if closed:
+        raise NoOneValueError("still open")
+    if isinstance(inner, tuple) and inner[:1] in (("values",), ("the value",)):
+        return every_one(("values", inner[1], 0), state)
+    if getattr(inner, "is_Symbol", False):
+        # "The sum of the possible values of x" is of all there are, be it one.
+        return every_one(("values", inner, 0), state)
+    if isinstance(inner, tuple) and inner[:1] == ("digits",):
+        return [sp.Integer(one) for one in digits_of(settled(inner[1], state.told()))]
+    if is_value(inner):
+        # "The sum of 2 + 5" is written out as a sum already.
+        return [settled(inner, state.told())]
+    raise NoOneValueError("nothing it can be put to")
+
+
+def every_one(what: Any, state: State) -> list[Any]:
+    """Every value a letter can have, or each of the things described."""
+    import sympy as sp
+
+    told = state.told()
+    if isinstance(what, Things):
+        if what.listed is not None or what.whole and what.low is not None and what.high is not None:
+            return all_of(what, known_outright(told))
+        told.relations += [one for one in what.said if one not in told.relations]
+        told.things[what.letter] = what
+        what = ("values", what.letter, 0)
+    letter = what[1]
+    if not letter.is_Symbol:
+        return sorted({sp.simplify(letter.subs(one)) for one in solutions(told, sorted(letter.free_symbols, key=str))}, key=sp.default_sort_key)
+    things = told.things.get(letter)
+    if things is not None and things.whole and not told.tests:
+        bounded = things
+        for one in told.relations:
+            if one.free_symbols == {letter}:
+                bounded = with_this(bounded, Condition((one,)))
+        if bounded.low is not None and bounded.high is not None and all(one.free_symbols == {letter} for one in told.relations):
+            return all_of(bounded)
+    kept: list[Any] = []
+    for one in solutions(told, [letter]):
+        value = sp.simplify(one[letter])
+        if not any(sp.simplify(value - other) == 0 for other in kept):
+            kept.append(value)
+    return kept
+
+
+def _simplest(what: Any) -> Any:
+    import sympy as sp
+
+    ways = [sp.simplify(what), sp.radsimp(sp.simplify(what)), sp.expand(what), sp.factor(what) if what.free_symbols else sp.simplify(what)]
+    if not what.free_symbols:
+        return ways[1]
+    return min(ways, key=lambda one: (one.count_ops(), len(str(one))))
+
+
+def _solved(letters: Sequence[Any], state: State) -> str:
+    import sympy as sp
+
+    told = state.told()
+    if len(letters) == 1 and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations):
+        letter = letters[0]
+        if any(one.free_symbols != {letter} for one in told.relations):
+            raise NoOneValueError("more letters than one")
+        region = sp.S.Reals
+        for one in told.relations:
+            region = region.intersect(sp.solveset(one, letter, sp.S.Reals))
+        return _region(region)
+    came = solutions(told, letters)
+    if not came:
+        raise NoOneValueError("no solution")
+    if len(letters) == 1:
+        found = sorted({sp.simplify(one[letters[0]]) for one in came}, key=lambda one: (float(sp.re(one)), float(sp.im(one))))
+        return ", ".join(_written(one, state) for one in found)
+    return ", ".join("(" + ",".join(_written(one[letter], state) for letter in letters) + ")" for one in came)
+
+
+def _of_a_figure(what: Any, state: State) -> Any | None:
+    """What a measure comes to, where one equation after another settles it. An angle is said in degrees."""
+    import sympy as sp
+
+    if isinstance(what, tuple) and what[:1] == ("the value",):
+        what = what[1]
+    if not is_value(what) or not what.free_symbols:
+        return None
+    came = worked_through(state.relations, what)
+    if came.free_symbols:
+        came = settled(what, state.told())
+    return sp.simplify(came * 180 / sp.pi) if all("angle" in str(one) for one in what.free_symbols) else came
+
+
+def _reach(name: str, expression: Any) -> Any:
+    """What a function of one letter may be given, or what can come out of it, over the real numbers."""
+    import sympy as sp
+    from sympy.calculus.util import continuous_domain, function_range
+
+    letter, = expression.free_symbols
+    may = continuous_domain(expression, letter, sp.S.Reals)
+    # A factor that was cancelled still may not be nought: where any part of it has no value, neither has the whole.
+    for one in sp.preorder_traversal(expression):
+        if one.free_symbols and (one.is_Pow or one.is_Function):
+            may = may.intersect(continuous_domain(one, letter, sp.S.Reals))
+    return may if name == "domain" else function_range(expression, letter, may)
+
+
+def _region(region: Any) -> str:
+    import sympy as sp
+
+    parts = region.args if isinstance(region, sp.Union) else (region,)
+    out = []
+    for one in parts:
+        if isinstance(one, sp.FiniteSet):
+            out.append(r"\{" + ",".join(sp.latex(each) for each in one) + r"\}")
+            continue
+        if not isinstance(one, sp.Interval):
+            raise NoOneValueError("a region that is not written")
+        out.append(("(" if one.left_open else "[") + sp.latex(one.start) + "," + sp.latex(one.end) + (")" if one.right_open else "]"))
+    return r" \cup ".join(out)
+
+
+def _written(value: Any, state: State) -> str:
+    import sympy as sp
+
+    how, by = state.form or ("plain", None)
+    if how == "base" and by == 10 and value.is_Integer:
+        return str(value)
+    if how == "base":
+        if not value.is_Integer:
+            raise NoOneValueError("not a whole number")
+        return ("-" if value < 0 else "") + "".join("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[one] for one in digits_of(value, by)) + f"_{by}"
+    if how == "decimal":
+        if not value.is_Rational or set(sp.factorint(value.q)) - {2, 5}:
+            raise NoOneValueError("a decimal that does not end")
+        places = max(sp.factorint(value.q).values(), default=0)
+        return f"{int(value * 10 ** places) / 10 ** places:.{places}f}" if places < 15 else str(sp.N(value, places + 5))
+    if how == "percent":
+        value = value * 100
+    if how == "mixed" and value.is_Rational and abs(value) > 1 and value.q > 1:
+        whole, rest = divmod(abs(value.p), value.q)
+        return f"{'-' if value < 0 else ''}{whole}\\frac{{{rest}}}{{{value.q}}}"
+    if getattr(value, "is_Matrix", False):
+        return r"\begin{pmatrix} " + r" \\ ".join(" & ".join(_written(value[row, column], state) for column in range(value.cols)) for row in range(value.rows)) + r" \end{pmatrix}"
+    if value.has(sp.Pow) and any(one.is_Pow and one.exp.is_Integer and abs(one.exp) > 4000 for one in sp.preorder_traversal(value)):
+        raise NoOneValueError("too long to write")
+    if value.atoms(sp.core.function.AppliedUndef):
+        raise NoOneValueError("a function that is not known")
+    if value.has(sp.Sum, sp.Product, sp.Integral, sp.Limit, sp.nan, sp.zoo):
+        raise NoOneValueError("a sum that was not worked out")
+    said = sp.latex(value, mul_symbol=None, fold_short_frac=False)
+    return re.sub(r"\bn__\d+\b", "n", said) if "n__" not in str(value) else _no_letter()
+
+
+def _no_letter() -> str:
+    raise NoOneValueError("a letter the question does not use")

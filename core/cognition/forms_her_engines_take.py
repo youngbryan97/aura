@@ -101,7 +101,7 @@ class Statements(Form):
 class AskedPlainly(Form):
     words: str
     answers: dict[str, str] = Field(description="How each answer is said: for yes and for no, or for the place of each option from 1.")
-    kind: Literal["follows", "whether", "must", "cannot", "may"] = Field(description="Whether an argument holds, whether something is so, or "
+    kind: Literal["follows", "whether", "of them all", "must", "cannot", "may"] = Field(description="Whether an argument holds, whether something is so, or so of a whole kind, or "
                                                                          "which option has to be so, cannot be so or may be so.")
     goals: list[list[list[Any]]] = Field(min_length=1, description="What has to be so for a yes, in each way it can be taken; one such list for each option.")
 
@@ -170,6 +170,7 @@ class HeldThings(Form):
 class KindsAsked(Form):
     who: str = Field("", description="Whose things are counted, or empty for everybody's.")
     kinds: list[list[str]] = Field(min_length=1, description="Each kind counted, by any of its names.")
+    by_its_article: dict[str, int] = Field({}, description="Where in the kinds an article of her library puts a thing whose word is in no dictionary, or means two things.")
     how: Literal["together", "apart"] = "together"
 
     @model_validator(mode="after")

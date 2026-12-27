@@ -1,0 +1,271 @@
+"""Numbers as they are written and said, and the sums of them: a term, a value, a list, a division."""
+from __future__ import annotations
+
+import functools
+import re
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from core.cognition.what_numbers_come_to import the_pick
+from core.cognition.words_of_numbers import (
+    ORDINALS,
+    Condition,
+    State,
+    Way,
+    Word,
+    divides,
+    gone_on,
+    is_value,
+    tex_of,
+    verb_is,
+)
+from core.reasoning.numbers_that_fit import NoOneValueError, Things
+from core.utils.english_cardinals import read_spoken_integer
+
+
+class Figures:
+    """Numbers, letters and expressions, and what is put to them by the words between."""
+
+    if TYPE_CHECKING:
+        def noun_phrase(self, at: int, state: State) -> Iterator[Way]: ...
+
+    def __init__(self, words: Sequence[Word], functions: frozenset[str]) -> None:
+        self.words = words
+        self.functions = functions
+
+    def word(self, at: int) -> Word:
+        return self.words[at] if at < len(self.words) else Word("", "", "END")
+
+    def said(self, at: int, *forms: str) -> bool:
+        return all(self.word(at + step).low == one for step, one in enumerate(forms))
+
+    # ---- mathematics standing in the sentence
+
+    def math(self, at: int, state: State) -> list[Any]:
+        word = self.word(at)
+        if word.tag != "MATH":
+            return []
+        found = tex_of(word.tex, self.functions)
+        return found.statements if found is not None else []
+
+    def cond_of(self, statement: Any) -> Condition | None:
+        import sympy as sp
+
+        if isinstance(statement, (sp.Rel,)):
+            return Condition((statement,))
+        if isinstance(statement, tuple) and statement and statement[0] == "mod":
+            _, one, other, by = statement
+            return divides(by, one - other)
+        if isinstance(statement, tuple) and statement and all(isinstance(one, sp.Rel) or isinstance(one, tuple) and one[:1] == ("mod",) for one in statement):
+            conds = [self.cond_of(one) for one in statement]
+            return functools.reduce(lambda a, b: a + b, conds)  # type: ignore[arg-type]
+        return None
+
+    # ---- values: "three times the sum of 4 and x"
+
+    def value(self, at: int, state: State) -> Iterator[Way]:
+        """A number, an expression or a description of numbers, with what is put to it by words between."""
+        for one, then, now in self.term(at, state):
+            yield one, then, now
+            yield from self._joined(one, then, now)
+
+    def _joined(self, one: Any, at: int, state: State) -> Iterator[Way]:
+        if not is_value(one):
+            return
+        word = self.word(at)
+        joins: dict[str, Callable[[Any, Any], Any]] = {"plus": lambda a, b: a + b, "minus": lambda a, b: a - b, "times": lambda a, b: a * b}
+        if word.low in joins:
+            for other, then, now in self.one_number(at + 1, state):
+                if is_value(other):
+                    came = joins[word.low](one, other)
+                    yield came, then, now
+                    yield from self._joined(came, then, now)
+        if word.low == "divided" and self.said(at + 1, "by") or word.low == "multiplied" and self.said(at + 1, "by"):
+            for other, then, now in self.one_number(at + 2, state):
+                if is_value(other) and other != 0:
+                    yield (one / other if word.low == "divided" else one * other), then, now
+        if word.low in ("squared", "cubed"):
+            yield one ** (2 if word.low == "squared" else 3), at + 1, state
+        # "5 more than x", "x less than 7"
+        if word.low in ("more", "less", "greater", "fewer") and self.said(at + 1, "than"):
+            for other, then, now in self.value(at + 2, state):
+                if is_value(other):
+                    yield (other + one if word.low in ("more", "greater") else other - one), then, now
+        if word.low in ("percent", "%") or word.tag == "MATH" and word.tex.strip() in ("\\%", "%"):
+            yield one / 100, at + 1, state
+            if self.said(at + 1, "of"):
+                for other, then, now in self.value(at + 2, state):
+                    if is_value(other):
+                        yield one * other / 100, then, now
+
+    def one_number(self, at: int, state: State) -> Iterator[Way]:
+        """A term that is reckoned with: a thing only described is a number that is not known yet."""
+        for one, then, now in self.term(at, state):
+            if isinstance(one, Things) and one.many in (None, 1) and one.listed is None:
+                one, now = self._as_letter(one, now)
+            elif isinstance(one, tuple) and one[:1] == ("pick",):
+                try:
+                    one = the_pick(one, now)  # "the largest prime below 20" is one number
+                except (NoOneValueError, TypeError, ValueError, AttributeError):
+                    continue
+            if is_value(one):
+                yield one, then, now
+
+    def term(self, at: int, state: State) -> Iterator[Way]:  # noqa: PLR0912
+        import sympy as sp
+
+        word = self.word(at)
+        if word.tag == "MATH":
+            found = self.math(at, state)
+            if len(found) == 1 and is_value(found[0]):
+                yield found[0], at + 1, state
+                if found[0].is_number and (with_unit := self.unit_after(found[0], at + 1, state)) is not None:
+                    yield with_unit
+                if self.said(at + 1, "of"):
+                    for other, then, now in self.value(at + 2, state):
+                        if is_value(other) and found[0].is_number:
+                            yield found[0] * other, then, now
+            elif found and (numbers := gone_on(found)) is not None:
+                yield numbers, at + 1, state
+            return
+        many, then = self.number(at)
+        if many is not None:
+            yield many, then, state
+            if (with_unit := self.unit_after(many, then, state)) is not None:
+                yield with_unit
+            if self.said(then, "times"):
+                for other, after, now in self.one_number(then + 1, state):
+                    if is_value(other):
+                        yield many * other, after, now
+                return
+        part, then = self.part(at)
+        if part is not None:
+            yield part, then, state
+            after = then + 1 if self.said(then, "of") else then
+            for other, end, now in self.one_number(after, state):
+                if is_value(other):
+                    yield part * other, end, now
+        times = {"twice": sp.Integer(2), "double": sp.Integer(2), "triple": sp.Integer(3), "thrice": sp.Integer(3), "half": sp.Rational(1, 2)}.get(word.low)
+        if times is not None:
+            after = at + 2 if self.said(at + 1, "of") else at + 1
+            for other, end, now in self.one_number(after, state):
+                if is_value(other):
+                    yield times * other, end, now
+        yield from self.noun_phrase(at, state)
+
+    def number(self, at: int) -> tuple[Any | None, int]:
+        import sympy as sp
+
+        word = self.word(at)
+        if word.tag not in ("CD", "NN", "JJ", "LS", "NNP") and not word.text[:1].isdigit():
+            return None, at
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+", word.text):
+            return sp.Rational(word.text.replace(",", "")), at + 1
+        spoken: list[str] = []
+        best: tuple[Any | None, int] = (None, at)
+        for step in range(at, min(at + 8, len(self.words))):
+            spoken.append(self.words[step].low)
+            written = " ".join(spoken).replace(" - ", "-")
+            if (many := read_spoken_integer(written)) is not None:
+                best = sp.Integer(many), step + 1
+        return best
+
+    def unit_after(self, value: Any, at: int, state: State) -> Way | None:
+        return None
+
+    def part(self, at: int) -> tuple[Any | None, int]:
+        """A fraction said in words: "two-thirds", "one half"."""
+        import sympy as sp
+
+        many, then = self.number(at)
+        if many is None or many > 99:
+            return None, at
+        then = then + 1 if self.said(then, "-") else then
+        named = {**{one: k + 1 for k, one in enumerate(ORDINALS) if k > 1}, "half": 2, "halve": 2, "quarter": 4}
+        size = named.get(self.word(then).low) or named.get(self.word(then).low.removesuffix("s"))
+        return (sp.Rational(int(many), size), then + 1) if size else (None, at)
+
+    def _is_figure(self, at: int) -> bool:
+        word = self.word(at)
+        return word.tag == "CD" or word.tag == "MATH" and word.tex.strip().isdigit()
+
+    def worked(self, at: int, state: State) -> Iterator[Way]:
+        """"Multiply X by Y", "adding X and Y", "you subtract X from Y": what is done to numbers, said as something somebody does."""
+        at += 1 if self.said(at, "you") else 0
+        word = self.word(at)
+        if word.tag not in ("VB", "VBP", "VBG", "NN", "NNP") or not word.lemma:
+            return
+        alone: dict[str, Callable[[Any], Any]] = {"double": lambda a: 2 * a, "triple": lambda a: 3 * a, "halve": lambda a: a / 2, "square": lambda a: a ** 2, "cube": lambda a: a ** 3}
+        done = next((name for name in ("add", "subtract", "multiply", "divide", *alone) if verb_is(word.lemma, name)), None)
+        if done is None:
+            return
+        for one, then, now in self.one_number(at + 1, state):
+            if done in alone:
+                yield alone[done](one), then, now
+                continue
+            joins = {"add": ("to", "and"), "subtract": ("from",), "multiply": ("by", "and"), "divide": ("by",)}[done]
+            if self.word(then).low not in joins:
+                continue
+            for other, end, last in self.one_number(then + 1, now):
+                if done == "divide" and other == 0:
+                    continue
+                yield one + other if done == "add" else other - one if done == "subtract" else one * other if done == "multiply" else one / other, end, last
+
+    def _a_division(self, at: int, state: State) -> Iterator[Way]:
+        """"X is divided by Y", "dividing X by Y", "X divided by Y"."""
+        if verb_is(self.word(at).lemma, "divide") and self.word(at).tag in ("VBG", "VB", "VBP") or self.said(at, "you") and verb_is(self.word(at + 1).lemma, "divide"):
+            begins = at + 1 if self.word(at).low != "you" else at + 2
+            for one, then, now in self.value(begins, state):
+                if self.said(then, "by") and is_value(one):
+                    for other, end, last in self.value(then + 1, now):
+                        if is_value(other):
+                            yield (one, other), end, last
+            return
+        for one, then, now in self.term(at, state):
+            if not is_value(one) and not isinstance(one, Things):
+                continue
+            step = then + 1 if self.word(then).low in ("is", "are") else then
+            if verb_is(self.word(step).lemma, "divide") and self.said(step + 1, "by"):
+                for other, end, last in self.term(step + 2, now):
+                    if is_value(other):
+                        value, after = self._as_letter(one, last)
+                        yield (value, other), end, after
+
+    def _as_letter(self, one: Any, state: State) -> tuple[Any, State]:
+        """A thing described, taken as one number that is spoken of from here on."""
+        if not isinstance(one, Things):
+            return one, state
+        letter = one.letter
+        return letter, replace(state, things={**state.things, letter: one}, spoken=(*state.spoken, ("number", (letter,))))
+
+    def listed(self, at: int, state: State) -> Iterator[Way]:
+        """Several values said one after another, or all of the things a phrase describes."""
+        for one, then, now in self.value(at, state):
+            if isinstance(one, tuple) and all(map(is_value, one)):
+                yield one, then, now
+                values: tuple[Any, ...] = one
+            elif isinstance(one, Things) or isinstance(one, tuple) and one[:1] == ("pick",):
+                yield (one,), then, now  # "the first 20 positive integers" are one description too
+                continue
+            elif is_value(one):
+                values = (one,)
+                yield values, then, now
+            else:
+                continue
+            yield from self._more(values, then, now)
+
+    def _more(self, values: tuple[Any, ...], at: int, state: State) -> Iterator[Way]:
+        step = at
+        if self.said(step, ","):
+            step += 1
+        if self.said(step, "and"):
+            step += 1
+        if step == at:
+            return
+        for one, then, now in self.value(step, state):
+            if is_value(one):
+                yield (*values, one), then, now
+                yield from self._more((*values, one), then, now)
+            elif isinstance(one, tuple) and all(map(is_value, one)):
+                yield (*values, *one), then, now

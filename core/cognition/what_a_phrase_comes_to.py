@@ -1,0 +1,454 @@
+"""What a phrase of mathematics comes to: "the sum of the positive factors of 48", "n leaves a remainder of 2 when divided by 5".
+
+A question is read word by word to its last one. Her grammar says what part of speech a word is, WordNet says which operation or which kind
+of number a noun names, and what is written in TeX is read by its own grammar (``core/reasoning/mathematics_in_tex.py``). A phrase is put
+together from its parts: a kind of number takes on what is said of it, an operation takes what it is of, and a sentence says that something
+holds or asks for something. Where a phrase can be put together in several ways, each is followed. The question is answered only where
+every way that reads all of it comes to the same.
+
+A word that nothing here takes leaves the whole question unread. The engines are in ``core/reasoning/numbers_described.py``.
+"""
+from __future__ import annotations
+
+import functools
+import itertools
+import logging
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+from core.cognition.figures_and_sums import Figures
+from core.cognition.what_numbers_come_to import answer_of, the_pick
+from core.cognition.words_of_numbers import (
+    Condition,
+    State,
+    Way,
+    Word,
+    asks_for,
+    definitions,
+    divides,
+    is_value,
+    kind_named,
+    moved_to,
+    not_so,
+    number_in,
+    tex_of,
+    verb_is,
+    with_this,
+    words_of,
+)
+from core.reasoning.numbers_that_fit import NoOneValueError, Things
+from core.reasoning.tex_and_its_words import functions_named_in
+from core.utils.english_cardinals import read_spoken_integer
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["Word", "asked_in_numbers", "come_to", "words_of"]
+
+
+#: The most ways of reading one question that are followed.
+_WAYS = 400
+
+
+class _Sayings(Figures):
+    """What a clause says of a number or of several."""
+
+    # ---- what is said to hold
+
+    def predicate(self, one: Any, at: int, state: State) -> Iterator[Way]:
+        """What a verb and what follows it say of something."""
+        word = self.word(at)
+        if word.tag in ("MD",) and word.low in ("can", "must", "will", "may"):
+            at += 1
+            word = self.word(at)
+        ways: Iterator[Way] = iter(())
+        if word.lemma == "be" and self.word(at + 1).tag == "VBN" and any(verb_is(self.word(at + 1).lemma, each) for each in ("write", "express")) and self.word(at + 2).low in ("as", "in"):
+            step = at + 5 if self.said(at + 2, "in", "the", "form") else at + 3
+            if is_value(one):
+                import sympy as sp
+
+                ways = ((Condition((sp.Eq(one, other, evaluate=False),)), then, now) for other, then, now in self.value(step, state) if is_value(other))
+        elif word.lemma == "be" and self.word(at - 1).tag == "MD" and verb_is(self.word(at + 1).lemma, "divide"):
+            # "Can be divided evenly by both 6 and 8" says that they go into it.
+            step = at + 2
+            while self.word(step).tag == "RB":
+                step += 1
+            if self.said(step, "by"):
+                step += 2 if self.word(step + 1).low in ("both", "either") else 1
+                ways = ((functools.reduce(lambda a, b: a + b, (divides(each, one) for each in by)), then, now) for by, then, now in self.listed(step, state) if all(map(is_value, by)))
+        elif word.lemma == "be":
+            step = at + 1
+            if self.word(step).low in ("not",) or self.word(step).low == "n't":
+                ways = ((not_so(cond), then, now) for cond, then, now in self.complement(one, step + 1, state))
+            else:
+                step = step + 1 if self.word(step).low in ("both", "also", "a") and self.word(step + 1).tag != "NN" and self.word(step).low != "a" else step
+                ways = self.complement(one, step, state)
+        elif word.lemma == "do" and self.word(at + 1).low in ("not", "n't"):
+            ways = ((not_so(cond), then, now) for cond, then, now in self.predicate(one, at + 2, state))
+        elif word.lemma in ("have", "contain"):
+            ways = self._having(one, at + 1, state)
+        elif verb_is(word.lemma, "satisfy"):
+            ways = self.satisfied(at + 1, state)
+        elif verb_is(word.lemma, "equal") or verb_is(word.lemma, "exceed"):
+            ways = self._against(one, word, at + 1, state)
+        elif verb_is(word.lemma, "divide") and word.tag != "VBN":
+            ways = self._going_into(one, at + 1, state)
+        elif word.lemma == "leave":
+            ways = self._leaving(one, at + 1, state)
+        for cond, then, now in ways:
+            yield cond, then, now
+            if self.said(then, "and") or self.said(then, ",", "and") or self.said(then, "but"):
+                step = then + (2 if self.said(then, ",") else 1)
+                # In "divisible by 2, 3 and 5" the last number belongs to the others.
+                listed = self._is_figure(then - 1) and self._is_figure(step)
+                for other, end, last in itertools.chain(self.predicate(one, step, now), self.complement(one, step, now) if word.lemma == "be" and not listed else ()):
+                    yield cond + other, end, last
+
+
+    # ---- clauses
+
+    def clause(self, at: int, state: State) -> Iterator[Way]:
+        cond = self._whole_cond(at, state)
+        if cond is not None:
+            functions, rest = definitions(cond, state.functions)
+            yield rest, at + 1, replace(state, functions={**state.functions, **functions})
+        elif self.word(at).tag != "MATH":
+            for each, then, now in self.satisfied(at, state):
+                functions, rest = definitions(each, now.functions)
+                yield rest, then, replace(now, functions={**now.functions, **functions})
+        yield from self._has_so_many_solutions(at, state)
+        yield from self.told_of_a_figure(at, state)
+        # "X is divided by Y": the remainder and the quotient are of these.
+        for (one, other), then, now in self._a_division(at, state):
+            yield Condition(), then, replace(now, division=(one, other))
+        if self.said(at, "there") and (self.word(at + 1).lemma == "be" or verb_is(self.word(at + 1).lemma, "exist")):
+            for one, then, now in self.listed(at + 2, state):
+                if all(is_value(each) for each in one):
+                    yield Condition(), then, now
+                    yield from self.said_after(one[0] if len(one) == 1 else one, then, now)
+        if self.word(at).low == "we" and self.word(at + 1).lemma in ("have", "know"):
+            yield from self.clause(at + (3 if self.said(at + 2, "that") else 2), state)
+        for one, then, now in self.listed(at, state):
+            one = one[0] if len(one) == 1 else one
+            if isinstance(one, Things):
+                one, now = self._as_letter(one, now)
+            if isinstance(one, tuple) and one[:1] == ("the value",):
+                one = one[1]
+            if isinstance(one, tuple) and any(isinstance(each, str) for each in one):
+                continue
+            yield from self.predicate(one, then, now)
+
+
+class _Reader(_Sayings):
+    """One sentence: what it states, and what it asks for."""
+
+    # ---- sentences
+
+    def sentence(self, state: State) -> Iterator[State]:
+        last = len(self.words)
+        while last and self.words[last - 1].tag in (".", ":", ",") or last and self.words[last - 1].low in (".", "?", "!", ":"):
+            last -= 1
+        mine = _Reader(self.words[:last], self.functions)
+        for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state), mine.of_a_row(0, state)):
+            if at == last:
+                yield came
+
+    def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        word = self.word(at)
+        if word.low in ("suppose", "assume", "given", "if", "and", "also", "then"):
+            at += 1
+            if self.said(at, "that"):
+                at += 1
+        if word.low == "let":
+            yield from self._let(at + 1, state)
+            return
+        for cond, then, now in self.clauses(at, state):
+            yield now.holding(cond), then
+
+    def _let(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        import sympy as sp
+
+        cond = self._whole_cond(at, state)
+        if cond is not None:
+            for each, then, now in self.clauses(at, state):
+                yield now.holding(each), then
+        for letters, then, now in self.listed(at, state):
+            if not all(getattr(each, "is_Symbol", False) for each in letters) or self.word(then).low != "be":
+                continue
+            step = then + 1
+            for other, end, last in self.value(step, now):
+                conds = Condition()
+                after = last
+                if isinstance(other, Things):
+                    for letter in letters:
+                        after = replace(after, things={**after.things, letter: replace(other, letter=letter, many=None, tests=tuple(moved_to(test, other.letter, letter) for test in other.tests))})
+                    after = replace(after, spoken=(*after.spoken, ("number", tuple(letters))))
+                elif isinstance(other, tuple) and other[:1] == ("pick",):
+                    conds = Condition((sp.Eq(letters[0], the_pick(other, after), evaluate=False),))
+                elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
+                    conds = Condition(tuple(sp.Eq(a, b, evaluate=False) for a, b in zip(letters, other, strict=True)))
+                elif is_value(other) and len(letters) == 1:
+                    conds = Condition((sp.Eq(letters[0], other, evaluate=False),))
+                else:
+                    continue
+                yield after.holding(conds), end
+                for more, final, then_state in self.said_after(letters[0] if len(letters) == 1 else letters, end, after):
+                    yield then_state.holding(conds + more), final
+
+    def _asked(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        word = self.word(at)
+        if word.low in ("if", "when", "given", "suppose", "for", "let", "and") or word.low == "then":
+            begins = at + 1 + (1 if self.said(at + 1, "that") else 0)
+            if word.low != "then":
+                for cond, then, now in self.clauses(begins, state):
+                    step = then + 1 if self.said(then, ",") else then
+                    step = step + 1 if self.said(step, "then") else step
+                    yield from self._asked(step, now.holding(cond)) if step < len(self.words) else ()
+                if word.low == "for":
+                    yield from self._for_how_many(at + 1, state)
+            else:
+                yield from self._asked(begins, state)
+            return
+        if state.asked is not None and word.tag in ("VB", "NNP", "NN", "VBP"):
+            yield from self._written_as(at, state)
+            if any(one.lemma == "answer" for one in self.words[at:]):
+                return
+        for asked, then, now in self._request(at, state):
+            came = replace(now, asked=asked)
+            yield came, then
+            if self.said(then, "in", "terms", "of") and asked[0] == "value":
+                for letters, end, last in self.listed(then + 3, came):
+                    if all(getattr(each, "is_Symbol", False) for each in letters):
+                        yield replace(last, asked=("in terms of", asked[1], letters)), end
+            stop = then + 1 if self.said(then, ",") and self.word(then + 1).low in ("as", "in") else then
+            if self.word(stop).low in ("as", "in") and stop + 1 < len(self.words):
+                for form, end, last in self._a_form(stop + 1, came):
+                    yield replace(last, form=form), end
+            # "Find x if ...", "What is n, given that ..."
+            step = then + 1 if self.said(then, ",") else then
+            if self.word(step).low in ("if", "when", "given", "where", "for", "provided", "with"):
+                step += 2 if self.said(step + 1, "that") else 1
+                for cond, end, last in self.clauses(step, came):
+                    yield last.holding(cond), end
+
+    def _for_how_many(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        """"For how many integers n is ...?", "For what value of x does ...?"."""
+        count = self.said(at, "how", "many")
+        begins = at + 2 if count else at + 1
+        if not count and self.word(at).low not in ("what", "which"):
+            return
+        for one, then, now in self.noun_phrase(begins, state):
+            letter = one.letter if isinstance(one, Things) else one[1] if isinstance(one, tuple) and one[:1] in (("values",), ("the value",)) else one
+            if not getattr(letter, "is_Symbol", False):
+                continue
+            step = then + 1 if self.word(then).low in ("is", "are", "does", "do", "will") else then
+            moved = [*self.words[:step]]
+            verb = self.word(then)
+            for cut in range(step + 1, len(self.words)):
+                # The verb goes back to where it stands when nothing is asked.
+                turned = _Reader([*self.words[step:cut], *([verb] if verb.lemma == "be" else []), *self.words[cut:]], self.functions)
+                for cond, end, last in turned.clauses(0, now):
+                    if end == len(turned.words):
+                        after = last.holding(cond)
+                        if isinstance(one, Things) and letter not in after.things:
+                            after = replace(after, things={**after.things, letter: one})
+                        yield replace(after, asked=("how many", ("values", letter, 0)) if count else ("value", letter)), len(self.words)
+                if verb.lemma != "be":
+                    break
+            _ = moved
+
+    def _request(self, at: int, state: State) -> Iterator[Way]:
+        while self.word(at).tag == "RB" and self.word(at + 1).tag in ("VB", "RB", "NN", "NNP", "VBP"):
+            at += 1
+        word = self.word(at)
+        if self.said(at, "how", "many"):
+            yield from self._how_many(at + 2, state)
+            return
+        if word.low == "what" and self.word(at + 1).lemma in ("do", "will", "would") and self.word(at + 2).tag == "PRP" and any(verb_is(self.word(at + 3).lemma, one) for one in ("get", "have", "obtain")) and self.word(at + 4).low in ("when", "if"):
+            # "What do you get when you multiply 6 by 7?"
+            for one, then, now in self.worked(at + 5, state):
+                yield ("value", one), then, now
+            return
+        if word.low in ("what", "which"):
+            if self.word(at + 1).lemma == "be":
+                for one, then, now in self.value(at + 2, state):
+                    yield ("value", one), then, now
+            elif self.word(at + 1).tag in ("NN", "NNS", "JJ", "JJS", "CD", "JJR"):
+                for one, then, now in self.noun_phrase(at + 1, state):
+                    if isinstance(one, Things):
+                        for cond, end, last in self.predicate(one.letter, then, now):
+                            yield ("value", with_this(one, cond)), end, last
+            return
+        change = next((one for one in ("simplify", "expand", "factor", "solve", "convert", "express", "round") if verb_is(word.lemma, one)), None)
+        step = at + 1
+        if self.word(step).low == ":":
+            step += 1
+        if change == "solve":
+            yield from self._to_solve(step, state)
+            return
+        if change in ("simplify", "expand", "factor"):
+            for one, then, now in self.value(step, state):
+                if is_value(one):
+                    yield (change, one), then, now
+            return
+        if change in ("express", "convert"):
+            for one, then, now in self.value(step, state):
+                if is_value(one) and self.word(then).low in ("as", "to", "in"):
+                    for form, end, last in self._a_form(then + 1, now):
+                        yield ("value", one), end, replace(last, form=form)
+            return
+        if change is None and asks_for(word.lemma) or word.tag in ("VB", "VBP") and asks_for(word.lemma):
+            for one, then, now in self.value(step, state):
+                if not (isinstance(one, tuple) and one and self.cond_of(one[0])):
+                    yield ("value", one), then, now
+
+    def _how_many(self, at: int, state: State) -> Iterator[Way]:
+        for one, then, now in self.noun_phrase(at, state):
+            if isinstance(one, tuple) and one[:1] == ("values",):
+                yield ("how many", one), then, now
+                continue
+            things = one
+            if getattr(one, "is_Symbol", False) and one in now.things:
+                things = now.things[one]
+            if not isinstance(things, Things):
+                continue
+            step = then + 2 if self.said(then, "are", "there") else then
+            if then == len(self.words) or step == then and self.word(then).low in (",", "in"):
+                yield ("how many", things), then, now
+            if step > then:
+                yield ("how many", things), step, now
+                for full, end, last in self._said_on(things, step, now):
+                    yield ("how many", full), end, last
+            else:
+                for cond, end, last in self.predicate(things.letter, then, now):
+                    yield ("how many", with_this(things, cond)), end, last
+                if self.word(then).low in ("does", "do") and (_is := True):
+                    # "How many divisors does 60 have?"
+                    for whose, end, last in self.value(then + 1, now):
+                        if is_value(whose) and self.word(end).lemma == "have":
+                            for again, _, final in self._headed(self.words[at:then], then, last, (whose,), False, None):
+                                if isinstance(again, Things):
+                                    yield ("how many", again), end + 1, final
+
+    def _to_solve(self, at: int, state: State) -> Iterator[Way]:
+        letters: tuple[Any, ...] = ()
+        if self.said(at, "for"):
+            for one, then, now in self.value(at + 1, state):
+                named = one if isinstance(one, tuple) else (one,)
+                if all(getattr(each, "is_Symbol", False) for each in named):
+                    letters = named
+                    if then == len(self.words):
+                        yield ("solve", letters), then, now
+                    step = then
+                    while self.word(step).low in (":", "in", "the", "equation", ",", "if", "given", "that", "inequality"):
+                        step += 1
+                    if step > then:
+                        for cond, end, last in self.satisfied(step, now):
+                            yield ("solve", letters), end, last.holding(cond)
+            return
+        for cond, then, now in self.satisfied(at, state):
+            free = set().union(*(one.free_symbols for one in cond.relations)) if cond.relations else set()
+            if self.said(then, "for"):
+                for one, end, last in self.value(then + 1, now):
+                    if getattr(one, "is_Symbol", False):
+                        yield ("solve", (one,)), end, last.holding(cond)
+            elif len(free) == 1:
+                yield ("solve", tuple(free)), then, now.holding(cond)
+
+    # ---- how the answer is to be written
+
+    def _written_as(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        """"Express your answer as a common fraction."."""
+        step = at + 1
+        while self.word(step).tag in ("PRP$", "DT", "JJ", "PDT") or self.word(step).low in ("final", "possible"):
+            step += 1
+        noun = self.word(step)
+        if noun.tag not in ("NN", "NNS") or not (kind_named(noun.lemma) in ("solution", "value") or noun.lemma in ("answer", "result")):
+            return
+        step += 1
+        while self.word(step).low in ("of", ",") or self.word(step).tag == "MATH" and step < len(self.words):
+            step += 1
+        if self.said(step, "separated", "by", "commas"):
+            yield replace(state, form=state.form or ("plain", None)), step + 3
+            return
+        if self.word(step).low not in ("as", "in", "to", "using"):
+            return
+        for form, then, now in self._a_form(step + 1, state):
+            yield replace(now, form=form), then
+
+    def _a_base(self, words: Sequence[Word], state: State) -> int | None:
+        """"base 11", "base ten", "a base 10 integer"."""
+        kept = [one for one in words if one.low not in ("-", "in") and kind_named(one.lemma) not in ("integer", "number")]
+        if len(kept) != 2 or kept[0].lemma != "base":
+            return None
+        size, _ = number_in(kept, 1) if kept[1].tag != "MATH" else (None, 0)
+        found = tex_of(kept[1].tex, self.functions) if kept[1].tag == "MATH" else None
+        if found is not None and len(found.statements) == 1 and getattr(found.statements[0], "is_Integer", False):
+            size = int(found.statements[0])
+        size = size if size is not None else read_spoken_integer(kept[1].low)
+        return size if size is not None and 2 <= size <= 36 else None
+
+    def _a_form(self, at: int, state: State) -> Iterator[Way]:
+        words = [one for one in self.words[at:] if one.tag not in ("DT", "PRP$")]
+        if (of_base := self._a_base(words, state)) is not None:
+            yield ("base", of_base), len(self.words), state
+            return
+        end = len(self.words)
+        nouns = {one.lemma for one in words if one.tag in ("NN", "NNS", "NNP", "JJ", "JJS")}
+        others = {one.low for one in words if one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN", "CC", "IN", "MATH", "CD", "RB")}
+        if others:
+            return
+        if "mixed" in nouns:
+            yield ("mixed", None), end, state
+        elif "decimal" in nouns and not nouns - {"decimal", "number", "form", "expansion"}:
+            yield ("decimal", None), end, state
+        elif "percent" in nouns or "percentage" in nouns:
+            yield ("percent", None), end, state
+        elif "interval" in nouns:
+            yield ("interval", None), end, state
+        elif nouns and not nouns - {"fraction", "common", "low", "term", "simple", "simplified", "form", "integer", "improper", "radical", "simplest", "number", "lowest", "reduced", "whole",
+                                    "pair", "ordered", "triple", "exact", "notation", "comma"} and not any(one.tag in ("MATH", "CD") for one in words):
+            yield ("plain", None), end, state
+
+
+# ---- the answer
+
+@dataclass(frozen=True)
+class InNumbers:
+    """A question of numbers read to its last word: every way it was read."""
+
+    ways: tuple[State, ...]
+    text: str = ""
+
+
+def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InNumbers | None:
+    """Every way ``sentences`` can be read to the last word as asking for something of numbers. None where there is none."""
+    functions = functions_named_in(text)
+    states = [State()]
+    for words in sentences:
+        found: list[State] = []
+        for state in states:
+            try:
+                found += itertools.islice(_Reader(words, functions).sentence(state), _WAYS)
+            except AttributeError:
+                return None  # it needs a part of the reader that comes with a later change
+            except (NoOneValueError, TypeError, RecursionError):
+                continue
+        states = found[:_WAYS]
+        if not states:
+            return None
+    states = [one for one in states if one.asked is not None]
+    return InNumbers(tuple(states), text) if states else None
+
+
+def come_to(read: InNumbers) -> tuple[str, str] | None:
+    """The answer every reading comes to and how it was found. None where they part, or where one of them comes to nothing."""
+    answers: dict[str, None] = {}
+    for state in read.ways:
+        try:
+            answers.setdefault(answer_of(state, read.text))
+        except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError, ZeroDivisionError, KeyError, IndexError, OverflowError, RecursionError) as why:
+            logger.debug("one way of reading it comes to nothing: %s", why)
+    if len(answers) != 1:
+        return None
+    return next(iter(answers)), "Every word of the question was read, and what it asks for was worked out exactly."

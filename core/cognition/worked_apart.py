@@ -32,6 +32,7 @@ from core.cognition.finite_transition_answer import (
     finite_trace_answer as _finite_trace_model,
     settle_transition_account,
 )
+from core.cognition.mathematics_asked import work_out_mathematics
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 from core.cognition.predicate_reading import solve_predicate_question
 from core.cognition.strict_comparisons import settle_order_count, settle_order_position
@@ -1752,7 +1753,7 @@ def passes_required_replay(engine: str, given: Mapping[str, Any], claimed: tuple
 
 
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
-    "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
+    "mathematics": _mathematics, "mathematics in words": work_out_mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order, "integer list function": _integer_list_function,
     "arrangement": _arrangement, "statements": _statements, "definitions": _definitions,
     "count of a kind": _count_of_a_kind, "plain statements": _plain_statements,
