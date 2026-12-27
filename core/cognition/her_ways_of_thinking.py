@@ -118,6 +118,7 @@ from core.cognition.settled_from_the_words import (
     RULE_OF_EXAMPLES,
     SEATED,
     SPELLED,
+    STRINGS,
     TABLED,
     WALKED,
     ReadsWords,
@@ -613,13 +614,14 @@ def _whole_way(reader: ReadsWords, description: str) -> Callable[[Concern], Awai
 
 find_fastest_route = _whole_way(ROUTED, "finds and checks the fastest route from a supplied network of connections")
 infer_membership = _whole_way(LABELLED, "checks whether every fitting conjunction of relationships agrees on a new example")
+count_strings = _whole_way(STRINGS, "counts sequences with inventory, adjacency and occurrence constraints")
 solve_related_quantities = _whole_way(RELATED_QUANTITIES, "checks what exact linear or polynomial relations imply about a quantity")
 what_a_table_told = _whole_way(TABLED, "reads a table and works out what is asked of its rows and columns from the cells")
 
 
 for _reader in (RULE_OF_EXAMPLES, LABELLED, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
                 WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, GATHERED, HELD_LONGEST, PUT_RIGHT, MAPPED, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
-                EVENT_ORDER, GOT_TO, KIN):
+                EVENT_ORDER, GOT_TO, KIN, STRINGS):
     _reads_words(_reader)
 
 

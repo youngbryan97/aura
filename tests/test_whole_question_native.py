@@ -31,6 +31,9 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "What happened first?", "event precedences", "the door opened"),
     ("R is equidistant from (0,0) and (6,0). What is the x-coordinate of R?",
      "planar coordinate relationships", "3"),
+    ("How many binary strings of length 8 contain no 11?", "counting constrained sequences", "55"),
+    ("A fair coin is tossed five times. What is the probability of getting exactly three heads?",
+     "counting constrained sequences", "5/16"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
      'What supports a sarcastic reading of Sami’s reply?', "attributed dialogue contrast", "An ironic reading is plausible."),
     ("A drawer contains 7 copper pins and 3 silver pins. We draw two pins at random without replacement, "

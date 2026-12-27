@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 constrained sequences
+
+Spelling inventories, codes and fair coin events share a finite state
+counter. It tracks unfinished patterns, overlap, occurrence limits,
+neighbors and fixed ends. Unmentioned symbols share a transition with
+an exact multiplicity. Reversing every boundary and pattern gives a
+second count. The [development checks](../tests/test_finite_strings.py)
+also compare against direct enumeration. The reader requires explicit
+events and declines questions outside its grammar or search budget.
+
 ### December 27 coordinate constraints
 
 Planar questions now compile to simultaneous equations on Floor.

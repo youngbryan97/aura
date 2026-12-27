@@ -283,6 +283,12 @@ def _of_a_route(request: str) -> ReadThrough | None:
     return asked_for_route(request)
 
 
+def _of_constrained_strings(request: str) -> ReadThrough | None:
+    from core.cognition.stated_strings import asked_about_strings
+
+    return asked_about_strings(request)
+
+
 def _of_examples_of_a_relation(request: str) -> ReadThrough | None:
     from core.cognition.stated_labels import asked_about_labels
 
@@ -678,6 +684,7 @@ PLANNED = _Whole("planning where to be and when", _of_places_and_times)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 LABELLED = _Whole("inferring membership from examples of relationships", _of_examples_of_a_relation)
+STRINGS = _Whole("counting constrained finite sequences", _of_constrained_strings)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
 GOT_TO = _Whole("following where things have got to", _of_what_got_where)
 KIN = _Whole("working out who is whose kin", _of_kin)

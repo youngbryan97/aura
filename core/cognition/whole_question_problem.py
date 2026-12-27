@@ -27,6 +27,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     from core.cognition.stated_references import asked_from_stated_relations
     from core.cognition.stated_routes import asked_for_route
     from core.cognition.stated_samples import asked_about_sample
+    from core.cognition.stated_strings import asked_about_strings
     from core.cognition.what_is_asked_of_words import asked_of_stated_alphabet
     from core.cognition.when_it_is_free import asked_when_free
 
@@ -42,6 +43,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("event precedences", asked_of_event_order),
         ("attributed dialogue contrast", asked_about_dialogue_contrast),
         ("counting samples from a stated inventory", asked_about_sample),
+        ("counting constrained sequences", asked_about_strings),
         ("shared availability", asked_when_free),
         ("joining stated relationships", asked_from_stated_relations),
         ("inducing a relation from examples", asked_about_labels),

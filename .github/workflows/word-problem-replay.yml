@@ -7,6 +7,9 @@ on:
       - .github/workflows/word-problem-replay.yml
       - core/cognition/stated_quantities.py
       - core/cognition/stated_coordinates.py
+      - core/cognition/stated_strings.py
+      - core/reasoning/finite_strings.py
+      - tests/test_finite_strings.py
       - core/reasoning/point_constraints.py
       - tests/test_stated_coordinates.py
       - core/cognition/stated_polynomials.py
@@ -68,6 +71,7 @@ jobs:
             tests/test_stated_samples.py tests/test_relational_query.py tests/test_relational_induction.py \
             tests/test_polynomial_consequence.py tests/test_defined_quotient.py \
             tests/test_stated_coordinates.py \
+            tests/test_finite_strings.py \
             tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py
       - uses: actions/upload-artifact@v4
         if: always()
