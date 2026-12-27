@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 mathematical phrases as typed operands
+
+A caller can submit an addressed number phrase to the binder. The reader
+checks every complete interpretation and executes the supported forms with
+the shared semantic program. Typed input checks still own acceptance. The
+[binding tests](../tests/test_mathematical_argument_binding.py) cover
+scope, size limits, undefined input and extra requests. Ordinary math
+questions also use the existing direct-address grammar for modal forms,
+including controls that distinguish a request from a quote or denial.
+
 ### December 27 ordinary mathematics and semantic programs
 
 The ordinary reader now keeps operations over described sets pending until

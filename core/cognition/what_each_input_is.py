@@ -289,6 +289,7 @@ class ArgumentComputations:
     tick: int
     expressions: tuple[ArgumentExpression, ...] = ()
     arithmetic_spans: tuple[tuple[int, int], ...] = ()
+    mathematical_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -4524,6 +4525,7 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
     from core.cognition.semantic_argument_options import (
         converge_computed_arguments,
         evaluate_argument_expression,
+        evaluate_mathematical_argument,
         evaluate_written_argument,
     )
     from core.cognition.the_floor_she_stands_on import OutOfFuel, Stuck
@@ -4533,6 +4535,11 @@ def _read_computations(said: str, has: Iterable[Held], custody: ArgumentComputat
     groups = dict.fromkeys(custody.arithmetic_spans)
     for span in custody.arithmetic_spans:
         candidates.setdefault(span, []).append(evaluate_written_argument(
+            said, source_id=custody.source, character_span=span, scope=custody.scope, tick=custody.tick,
+        ))
+    for span in custody.mathematical_spans:
+        groups.setdefault(span, None)
+        candidates.setdefault(span, []).append(evaluate_mathematical_argument(
             said, source_id=custody.source, character_span=span, scope=custody.scope, tick=custody.tick,
         ))
     for expression in custody.expressions:
@@ -6117,7 +6124,7 @@ def what_each_input_is(form: Any, has: Iterable[Held], *, hers: Collection[str] 
     own source and outside status.
     """
     has = tuple(has)
-    if computations is not None and (computations.expressions or computations.arithmetic_spans):
+    if computations is not None and (computations.expressions or computations.arithmetic_spans or computations.mathematical_spans):
         try:
             has = _read_computations(said, has, computations)
         except ValueError as exc:

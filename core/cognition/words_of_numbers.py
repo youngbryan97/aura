@@ -153,6 +153,7 @@ def _tex_spans(text: str) -> Iterator[tuple[int, int, str]]:
 
 def words_of(text: str) -> list[list[Word]]:
     """The sentences of ``text`` as words, with each piece of mathematics standing as one of them."""
+    from core.language.direct_address import direct_modal_shells
     from core.language.english_grammar import parse
 
     text = re.sub(r"\\\$\s*(\d)", r"\1", re.sub(r"\$\s*\\\$\s*([\d.,]+)\s*\$", r"\1 dollars", text))
@@ -180,10 +181,11 @@ def words_of(text: str) -> list[list[Word]]:
     read = parse(whole)
     if read is None:
         raise LeftError("no grammar")
+    shells = direct_modal_shells(read) if any(one.tag_ == "MD" for one in read) else frozenset()
     sentences: list[list[Word]] = [[]]
     begins = True
     for one in read:
-        if not one.text.strip():
+        if not one.text.strip() or one.i in shells:
             continue
         if one.text in stands:
             sentences[-1].append(Word(one.text, one.text, "MATH", stands[one.text], begins))

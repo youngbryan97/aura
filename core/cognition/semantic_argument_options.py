@@ -190,6 +190,27 @@ def evaluate_written_argument(
     return ComputedArgument(referent, result, execution_digest, request_digest, character_span)
 
 
+def evaluate_mathematical_argument(
+    request: str, *, source_id: str, character_span: tuple[int, int], scope: tuple[str, ...], tick: int,
+) -> ComputedArgument:
+    """Bind a caller-addressed mathematical phrase through the exact semantic executor."""
+    from core.cognition.number_argument_source import checked_number_phrase
+
+    _check_argument_span(request, source_id, character_span, scope, tick)
+    expression = request[slice(*character_span)]
+    request_digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
+    candidates = []
+    for result in checked_number_phrase(expression):
+        receipt = result.execution_receipt
+        referent = ContextReferent(
+            "semantic_floor", _argument_digest(source_id, scope, tick, request_digest, character_span, receipt),
+            "integer", source_id, scope=scope, available_from=tick,
+            attributes={"floor_execution_digest": receipt},
+        )
+        candidates.append(ComputedArgument(referent, result.value, receipt, request_digest, character_span))
+    return converge_computed_arguments(candidates)
+
+
 def converge_computed_arguments(options: Sequence[ComputedArgument]) -> ComputedArgument:
     """Keep any shared value with receipts from every grounded interpretation."""
     if not options:

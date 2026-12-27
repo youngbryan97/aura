@@ -13,6 +13,12 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
 @pytest.mark.parametrize("text, answer", [
     ("Find the sum of the roots of $z^2-7z+12=0$.", "7"),
+    ("Could you find the sum of the roots of $z^2-7z+12=0$?", "7"),
+    ("Would you determine the sum of the roots of $z^2-7z+12=0$?", "7"),
+    ("Could you not find the sum of the roots of $z^2-7z+12=0$?", None),
+    ('Mira asked, "Could you find the sum of the roots of $z^2-7z+12=0$?"', None),
+    ("When could you find the sum of the roots of $z^2-7z+12=0$?", None),
+    ("Could you find the sum of the roots of $z^2-7z+12=0$ and email me?", None),
     ("What is the square of the sum of the solutions to $z^2-7z+12=0$?", "49"),
     ("Find the sum of the positive integer solutions to $z^2<30$.", "15"),
     (r"Find the sum of the positive integer solutions below 25 to $5z\equiv 3\pmod{7}$.", "50"),

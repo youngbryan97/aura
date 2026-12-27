@@ -43,6 +43,13 @@ conversation-model generations separately from those readings.
 
 ## What was measured
 
+An already addressed mathematical phrase can supply an integer to the
+binder. The ordinary reader must cover the entire phrase, and the shared
+semantic program must agree with direct mathematical evaluation. The
+binder retains the request span and enforces the destination field's type
+and limits. This path still depends on the caller supplying the phrase's
+span. [Argument tests](../tests/test_mathematical_argument_binding.py)
+
 | Assessment | Result |
 |---|---|
 | Initial 7 December owner-chat holdout, independently authored | 0 of 40 exact binds and 0 of 10 correctly typed gaps, with 7 wrong calls. [Development record](F25_SYMBOLIC_REASONING_PLAN.md#sealed-unified-binding-assessment-7-december-2026) |
