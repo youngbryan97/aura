@@ -38,6 +38,16 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 coordinate proofs with inferred dimension
+
+The coordinate solver infers dimension from the supplied coordinates.
+Distances, midpoints, offsets and orthogonality share array operations
+across dimensions. Triangle area uses the squared minors of two
+displacement vectors. Inconsistent dimensions leave the request open.
+The [geometry tests](../tests/test_stated_coordinates.py) cover both
+planar and higher-dimensional cases. The existing proof budget still
+limits the total number of coordinates admitted at once.
+
 ### December 27 exact proofs from ordinary algebra
 
 The ordinary grammar can now submit its typed equations and requested

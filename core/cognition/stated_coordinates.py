@@ -6,15 +6,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from core.reasoning.point_constraints import PointProof, Relation, Span, solve_point_constraints
+from core.reasoning.point_constraints import AXES, PointProof, Relation, Span, solve_point_constraints
 
 _NUM = r"[+-]?(?:\d{1,8}/[1-9]\d{0,6}|\d{1,8}(?:\.\d{1,6})?)"
-_PAIR = rf"\(\s*{_NUM}\s*,\s*{_NUM}\s*\)"
+_PAIR = rf"\(\s*{_NUM}(?:\s*,\s*{_NUM}){{1,{len(AXES) - 1}}}\s*\)"
 _NAME = r"[A-Za-z][A-Za-z0-9_]{0,23}"
 _REF = rf"(?:{_NAME}|{_PAIR})"
 _DECLARATION = re.compile(rf"(?:point\s+)?({_NAME})\s*(?:(?:is(?: located)? at|is|=|has coordinates)\s*)?({_PAIR})", re.I)
 _SENTENCE = re.compile(r"(?:[^.?!;\n]|\.(?=\d))+[.?!;]?")
-_PREDICATE = re.compile(rf"(?:point )?({_NAME}) (?:is|lies|=) (.+)", re.I)
+_PREDICATE = re.compile(rf"(?:point )?({_NAME})\s*(?:\bis\b|\blies\b|=)\s*(.+)", re.I)
 _REQUEST = re.compile(r"(?:what (?:is|are)|find|calculate|determine|compute) (?:the )?(.+)", re.I)
 _FORM = re.compile(r"\$([^$]+)\$")
 
@@ -55,9 +55,10 @@ class _Construction:
 
     def declare(self, words: str, span: Span) -> bool:
         words = re.sub(r"^(?:(?:let|given|suppose)(?: that)? |the points? )", "", words, flags=re.I)
-        if shift := re.fullmatch(rf"({_NAME}) is ({_PAIR}) relative to ({_REF})", words, re.I):
-            names = shift[1], self.point(shift[3], span)
-            self.rows.append(Relation("offset", names, _pair(shift[2]), span))
+        pred = _PREDICATE.fullmatch(words)
+        if pred and (shift := re.fullmatch(rf"({_PAIR}) relative to ({_REF})", pred[2], re.I)):
+            names = pred[1], self.point(shift[2], span)
+            self.rows.append(Relation("offset", names, _pair(shift[1]), span))
             return True
         # Consume a complete list. The comma inside a coordinate is
         # consumed by the coordinate itself and cannot separate two facts.
@@ -81,7 +82,6 @@ class _Construction:
             names = self.point(match[1], span), self.point(match[2], span)
             self.rows.append(Relation("distance", names, (Fraction(match[3]),), span))
             return True
-        pred = _PREDICATE.fullmatch(words)
         if not pred:
             return False
         subject, relation = pred.groups()
@@ -100,10 +100,10 @@ class _Construction:
         return False
 
     def query(self, words: str, span: Span) -> Relation | None:
+        if axis := re.fullmatch(rf"([{''.join(AXES)}])[- ]coordinate of (?:point )?({_NAME})", words, re.I):
+            return Relation(axis[1].lower(), (axis[2],), (), span)
         for kind, syntax in (
             ("position", rf"(?:coordinates|position) of (?:point )?({_NAME})"),
-            ("x", rf"x[- ]coordinate of (?:point )?({_NAME})"),
-            ("y", rf"y[- ]coordinate of (?:point )?({_NAME})"),
             ("midpoint", rf"midpoint (?:of|between) ({_REF}) and ({_REF})"),
             ("squared_distance", rf"(?:square of the distance|squared distance) (?:from|between) ({_REF}) (?:to|and) ({_REF})"),
             ("distance", rf"distance (?:from|between) ({_REF}) (?:to|and) ({_REF})"),

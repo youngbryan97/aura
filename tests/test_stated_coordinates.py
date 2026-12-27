@@ -25,6 +25,12 @@ from core.cognition.stated_coordinates import asked_about_coordinates
     ("P is equidistant from (0,0) and (6,0). P is equidistant from (0,0) and (0,4). Find the coordinates of P.", "(3, 2)"),
     ("A = (-1,1). B = (0,2). C = (4,6). G is the centroid of triangle ABC. Find the coordinates of G.", "(1, 3)"),
     ("The distance between A and B is 7. A=(1,2). What is the squared distance between A and B?", "49"),
+    ("A=(2,1,3). B=(6,5,9). What is the midpoint of A and B?", "(4, 3, 6)"),
+    ("Beacon=(3,6,2). Station=(8,9,-4) relative to Beacon. What is the z-coordinate of Station?", "-2"),
+    ("A=(2,1,4). M=(4,5,3). M is the midpoint of AB. Find the coordinates of B.", "(6, 9, 2)"),
+    ("Find the area of a triangle with vertices (0,0,0), (3,0,0), and (0,0,2).", "3"),
+    ("Find the area of a triangle with vertices (0,0,0), (1,0,1), and (0,1,1).", "√(3/4)"),
+    ("What is the squared distance between (0,0,0,0) and (1,2,3,4)?", "30"),
 ])
 def test_equivalent_placements_are_enough_to_certify_the_requested_measure(words, wanted):
     reading = asked_about_coordinates(words)
@@ -60,6 +66,8 @@ def test_witness_coordinates_follow_the_names_above_them():
     "R is the projection of (5,1) onto the line through (0,0) and (0,0). What are the coordinates of R?",
     "What is the distance between (3,-2) and (1/0,0)?",
     "A=(1,2) or (0,1). What is the x-coordinate of A?",
+    "A=(1,2). B=(1,2,3). What is the distance between A and B?",
+    "A=(1,2). What is the z-coordinate of A?",
     'Mira said "What is the midpoint of (2,3) and (5,6)?"',
 ])
 def test_unbound_coordinates_inconsistent_observations_and_unsupported_clauses_are_not_assumptions(words):

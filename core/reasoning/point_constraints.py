@@ -1,4 +1,4 @@
-"""Lower planar relationships to exact identities over the coordinates.
+"""Lower geometric relationships to exact identities over the coordinates.
 
 Unknowns are simultaneous, so a midpoint can determine either endpoint.
 Every requested coordinate or scalar needs a proof over all solutions and
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import combinations
 from math import isqrt
 from typing import Any
 
@@ -17,8 +18,9 @@ from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel
 from core.reasoning.arithmetic_on_the_floor import compile_open_integer_expression
 from core.reasoning.polynomial_consequence import Polynomial, PolynomialValue, prove_polynomial_value
 
-type Point = tuple[str, str]
+type Point = tuple[str, ...]
 type Span = tuple[int, int]
+AXES = ("x", "y", "z", "w", "u", "v")
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,15 +39,16 @@ class PointProof:
 
 
 def _delta(a: Point, b: Point) -> Point:
-    return f"({a[0]}-{b[0]})", f"({a[1]}-{b[1]})"
+    return tuple(f"({u}-{v})" for u, v in zip(a, b, strict=True))
 
 
 def _dot(a: Point, b: Point) -> str:
-    return f"({a[0]}*{b[0]}+{a[1]}*{b[1]})"
+    return "(" + "+".join(f"{u}*{v}" for u, v in zip(a, b, strict=True)) + ")"
 
 
-def _cross(a: Point, b: Point) -> str:
-    return f"({a[0]}*{b[1]}-{a[1]}*{b[0]})"
+def _minors(a: Point, b: Point) -> tuple[str, ...]:
+    """Components of the exterior product in every coordinate plane."""
+    return tuple(f"({a[i]}*{b[j]}-{a[j]}*{b[i]})" for i, j in combinations(range(len(a)), 2))
 
 
 def _distance_squared(a: Point, b: Point) -> str:
@@ -55,26 +58,26 @@ def _distance_squared(a: Point, b: Point) -> str:
 
 def _equations(row: Relation, points: tuple[Point, ...]) -> tuple[str, ...]:
     match row.kind, points, row.numbers:
-        case "at", (a,), (x, y):
-            return tuple(f"{v}*{n.denominator}-{n.numerator}" for v, n in zip(a, (x, y), strict=True))
+        case "at", (a,), coordinates if len(a) == len(coordinates):
+            return tuple(f"{v}*{n.denominator}-{n.numerator}" for v, n in zip(a, coordinates, strict=True))
         case "mean", (centre, *items), () if 2 <= len(items) <= 4:
-            return tuple(f"{len(items)}*{centre[i]}-" + "-".join(v[i] for v in items) for i in range(2))
-        case "offset", (a, b), (x, y):
+            return tuple(f"{len(items)}*{centre[i]}-" + "-".join(v[i] for v in items) for i in range(len(centre)))
+        case "offset", (a, b), coordinates if len(a) == len(coordinates):
             return tuple(f"({u}-{v})*{n.denominator}-{n.numerator}"
-                         for u, v, n in zip(a, b, (x, y), strict=True))
+                         for u, v, n in zip(a, b, coordinates, strict=True))
         case "distance", (a, b), (length,) if length >= 0:
             return (f"{_distance_squared(a, b)}*{length.denominator**2}-{length.numerator**2}",)
         case "equal_distance", (a, b, c), ():
             return (f"{_distance_squared(a, b)}-{_distance_squared(a, c)}",)
         case "collinear", (a, b, c), ():
-            return (_cross(_delta(a, b), _delta(a, c)),)
+            return _minors(_delta(a, b), _delta(a, c))
         case "projection", (foot, original, u, v), ():
             line = _delta(u, v)
-            return _cross(_delta(foot, v), line), _dot(_delta(foot, original), line)
+            return (*_minors(_delta(foot, v), line), _dot(_delta(foot, original), line))
         case "reflection", (image, original, u, v), ():
             line = _delta(u, v)
             moved = tuple(f"({a}+{b}-2*{c})" for a, b, c in zip(image, original, v, strict=True))
-            return _cross(moved, line), _dot(_delta(image, original), line)
+            return (*_minors(moved, line), _dot(_delta(image, original), line))
         case _:
             raise ValueError("Unsupported constraint or missing operands.")
 
@@ -88,29 +91,36 @@ def _requested(kind: str, points: tuple[Point, ...]) -> tuple[str, ...]:
         case ("distance" | "squared_distance"), (a, b):
             return (_distance_squared(a, b),)
         case "area", (a, b, c):
-            return (_cross(_delta(b, a), _delta(c, a)),)
-        case ("x" | "y"), (a,):
-            return (a[int(kind == "y")],)
+            return _minors(_delta(b, a), _delta(c, a))
+        case axis, (a,) if axis in AXES[:len(a)]:
+            return (a[AXES.index(axis)],)
         case _:
             raise ValueError("Unsupported quantity or missing operands.")
 
 
 def _answer(kind: str, values: tuple[Fraction, ...]) -> tuple[str, str]:
     if kind == "area":
-        if values[0] == 0:
+        square = sum((value**2 for value in values), Fraction()) / 4
+        if not square:
             raise ValueError("A triangle needs three noncollinear points.")
-        return str(abs(values[0])/2), f"The signed determinant is {values[0]}. Half its magnitude gives the area."
+        if len(values) == 1:
+            return str(abs(values[0])/2), f"The signed determinant is {values[0]}. Half its magnitude gives the area."
+        return _square_root(square), f"The squared area is {square}, one quarter of the sum of the squared minors."
     if kind in {"midpoint", "position"}:
         divisor = 2 if kind == "midpoint" else 1
-        x, y = (value/divisor for value in values)
-        return f"({x}, {y})", "Both coordinates are fixed by the stated relationships."
+        point = ", ".join(str(value / divisor) for value in values)
+        return f"({point})", "The coordinates are fixed by the stated relationships."
     v, = values
     if kind == "distance":
         if v < 0:
             raise ValueError("A squared length cannot be negative.")
-        root = Fraction(isqrt(v.numerator), isqrt(v.denominator))
-        return (str(root) if root**2 == v else f"√({v})"), f"The two squared coordinate differences add to {v}."
+        return _square_root(v), f"The squared coordinate differences add to {v}."
     return str(v), "The indicated value is the same for every solution of the stated relationships."
+
+
+def _square_root(value: Fraction) -> str:
+    root = Fraction(isqrt(value.numerator), isqrt(value.denominator))
+    return str(root) if root**2 == value else f"√({value})"
 
 
 def _solve(rows: tuple[Relation, ...], request: Relation) -> PointProof | None:
@@ -121,7 +131,13 @@ def _solve(rows: tuple[Relation, ...], request: Relation) -> PointProof | None:
             or any(type(n) is not Fraction or max(n.numerator.bit_length(), n.denominator.bit_length()) > 64
                    for r in rows for n in r.numbers)):
         return None
-    points = {name: (f"x{i}", f"y{i}") for i, name in enumerate(names)}
+    dimensions = {len(row.numbers) for row in rows if row.kind in ("at", "offset")}
+    if len(dimensions) > 1:
+        return None
+    dimension = next(iter(dimensions), 2)
+    if not 2 <= dimension <= len(AXES) or len(names) * dimension > 10:
+        return None
+    points = {name: tuple(f"{axis}{i}" for axis in AXES[:dimension]) for i, name in enumerate(names)}
     scope = tuple(v for p in points.values() for v in p)
     meter = _Meter(40_000, integer_bits=256)
 
@@ -155,8 +171,9 @@ def _solve(rows: tuple[Relation, ...], request: Relation) -> PointProof | None:
         return None
     values = tuple(proof.value for proof in proofs[:len(targets)])
     answer, why = _answer(request.kind, values)
-    example = [f"{name} = ({x}, {y})" for name, x, y
-               in zip(names, proofs[0].point[::2], proofs[0].point[1::2], strict=True)]
+    witness = proofs[0].point
+    example = [f"{name} = (" + ", ".join(map(str, witness[i:i + dimension])) + ")"
+               for i, name in zip(range(0, len(witness), dimension), names, strict=True)]
     how = why + " One consistent placement is " + ", ".join(example) + "."
     return PointProof(answer, how, {
         "coordinates": {k: list(v) for k, v in points.items()}, "premises": evidence,
