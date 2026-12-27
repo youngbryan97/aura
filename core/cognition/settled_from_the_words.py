@@ -248,6 +248,12 @@ def _of_related_quantities(request: str) -> ReadThrough | None:
     return asked_about_quantities(request)
 
 
+def _of_event_order(request: str) -> ReadThrough | None:
+    from core.cognition.stated_event_order import asked_of_event_order
+
+    return asked_of_event_order(request)
+
+
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
 
@@ -584,3 +590,4 @@ FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
+EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)

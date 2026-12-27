@@ -96,6 +96,7 @@ from core.cognition.settled_from_the_words import (
     DATED,
     DESCRIBED,
     DRAWN,
+    EVENT_ORDER,
     FILLING_IN,
     FREED,
     MARKED,
@@ -114,6 +115,7 @@ from core.cognition.strict_comparisons import StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.transition_account import TransitionAccount, transition_account_source
+from core.cognition.whole_question_problem import WholeQuestionProblem, read_whole_question
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -489,6 +491,12 @@ async def what_shape_it_is(concern: Concern) -> Worked | None:
     return await _read_and_settled(DRAWN, concern)
 
 
+@a_way_she_can(EVENT_ORDER.producer, "checks what the stated order of events entails",
+               available=lambda concern: bool(EVENT_ORDER.parts(concern.what)), exact_input=True)
+async def when_one_event_was_before_another(concern: Concern) -> Worked | None:
+    return await _read_and_settled(EVENT_ORDER, concern)
+
+
 @a_way_she_can(SPELLED.producer, "puts words in order, turns them round, and counts or picks out their letters, by how they are written",
                available=lambda concern: bool(SPELLED.parts(concern.what)), exact_input=True)
 async def how_words_are_written(concern: Concern) -> Worked | None:
@@ -514,8 +522,16 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, RELATED_QUANTITIES):
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, RELATED_QUANTITIES,
+                EVENT_ORDER):
     _reads_words(_reader)
+
+
+@_exact_way("whole question reasoning", WholeQuestionProblem, "checking a complete stated problem",
+            "checks a stated alphabet, route, quantity relation, event order or dialogue contrast from its original words",
+            read_surface=read_whole_question)
+async def check_whole_question(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("whole question reasoning", WholeQuestionProblem, concern)
 
 
 @_exact_way("grid", takes.Grid, FILLING_IN.producer,

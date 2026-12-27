@@ -38,6 +38,23 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 26 reading and replay
+
+Ordinary chat can send a stated alphabet, route, quantity problem, event
+order, or attributed dialogue contrast to a pure specialist. The worker
+reads the complete wording, and the runtime replays the returned answer
+against the same source. The tests use original development examples and
+include unseen route graphs checked against exhaustive paths.
+
+The route checker verifies a feasible journey and an arrival bound across
+the stated network. Exact quantity relations can distinguish a fixed
+answer from inconsistent or insufficient premises. The dialogue reader
+can point to a repeated claim and an observation available to the speaker.
+The latter is evidence for an interpretation, and intent remains open.
+
+The signed app and the 410-question practice run still need verification
+on these changes. Keep the contemporaneous scored campaign isolated.
+
 ### December 24 image delivery
 
 A verified local image address now travels with the answer or with

@@ -161,6 +161,8 @@ async def work_out_native_problem(
             words = result.how
         elif backend == "finite predicate reading":
             words = f"**{result.answer}**. {result.how}" if complete else result.how
+        elif backend == "whole question reasoning":
+            words = f"{result.answer.rstrip('.')}. {result.how}" if complete else result.how
         elif result.answer.endswith("."):
             # An answer that is a sentence says what it is the answer to.
             words = f"{result.answer} {result.how}"

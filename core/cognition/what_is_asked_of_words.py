@@ -369,3 +369,10 @@ def asked_of_words(text: str) -> Spelled | None:
                 came.add(found[0])
                 kept = Spelled((((0, len(text)), found[0]),), found[1])
     return kept if len(came) == 1 else None
+
+
+def asked_of_stated_alphabet(text: str) -> Spelled | None:
+    """Expose the explicit alphabet problem without admitting other spelling turns."""
+    if len(text) <= 4096 and (stated := _STATED_ALPHABET.fullmatch(text.strip())):
+        return _stated_order(text, stated)
+    return None

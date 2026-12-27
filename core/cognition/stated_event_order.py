@@ -1,0 +1,147 @@
+"""Read explicit temporal relations without assuming that sentences are chronological."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
+
+from core.cognition.strict_comparisons import StrictComparison, StrictComparisonProblem, prove_comparison_order
+from core.language.action_authority import action_source
+from core.language.english_grammar import parse
+
+_SENTENCE = re.compile(r"[^.?!;\n]+[.?!]?")
+_CONNECTIVE = re.compile(r"\b(before|after|then)\b", re.I)
+_SEQUENCE = re.compile(r"(?:(?:which event|what) (?:came|happened|occurred)) (first|last)\?", re.I)
+_BETWEEN = re.compile(r"which (?:came|happened|occurred) (first|last), (.+?) or (.+)\?", re.I)
+_LABEL = re.compile(r"[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,7}")
+_HAPPENED = re.compile(r"\s+(?:happened|occurred|took place)$", re.I)
+_UNSETTLED = re.compile(
+    r"\b(?:not|never|didn't|isn't|wasn't|can't|might|may|can|could|should|would|will|must|"
+    r"allegedly|probably|perhaps|if|unless|until|or|whether|maybe|sometimes|"
+    r"before|after|then|said|thought|believed|planned|expected|claimed|remembered|"
+    r"only|neither|yet|already|again)\b", re.I,
+)
+_EMBEDDED = frozenset({"advcl", "ccomp", "xcomp", "relcl", "acl", "conj", "parataxis", "neg"})
+
+
+@dataclass(frozen=True, slots=True)
+class EventOrder:
+    answers: tuple[tuple[tuple[int, int], str], ...]
+    how: str
+
+
+def _event(text: str) -> tuple[str, str] | None:
+    spoken = " ".join(text.strip(" ,").split())
+    if len(spoken) > 120 or not _LABEL.fullmatch(spoken) or _UNSETTLED.search(spoken):
+        return None
+    bare = _HAPPENED.sub("", spoken)
+    doc = parse(bare)
+    if doc is None or len(sentences := tuple(doc.sents)) != 1:
+        return None
+    root = sentences[0].root
+    words = [token for token in doc if not token.is_space and not token.is_punct]
+    if any(token.dep_ in _EMBEDDED or token.pos_ == "PRON" for token in words):
+        return None
+    if root.pos_ == "VERB":
+        if not any(token.dep_ in {"nsubj", "nsubjpass"} for token in root.children):
+            return None
+        if any(token != root and token.pos_ in {"VERB", "AUX"} for token in words):
+            return None
+        key = " ".join((root.lemma_ if token == root else token.text).casefold() for token in words)
+    elif root.pos_ in {"NOUN", "PROPN"} and all(token.pos_ in {"NOUN", "PROPN", "DET", "ADJ"} for token in words):
+        key = " ".join(token.text.casefold() for token in words)
+    else:
+        return None
+    return key.removeprefix("the "), bare
+
+
+def _read_pair(statement: str) -> tuple[tuple[str, str], tuple[str, str]] | None:
+    matches = list(_CONNECTIVE.finditer(statement))
+    if len(matches) != 1:
+        return None
+    mark, = matches
+    relation = mark[0].casefold()
+    if mark.start() == 0:
+        if relation == "then" or statement.count(",") != 1:
+            return None
+        earlier_clause, later_clause = statement[mark.end():].split(",")
+        if relation == "before":
+            earlier_clause, later_clause = later_clause, earlier_clause
+    else:
+        earlier_clause, later_clause = statement[:mark.start()], statement[mark.end():]
+        if relation == "after":
+            earlier_clause, later_clause = later_clause, earlier_clause
+    earlier, later = _event(earlier_clause), _event(later_clause)
+    return (earlier, later) if earlier and later else None
+
+
+def _possible(graph: dict[str, set[str]], first: str, second: str) -> bool:
+    trial = TopologicalSorter(graph)
+    trial.add(second, first)
+    try:
+        order = tuple(trial.static_order())
+    except CycleError:
+        return False
+    position = {event: index for index, event in enumerate(order)}
+    return position[first] < position[second] and all(
+        position[prior] < position[event] for event, before in graph.items() for prior in before
+    )
+
+
+def asked_of_event_order(text: str) -> EventOrder | None:
+    """Keep both orders when a question is underdetermined by the stated events."""
+    if not 0 < len(text) <= 4096 or text.count("?") != 1 or not action_source(text).allows(0, len(text)):
+        return None
+    clauses = [part for part in _SENTENCE.finditer(text) if part[0].strip()]
+    if not 2 <= len(clauses) <= 21:
+        return None
+    question = clauses.pop()
+    asked = question[0].strip()
+    global_order = _SEQUENCE.fullmatch(asked)
+    relative = _BETWEEN.fullmatch(asked)
+    if not global_order and not relative:
+        return None
+
+    names, graph, comparisons = {}, {}, []
+    for clause in clauses:
+        pair = _read_pair(clause[0].strip().rstrip("."))
+        if pair is None:
+            return None
+        (first, name), (second, other_name) = pair
+        names.setdefault(first, name)
+        names.setdefault(second, other_name)
+        graph.setdefault(first, set())
+        graph.setdefault(second, set()).add(first)
+        comparisons.append(StrictComparison(lesser=first, greater=second))
+
+    endpoints = None
+    if relative:
+        left, right = _event(relative[2]), _event(relative[3])
+        if not left or not right or left[0] == right[0] or not {left[0], right[0]} <= names.keys():
+            return None
+        endpoints = left[0], right[0]
+    direction = (global_order or relative)[1].casefold()
+    proof = prove_comparison_order(StrictComparisonProblem(
+        dimension="time", comparisons=comparisons, find="minimum" if direction == "first" else "maximum",
+    ))
+    if "cycle" in proof:
+        answer, how = "The stated order is inconsistent.", "The stated precedences form a cycle."
+    elif endpoints:
+        first, second = endpoints
+        ways = [(a, b) for a, b in ((first, second), (second, first)) if _possible(graph, a, b)]
+        if len(ways) == 1:
+            answer = names[ways[0][direction == "last"]]
+            how = "The reverse order conflicts with the stated precedences."
+        elif len(ways) == 2:
+            answer, how = "Either event could come first.", "Both orders satisfy all the stated precedences."
+        else:
+            return None
+    elif proof["status"] == "proved":
+        answer = names[proof["answer"]]
+        how = "The stated precedences connect this event to all the others in the requested direction."
+    else:
+        answer = f"The stated order does not determine which event happened {direction}."
+        how = "Several listed events can occupy that position."
+    span = question.start() + len(question[0]) - len(question[0].lstrip()), question.end()
+    return EventOrder(((span, answer),), how)
