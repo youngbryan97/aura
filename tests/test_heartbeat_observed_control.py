@@ -14,6 +14,49 @@ from core.runtime import service_registry
 from core.state.aura_state import AuraState
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocking", [False, True])
+async def test_readback_pairs_the_same_pulse_with_only_its_measured_inputs(monkeypatch, blocking):
+    import json
+
+    from core.affect.phenomenal_integration import heartbeat_evidence
+    from interface.routes.inner_state import get_inner_state
+
+    state, comparator, _ = sources(monkeypatch)
+    state.identity.stability = 0.0
+    pump = SimpleNamespace(heartbeat_sensory_observations=lambda: {"novelty": 0.2, "secret": "owner"})
+    host = SimpleNamespace(perceptual_pump=pump)
+    monkeypatch.setattr(PhenomenalIntegrator, "_instance", None)
+    assert heartbeat_evidence() is None and PhenomenalIntegrator._instance is None
+    engine = PhenomenalIntegrator._sync_instance()
+    if blocking:
+        step = engine._pulse_blocking(orchestrator=host, person_key="private")
+    else:
+        step = await engine.pulse_from_orchestrator(host, person_key="private")
+    assert step is not None
+    state.identity.stability = 1.0
+    comparator.emit_efference("control", {"closed": 1}, action_goal="hinge")
+    outcome = comparator.compare_and_attribute(None, {"closed": 1}, action_goal="hinge")
+    receipt = json.loads((await get_inner_state()).body)["heartbeat"]
+    assert receipt["step"] == step.t and receipt["integration"] == step.integration
+    assert receipt["policy"]["continue_goal"] == step.policy_priors["continue_goal"]
+    assert receipt["measured_inputs"]["continuity"] == 0.0
+    assert receipt["measured_inputs"]["novelty"] == 0.2
+    assert "agency" not in receipt["measured_inputs"]
+    assert "private" not in str(receipt) and "secret" not in str(receipt)
+    later = engine._pulse_blocking(orchestrator=host)
+    observed = heartbeat_evidence()
+    assert observed["step"] == later.t and later.t > step.t
+    assert observed["measured_inputs"]["agency"] == outcome.self_caused_fraction
+    assert observed["measured_inputs"]["continuity"] == 1.0
+    observed["measured_inputs"].clear()
+    assert heartbeat_evidence()["measured_inputs"]
+    engine._published = replace(engine._published, captured=engine._published.captured - 126)
+    assert heartbeat_evidence() is None
+    await engine.step()
+    assert heartbeat_evidence()["measured_inputs"] == {}
+
+
 def sources(monkeypatch):
     state = AuraState.default()
     prior = service_registry.get_runtime_service

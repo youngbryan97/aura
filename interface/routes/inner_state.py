@@ -130,6 +130,9 @@ async def get_inner_state() -> JSONResponse:
         "timestamp": time.time(),
         "surface_version": "1.0",
     }
+    from core.affect.phenomenal_integration import heartbeat_evidence
+
+    result["heartbeat"] = heartbeat_evidence()
 
     # 1. Unified Will — last 5 decisions with provenance
     try:

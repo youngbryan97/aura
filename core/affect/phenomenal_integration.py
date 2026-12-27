@@ -114,9 +114,13 @@ class HeartbeatInfluence:
     self_presence: float
     mineness: float
     integration: float
+    inputs: tuple[tuple[str, float], ...] = ()
+    step: int = 0
 
     @classmethod
-    def read(cls, state: ExperienceState) -> Optional["HeartbeatInfluence"]:
+    def read(
+        cls, state: ExperienceState, body: Optional[RuntimeBody] = None, sampled: frozenset[str] = frozenset(),
+    ) -> Optional["HeartbeatInfluence"]:
         broadcast = state.global_broadcast
         if broadcast.get("degraded"):
             return None
@@ -130,7 +134,16 @@ class HeartbeatInfluence:
         winner = broadcast.get("winner") if broadcast.get("ignited") is True else "none"
         if winner not in ("curiosity", "threat", "goal", "social_bond", "self_stability", "none"):
             return None
-        return cls(time.monotonic(), *values[:3], winner, *values[3:])
+        # Keep only readings consumed by this step. Defaults, event text,
+        # person keys and later sensor writes have no place in this record.
+        inputs = []
+        for key in ("agency", "continuity", "compute_pressure", "memory_pressure",
+                    "error_pressure", "novelty", "uncertainty", "social_contact"):
+            if key in sampled and body is not None:
+                value = getattr(body, key, None)
+                if type(value) in (int, float) and 0 <= value <= 1:
+                    inputs.append((key, float(value)))
+        return cls(time.monotonic(), *values[:3], winner, *values[3:], tuple(inputs), state.t)
 
 
 def current_influence() -> Optional[HeartbeatInfluence]:
@@ -140,6 +153,21 @@ def current_influence() -> Optional[HeartbeatInfluence]:
     if value is not None and 0 <= time.monotonic() - value.captured <= _HEARTBEAT_FRESHNESS_S:
         return value
     return None
+
+
+def heartbeat_evidence() -> Optional[dict[str, Any]]:
+    """Read one complete publication without resampling the body or starting a service."""
+    pulse = current_influence()
+    if pulse is None:
+        return None
+    return {
+        "step": pulse.step, "age_seconds": round(time.monotonic() - pulse.captured, 3),
+        "measured_inputs": dict(pulse.inputs),
+        "workspace": {"winner": pulse.winner, "availability": pulse.availability},
+        "policy": {"seek_information": pulse.seek_information, "continue_goal": pulse.continue_goal,
+                   "episodic_write": pulse.episodic_write},
+        "integration": pulse.integration,
+    }
 
 
 class PhenomenalIntegrator:
@@ -222,6 +250,7 @@ class PhenomenalIntegrator:
         person_key: Optional[str] = None,
         recurrent_cycles: int = 7,
         metadata: Optional[Dict[str, Any]] = None,
+        _sampled: frozenset[str] = frozenset(),
     ) -> ExperienceState:
         """Run one step of the phenomenal engine.
 
@@ -294,7 +323,7 @@ class PhenomenalIntegrator:
                     person_key=person_key,
                     recurrent_cycles=recurrent_cycles,
                 )
-                self._published = HeartbeatInfluence.read(state)
+                self._published = HeartbeatInfluence.read(state, body, _sampled)
                 self.step_count += 1
 
             logger.debug(
@@ -456,6 +485,11 @@ class PhenomenalIntegrator:
         If orchestrator is provided, use it to fetch real state. Otherwise,
         return safe defaults that won't break the loop.
         """
+        return self._sample(orchestrator)[0]
+
+    def _sample(self, orchestrator: Optional[Any]) -> tuple[Dict[str, float], frozenset[str]]:
+        """Track observed channels independently of their numeric values."""
+        sampled: set[str] = set()
         observations = {
             "energy": 0.75,
             "continuity": 0.75,
@@ -470,7 +504,7 @@ class PhenomenalIntegrator:
         }
 
         if orchestrator is None:
-            return observations
+            return observations, frozenset()
 
         try:
             # Energy: CPU utilization, available processing
@@ -494,6 +528,7 @@ class PhenomenalIntegrator:
                     score = comparator.agency_reading(max_age_s=_HEARTBEAT_FRESHNESS_S)
                     if type(score) in (float, int) and 0 <= score <= 1:
                         observations["agency"] = float(score)
+                        sampled.add("agency")
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to collect agency observation: %s", exc)
 
@@ -508,13 +543,16 @@ class PhenomenalIntegrator:
                         value = sensory.get(key)
                         if type(value) in (float, int) and 0 <= value <= 1:
                             observations[key] = float(value)
+                            sampled.add(key)
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to read the heartbeat's sensory observations: %s", exc)
 
             # The body already samples both pressures and records acquisition
             # time. Consume that shared observation without sampling again.
             try:
-                observations.update(_published_body_readings())
+                published = _published_body_readings()
+                observations.update(published)
+                sampled.update(published)
             except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
                 logger.debug("Failed to read measured body pressure: %s", exc)
 
@@ -527,6 +565,7 @@ class PhenomenalIntegrator:
                 from core.affect.nociception import DamageChannel, get_nociception_engine
                 noci = get_nociception_engine()
                 observations["error_pressure"] = noci.nociceptive_pressure()
+                sampled.add("error_pressure")
                 # A governance breach can be severe even when the other
                 # channels are quiet. This input confers no permissions.
                 observations["safety"] = min(observations["safety"], 1.0 - observations["error_pressure"])
@@ -538,7 +577,7 @@ class PhenomenalIntegrator:
         except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
             logger.exception("Observation collection failed, using defaults: %s", exc)
 
-        return observations
+        return observations, frozenset(sampled)
 
     async def pulse_from_orchestrator(
         self,
@@ -562,7 +601,7 @@ class PhenomenalIntegrator:
         """
         try:
             # Collect observations from orchestrator
-            obs = self.collect_observations(orchestrator)
+            obs, sampled = self._sample(orchestrator)
 
             # Try to extract event-level observations
             goal_delta = 0.0
@@ -605,6 +644,7 @@ class PhenomenalIntegrator:
                 control_gain=control_gain,
                 person_key=person_key,
                 recurrent_cycles=7,
+                _sampled=sampled,
             )
 
             return state
@@ -626,7 +666,7 @@ class PhenomenalIntegrator:
         """
         try:
             # Collect observations from orchestrator
-            observations = self.collect_observations(orchestrator)
+            observations, sampled = self._sample(orchestrator)
             
             # Ground the heartbeat event in nociception: current damage is felt as threat,
             # and the damage *trend* (improving vs deteriorating) becomes rupture/repair,
@@ -651,19 +691,9 @@ class PhenomenalIntegrator:
             # execution lock so it cannot interleave with the async step path.
             with self._engine_lock:
                 self._published = None
+                body = RuntimeBody(**observations)
                 state = self.engine.step(
-                    body=RuntimeBody(
-                        energy=observations.get("energy", 0.75),
-                        continuity=observations.get("continuity", 0.75),
-                        agency=observations.get("agency", 0.60),
-                        safety=observations.get("safety", 0.80),
-                        social_contact=observations.get("social_contact", 0.50),
-                        novelty=observations.get("novelty", 0.20),
-                        uncertainty=observations.get("uncertainty", 0.25),
-                        compute_pressure=observations.get("compute_pressure", 0.20),
-                        memory_pressure=observations.get("memory_pressure", 0.20),
-                        error_pressure=observations.get("error_pressure", 0.20),
-                    ),
+                    body=body,
                     event=Event(
                         label=event_label,
                         source="blocking_pulse",
@@ -673,7 +703,7 @@ class PhenomenalIntegrator:
                     ),
                     person_key=person_key,
                 )
-                self._published = HeartbeatInfluence.read(state)
+                self._published = HeartbeatInfluence.read(state, body, sampled)
                 self.step_count += 1
             return state
         except _PHENOMENAL_RECOVERABLE_ERRORS as exc:
