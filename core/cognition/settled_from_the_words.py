@@ -236,6 +236,18 @@ def _of_a_drawing(request: str) -> ReadThrough | None:
     return asked_what_shape(request)
 
 
+def _of_a_route(request: str) -> ReadThrough | None:
+    from core.cognition.stated_routes import asked_for_route
+
+    return asked_for_route(request)
+
+
+def _of_related_quantities(request: str) -> ReadThrough | None:
+    from core.cognition.stated_quantities import asked_about_quantities
+
+    return asked_about_quantities(request)
+
+
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
 
@@ -570,3 +582,5 @@ SPELLED = _Whole("taking words as they are written", _of_words)
 DATED = _Whole("working out days on the calendar", _on_the_calendar)
 FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
+ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
+RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)

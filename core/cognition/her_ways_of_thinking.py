@@ -100,6 +100,8 @@ from core.cognition.settled_from_the_words import (
     FREED,
     MARKED,
     PUT_TOGETHER,
+    RELATED_QUANTITIES,
+    ROUTED,
     RULE_OF_EXAMPLES,
     SEATED,
     SPELLED,
@@ -493,13 +495,26 @@ async def how_words_are_written(concern: Concern) -> Worked | None:
     return await _read_and_settled(SPELLED, concern)
 
 
+@a_way_she_can(ROUTED.producer, "finds and checks the fastest route from a supplied network of connections",
+               available=lambda concern: bool(ROUTED.parts(concern.what)), exact_input=True)
+async def find_fastest_route(concern: Concern) -> Worked | None:
+    return await _read_and_settled(ROUTED, concern)
+
+
+@a_way_she_can(RELATED_QUANTITIES.producer, "computes a quantity implied by exact sums, differences and multiples",
+               available=lambda concern: bool(RELATED_QUANTITIES.parts(concern.what)), exact_input=True)
+async def solve_related_quantities(concern: Concern) -> Worked | None:
+    return await _read_and_settled(RELATED_QUANTITIES, concern)
+
+
 @a_way_she_can(TABLED.producer, "reads a table somebody writes out, and works out what is asked of its rows and columns from the cells",
                available=lambda concern: bool(TABLED.parts(concern.what)), exact_input=True)
 async def what_a_table_told(concern: Concern) -> Worked | None:
     return await _read_and_settled(TABLED, concern)
 
 
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED, WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN):
+for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, ROUTED, RELATED_QUANTITIES):
     _reads_words(_reader)
 
 
