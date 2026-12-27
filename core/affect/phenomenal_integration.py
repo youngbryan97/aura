@@ -43,6 +43,7 @@ from core.phenomenal_substrate import (
     ExperienceState,
 )
 from core.phenomenal_substrate.reporting import ExperienceReporter
+from core.runtime.lockdep import checked_lock
 
 logger = logging.getLogger("Aura.PhenomenalIntegration")
 
@@ -199,7 +200,8 @@ class PhenomenalIntegrator:
         # async step() and the thread-pool _pulse_blocking() paths so concurrent
         # pulses cannot interleave a stateful step or clobber last_state.
         self._engine_lock = threading.Lock()
-        self._heartbeat_lock = threading.Lock()
+        self._heartbeat_lock = checked_lock("phenomenal_integration.heartbeat_admission")
+        self._heartbeat_running = False
         self._last_heartbeat_start: float | None = None
 
     @classmethod
@@ -668,12 +670,18 @@ class PhenomenalIntegrator:
             return None
         try:
             now = time.monotonic()
-            if self._last_heartbeat_start is not None and now - self._last_heartbeat_start < 60.0:
+            if self._heartbeat_running or (self._last_heartbeat_start is not None
+                                           and now - self._last_heartbeat_start < 60.0):
                 return None
+            self._heartbeat_running = True
             self._last_heartbeat_start = now
-            return self._pulse_blocking(orchestrator=orchestrator, person_key=person_key)
         finally:
             self._heartbeat_lock.release()
+        try:
+            return self._pulse_blocking(orchestrator=orchestrator, person_key=person_key)
+        finally:
+            with self._heartbeat_lock:
+                self._heartbeat_running = False
 
     def _pulse_blocking(
         self,

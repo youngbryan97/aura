@@ -120,10 +120,13 @@ def test_an_overlapping_worker_cannot_queue_a_second_heartbeat(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
+    from core.runtime.lockdep import assert_no_locks_held
+
     engine = PhenomenalIntegrator()
     entered, release = Event(), Event()
 
     def held(**kwargs):
+        assert_no_locks_held("test heartbeat body measurement", strict=True)
         entered.set()
         assert release.wait(5)
         return "finished"
