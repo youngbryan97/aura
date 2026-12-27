@@ -214,8 +214,9 @@ def _what_is_there(request: str) -> ReadThrough | None:
 
 def _in_marks(request: str) -> ReadThrough | None:
     from core.cognition.what_marks_come_to import asked_of_brackets, asked_of_truth_values
+    from core.cognition.which_one_is_true import asked_which_is_true
 
-    return asked_of_truth_values(request) or asked_of_brackets(request)
+    return asked_of_truth_values(request) or asked_of_brackets(request) or asked_which_is_true(request)
 
 
 def _on_the_calendar(request: str) -> ReadThrough | None:
@@ -249,6 +250,12 @@ def _of_the_longest_meeting(request: str) -> ReadThrough | None:
     from core.cognition.the_longest_they_can_meet import asked_for_the_longest
 
     return asked_for_the_longest(request)
+
+
+def _of_a_collection(request: str) -> ReadThrough | None:
+    from core.cognition.what_became_of_a_collection import what_became_of_them
+
+    return what_became_of_them(request)
 
 
 def _of_a_working(request: str) -> ReadThrough | None:
@@ -298,8 +305,9 @@ def _of_a_draw(request: str) -> ReadThrough | None:
 
 def _of_words(request: str) -> ReadThrough | None:
     from core.cognition.what_is_asked_of_words import asked_of_words
+    from core.cognition.words_in_their_order import asked_which_order
 
-    return asked_of_words(request)
+    return asked_of_words(request) or asked_which_order(request)
 
 
 def _of_amounts(request: str) -> ReadThrough | None:
@@ -642,6 +650,7 @@ CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
 PUT_RIGHT = _Whole("putting a table right that was written down wrongly", _of_a_damaged_table)
 HELD_LONGEST = _Whole("finding the longest time everybody has", _of_the_longest_meeting)
+GATHERED = _Whole("following a collection through its changes", _of_a_collection)
 PLANNED = _Whole("planning where to be and when", _of_places_and_times)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)

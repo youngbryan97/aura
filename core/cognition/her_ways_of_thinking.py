@@ -101,6 +101,7 @@ from core.cognition.settled_from_the_words import (
     GOT_TO,
     FILLING_IN,
     FREED,
+    GATHERED,
     GONE_OVER,
     HELD_LONGEST,
     MARKED,
@@ -551,6 +552,12 @@ async def the_first_mistake(concern: Concern) -> Worked | None:
     return await _read_and_settled(GONE_OVER, concern)
 
 
+@a_way_she_can(GATHERED.producer, "follows a collection of things through everything a text tells was done with it, and counts what is asked for at the end",
+               available=lambda concern: bool(GATHERED.parts(concern.what)), exact_input=True)
+async def what_became_of_the_collection(concern: Concern) -> Worked | None:
+    return await _read_and_settled(GATHERED, concern)
+
+
 @a_way_she_can(HELD_LONGEST.producer, "finds the longest meeting everybody can be at, from their diaries and what each allows or asks, and how many such there are",
                available=lambda concern: bool(HELD_LONGEST.parts(concern.what)), exact_input=True)
 async def the_longest_they_all_have(concern: Concern) -> Worked | None:
@@ -600,7 +607,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, HELD_LONGEST, PUT_RIGHT, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, GATHERED, HELD_LONGEST, PUT_RIGHT, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER, GOT_TO):
     _reads_words(_reader)
 

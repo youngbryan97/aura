@@ -1,0 +1,14 @@
+{
+  "order": [
+    "thought",
+    "size",
+    "age",
+    "shape",
+    "color",
+    "origin",
+    "material",
+    "purpose"
+  ],
+  "stated_in": "The article \"Adjective\" in her library (Wikipedia): opinion, size, age or shape, color, origin, material, purpose. It leaves age and shape open, for authorities differ.",
+  "age_and_shape": "In phrases taken at random from articles in her library on 27 December 2026, a word for age stood before a word for shape 150 times and after it 9 times."
+}

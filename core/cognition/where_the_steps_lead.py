@@ -255,11 +255,22 @@ def _told(words: Sequence[Word], walk: Walk) -> list[tuple[Any, ...]] | None:
                 return None
         elif not found and not walk.moves and (_may(verb, "begin") or verb in ("be", "stand")) and (named := _place(rest)):
             walk.starts.add(named)
+        elif _may(verb, "turn") and (again := _so_often(rest)) is not None and (move := _turned(rest[:again[0]])):
+            found += [move] * again[1]
         elif (move := _gone(rest, walk) if _may(verb, "go") or verb == "take" else None) or _may(verb, "turn") and (move := _turned(rest)):
             found.append(move)
         else:
             return None
     return found
+
+
+def _so_often(words: Sequence[Word]) -> tuple[int, int] | None:
+    """Where "twice" or "three times" begins at the end of ``words``, and how often that is."""
+    if words and words[-1].low in ("once", "twice", "thrice"):
+        return len(words) - 1, ("once", "twice", "thrice").index(words[-1].low) + 1
+    if len(words) > 1 and words[-1].low == "times" and (many := _number(words[-2])) is not None and many.denominator == 1:
+        return len(words) - 2, int(many)
+    return None
 
 
 def _place(words: Sequence[Word]) -> str:
@@ -354,10 +365,11 @@ def asked_of_a_walk(text: str) -> Walk | None:
             walk.moves += moves
             walk.said.append(said)
     # What is asked half way is asked of the way that far, and is left to somebody else.
-    if any(before not in (0, len(walk.said)) for before, _ in asked) or not any(move[0] == "go" for move in walk.moves):
+    if any(before not in (0, len(walk.said)) for before, _ in asked) or not walk.moves:
         return None
     for _, words in asked:
         if (question := _question(words, walk)) is None:
             return None
         walk.asked.append(question)
-    return walk if walk.asked else None
+    # Whoever only turns on the spot has not left it: which way they face is all there is to ask.
+    return walk if walk.asked and (any(move[0] == "go" for move in walk.moves) or all(one.what == FACING for one in walk.asked)) else None

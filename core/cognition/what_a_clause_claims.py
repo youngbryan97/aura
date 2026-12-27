@@ -230,8 +230,8 @@ class Clauses(SaidOfSomebody):
             words = [replace(one, pos="VERB", tag="VBZ") if at and one.tag == "NNS" and one.text.islower() and can_be_done(one.root) else one
                      for at, one in enumerate(words)]
         for at, one in enumerate(words):
-            if not at or one.pos not in ("AUX", "VERB") and one.root != "be" or (named := self._named(words[:at])) is None:
-                continue
+            if not at or one.pos not in ("AUX", "VERB") and one.root != "be" or (named := self._named(words[:at - (at > 1 and words[at - 1].low == "always")])) is None:
+                continue  # what "always" holds is so
             names, make = named
             if one.root == "be" and (sort := self._a_kind(words[:at])) is not None:
                 # "Cats are animals" is said of every cat. "Cats are quiet" is said of cats by and large, and is left.

@@ -35,6 +35,8 @@ _RUN_ON = re.compile(r"(?<=\w\w)\.(?=" + _LEADS_ON.pattern + r"|\s+(?-i:[A-Z])[\
 _ENDS_A_SENTENCE = re.compile(r"[.?!](?=\s|\"|”|$)")
 #: The kinds of question: whether an argument holds, whether something is so, and which option must, cannot or may be so.
 FOLLOWS, WHETHER, MUST, CANNOT, MAY = "follows", "whether", "must", "cannot", "may"
+#: Whether it is so of a whole kind, "Do roses need water?": its goals are that, and that it is so of none of them.
+OF_THEM_ALL = "of them all"
 _AT_ODDS, _UNCLEAR = "the statements cannot all hold", "it depends on how a sentence is taken"
 _POINTS_BACK = frozenset({"he", "she", "it", "they", "him", "her", "them", "his", "hers", "its", "their", "theirs", "this", "that", "these", "those",
                           "one", "ones", "both", "neither", "none"})
@@ -111,6 +113,10 @@ def _came_to(kind: str, verdicts: Sequence[str], all_read: bool) -> str | None:
     # What somebody asks of the world is not settled by the half of what they said about it that was read.
     if not all_read or _AT_ODDS in verdicts:
         return None
+    if kind == OF_THEM_ALL:
+        of_all, of_none = verdicts
+        # Where it neither has to be so nor cannot be, the statements do not make it so of all of them.
+        return None if of_all == of_none == "yes" else "yes" if of_all == "yes" else "no" if "no" == of_all or of_none == "yes" else "open"
     if kind == WHETHER:
         return verdicts[0] if verdicts[0] in ("yes", "no") else None
     fits = [at for at, one in enumerate(verdicts, 1) if {MUST: one == "yes", CANNOT: one == "no", MAY: one != "no"}[kind]]
@@ -125,6 +131,7 @@ def what_is_put(text: str) -> Plain | None:
     from core.language.english_grammar import parse
 
     whole, offered = text, options_offered(text)
+    text = _supposed_first(text)
     if "?" not in text and offered is None or len(_ENDS_A_SENTENCE.findall(text)) < 2:
         return None
     if offered is not None:
@@ -187,7 +194,8 @@ def what_is_put(text: str) -> Plain | None:
             put.asked.append(Put((start, words[-1].stop), FOLLOWS, (tuple(last),), asks))
         elif asks is not None:
             return None
-        elif (found := _which(clauses, words, offered, names) or _who(clauses, words, line, offered) or _whether(clauses, words, told, offered)) is not None:
+        elif (found := _which(clauses, words, offered, names) or _who(clauses, words, line, offered) or _whether(clauses, words, told, offered)
+              or _of_a_kind(clauses, words, told, roots, names)) is not None:
             put.asked.append(found)
     if not questions and offered is not None and (found := _so_of_them(clauses, MUST, offered, names, offered.span)) is not None:
         # Statements to choose from and no question: which of them is so.
@@ -213,6 +221,21 @@ def what_is_put(text: str) -> Plain | None:
     put.sets_out.extend(sets_out)
     put.sets_out.extend(choices if offered is None else [line.strip() for line in whole[slice(*offered.span)].splitlines() if line.strip()])
     return put if put.stated else None
+
+
+def _supposed_first(text: str) -> str:
+    """"If all robins are birds and all birds sing, do all robins sing?" told as statements and then a question. No word of it moves."""
+    from core.cognition.who_is_spoken_of import ASKS
+
+    if (opens := re.match(r"\s*(If|Suppose(?: that)?|Given that|Assuming(?: that)?)\b", text)) is None or text.count("?") != 1:
+        return text
+    turns = [one for one in re.finditer(r",\s+(\w+)", text) if one[1].lower() in ASKS]
+    if len(turns) != 1 or "." in text[:turns[0].start()].rstrip("."):
+        return text
+    turn = turns[0]
+    told = text[opens.end():turn.start()]
+    first = len(told) - len(told.lstrip())
+    return f"{' ' * (opens.end() + first)}{told[first:first + 1].upper()}{told[first + 1:]}.{text[turn.start() + 1:turn.start(1)]}{turn[1].capitalize()}{text[turn.end(1):]}"
 
 
 def _spoken_of(words: Sequence[Word]) -> set[str]:
@@ -414,6 +437,37 @@ def _whether(clauses: Clauses, words: Sequence[Word], told: Sequence[tuple[str, 
             return None
         answers = {one: f"{answers[one]} That is option ({option.label})." for one in answers if (option := offered.that_says(one)) is not None}
     return Put((start, stop), WHETHER, (tuple(goals),), answers)
+
+
+def _of_a_kind(clauses: Clauses, words: Sequence[Word], told: Sequence[tuple[str, list[Any]]], roots: dict[str, str], names: Any) -> Put | None:
+    """A question about a whole kind: "Are all robins birds?", "Do snakes have fur?". It is turned into the statement it asks about and
+    that is read like any other, since the grammar takes a question's words differently."""
+    from core.cognition.who_is_spoken_of import ASKS
+    from core.language.english_grammar import parse
+
+    at = _past_what_asks(words)
+    if at + 2 >= len(words) or words[at].low not in ASKS:
+        return None
+    verb, rest = words[at], [one for one in words[at + 1:] if one.low != "?"]
+    every = rest[0].low in ("all", "every", "each")
+    if not every and rest[0].tag != "NNS" and not (rest[0].pos == "ADJ" and any(one.tag == "NNS" for one in rest[1:3])):
+        return None
+    said = {what for _, ways in told for claim in ways for what in _things_said(claim)}
+    # "Birds fly" is said of birds in general, and there may be some that do not. That is for whoever knows birds.
+    if any(claim[0] == "so" and claim[1] != ANYBODY and roots.get(claim[1].lower()) in said for _, ways in told for claim in ways):
+        return None
+    found = []
+    for cut in range(1 + every, len(rest)):
+        document = parse(" ".join([*([] if every else ["all"]), *(one.text.lower() if one is rest[0] else one.text for one in rest[:cut]), verb.low, *(one.text for one in rest[cut:])]) + ".")
+        turned = clauses.claims(words_of([one for one in document or () if not one.is_punct], roots, names))
+        if len(turned) == 1 and turned[0][0] == "every" and set(_things_said(turned[0])) <= said:
+            found.append((turned[0], " ".join(one.text for one in rest[:cut])))
+    if len(found) != 1:
+        return None
+    (_, of, then), whom = found[0]
+    answers = {"yes": f"Yes, {whom} {verb.low}.", "no": f"No, {whom} {verb.low} not." if not every else f"No, not {whom} {verb.low}.",
+               "open": "Not necessarily: what is said does not settle it."}
+    return Put((words[0].start, words[-1].stop), OF_THEM_ALL, ((["every", of, then],), (["every", of, ["not", then]],)), answers)
 
 
 def _past_what_asks(words: Sequence[Word]) -> int:
