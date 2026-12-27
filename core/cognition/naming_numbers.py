@@ -1,0 +1,359 @@
+"""How a number is named in words: "three times the sum of 4 and x", "the positive factors of 48", "the least prime above 90"."""
+from __future__ import annotations
+
+import contextlib
+import itertools
+import logging
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+from core.cognition.figures_and_sums import Figures
+from core.cognition.said_of_a_number import SaidOfNumbers
+from core.cognition.what_numbers_come_to import values_of, worked_by_name
+from core.cognition.words_of_numbers import (
+    BOUNDS,
+    PLACES,
+    SAME_THING,
+    TESTS,
+    State,
+    Way,
+    Word,
+    end_of_two,
+    gone_on,
+    is_a_collection,
+    is_value,
+    kind_named,
+    names_what_is_written,
+    operation_named,
+    which_end,
+)
+from core.reasoning.numbers_described import OPERATIONS
+from core.reasoning.numbers_that_fit import NoOneValueError, Things
+from core.utils.english_cardinals import read_spoken_integer
+
+__all__ = ["Descriptions", "Figures"]
+
+logger = logging.getLogger(__name__)
+
+
+class Descriptions(SaidOfNumbers):
+    """Numbers that are described: by a noun, by what is said of it before and after, and by an operation."""
+
+    if TYPE_CHECKING:
+        def predicate(self, one: Any, at: int, state: State) -> Iterator[Way]: ...
+        def complement(self, one: Any, at: int, state: State, *, after_noun: bool = False) -> Iterator[Way]: ...
+        def satisfied(self, at: int, state: State) -> Iterator[Way]: ...
+        def _having(self, one: Any, at: int, state: State) -> Iterator[Way]: ...
+        def clauses(self, at: int, state: State) -> Iterator[Way]: ...
+        def _how_many(self, at: int, state: State) -> Iterator[Way]: ...
+
+    # ---- things named: "the least positive multiple of 7 greater than 50"
+
+    def noun_phrase(self, at: int, state: State) -> Iterator[Way]:
+        if named := list(self.in_a_row(at, state)) or list(self.measured(at, state)):
+            yield from named
+            return
+        whose, then, state = self._whose(at, state)
+        word = self.word(then)
+        if whose is None and word.low in ("it", "they", "them", "this", "that", "these", "those") and state.spoken:
+            _, values = state.spoken[-1]
+            yield (values[0] if len(values) == 1 else values), then + 1, state
+        if word.tag == "DT" or word.low in ("all", "each", "every", "any", "both"):
+            then += 1
+            if self.word(then).tag == "DT":
+                then += 1
+        definite = word.low in ("the", "both", "this", "these", "that", "those")
+        if whose is None and definite and state.spoken and (end := which_end(self.word(then).low) or end_of_two(self.word(then).low)):
+            yield from self._an_end_of_them(end, then + 1, state)
+        if whose is None and word.low in ("all", "each", "every", "any") and (found := self.math(then, state)) and all(getattr(one, "is_Symbol", False) for one in found):
+            if len(found) == 1:
+                yield from self._letter_said_of(found[0], True, 0, then + 1, state)
+        yield from self._named(then, state, whose, definite, plural_ok=True)
+
+    def _an_end_of_them(self, end: int, at: int, state: State) -> Iterator[Way]:
+        """"The smallest of them", "the largest of the three numbers", "the smaller": one of those already spoken of."""
+        import sympy as sp
+
+        pick = sp.Max if end > 0 else sp.Min
+        if self.said(at, "of"):
+            for values, then, now in self.noun_phrase(at + 1, state):
+                if isinstance(values, tuple) and len(values) > 1 and all(map(is_value, values)):
+                    yield pick(*values), then, now
+        elif self.word(at).tag in (".", "END", ","):
+            values = next((said for _, said in reversed(state.spoken) if len(said) > 1), ())
+            if values and all(map(is_value, values)):
+                yield pick(*values), at, state
+
+    def _whose(self, at: int, state: State) -> tuple[tuple[Any, ...] | None, int, State]:
+        word = self.word(at)
+        if word.tag == "PRP$" and state.spoken and word.low in ("its", "their"):
+            return state.spoken[-1][1], at + 1, state
+        if word.tag == "MATH" and self.word(at + 1).tag == "POS":
+            found = self.math(at, state)
+            if found and all(map(is_value, found)):
+                return tuple(found), at + 2, state
+        return None, at, state
+
+    def _named(self, at: int, state: State, whose: tuple[Any, ...] | None, definite: bool, *, plural_ok: bool) -> Iterator[Way]:
+        """Adjectives and nouns up to the head, then what is said after it."""
+        many, begins = self.number(at)
+        if many is not None and (self.said(begins, "-") or not many.is_Integer):
+            many, begins = None, at
+        for low in ({at, begins} if many is not None else {at}):
+            for high in range(low + 1, min(low + 8, len(self.words)) + 1):
+                run = self.words[low:high]
+                if run[-1].tag not in ("NN", "NNS", "NNP", "NNPS", "JJ", "VBZ", "CD"):
+                    if run[-1].tag in ("MATH", "IN", ".", ",", "VB", "VBP", "MD", "WDT", "WP", "CC", "END"):
+                        break
+                    continue
+                if run[-1].tag in ("JJ", "CD", "VBZ") and self.word(high).tag in ("NN", "NNS"):
+                    continue
+                yield from self._headed(run, high, state, whose, definite, many if low == begins and many is not None else None)
+
+    def _headed(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None, definite: bool, many: Any | None) -> Iterator[Way]:
+        if run[-1].lemma in ("domain", "range") and self.said(at, "of") and all(self._says_nothing(one) for one in run[:-1]):
+            yield from self._reach_of(run[-1].lemma, at + 1, state)
+        # The longest name wins: "greatest common divisor" before "divisor".
+        for size in range(len(run), 0, -1):
+            name = "_".join(one.lemma if at_ == size - 1 else one.low for at_, one in enumerate(run[-size:])) if size > 1 else run[-1].lemma
+            before = run[:-size]
+            operation = operation_named(name)
+            if operation is not None and all(self._says_nothing(one) for one in before):
+                yield from self._operated(operation, at, state, whose)
+                if size > 1:
+                    return
+            if size == 1:
+                break
+        head = run[-1].lemma
+        kind = kind_named(head)
+        an_operation = operation_named(head) is not None
+        if kind == "digit" and len(run) > 1 and run[-2].lemma in PLACES or kind == "digit" and run[0].low == "last":
+            yield from self._a_digit(run, at, state, whose, many)
+        # "the expression X", "the number n", "the sum: X"
+        if self.said(at, ":") and self.word(at + 1).tag == "MATH":
+            at += 1
+        found = self.math(at, state)
+        if kind in ("number", "integer") and self.word(at).tag == "CD" and all(self._says_nothing(one) for one in run[:-1]):
+            for values, then, now in self.listed(at, state) if run[-1].tag == "NNS" else self.term(at, state):
+                yield values, then, now
+        if is_a_collection(head) and all(self._says_nothing(one) or is_a_collection(one.lemma) for one in run[:-1]):
+            yield from self._written_out(at, state)
+        if found and (names_what_is_written(head) or all(not getattr(one, "is_Symbol", False) and (self.cond_of(one) is not None or is_value(one) and one.free_symbols) for one in found)):
+            if all(map(is_value, found)) and not (kind and all(one.is_Symbol for one in found)) and all(self._says_nothing(one) for one in run[:-1]):
+                yield (found[0] if len(found) == 1 else tuple(found)), at + 1, state
+            if any(self.cond_of(one) for one in found) and all(self._says_nothing(one) for one in run[:-1]):
+                yield tuple(found), at + 1, state
+        if an_operation and found and len(found) == 1 and is_value(found[0]) and all(self._says_nothing(one) for one in run[:-1]):
+            yield found[0], at + 1, state
+        if head == "number" and self.said(at, "of") and len(run) == 1 and self.word(at + 1).tag != "NNP":
+            for asked, then, now in self._how_many(at + 1, state):
+                yield asked, then, now
+        if kind == "value":
+            yield from self._value_of(run, at, state)
+            return
+        if kind == "solution" and all(self._says_nothing(one) or one.low in BOUNDS or one.low in TESTS for one in run[:-1]):
+            yield from self._solutions_of(run, at, state)
+            return
+        if kind == "pair" or kind is None and not (head == "one" and len(run) > 1):
+            return
+        # One already spoken of.
+        if definite and state.spoken and whose is None:
+            for said, values in reversed(state.spoken):
+                # "The larger one", "the larger number": what was called an integer goes by these as well.
+                if (said == head or head == "one" or kind == "number" and kind_named(said) == "integer") and (many is None or many == len(values)):
+                    if len(run) == 1:
+                        yield (values[0] if len(values) == 1 else values), at, state
+                    elif len(run) == 2 and len(values) > 1 and (end := end_of_two(run[0].low) if len(values) == 2 else which_end(run[0].low)):
+                        import sympy as sp
+
+                        yield (sp.Max if end > 0 else sp.Min)(*values), at, state
+                    break
+        if kind is None:
+            return
+        yield from self._described(run, kind, at, state, whose, many)
+
+    def _reach_of(self, name: str, at: int, state: State) -> Iterator[Way]:
+        """"The domain of the function f(x) = ...", "the range of f": what may be put into it, or what comes out."""
+        import sympy as sp
+
+        while self.word(at).tag == "DT" or self.word(at).lemma in ("function", "expression"):
+            at += 1
+        for one in self.math(at, state):
+            expression, by = one, None
+            if isinstance(one, sp.Eq) and isinstance(one.lhs, sp.core.function.AppliedUndef) and len(one.lhs.args) == 1 and one.lhs.args[0].is_Symbol:
+                expression, by = one.rhs, one.lhs.args[0]
+            elif isinstance(one, sp.Eq) and one.lhs.is_Symbol and one.lhs not in one.rhs.free_symbols:
+                expression = one.rhs
+            elif isinstance(one, sp.core.function.AppliedUndef) and len(one.args) == 1 and one.args[0].is_Symbol or one.is_Symbol and str(one) in state.functions:
+                by = one.args[0] if one.args else sp.Symbol("x")
+                expression = state.told().with_functions_worked(sp.Function(str(one.func if one.args else one))(by))
+            if not is_value(expression) or expression.atoms(sp.core.function.AppliedUndef) or len(expression.free_symbols) != 1 or by is not None and expression.free_symbols != {by}:
+                continue
+            yield (name, expression), at + 1, state
+
+    def _written_out(self, at: int, state: State) -> Iterator[Way]:
+        """"the list 3, 5, 7", "the set of numbers {1, 4, 9}": the numbers that are written out."""
+        import sympy as sp
+
+        if self.said(at, "of") and self.word(at + 1).tag == "NNS" and kind_named(self.word(at + 1).lemma) in ("number", "integer"):
+            at += 2
+        found = self.math(at, state)
+        if len(found) == 1 and isinstance(found[0], sp.FiniteSet):
+            yield tuple(found[0].args), at + 1, state
+        elif found and (numbers := gone_on(found)) is not None:
+            yield numbers, at + 1, state
+
+    @staticmethod
+    def _says_nothing(word: Word) -> bool:
+        return word.low in SAME_THING or word.low in ("-", "numerical", "exact", "simplified", "common")
+
+    # ---- operations
+
+    def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
+        def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:
+            try:
+                came = worked_by_name(name, values)
+                if isinstance(came, tuple):
+                    try:
+                        came = OPERATIONS[name](*values_of(came[2], now, closed=True))
+                    except (NoOneValueError, TypeError, ValueError, AttributeError):
+                        logger.debug("what the operation is of is still open")
+                yield came, then, now
+            except (NoOneValueError, TypeError, ValueError):
+                return
+
+        if whose is not None:
+            yield from done(whose, at, state)
+            return
+        if name in ("remainder", "quotient"):
+            if state.division is not None:
+                yield from done(state.division, at, state)
+            step = at + 1 if self.word(at).low in ("when", "if", "of") else None
+            if step is not None:
+                for (one, other), then, now in self._a_division(step, state):
+                    yield from done((one, other), then, now)
+        if self.word(at).low in ("of", "between"):
+            lists = list(self.listed(at + 1, state))
+            if self.word(at - 1).tag == "NNS" and (each := list(self._done_to_each(name, lists))):
+                yield from each
+                return
+            for values, then, now in lists:
+                if name == "ratio" and len(values) == 1 and self.said(then, "to"):
+                    for other, end, last in self.value(then + 1, now):
+                        if is_value(other):
+                            yield from done((*values, other), end, last)
+                    continue
+                yield from done(values, then, now)
+
+    def _done_to_each(self, name: str, lists: Sequence[Way]) -> Iterator[Way]:
+        """"The squares of 18 and 16" are two squares: what is done to one number, said of several, is done to every one of them."""
+        most = max((len(values) for values, _, _ in lists), default=0)  # the list is as long as it is told
+        for values, then, now in lists:
+            if len(values) != most or most < 2 or any(isinstance(one, Things) or not is_value(one) for one in values):
+                continue
+            try:
+                worked_by_name(name, values)
+            except (NoOneValueError, TypeError, ValueError):
+                with contextlib.suppress(NoOneValueError, TypeError, ValueError):
+                    yield tuple(worked_by_name(name, [one]) for one in values), then, now
+
+    # ---- a digit, a value, a solution
+
+    def _a_digit(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None, many: Any | None) -> Iterator[Way]:
+        import sympy as sp
+
+        last = run[0].low == "last"
+        size = 1
+        if last:
+            rest = [one for one in run[1:-1] if one.low != "-"]
+            if rest:
+                size = read_spoken_integer(rest[0].low) or 0
+            if size < 1 or len(rest) > 1:
+                return
+        place = 0 if last else PLACES[run[-2].lemma]
+        if not last and len(run) > 2:
+            return
+
+        def digit(value: Any) -> Any:
+            by = 10 ** (place + size)
+            if value.is_number:
+                return sp.Integer((int(OPERATIONS["remainder"](value, sp.Integer(by))) if value > 0 else 0) // 10 ** place)
+            return sp.floor(sp.Mod(value, by) / 10 ** place)
+
+        if whose is not None and len(whose) == 1:
+            yield digit(whose[0]), at, state
+        elif self.word(at).low in ("of", "in"):
+            for one, then, now in self.value(at + 1, state):
+                if is_value(one):
+                    try:
+                        yield digit(one), then, now
+                    except NoOneValueError:
+                        continue
+
+    def _value_of(self, run: Sequence[Word], at: int, state: State) -> Iterator[Way]:
+        ends = [which_end(one.low) for one in run[:-1] if which_end(one.low)]
+        end = ends[0] if ends else 0
+        if self.word(at).low not in ("of", "for") and self.word(at).tag != "MATH" or len(ends) > 1:
+            return
+        plural = run[-1].tag == "NNS"
+        for one, then, now in self.value(at if self.word(at).tag == "MATH" else at + 1, state):
+            if isinstance(one, Things) and one.many in (None, 1):
+                one, now = self._as_letter(one, now)
+            if not is_value(one):
+                continue
+            said = [each for each in run[:-1] if not self._says_nothing(each) and not which_end(each.low)]
+            if said:
+                if not one.is_Symbol:
+                    continue
+                things: Things | None = now.things.get(one) or Things(one, whole=False)
+                for each in said:
+                    if things is not None:
+                        things = replace(things, whole=True) if kind_named(each.lemma) == "integer" else self._adjective(things, each.low)
+                if things is None:
+                    continue
+                now = replace(now, things={**now.things, one: things})
+            if one.is_Symbol or end:
+                # "all values of x that satisfy ...", "the least value of n for which ..."
+                yield from self._letter_said_of(one, plural or bool(end) and one.is_Symbol, end, then, now)
+            if not end:
+                yield one, then, now
+
+    def _letter_said_of(self, one: Any, several: bool, end: int, at: int, state: State) -> Iterator[Way]:
+        for cond, then, now in itertools.chain([(None, at, state)], self.said_after(one, at, state)):
+            after = now.holding(cond) if cond is not None else now
+            yield ("values", one, end if end else 0) if several or end else ("the value", one), then, after
+
+    def _solutions_of(self, run: Sequence[Word], at: int, state: State) -> Iterator[Way]:
+        import sympy as sp
+
+        letter_things = self._only_adjectives(run[:-1])
+        step = at + 1 if self.word(at).low in ("of", "to", "for") else None
+        if step is None:
+            return
+        stated = ((cond.relations, then, now) for cond, then, now in self.satisfied(step, state) if not cond.tests)
+        for one, then, now in itertools.chain(stated, self.value(step, state)):
+            statements = one if isinstance(one, tuple) else (one,)
+            relations = []
+            for each in statements:
+                cond = self.cond_of(each)
+                if cond is not None:
+                    relations += cond.relations
+                elif is_value(each) and run[-1].lemma != "solution" and each.free_symbols:
+                    relations.append(sp.Eq(each, 0, evaluate=False))
+                else:
+                    relations = []
+                    break
+            free = set().union(*(each.free_symbols for each in relations)) if relations else set()
+            if len(free) != 1:
+                continue
+            letter = free.pop()
+            kept = now.things.get(letter) or Things(letter, whole=False)
+            kept = replace(letter_things(kept) if letter_things else kept, letter=letter)
+            after = replace(now, relations=now.relations + tuple(each for each in relations if each not in now.relations), things={**now.things, letter: kept})
+            yield ("values", letter, 0), then, after
+
+
+    # ---- numbers described
+
+

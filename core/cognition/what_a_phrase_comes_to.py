@@ -17,7 +17,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from core.cognition.figures_and_sums import Figures
+from core.cognition.naming_numbers import Descriptions
 from core.cognition.what_numbers_come_to import answer_of, the_pick
 from core.cognition.words_of_numbers import (
     Condition,
@@ -50,7 +50,7 @@ __all__ = ["Word", "asked_in_numbers", "come_to", "words_of"]
 _WAYS = 400
 
 
-class _Sayings(Figures):
+class _Sayings(Descriptions):
     """What a clause says of a number or of several."""
 
     # ---- what is said to hold
