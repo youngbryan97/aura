@@ -36,7 +36,7 @@ def her_client() -> Any:
     return getattr(gate, "_mlx_client", None)
 
 
-def begin_reading_what_is_asked() -> None:
+def begin_reading_what_is_asked() -> asyncio.Task[None]:
     """Fit the reading on the model that is running, while nobody is waiting; asked for again while it is not ready."""
     from core.brain.llm_health_router_gate_owners import a_person_is_waiting_for_her_model
     from core.understanding.what_is_asked import get_what_is_asked
@@ -53,7 +53,7 @@ def begin_reading_what_is_asked() -> None:
         for reading in (left_unanswered, bears_on_it):
             await asyncio.to_thread(reading.warm)
 
-    get_task_tracker().create_task(learn(), name="what_is_asked.learn")
+    return get_task_tracker().create_task(learn(), name="what_is_asked.learn")
 
 
 def names_of(attachment_ids: Sequence[str]) -> list[str]:
@@ -200,10 +200,10 @@ async def read_what_this_turn_asks(said: str, *, session_id: str, attachments: S
                     not_read(said)
                     return None
                 reads = get_what_is_asked()
-                if not await asyncio.to_thread(reads.ready, client):
+                if not await asyncio.to_thread(reads.ready, client) and not await reads.ready_with_what_is_kept(
+                        client, begin_reading_what_is_asked()):
                     logger.info("A turn asking for something was not read for what it asks: the reading is not fitted on the "
                                 "model she runs (%s).", reads.model_of(client) or "it names none")
-                    begin_reading_what_is_asked()
                     not_read(said)
                     return None
                 names = await asyncio.to_thread(names_of, attachments) if attachments else []

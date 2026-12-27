@@ -160,6 +160,8 @@ class _Held:
     states: dict[str, np.ndarray] = field(default_factory=dict)
     model: str = ""
     learning: bool = False
+    #: The learning under way still has examples for her model to read, and that waits until nobody is waiting.
+    needs_her_model: bool = False
     cohort: tuple[tuple[str, str], ...] = ()
 
 
@@ -263,6 +265,20 @@ class FittedOnHerModel:
         with self._lock:
             return self._held.fitted is not None and self._held.model == model
 
+    async def ready_with_what_is_kept(self, client: Any, learning: asyncio.Task[None] | None) -> bool:
+        """Whether it reads now, after the fit under way where every example is already read.
+
+        That fit takes seconds and is made once in a run of hers. On 27 December 2026 a request came six seconds
+        before it was done. It went on unread, and to the wrong tool.
+        """
+        while not await asyncio.to_thread(self.ready, client):
+            with self._lock:
+                held = self._held
+                if held.needs_her_model or not (held.learning or (learning is not None and not learning.done())):
+                    return False
+            await asyncio.sleep(0.05)
+        return True
+
     def status(self) -> dict[str, Any]:
         declared = self.examples()
         examples, conflicts = _unambiguous_examples(declared)
@@ -302,6 +318,9 @@ class FittedOnHerModel:
                 "%d declared examples, %d transcripts excluded for conflicting labels.",
                 self.name, len(wanted) - len(missing), len(wanted), len(missing), len(declared), conflicts,
             )
+
+            with self._lock:
+                self._held.needs_her_model = bool(missing)
 
             def same_basis() -> bool:
                 return self.model_of(client) == model
@@ -344,7 +363,7 @@ class FittedOnHerModel:
             return False
         finally:
             with self._lock:
-                self._held.learning = False
+                self._held.learning = self._held.needs_her_model = False
 
     async def _read_the_same_before(
         self, model: str, wanted: dict[str, str], ask: Any, waiting: Any, same_basis: Callable[[], bool],

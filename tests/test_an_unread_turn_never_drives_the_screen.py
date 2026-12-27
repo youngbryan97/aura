@@ -57,6 +57,9 @@ def test_a_turn_not_read_in_time_or_at_all_is_marked_unread(monkeypatch, how):
         def ready(self, client):
             return how != "not ready"
 
+        async def ready_with_what_is_kept(self, client, learning):
+            return False
+
         async def read(self, *args, **kwargs):
             await asyncio.sleep(5)
 
