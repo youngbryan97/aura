@@ -541,7 +541,7 @@ met its criteria too, but 13 of its 38 gains were grading artifacts
 
 | What was tested | Verdict |
 |---|---|
-| Broad reasoning gain under G09’s registered criterion: kept procedures on held-out math and planning kinds | **CLOSED** 17 Oct — attempt 6; after row review, 29 gained, 0 lost (*p* 3.7e-9); math 13 to 0, planning 16 to 0. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
+| Broad reasoning gain under G09’s registered criterion | **BEING CHECKED** since 26 December. Padding affected the comparison drafts. The 17 October verdict on attempt 6 was **CLOSED**. For kept procedures on held-out tasks, after row review, 29 gained, 0 lost (*p* = 3.7e-9). The gains comprised 13 math and 16 planning tasks. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
 | Unrestricted open-ended reasoning or transfer to competition mathematics | **NOT ESTABLISHED** by G09; its route admitted no MATH test problem |
 | Static fusion of the learned RLC mechanism into the backbone weights | **NOT CLAIMED** by these results |
 | Frontier performance against named contemporary systems (G12) | **OPEN**; G09 does not answer this separate comparison |

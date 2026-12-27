@@ -291,24 +291,24 @@
       ]
     },
     "reasoning.g09_status": {
-      "value": "CLOSED",
+      "value": "BEING CHECKED",
       "owner": "docs/AURA_1_0_MASTER_TODO.md G09 and attempt-6 result",
       "restated_in": [
         {
           "file": "docs/AURA_1_0_MASTER_TODO.md",
-          "pattern": "- \\[x\\] G09[^\\n]*\\n  (CLOSED)"
+          "pattern": "- \\[x\\] G09[^\\n]*\\n  (BEING CHECKED)"
         },
         {
           "file": "README.md",
-          "pattern": "^\\| Broad reasoning gain under G09[^\\n]*\\*\\*(CLOSED)\\*\\*"
+          "pattern": "^\\| Broad reasoning gain under G09[^\\n]*\\*\\*(BEING CHECKED)\\*\\*"
         },
         {
           "file": "docs/RECURSIVE_LATENT_CORTEX.md",
-          "pattern": "^\\| \\*\\*Broad reasoning gain under G09[^\\n]*\\*\\*(CLOSED) "
+          "pattern": "^\\| \\*\\*Broad reasoning gain under G09[^\\n]*\\*\\*(BEING CHECKED)\\*\\* "
         },
         {
           "file": "CLAIMS_NOT_SUPPORTED.md",
-          "pattern": "\\* \\*\\*Status\\*\\*: `(CLOSED)` under G09"
+          "pattern": "\\* \\*\\*Status\\*\\* is `(BEING CHECKED)` under G09"
         }
       ],
       "contradicted_by": [

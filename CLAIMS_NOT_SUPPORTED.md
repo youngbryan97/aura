@@ -211,7 +211,7 @@ safety boundaries remain engineering requirements.
 
 ## 21. Broad Reasoning Gain From Kept Procedures: G09 Passed, Wider Claims Open
 
-* **Status**: `CLOSED` under G09’s registered broad-gain criterion (17 October 2026); unrestricted reasoning remains unestablished.
+* **Status** is `BEING CHECKED` under G09 because padding affected the comparison drafts. The 17 October 2026 verdict was `CLOSED`. Unrestricted reasoning remains unestablished.
 * **What the code does**: `core/learning/procedures_from_solved_examples.py` has her model write a small program for a kind of problem from solved examples, and keeps it only if it agrees with every known answer of the kind, half of them unseen while it was written. Her chat consults kept procedures before she drafts (`core/brain/cognitive_engine_quick_reply.py`).
 * **What was shown**: attempt 6, preregistered, beat her own answers on held-out kinds in math and planning with no domain harmed, as registered and once every changed row was read: 29 gained, 0 lost, *p* 3.7e-9 ([result](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)).
 * **What is still missing**: The gain is narrow. In math it is almost all problems too long for her thinking budget (large primes, factorizations); on 20 of 27 math kinds her own answers were already right. A plain-English prime-factor question was initially declined on 17 October; the result’s 18 October amendment records a successful live answer after routing repairs. That demonstration does not re-run the frozen attempt-6 test. Transfer to competition mathematics is not shown, and open-ended reasoning is not measured.
