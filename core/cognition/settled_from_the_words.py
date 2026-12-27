@@ -283,6 +283,13 @@ def _of_a_route(request: str) -> ReadThrough | None:
     return asked_for_route(request)
 
 
+def _of_examples_of_a_relation(request: str) -> ReadThrough | None:
+    from core.cognition.stated_labels import asked_about_labels
+
+    reading = asked_about_labels(request)
+    return reading if reading and reading.resolved else None
+
+
 def _of_related_quantities(request: str) -> ReadThrough | None:
     from core.cognition.stated_polynomials import asked_about_polynomials
     from core.cognition.stated_quantities import asked_about_quantities
@@ -669,6 +676,7 @@ GATHERED = _Whole("following a collection through its changes", _of_a_collection
 PLANNED = _Whole("planning where to be and when", _of_places_and_times)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
+LABELLED = _Whole("inferring membership from examples of relationships", _of_examples_of_a_relation)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
 GOT_TO = _Whole("following where things have got to", _of_what_got_where)
 KIN = _Whole("working out who is whose kin", _of_kin)

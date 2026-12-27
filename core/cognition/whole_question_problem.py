@@ -20,6 +20,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     from core.cognition.dialogue_contrast import asked_about_dialogue_contrast
     from core.cognition.stated_event_order import asked_of_event_order
     from core.cognition.stated_inequalities import asked_about_inequalities
+    from core.cognition.stated_labels import asked_about_labels
     from core.cognition.stated_polynomials import asked_about_polynomials
     from core.cognition.stated_quantities import asked_about_quantities
     from core.cognition.stated_references import asked_from_stated_relations
@@ -41,6 +42,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("counting samples from a stated inventory", asked_about_sample),
         ("shared availability", asked_when_free),
         ("joining stated relationships", asked_from_stated_relations),
+        ("inducing a relation from examples", asked_about_labels),
     )
     matches = [(name, result) for name, read in available
                if (result := read(text)) is not None and len(result.answers) == 1]

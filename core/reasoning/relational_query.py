@@ -88,6 +88,28 @@ def query(
         buckets = [[fact for fact in bucket if _extend(atom, fact, bound) is not None]
                    for atom, bucket in zip(atoms, buckets, strict=True)]
     order = sorted(range(len(atoms)), key=lambda index: len(buckets[index]))
+    joins = {}
+    if bound:
+        # A fixed output is an existence check. Plan atoms along the
+        # bound frontier and index shared positions once. Backtracking
+        # then examines only tuples agreeing on all earlier variables.
+        known = set(bound)
+        remaining = set(order)
+        required = [{term for term in atom.terms if isinstance(term, Variable)} for atom in atoms]
+        order = []
+        while remaining:
+            index = min(remaining, key=lambda i: (
+                bool(buckets[i]), len(required[i] - known), len(buckets[i]), i,
+            ))
+            remaining.remove(index)
+            order.append(index)
+            shared = [(i, term) for i, term in enumerate(atoms[index].terms) if term in known]
+            if shared:
+                table = defaultdict(list)
+                for fact in buckets[index]:
+                    table[tuple(fact.values[i] for i, _ in shared)].append(fact)
+                joins[index] = tuple(term for _, term in shared), table
+            known.update(required[index])
     probes = 0
     found = {}
     chosen = {}
@@ -100,7 +122,11 @@ def query(
             found.setdefault(values, Witness(values, tuple(chosen[index] for index in range(len(atoms)))))
             return
         index = order[depth]
-        for fact in buckets[index]:
+        candidates = buckets[index]
+        if index in joins:
+            keys, table = joins[index]
+            candidates = table.get(tuple(bindings[key] for key in keys), ())
+        for fact in candidates:
             probes += 1
             if probes > max_probes:
                 raise QueryLimit("The relational query needs more search.")

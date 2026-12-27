@@ -32,7 +32,7 @@ Running code and designing physical things are skills she has, and are turned to
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -112,6 +112,7 @@ from core.cognition.settled_from_the_words import (
     CHANCED,
     PUT_RIGHT,
     PUT_TOGETHER,
+    LABELLED,
     RELATED_QUANTITIES,
     ROUTED,
     RULE_OF_EXAMPLES,
@@ -602,32 +603,28 @@ async def where_to_be_and_when(concern: Concern) -> Worked | None:
     return await _read_and_settled(PLANNED, concern)
 
 
-@a_way_she_can(ROUTED.producer, "finds and checks the fastest route from a supplied network of connections",
-               available=lambda concern: bool(ROUTED.parts(concern.what)), exact_input=True)
-async def find_fastest_route(concern: Concern) -> Worked | None:
-    return await _read_and_settled(ROUTED, concern)
+def _whole_way(reader: ReadsWords, description: str) -> Callable[[Concern], Awaitable[Worked | None]]:
+    @a_way_she_can(reader.producer, description, available=lambda concern: bool(reader.parts(concern.what)), exact_input=True)
+    async def solve(concern: Concern) -> Worked | None:
+        return await _read_and_settled(reader, concern)
+
+    return solve
 
 
-@a_way_she_can(RELATED_QUANTITIES.producer, "checks what exact linear or polynomial relations imply about a quantity",
-               available=lambda concern: bool(RELATED_QUANTITIES.parts(concern.what)), exact_input=True)
-async def solve_related_quantities(concern: Concern) -> Worked | None:
-    return await _read_and_settled(RELATED_QUANTITIES, concern)
+find_fastest_route = _whole_way(ROUTED, "finds and checks the fastest route from a supplied network of connections")
+infer_membership = _whole_way(LABELLED, "checks whether every fitting conjunction of relationships agrees on a new example")
+solve_related_quantities = _whole_way(RELATED_QUANTITIES, "checks what exact linear or polynomial relations imply about a quantity")
+what_a_table_told = _whole_way(TABLED, "reads a table and works out what is asked of its rows and columns from the cells")
 
 
-@a_way_she_can(TABLED.producer, "reads a table somebody writes out, and works out what is asked of its rows and columns from the cells",
-               available=lambda concern: bool(TABLED.parts(concern.what)), exact_input=True)
-async def what_a_table_told(concern: Concern) -> Worked | None:
-    return await _read_and_settled(TABLED, concern)
-
-
-for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
+for _reader in (RULE_OF_EXAMPLES, LABELLED, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
                 WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, GONE_OVER, GATHERED, HELD_LONGEST, PUT_RIGHT, MAPPED, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER, GOT_TO, KIN):
     _reads_words(_reader)
 
 
 @_exact_way("whole question reasoning", WholeQuestionProblem, "checking a complete stated problem",
-            "checks a stated alphabet, route, quantity relation, event order, dialogue contrast, sample count or availability",
+            "checks a complete question against stated facts, example labels, quantities, events, routes, dialogue or schedules",
             read_surface=read_whole_question)
 async def check_whole_question(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("whole question reasoning", WholeQuestionProblem, concern)

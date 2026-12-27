@@ -5,7 +5,7 @@ from random import Random
 
 import pytest
 
-from core.reasoning.relational_induction import PointedRelations, predict_fitting_queries
+from core.reasoning.relational_induction import PointedRelations, predict_fitting_queries, predict_shared_labels
 from core.reasoning.relational_query import Fact
 
 
@@ -88,6 +88,34 @@ def test_the_learned_pattern_reuses_the_existing_query_contract_on_fresh_entitie
     renamed = [{"relation": row["relation"], "values": [f"new {value}" for value in row["values"]]} for row in facts]
     replay = work_finite_relational_problem({"facts": renamed, **learned["positive_pattern"]})[-1]
     assert replay["solutions"] == [{"values": ["new mesa"], "rows": [0, 1]}]
+
+
+def test_reachable_product_preserves_full_predictions_in_shared_worlds():
+    rng = Random(4018)
+    possible = [("p", x) for x in "abcd"] + [("q", *pair) for pair in product("abcd", repeat=2)]
+    checked = 0
+    for _ in range(220):
+        facts = _example(("a",), *rng.sample(possible, rng.randint(2, 9))).facts
+        a, b, c, d = (PointedRelations(facts, (x,)) for x in "abcd")
+        full = predict_fitting_queries((a, b), (c,), d)
+        rooted = predict_shared_labels(facts, ("a", "b"), ("c",), "d")
+        if full.judgment != "bounded":
+            assert rooted.judgment == full.judgment
+            checked += 1
+    assert checked > 135
+
+
+def test_unrelated_facts_do_not_fill_the_search_budget_or_enter_the_pattern():
+    actors = ("a", "b", "c", "d", "target")
+    rows = [("visit", x, x + "-1") for x in (*actors, "other")]
+    rows += [("return", x + "-1", x) for x in actors]
+    rows += [("visit", f"else{i}", f"another{i}") for i in range(110)]
+    decision = predict_shared_labels(_example((), *rows).facts, actors[:-1], ("other",), actors[-1])
+    assert decision.judgment == "supported"
+    assert len(decision.basis.atoms) == 2
+    dense = _example((), *(("visit", x, str(i)) for x in actors for i in range(6)),
+                     *((f"private-{x}", x) for x in actors))
+    assert predict_shared_labels(dense.facts, actors[:-1], ("other",), actors[-1]).judgment == "bounded"
 
 
 def _oracle_product(examples):

@@ -131,13 +131,11 @@ def _covers(document: Any, tokens: set[int]) -> bool:
     return all(word.i in tokens or word.is_punct or word.is_space for word in document)
 
 
-def read_stated_relation_inventory(text: str) -> tuple[Fact, ...] | None:
-    """Compile a complete passage of grounded assertions and keep each source span."""
+def statement_spans(text: str) -> tuple[tuple[int, int], ...] | None:
+    """Split a complete passage, ignoring punctuation in quoted names."""
     if not 0 < len(text) <= 4096:
         return None
     masked = _QUOTE.sub(lambda match: "x" * len(match[0]), text)
-    if "?" in masked:
-        return None
     clauses = [part.span() for part in _CLAUSE.finditer(masked) if part[0].strip()]
     if not clauses or len(clauses) > 33:
         return None
@@ -146,6 +144,14 @@ def read_stated_relation_inventory(text: str) -> tuple[Fact, ...] | None:
     ends = [0, *(last for _, last in clauses)]
     starts = [*(first for first, _ in clauses), len(text)]
     if any(text[a:b].strip() for a, b in zip(ends, starts, strict=True)):
+        return None
+    return tuple(clauses)
+
+
+def read_stated_relation_inventory(text: str) -> tuple[Fact, ...] | None:
+    """Compile a complete passage of grounded assertions and keep each source span."""
+    clauses = statement_spans(text)
+    if not clauses or "?" in _QUOTE.sub("", text):
         return None
     facts = []
     for a, b in clauses:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import product
 from math import prod
@@ -93,9 +94,12 @@ def _covers_example(pattern: RelationalPattern, example: PointedRelations) -> bo
         return False
 
 
-def _compacted_product(examples: tuple[PointedRelations, ...]) -> RelationalPattern | None:
+def _compacted_product(
+    examples: tuple[PointedRelations, ...], *,
+    build: Callable[[tuple[PointedRelations, ...]], RelationalPattern | None] = _product_query,
+) -> RelationalPattern | None:
     try:
-        return _product_query(examples)
+        return build(examples)
     except QueryLimit:
         if len(examples) == 1:
             raise
@@ -103,13 +107,65 @@ def _compacted_product(examples: tuple[PointedRelations, ...]) -> RelationalPatt
     # Retaining A preserves the full conjunction of positive examples.
     kept: list[tuple[PointedRelations, RelationalPattern]] = []
     for example in sorted(examples, key=lambda item: len(item.facts)):
-        pattern = _product_query((example,))
+        pattern = build((example,))
         if pattern is None:
             return None
         if not any(_covers_example(existing, example) for _, existing in kept):
             kept = [(case, existing) for case, existing in kept if not _covers_example(pattern, case)]
             kept.append((example, pattern))
-    return _product_query(tuple(example for example, _ in kept))
+    return build(tuple(example for example, _ in kept))
+
+
+def _shared_product(examples: tuple[PointedRelations, ...]) -> RelationalPattern | None:
+    """Construct only the component reached from a distinguished product vertex.
+
+    Here every coordinate refers to the same inventory. An unconnected
+    conjunct that holds for one vertex holds for all, by keeping its witness
+    unchanged. Thus dropping it preserves classifications within this world.
+    Generate incident rows directly so that a large number of irrelevant
+    entities cannot fill the product budget before the first useful join.
+    """
+    incident = defaultdict(lambda: defaultdict(set))
+    for fact in examples[0].facts:
+        for i, value in enumerate(fact.values):
+            incident[value][fact.predicate, len(fact.values), i].add(fact.values)
+    focus = tuple(case.focus[0] for case in examples)
+    outputs = (Variable("v0"),)
+    variables = {focus: outputs[0]}
+    queue = deque([focus])
+    atoms = {}
+    while queue:
+        rows = [incident[value] for value in queue.popleft()]
+        for signature in sorted(set.intersection(*(set(row) for row in rows))):
+            if prod(len(row[signature]) for row in rows) > 128:
+                raise QueryLimit("The incident rows exceed the product bound.")
+            for joined in product(*(sorted(row[signature]) for row in rows)):
+                terms = []
+                for point in zip(*joined, strict=True):
+                    if point not in variables:
+                        variables[point] = Variable(f"v{len(variables)}")
+                        queue.append(point)
+                    terms.append(variables[point])
+                atoms[Atom(signature[0], tuple(terms))] = None
+                if len(atoms) > 128:
+                    raise QueryLimit("The reachable product exceeds the query bound.")
+    return RelationalPattern(tuple(atoms), outputs) if atoms else None
+
+
+def predict_shared_labels(
+    facts: tuple[Fact, ...], positives: tuple[str, ...], negatives: tuple[str, ...], target: str,
+) -> FittingQueries:
+    """Infer a unary label from observations about one shared inventory."""
+    if any(not 1 <= len(fact.values) <= 8 for fact in facts):
+        raise ValueError("Unsupported relation arity.")
+
+    def marked(value: str) -> PointedRelations:
+        return PointedRelations(facts, (value,))
+
+    def build(examples: tuple[PointedRelations, ...]) -> RelationalPattern | None:
+        return _compacted_product(examples, build=_shared_product)
+
+    return _classify(tuple(map(marked, positives)), tuple(map(marked, negatives)), marked(target), build)
 
 
 def predict_fitting_queries(
@@ -123,20 +179,27 @@ def predict_fitting_queries(
     the target, adding the target as a hypothetical positive distinguishes a
     forced exclusion from two concrete queries that disagree.
     """
+    return _classify(positives, negatives, target, _compacted_product)
+
+
+def _classify(
+    positives: tuple[PointedRelations, ...], negatives: tuple[PointedRelations, ...], target: PointedRelations,
+    build: Callable[[tuple[PointedRelations, ...]], RelationalPattern | None],
+) -> FittingQueries:
     examples = (*positives, *negatives, target)
     if (not 1 <= len(positives) <= 8 or not 1 <= len(negatives) <= 8
             or not 1 <= len(target.focus) <= 8
             or any(len(example.focus) != len(target.focus) or len(example.facts) > 128 for example in examples)):
         raise ValueError("The examples must have the same supported output shape and bounded inventories.")
     try:
-        basis = _compacted_product(positives)
+        basis = build(positives)
         if basis is None:
             return FittingQueries("inconsistent")
         if (conflict := _negative_match(basis, negatives)) is not None:
             return FittingQueries("inconsistent", basis, negative_index=conflict[0], witness=conflict[1])
         if (witness := basis.match(target)) is not None:
             return FittingQueries("supported", basis, witness=witness)
-        with_target = _compacted_product((*positives, target))
+        with_target = build((*positives, target))
         if with_target is None:
             return FittingQueries("excluded", basis)
         if (conflict := _negative_match(with_target, negatives)) is not None:

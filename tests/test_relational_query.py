@@ -11,6 +11,17 @@ from core.reasoning.relational_correspondence import exact_correspondences
 from core.reasoning.relational_query import Atom, Fact, QueryLimit, Variable, query, verifies_witness
 
 
+def test_pinned_chain_uses_indexed_overlap_and_keeps_original_fact_order():
+    a, b, c, d = map(Variable, "abcd")
+    edges = [Fact("link", (str(i), str(i + 1)), (i, i + 1)) for i in range(90)]
+    atoms = [Atom("link", args) for args in ((b, c), (c, d), (a, b))]
+    answer, = query(edges, atoms, (a, d), fixed={a: "70"}, max_probes=3)
+    assert answer.values == ("70", "73")
+    assert [row.source[0] for row in answer.facts] == [71, 72, 70]
+    assert verifies_witness(answer, edges, atoms, (a, d))
+    assert not query(edges, atoms, (a, d), fixed={a: "70", d: "72"})
+
+
 def test_join_is_invariant_under_relation_entity_and_variable_renaming():
     a, b, c = (Variable(name) for name in "abc")
     facts = (

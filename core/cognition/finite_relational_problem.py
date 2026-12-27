@@ -94,7 +94,7 @@ def _query(problem: FiniteRelationalProblem) -> tuple[list[Atom], tuple[Variable
     return atoms, tuple(Variable(name) for name in problem.answers), tuple(_terms(row) for row in problem.all_different or ())
 
 
-def _pattern_record(pattern: RelationalPattern) -> dict[str, Any]:
+def pattern_record(pattern: RelationalPattern) -> dict[str, Any]:
     return {
         "answers": [variable.name for variable in pattern.outputs],
         "constraints": [
@@ -115,9 +115,9 @@ def work_finite_relational_induction(given: Mapping[str, Any]) -> tuple[str, str
         "judgment": result.judgment,
     }
     if result.basis is not None:
-        evidence["positive_pattern"] = _pattern_record(result.basis)
+        evidence["positive_pattern"] = pattern_record(result.basis)
     if result.with_target is not None:
-        evidence["target_included_pattern"] = _pattern_record(result.with_target)
+        evidence["target_included_pattern"] = pattern_record(result.with_target)
     if result.witness is not None:
         source = "target" if result.negative_index is None else f"negative:{result.negative_index}"
         example = spec.target if result.negative_index is None else spec.negatives[result.negative_index]

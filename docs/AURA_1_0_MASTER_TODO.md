@@ -38,6 +38,25 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 category induction in a passage
+
+A reader now separates a repeated classification from the relationships
+in the same passage. It retains the sentence spans for the positive and
+negative examples and each observed relationship. It accepts a new case
+only when all fitting constant-free conjunctive rules agree. Two fitting
+rules that disagree are executable counterexamples. The predicate name
+supplies no facts and the inferred rule grants no permission.
+
+On a single inventory, any disconnected condition true for one subject
+is true for every subject. The solver follows only the product component
+reachable from the requested subject. It indexes shared variable positions
+to replay the match. The full product still applies to separate worlds.
+The [authored passages](../tests/test_stated_labels.py) and
+[generated graph comparisons](../tests/test_relational_induction.py)
+exercise complete clauses with explicit labels and finite inventories.
+They do not establish a score on the 410 questions or automatic discovery
+of an unrestricted concept.
+
 ### December 27 agreement on a requested result
 
 Several retained rules can predict the same value for one set of

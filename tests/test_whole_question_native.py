@@ -36,6 +36,9 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "When can Ari, Dev and Mina meet?", "shared availability", "From 11 a.m. to noon."),
     ('Nola restored “Red Room”. Lev painted “Red Room”. Lev painted “Lantern”. '
      'What did Nola restore and Lev paint?', "joining stated relationships", "Red Room"),
+    ('Mira painted “Kite”. Jon framed “Kite”. Leon painted “Wind”. Sora painted “Stone”. Lee framed “Stone”. '
+     'Mira is a vorlin. Leon is not a vorlin. Would Sora be a vorlin?',
+     "inducing a relation from examples", "includes Sora"),
 ])
 async def test_plain_chat_binds_and_delivers_one_replayed_answer(tmp_path, monkeypatch, wording, kind, answer):
     from core.ethics.conscience import Verdict
