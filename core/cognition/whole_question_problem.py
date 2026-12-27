@@ -18,6 +18,7 @@ class WholeQuestionProblem(BaseModel):
 def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """Rebind the original wording and rerun the one specialist that can settle it."""
     from core.cognition.dialogue_contrast import asked_about_dialogue_contrast
+    from core.cognition.stated_coordinates import asked_about_coordinates
     from core.cognition.stated_event_order import asked_of_event_order
     from core.cognition.stated_inequalities import asked_about_inequalities
     from core.cognition.stated_labels import asked_about_labels
@@ -36,6 +37,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("routes through stated connections", asked_for_route),
         ("exact quantity relations", asked_about_quantities),
         ("polynomial consequences", asked_about_polynomials),
+        ("planar coordinate relationships", asked_about_coordinates),
         ("exact linear bounds", asked_about_inequalities),
         ("event precedences", asked_of_event_order),
         ("attributed dialogue contrast", asked_about_dialogue_contrast),

@@ -29,6 +29,8 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
     (r"If $p+q=9$ and $pq=14$, what is $\frac{p^2+q^2}{pq}$?", "polynomial consequences", "53/14"),
     ("After the dog barked, the phone buzzed. Before the dog barked, the door opened. "
      "What happened first?", "event precedences", "the door opened"),
+    ("R is equidistant from (0,0) and (6,0). What is the x-coordinate of R?",
+     "planar coordinate relationships", "3"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
      'What supports a sarcastic reading of Sami’s reply?', "attributed dialogue contrast", "An ironic reading is plausible."),
     ("A drawer contains 7 copper pins and 3 silver pins. We draw two pins at random without replacement, "

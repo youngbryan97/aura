@@ -38,6 +38,20 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 coordinate constraints
+
+Planar questions now compile to simultaneous equations on Floor.
+The same equations can determine an endpoint from a midpoint, locate
+a sensor from offsets, or prove just one coordinate of a moving point.
+The reader requires a consistent placement and a polynomial identity
+for each requested value. Reflection and projection require a proved
+nonzero line length. Current limits include five points and rational
+placement witnesses.
+
+[Construction checks](../tests/test_stated_coordinates.py) compare
+generated examples with independent vector arithmetic. The questions
+were written for development.
+
 ### December 27 defined ratios
 
 For a quotient of polynomial expressions, the solver first checks that

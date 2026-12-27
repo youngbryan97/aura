@@ -291,10 +291,11 @@ def _of_examples_of_a_relation(request: str) -> ReadThrough | None:
 
 
 def _of_related_quantities(request: str) -> ReadThrough | None:
+    from core.cognition.stated_coordinates import asked_about_coordinates
     from core.cognition.stated_polynomials import asked_about_polynomials
     from core.cognition.stated_quantities import asked_about_quantities
 
-    return asked_about_quantities(request) or asked_about_polynomials(request)
+    return asked_about_coordinates(request) or asked_about_quantities(request) or asked_about_polynomials(request)
 
 
 def _of_what_got_where(request: str) -> ReadThrough | None:
