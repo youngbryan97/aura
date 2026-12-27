@@ -1,0 +1,287 @@
+"""What a number is said to be like: divisible by another, a power of one, between two, having so many of something."""
+from __future__ import annotations
+
+import functools
+import itertools
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any
+
+from core.cognition.naming_numbers import Descriptions
+from core.cognition.what_numbers_come_to import the_pick
+from core.cognition.words_of_numbers import (
+    BOUNDS,
+    PLACE,
+    TESTS,
+    Condition,
+    State,
+    Way,
+    Word,
+    compared,
+    counted,
+    divides,
+    end_of_two,
+    holds_where,
+    is_a_collection,
+    is_value,
+    kind_named,
+    member_of,
+    moved_to,
+    names_what_is_written,
+    operation_named,
+    verb_is,
+)
+from core.reasoning.numbers_described import OPERATIONS, digits_of
+from core.reasoning.numbers_that_fit import Things
+
+
+class Likenesses(Descriptions):
+    """What follows "is" in a sentence about a number."""
+
+    def _going_into(self, one: Any, at: int, state: State) -> Iterator[Way]:
+        """"divides both 84 and 126 evenly", "divides 60 without a remainder"."""
+        while self.word(at).tag == "RB" or self.word(at).low == "both":
+            at += 1
+        for others, then, now in self.listed(at, state):
+            if not is_value(one) or not all(map(is_value, others)):
+                continue
+            if self.word(then).tag == "RB":
+                then += 1
+            elif self.said(then, "without") or self.said(then, "with", "no"):
+                step = then + (1 if self.said(then, "without") else 2)
+                step += self.word(step).tag == "DT"
+                then = step + 1 if operation_named(self.word(step).lemma) == "remainder" else then
+            yield functools.reduce(lambda a, b: a + b, (divides(one, other) for other in others)), then, now
+
+    def _against(self, one: Any, word: Word, at: int, state: State) -> Iterator[Way]:
+        import sympy as sp
+
+        for other, then, now in self.value(at, state):
+            if not (is_value(other) and is_value(one)):
+                continue
+            if verb_is(word.lemma, "equal"):
+                yield Condition((sp.Eq(one, other, evaluate=False),)), then, now
+                continue
+            yield Condition((sp.Gt(one, other, evaluate=False),)), then, now
+            if self.said(then, "by"):
+                for gap, end, last in self.value(then + 1, now):
+                    if is_value(gap):
+                        yield Condition((sp.Eq(one - other, gap, evaluate=False),)), end, last
+
+    def _leaving(self, one: Any, at: int, state: State) -> Iterator[Way]:
+        """"leaves a remainder of 3 when divided by 5"."""
+        at = at + 1 if self.word(at).tag == "DT" else at
+        if operation_named(self.word(at).lemma) != "remainder":
+            return
+        step = at + 2 if self.said(at + 1, "of") else at + 1
+        for left, then, now in self.term(step, state):
+            if is_value(left) and self.said(then, "when") and verb_is(self.word(then + 1).lemma, "divide") and self.said(then + 2, "by"):
+                for by, end, last in self.listed(then + 3, now):
+                    if all(map(is_value, by)):
+                        conds = [holds_where(one, lambda number, each=each, left=left: number.is_integer and OPERATIONS["remainder"](number, each) == left) for each in by]
+                        yield functools.reduce(lambda a, b: a + b, conds), end, last
+
+    def satisfied(self, at: int, state: State) -> Iterator[Way]:
+        """An equation, an inequality or several that hold."""
+        while (word := self.word(at)).tag in ("DT", "CD", "PDT") or self.said(at, ":") or self.said(at, "of") or self._says_nothing(word) and word.tag == "JJ" \
+                or word.tag in ("NN", "NNS", "VBG") and (names_what_is_written(word.lemma) or word.low == "following" or self.word(at + 1).tag == "MATH") or is_a_collection(word.lemma) and word.tag == "NN":
+            at += 1
+        cond = self._whole_cond(at, state)
+        if cond is None:
+            return
+        at += 1
+        yield cond, at, state
+        while True:
+            step = at + (1 if self.word(at).low in (",", "and", ";") else 0)
+            step += 1 if step > at and self.said(step, "and") else 0
+            other = self._whole_cond(step, state)
+            if other is None:
+                return
+            cond, at = cond + other, step + 1
+            yield cond, at, state
+
+    def complement(self, one: Any, at: int, state: State, *, after_noun: bool = False) -> Iterator[Way]:  # noqa: PLR0912
+        """What something is said to be."""
+        import sympy as sp
+
+        from core.language.quantity_relations import RELATIONS
+
+        if not is_value(one):
+            if isinstance(one, tuple) and one and all(map(is_value, one)) and not after_noun:
+                word = self.word(at)
+                if (word.low in BOUNDS or word.low in TESTS) and self.word(at + 1).tag not in ("NN", "NNS"):
+                    yield functools.reduce(lambda a, b: a + b, (self._adjective_of(each, word.low) for each in one)), at + 1, state
+                yield from self._each_is(one, at, state)
+            return
+        word = self.word(at)
+        if word.low == "between" or word.low == "from":
+            step = at + 1
+            joins = "and" if word.low == "between" else "to"
+            for low, then, now in self.term(step, state):
+                if self.said(then, joins) and is_value(low):
+                    for high, end, last in self.term(then + 1, now):
+                        if is_value(high):
+                            inside = self.said(end, ",", "inclusive") or self.said(end, "inclusive")
+                            closed = inside or word.low == "from"
+                            relation = sp.Ge if closed else sp.Gt
+                            cond = Condition((relation(one, low, evaluate=False), (sp.Le if closed else sp.Lt)(one, high, evaluate=False)))
+                            yield cond, end + (2 if self.said(end, ",", "inclusive") else 1 if inside else 0), last
+            return
+        relations = {"==": sp.Eq, "<": sp.Lt, "<=": sp.Le, ">": sp.Gt, ">=": sp.Ge}
+        for said, (sign, _) in RELATIONS.items():
+            words = said.split()
+            if not self.said(at, *words) or after_noun and sign == "==" and words[0] == "exactly":
+                continue
+            step = at + len(words)
+            if self.said(step, "or", "equal", "to"):
+                step += 3
+                sign = sign if sign.endswith("=") else sign + "="
+            for other, then, now in self.value(step, state):
+                if is_value(other):
+                    yield Condition((relations[sign](one, other, evaluate=False),)), then, now
+        if self.said(at + 1, "than") and (end := end_of_two(word.low)) and word.low not in ("more", "less", "greater", "fewer"):
+            # "Bigger than 50"
+            for other, then, now in self.value(at + 2, state):
+                if is_value(other):
+                    yield Condition((relations[">" if end > 0 else "<"](one, other, evaluate=False),)), then, now
+        if word.low == "congruent" and self.said(at + 1, "to"):
+            for left, then, now in self.term(at + 2, state):
+                step = then + 1 if self.said(then, "(") else then
+                if self.word(step).low in ("mod", "modulo") and is_value(left):
+                    for by, end, last in self.term(step + 1, now):
+                        if is_value(by) and (step == then or self.said(end, ")")):
+                            yield divides(by, one - left), end + (step > then), last
+        if word.low == "divisible" and self.said(at + 1, "by"):
+            step = at + 2
+            step += 1 if self.word(step).low in ("both", "either") else 0
+            for by, then, now in self.listed(step, state):
+                if all(map(is_value, by)):
+                    yield functools.reduce(lambda a, b: a + b, (divides(each, one) for each in by)), then, now
+            return
+        if after_noun:
+            return
+        if word.low in BOUNDS or word.low in TESTS:
+            if self.word(at + 1).tag not in ("NN", "NNS"):
+                yield self._adjective_of(one, word.low), at + 1, state
+        for other, then, now in self.value(at, state):
+            if isinstance(other, Things) and other.goes_into is not None and one.free_symbols and not one.is_Symbol:
+                yield divides(one, other.goes_into), then, now
+            elif isinstance(other, Things) and one.is_Symbol and not one.name.startswith(PLACE) and other.listed is None and one not in now.things and other.many in (None, 1):
+                yield Condition(), then, replace(now, things={**now.things, one: replace(other, letter=one, many=None, tests=tuple(moved_to(test, other.letter, one) for test in other.tests))})
+            elif isinstance(other, Things):
+                yield member_of(one, other), then, now
+            elif isinstance(other, tuple) and other[:1] == ("pick",):
+                yield Condition((sp.Eq(one, the_pick(other, now), evaluate=False),)), then, now
+            elif is_value(other):
+                yield Condition((sp.Eq(one, other, evaluate=False),)), then, now
+
+    def _each_is(self, letters: tuple[Any, ...], at: int, state: State) -> Iterator[Way]:
+        """"a and b are positive integers whose sum is 9": what each of several letters is."""
+        import sympy as sp
+
+        for other, then, now in self.value(at, state):
+            if isinstance(other, Things) and all(one.is_Symbol for one in letters) and other.many in (None, len(letters)):
+                if other.in_a_row:
+                    now = replace(now, relations=(*now.relations, *(sp.Eq(b, a + other.stride, evaluate=False) for a, b in itertools.pairwise(letters))))
+                mine = {one: replace(other, letter=one, many=None, in_a_row=False, tests=tuple(moved_to(test, other.letter, one) for test in other.tests)) for one in letters}
+                now = replace(now, things={**now.things, **mine}, spoken=(*now.spoken, ("number", letters), ("integer", letters)))
+                yield Condition(), then, now
+                yield from self.said_after(letters, then, now)
+            elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
+                yield Condition(tuple(sp.Eq(a, b, evaluate=False) for a, b in zip(letters, other, strict=True))), then + (1 if self.said(then, "respectively") else 0), now
+
+    @staticmethod
+    def _adjective_of(one: Any, word: str) -> Condition:
+        import sympy as sp
+
+        if word in BOUNDS and word != "natural":
+            sign = {"positive": sp.Gt, "negative": sp.Lt, "nonnegative": sp.Ge, "nonpositive": sp.Le}[word]
+            return Condition((sign(one, 0, evaluate=False),))
+        if word == "natural":
+            return holds_where(one, lambda each: bool(each.is_Integer and each > 0))
+        return holds_where(one, TESTS[word])
+
+    def _having(self, one: Any, at: int, state: State) -> Iterator[Way]:
+        """"has exactly three positive divisors", "with a units digit of 3"."""
+        import sympy as sp
+
+        if not is_value(one):
+            return
+        sign, step = "==", at
+        for said, (each, _) in (("exactly", ("==", "")), ("at least", (">=", "")), ("at most", ("<=", "")), ("more than", (">", "")), ("fewer than", ("<", ""))):
+            if self.said(at, *said.split()):
+                sign, step = each, at + len(said.split())
+        # A property with its value: "a units digit of 3".
+        name = self.word(step)
+        if name.tag == "DT":
+            for high in range(step + 2, min(step + 5, len(self.words)) + 1):
+                for value, _, _ in self._headed(self.words[step + 1:high], high, state, (one,), True, None):
+                    after = high + 1 if self.said(high, "of") else high
+                    for other, then, now in self.term(after, state):
+                        if is_value(value) and is_value(other):
+                            yield Condition((sp.Eq(value, other, evaluate=False),)), then, now
+        many, then = self.number(step)
+        parity = None
+        if many is None and name.tag == "DT" and self.word(step + 1).low in ("even", "odd") and self.said(step + 2, "number", "of"):
+            parity, then = self.word(step + 1).low, step + 4
+        if many is None and parity is None:
+            return
+        for high in range(then + 1, min(then + 6, len(self.words)) + 1):
+            head = self.words[high - 1]
+            if head.tag not in ("NN", "NNS"):
+                continue
+            for things, _, now in self._headed(self.words[then:high], high, state, (one,), False, None):
+                if isinstance(things, tuple) and things[:1] == ("digits",):
+                    count = holds_where(one, lambda each, many=many, sign=sign: compared(len(digits_of(each)), sign, many))
+                elif isinstance(things, Things):
+                    if parity:
+                        count = counted(one, things, lambda size, parity=parity: size % 2 == (parity == "odd"))
+                    else:
+                        count = counted(one, things, lambda size, many=many, sign=sign: compared(size, sign, many))
+                else:
+                    continue
+                yield count, high, now
+
+    def clauses(self, at: int, state: State) -> Iterator[Way]:
+        """One thing said to hold, and what is joined to it."""
+        for cond, then, now in self.clause(at, state):
+            yield cond, then, now
+            if self.said(then, "for") or self.said(then, ",", "for"):
+                yield from ((cond, end, last) for _, end, last in self.said_after(None, then, now) if end < len(self.words) or True)
+            step = then + (1 if self.word(then).low in (",", ";") else 0)
+            step += 1 if self.word(step).low in ("and", "but") else 0
+            step += 1 if step > then and self.word(step).low in ("if", "that", "where") else 0
+            if step > then:
+                for other, end, last in self.clauses(step, now):
+                    yield cond + other, end, last
+
+    def _has_so_many_solutions(self, at: int, state: State) -> Iterator[Way]:
+        """"The equation x^2 + kx + 9 = 0 has exactly one real solution": what that makes of its other letters, where it is of the second degree."""
+        import sympy as sp
+
+        while self.word(at).tag in ("DT", "JJ") or names_what_is_written(self.word(at).lemma) and self.word(at).tag == "NN":
+            at += 1
+        found = self.math(at, state)
+        if len(found) != 1 or not isinstance(found[0], sp.Eq) or self.word(at + 1).lemma != "have":
+            return
+        step = at + 2 + (self.word(at + 2).low in ("exactly", "only"))
+        many, then = (0, step + 1) if self.word(step).low == "no" else self.number(step)
+        real = False
+        while self.word(then).tag == "JJ":
+            if self.word(then).low not in ("real", "distinct", "different"):
+                return
+            real = real or self.word(then).low == "real"
+            then += 1
+        if many not in (0, 1, 2) or kind_named(self.word(then).lemma) != "solution" or not real and many != 1:
+            return
+        letters = found[0].free_symbols
+        letter = next((one for one in letters if str(one) == "x"), None)
+        then += 1
+        if self.word(then).low in ("in", "for") and len(named := self.math(then + 1, state)) == 1 and named[0] in letters:
+            letter, then = named[0], then + 2
+        if letter is None or len(letters) < 2 or not (gap := found[0].lhs - found[0].rhs).is_polynomial(letter) or sp.degree(gap, letter) != 2:
+            return
+        tells = sp.discriminant(gap, letter)
+        first = sp.Poly(gap, letter).LC()
+        told = (sp.Eq(tells, 0) if many == 1 else tells > 0 if many == 2 else tells < 0,)
+        yield Condition(told if first.is_number else (*told, sp.Ne(first, 0))), then, state

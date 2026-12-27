@@ -17,7 +17,9 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from core.cognition.naming_numbers import Descriptions
+from core.cognition.figures_told import in_these_units, is_a_unit, measure_of_being
+from core.cognition.numbers_in_a_row import form_a_row
+from core.cognition.what_a_number_is_like import Likenesses
 from core.cognition.what_numbers_come_to import answer_of, the_pick
 from core.cognition.words_of_numbers import (
     Condition,
@@ -50,7 +52,7 @@ __all__ = ["Word", "asked_in_numbers", "come_to", "words_of"]
 _WAYS = 400
 
 
-class _Sayings(Descriptions):
+class _Sayings(Likenesses):
     """What a clause says of a number or of several."""
 
     # ---- what is said to hold
@@ -95,6 +97,8 @@ class _Sayings(Descriptions):
             ways = self._going_into(one, at + 1, state)
         elif word.lemma == "leave":
             ways = self._leaving(one, at + 1, state)
+        elif word.lemma in ("form", "make") and isinstance(one, tuple) and len(one) > 2 and all(map(is_value, one)):
+            ways = ((form_a_row(one, row[0]), then, now) for row, then, now in self.the_row(at + 1, replace(state, row=None)))
         for cond, then, now in ways:
             yield cond, then, now
             if self.said(then, "and") or self.said(then, ",", "and") or self.said(then, "but"):
@@ -264,6 +268,12 @@ class _Reader(_Sayings):
         if self.said(at, "how", "many"):
             yield from self._how_many(at + 2, state)
             return
+        if word.low == "how" and self.word(at + 2).lemma == "be" and (measure := measure_of_being(self.word(at + 1).low)):
+            # "How long is one side?" asks for the length of it.
+            asks = [Word(low, low, tag) for low, tag in (("the", "DT"), (measure, "NN"), ("of", "IN"))]
+            turned = _Reader([*self.words[:at], *asks, *self.words[at + 3:]], self.functions)
+            yield from ((("value", one), then, now) for one, then, now in turned.value(at, state))
+            return
         if word.low == "what" and self.word(at + 1).lemma in ("do", "will", "would") and self.word(at + 2).tag == "PRP" and any(verb_is(self.word(at + 3).lemma, one) for one in ("get", "have", "obtain")) and self.word(at + 4).low in ("when", "if"):
             # "What do you get when you multiply 6 by 7?"
             for one, then, now in self.worked(at + 5, state):
@@ -398,7 +408,9 @@ class _Reader(_Sayings):
         others = {one.low for one in words if one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN", "CC", "IN", "MATH", "CD", "RB")}
         if others:
             return
-        if "mixed" in nouns:
+        if words and all(is_a_unit(one.lemma) or one.low in ("square", "cubic", "simplest", "terms") for one in words if one.tag in ("NN", "NNS", "JJ")) and any(is_a_unit(one.lemma) for one in words):
+            yield ("plain", None), end, functools.reduce(in_these_units, (one.lemma for one in words if is_a_unit(one.lemma) and one.lemma != "degree"), state)
+        elif "mixed" in nouns:
             yield ("mixed", None), end, state
         elif "decimal" in nouns and not nouns - {"decimal", "number", "form", "expansion"}:
             yield ("decimal", None), end, state
@@ -430,9 +442,7 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
         for state in states:
             try:
                 found += itertools.islice(_Reader(words, functions).sentence(state), _WAYS)
-            except AttributeError:
-                return None  # it needs a part of the reader that comes with a later change
-            except (NoOneValueError, TypeError, RecursionError):
+            except (NoOneValueError, TypeError, AttributeError, RecursionError):
                 continue
         states = found[:_WAYS]
         if not states:

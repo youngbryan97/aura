@@ -1,0 +1,126 @@
+"""The chance of what a coin or a die shows: "You flip a fair coin three times. What is the probability of getting heads every time?".
+
+What is thrown has faces that are all as likely, so each throw is a draw of one face that is put back. How many faces there are is told, or is
+what such a thing has. What numbers a die is hoped to show is read as any other description of numbers is."""
+from __future__ import annotations
+
+import functools
+import itertools
+import re
+from collections.abc import Sequence
+from fractions import Fraction
+from typing import Any
+
+from core.reasoning.counting_samples import probability_of_sample
+
+__all__ = ["chance_of_a_throw", "faces_that_fit"]
+
+_TIMES = {"once": 1, "twice": 2, "thrice": 3}
+
+
+def _number(word: Any) -> int | None:
+    from core.utils.english_cardinals import read_spoken_integer
+
+    return int(word.text) if word.text.isdigit() else _TIMES.get(word.lower_) or read_spoken_integer(word.lower_)
+
+
+@functools.lru_cache(maxsize=256)
+def faces_that_fit(said: str, faces: int) -> int | None:
+    """How many of the numbers from 1 to ``faces`` are what ``said`` says: "a number greater than 4", "an even number", "a multiple of 3"."""
+    from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
+
+    said = " ".join(said.split()).strip(" .?,")
+    if (one := re.fullmatch(r"(?:an? |the (?:number|face) )?(\d+)", said)) is not None:
+        return int(1 <= int(one[1]) <= faces)
+    for asked in (f"How many whole numbers from 1 to {faces} are {re.sub(r'^(?:an?|any) (?:whole )?number (?:that is )?', '', said)}?",
+                  f"How many {re.sub(r'^(?:an?|any) ', '', said)}s are there from 1 to {faces}?"):
+        read = asked_in_numbers(words_of(asked), asked)
+        came = come_to(read) if read is not None else None
+        if came is not None and came[0].isdigit():
+            return int(came[0])
+    return None
+
+
+def chance_of_a_throw(told: Sequence[Any], hope: Sequence[Any]) -> tuple[Fraction, int, int] | None:
+    """The chance, how many throws it is of, and how many faces there are. ``hope`` are the words after what asks for the chance."""
+    from core.language.what_a_word_names import one_of_them
+
+    everything = [*told, *hope]
+    thing = next((one for one in everything if one.pos_ in ("NOUN", "PROPN") and (one_of_them(one.lower_) or one.lemma_.lower()) in ("coin", "die", "dice")), None)
+    if thing is None or any(one.lower_ in ("biased", "unfair", "loaded", "weighted", "given", "if", "until", "unless", "then", "first", "second", "third", "last") and not (one.lower_ == "if" and one.i < thing.i) for one in everything):
+        return None
+    coin = thing.lemma_.lower() == "coin"
+    of_it = [one for one in thing.children if one.i < thing.i]
+    faces = 2 if coin else next((many for one in everything for part in [one.lower_.split("-")[0]] if "side" in one.lower_ or one.i + 2 < len(one.doc) and one.doc[one.i + 2].lower_.startswith("side")
+                                 if (many := _spoken(part)) is not None), 6)
+    many = next((number for one in of_it if one.dep_ == "nummod" and (number := _number(one)) is not None), 1)
+    times = [number for one in everything if one.lower_ in _TIMES for number in [_TIMES[one.lower_]]]
+    times += [number for one in told if one.lemma_.lower() == "time" and one.pos_ == "NOUN" for each in one.children if (number := _number(each)) is not None]
+    throws = many * (times[0] if len(times) == 1 else 1)
+    if len(times) > 1 or not 1 <= throws <= 60:
+        return None
+    chance = _of_coins(hope, throws) if coin else _of_dice(hope, throws, faces)
+    return None if chance is None else (chance, throws, faces)
+
+
+def _spoken(said: str) -> int | None:
+    from core.utils.english_cardinals import read_spoken_integer
+
+    return int(said) if said.isdigit() else read_spoken_integer(said)
+
+
+def _of_coins(hope: Sequence[Any], throws: int) -> Fraction | None:
+    lows = [one.lower_ for one in hope]
+    sides = [one for one in lows if one.rstrip("s") in ("head", "tail")]
+    if "same" in lows:
+        return Fraction(2, 2 ** throws)
+    if len(sides) != 1 or any(one.pos_ in ("NOUN", "PROPN", "ADJ") and one.lower_ not in (*sides, "time", "times", "flip", "flips", "toss", "tosses", "coin", "coins", "least", "most", "more", "fewer", "less", "all", "both", "every", "exactly")
+                              for one in hope):
+        return None
+    if (bounds := _so_many(hope, throws)) is None:
+        return None
+    return Fraction(probability_of_sample((1, 1), (bounds, (0, throws)), throws, replacement=True)[0])
+
+
+def _so_many(hope: Sequence[Any], throws: int) -> tuple[int, int] | None:
+    """How many of the throws are to come out so: "every time", "at least one", "exactly two", "no"."""
+    lows = [one.lower_ for one in hope]
+    if {"no", "neither", "none", "not", "never"} & set(lows):
+        return 0, 0
+    many = next((number for one in hope if one.lower_ not in _TIMES and one.i and not one.nbor(-1).lower_ == "every" and (number := _number(one)) is not None), None)
+    if {"every", "all", "both", "each"} & set(lows) and many is None:
+        return throws, throws
+    if many is None:
+        return (1, 1) if throws == 1 else None
+    text = " ".join(lows)
+    if re.search(r"\bat least\b", text):
+        return many, throws
+    if re.search(r"\bat most\b", text):
+        return 0, many
+    if re.search(r"\bmore than\b", text):
+        return many + 1, throws
+    if re.search(r"\b(?:fewer|less) than\b", text):
+        return 0, many - 1
+    return many, many
+
+
+def _of_dice(hope: Sequence[Any], throws: int, faces: int) -> Fraction | None:
+    lows = [one.lower_ for one in hope]
+    if {"sum", "total"} & set(lows) or "add" in {one.lemma_.lower() for one in hope}:
+        if faces ** throws > 50_000:
+            return None
+        at = max(at for at, one in enumerate(hope) if one.lower_ in ("sum", "total") or one.lemma_.lower() == "add")
+        wanted = [one for one in hope[at + 1:] if one.pos_ in ("NUM", "ADJ") or one.lower_ in ("than", "least", "most")]
+        number = next((many for one in wanted if (many := _number(one)) is not None), None)
+        if number is None or any(one.pos_ in ("NOUN", "PROPN") and one.lemma_.lower() not in ("sum", "total", "die", "dice", "number", "roll", "two") for one in hope):
+            return None
+        sums = [sum(each) for each in itertools.product(range(1, faces + 1), repeat=throws)]
+        tail = " ".join(lows[at:])
+        fits = (lambda one: one >= number) if re.search(r"\bat least\b", tail) else (lambda one: one <= number) if re.search(r"\bat most\b", tail) else \
+            (lambda one: one > number) if re.search(r"\b(?:more|greater|higher) than\b", tail) else (lambda one: one < number) if re.search(r"\b(?:fewer|less|lower) than\b", tail) else (lambda one: one == number)
+        return Fraction(sum(map(fits, sums)), len(sums))
+    if throws != 1:
+        return None
+    begins = next((at for at, one in enumerate(hope) if one.lower_ in ("getting", "rolling", "throwing", "shows", "show", "is", "get", "roll", "obtaining")), None)
+    many = faces_that_fit(" ".join(one.text for one in hope[(begins if begins is not None else -1) + 1:]), faces)
+    return None if many is None else Fraction(many, faces)

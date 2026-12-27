@@ -263,9 +263,10 @@ def _of_event_order(request: str) -> ReadThrough | None:
 
 
 def _of_a_draw(request: str) -> ReadThrough | None:
+    from core.cognition.drawn_at_random import asked_of_a_draw
     from core.cognition.stated_samples import asked_about_sample
 
-    return asked_about_sample(request)
+    return asked_about_sample(request) or asked_of_a_draw(request)
 
 
 def _of_words(request: str) -> ReadThrough | None:
