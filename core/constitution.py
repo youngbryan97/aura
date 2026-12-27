@@ -16,10 +16,19 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from core.belief_authority import (
+    BELIEF_MIN_SOURCES_FOR_TRUST as BELIEF_MIN_SOURCES_FOR_TRUST,
+)
+from core.belief_authority import (
+    BELIEF_UNCORROBORATED_CEILING as BELIEF_UNCORROBORATED_CEILING,
+)
+from core.belief_authority import BeliefAuthority
+from core.belief_authority import BeliefMutationRecord as BeliefMutationRecord
 from core.container import ServiceContainer
 from core.memory.retention_policy import working_history_retention_policy
 from core.runtime.errors import record_degradation
 from core.runtime.service_access import resolve_orchestrator
+from core.runtime.state_ownership import state_root
 from core.security.structural_redaction import (
     redact_mapping,
     redact_structure,
@@ -95,33 +104,6 @@ class ToolExecutionHandle:
     signed_capability: dict[str, Any] | None = None
 
 
-#: How many DISTINCT evidence references a belief needs before repetition
-#: can carry it to "trusted". One source repeating itself is one source.
-BELIEF_MIN_SOURCES_FOR_TRUST = 2
-
-#: Ceiling for a belief with no independent corroboration. Deliberately
-#: below the 0.75 trusted threshold: an uncorroborated claim may become
-#: "active" — worth acting on provisionally — but never trusted.
-BELIEF_UNCORROBORATED_CEILING = 0.70
-
-
-@dataclass
-class BeliefMutationRecord:
-    namespace: str
-    key: str
-    value: Any
-    reason: str
-    allowed: bool = True
-    status: str = "tentative"
-    confidence: float = 0.35
-    evidence: list[str] = field(default_factory=list)
-    contradictions: list[str] = field(default_factory=list)
-    recorded_at: float = field(default_factory=lambda: time.time())
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
 def unpack_governance_result(result: Any) -> tuple[bool, str, Any | None]:
     """Support legacy 2-tuples and new 3-tuples from governance APIs."""
     if isinstance(result, tuple):
@@ -147,213 +129,6 @@ def _tool_result_is_deferred(result: Any) -> bool:
 _BOOTSTRAP_LENIENCY_WINDOW_S = 180.0
 
 
-class BeliefAuthority:
-    """Single epistemic entry point for durable belief writes."""
-
-    def __init__(self) -> None:
-        self._history: deque[BeliefMutationRecord] = deque(maxlen=300)
-        self._beliefs: dict[str, BeliefMutationRecord] = {}
-
-    def review_update(
-        self,
-        namespace: str,
-        key: str,
-        value: Any,
-        note: str | None = None,
-        evidence: list[str] | None = None,
-    ) -> BeliefMutationRecord:
-        normalized_key = str(key or "").strip().lower().replace(" ", "_")
-        normalized_value = value
-        reason = "accepted"
-        evidence_refs = list(evidence or [])
-        if note:
-            evidence_refs.append(str(note))
-        status = "tentative"
-        confidence = 0.35
-        contradictions: list[str] = []
-
-        try:
-            state_authority = ServiceContainer.get("state_authority", default=None)
-        # not a failure: no service here, so the caller falls back to its own default.
-        except (ImportError, AttributeError, RuntimeError):
-            state_authority = None
-
-        if state_authority is not None and normalized_key:
-            try:
-                from core.state.state_authority import TruthTier
-
-                authoritative, tier = state_authority.get_truth(
-                    normalized_key, max_tier=TruthTier.HARD_FACT
-                )
-                if authoritative is not None and getattr(tier, "name", "") in {"IMMUTABLE", "HARD_FACT"}:
-                    normalized_value = authoritative
-                    reason = f"resolved_by_state_authority:{tier.name.lower()}"
-                    status = "trusted"
-                    confidence = 0.98
-            except (RuntimeError, AttributeError, TypeError) as exc:
-                record_degradation('constitution', exc)
-                logger.debug("BeliefAuthority state-authority lookup skipped: %s", exc)
-
-        belief_id = f"{namespace}:{normalized_key or key}"
-        existing = self._beliefs.get(belief_id)
-        if existing is not None:
-            if existing.value == normalized_value:
-                # CP126 (critical): "Repeated unverified claims self-promote
-                # to trusted belief. Matching an existing value increments
-                # confidence by a fixed amount until trusted status, without
-                # requiring independent evidence, source diversity, or a
-                # verifier receipt."
-                #
-                # Four repetitions of the same unsupported assertion walked
-                # 0.35 -> 0.47 -> 0.59 -> 0.71 -> 0.83 and crossed the 0.75
-                # trusted line. Saying a thing again is not evidence for it,
-                # and a belief system in which it is will believe whatever it
-                # is told most often.
-                #
-                # Two changes. Reinforcement now requires evidence this
-                # belief has not already been credited with — repeating a
-                # claim with the same citation, or none, holds confidence
-                # where it is. And repetition alone cannot reach "trusted":
-                # that requires either the state authority (handled above, at
-                # 0.98) or independent corroboration, so an unsupported
-                # belief tops out at "active" no matter how often it recurs.
-                prior_evidence = set(existing.evidence or [])
-                fresh_evidence = [ref for ref in evidence_refs if ref not in prior_evidence]
-                distinct_sources = len(prior_evidence | set(evidence_refs))
-                contradictions = list(existing.contradictions or [])
-
-                if fresh_evidence:
-                    confidence = min(0.98, float(existing.confidence or 0.35) + 0.12)
-                    reason = f"{reason}|reinforced_by_new_evidence"
-                else:
-                    confidence = float(existing.confidence or 0.35)
-                    reason = f"{reason}|repeated_without_new_evidence"
-
-                if distinct_sources >= BELIEF_MIN_SOURCES_FOR_TRUST and confidence >= 0.75:
-                    status = "trusted"
-                else:
-                    # Hold below the trusted line so repetition cannot cross
-                    # it on its own.
-                    confidence = min(confidence, BELIEF_UNCORROBORATED_CEILING)
-                    status = "active"
-                evidence_refs = list(prior_evidence | set(evidence_refs))
-            else:
-                contradictions = list(existing.contradictions or [])
-                contradictions.append(str(normalized_value)[:180])
-                if float(existing.confidence or 0.35) >= 0.75:
-                    normalized_value = existing.value
-                    confidence = float(existing.confidence or 0.8)
-                    status = "trusted"
-                    reason = "contradicted_trusted_belief"
-                else:
-                    confidence = max(0.3, float(existing.confidence or 0.35) - 0.05)
-                    status = "contested"
-                    reason = "contested_update"
-
-        record = BeliefMutationRecord(
-            namespace=str(namespace or "unknown"),
-            key=normalized_key or str(key),
-            value=normalized_value,
-            reason=reason,
-            status=status,
-            confidence=round(confidence, 4),
-            evidence=evidence_refs[:10],
-            contradictions=contradictions[:10],
-            allowed=reason != "contradicted_trusted_belief",
-        )
-        self._beliefs[belief_id] = record
-        self._history.append(record)
-        return record
-
-    # A contest that nothing re-asserts must not gate autonomy forever —
-    # observed live: contested count only ever grew (1→2) and every
-    # autonomous write deferred for the whole session because no
-    # resolution API existed at all.
-    CONTEST_FRESHNESS_S = 6 * 3600.0
-
-    def reconcile(
-        self,
-        belief_id: str,
-        *,
-        resolution: str = "affirmed",
-        evidence: str = "",
-    ) -> bool:
-        """Resolve a contested belief (research completed / adjudicated).
-
-        resolution ∈ {affirmed, retired}: affirmed restores active status
-        with the new evidence attached; retired removes the claim.
-        """
-        record = self._beliefs.get(belief_id)
-        if record is None or record.status != "contested":
-            return False
-        if resolution == "retired":
-            del self._beliefs[belief_id]
-        else:
-            record.status = "active"
-            record.reason = "reconciled"
-            if evidence:
-                record.evidence = (record.evidence + [str(evidence)[:200]])[:10]
-            record.recorded_at = time.time()
-        return True
-
-    def contested_records(self, *, fresh_only: bool = False) -> list[dict[str, Any]]:
-        now = time.time()
-        out = []
-        for belief_id, record in self._beliefs.items():
-            if record.status != "contested":
-                continue
-            age = now - float(record.recorded_at or now)
-            if fresh_only and age > self.CONTEST_FRESHNESS_S:
-                continue
-            entry = record.to_dict()
-            entry["belief_id"] = belief_id
-            entry["age_s"] = round(age, 1)
-            out.append(entry)
-        return out
-
-    def fresh_contested_count(self) -> int:
-        """Contested records young enough to gate autonomy (age-out applies)."""
-        return len(self.contested_records(fresh_only=True))
-
-    def recent(self, limit: int = 25) -> list[dict[str, Any]]:
-        items = list(self._history)[-limit:]
-        return [item.to_dict() for item in items]
-
-    def summary(self) -> dict[str, Any]:
-        records = list(self._beliefs.values())
-        contested = [record for record in records if record.status == "contested"]
-        now = time.time()
-        fresh_contested = [
-            record for record in contested
-            if (now - float(record.recorded_at or now)) <= self.CONTEST_FRESHNESS_S
-        ]
-        trusted = [record for record in records if record.status == "trusted"]
-        active = [record for record in records if record.status in {"active", "trusted"}]
-        coherence = 1.0
-        if records:
-            coherence = max(0.0, min(1.0, 1.0 - (len(contested) / max(1, len(records)))))
-        return {
-            "total": len(records),
-            "trusted": len(trusted),
-            "active": len(active),
-            "contested": len(contested),
-            "fresh_contested": len(fresh_contested),
-            # WHICH beliefs are contested, not just how many. A count can only
-            # gate globally: two contested claims about anything blocked every
-            # autonomous knowledge write about everything for a whole live hour
-            # (2026-07-25: 71 blocked writes at contested=2). Relevance needs
-            # the keys.
-            "fresh_contested_keys": sorted(
-                {
-                    f"{record.namespace}:{record.key}"
-                    for record in fresh_contested
-                    if record.key
-                }
-            )[:32],
-            "coherence_score": round(coherence, 4),
-        }
-
-
 class ConstitutionalCore:
     """Narrow-waist constitutional governor over Aura's existing primitives."""
 
@@ -363,7 +138,7 @@ class ConstitutionalCore:
         # acceptable while the runtime comes up and never after.
         self._constitution_started_at = time.time()
         self._bootstrap_window_expired_reported = False
-        self.belief_authority = BeliefAuthority()
+        self.belief_authority = BeliefAuthority(kept_at=state_root() / "data" / "constitution" / "beliefs.json")
         self._decision_history: deque[ConstitutionalDecision] = deque(
             maxlen=working_history_retention_policy("AURA_CONSTITUTION_DECISION_HISTORY_MAX").max_items
         )

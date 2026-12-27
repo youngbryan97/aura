@@ -3617,6 +3617,14 @@
       "scope": "<module>.AutonomousSelfModification._durable_append"
     },
     {
+      "callee": "core.runtime.file_write_gateway.write_text_behind",
+      "canonical_owner": false,
+      "category": "file_write_gateway",
+      "count": 1,
+      "path": "core/belief_authority.py",
+      "scope": "<module>.BeliefAuthority._save"
+    },
+    {
       "callee": "<file_write_gateway>.delete_file",
       "canonical_owner": false,
       "category": "file_write_gateway",
@@ -17594,6 +17602,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "50c90c9daf33d6fe85be153a0bd5034c0017836c707519c2226401a445d58afd",
+  "inventory_sha256": "4ff6f914adb0671e6df7662ce49b1069872804e33664b886f418b1395f89584d",
   "schema_version": 1
 }

@@ -1432,6 +1432,8 @@ def _what_she_has_met_starts_empty_in_each_test():
         (root / "data" / "conation" / "what_she_wants.json").unlink(missing_ok=True)
         # The ways of moving she makes and keeps (core/making/her_ways.py) are a file under the same root.
         (root / "data" / "making" / "her_ways.json").unlink(missing_ok=True)
+        # What she holds to be true (core/belief_authority.py): a belief one test trusted would contradict the next one's.
+        (root / "data" / "constitution" / "beliefs.json").unlink(missing_ok=True)
         # What a pursuit's cycle and a game's move were measured taking (core/runtime/watched_goal.py): a game one test
         # played would set how long every later test's goals may run.
         (root / "state" / "pursuit_cycle_seconds.json").unlink(missing_ok=True)
