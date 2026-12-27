@@ -8,184 +8,31 @@ between is added or taken away first. A sentence that is not read to its last wo
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Sequence
-from fractions import Fraction
+from collections.abc import Sequence
 
+from core.cognition.figures_of_a_table import _held_against, _what_is
 from core.cognition.rows_a_question_means import (
     CELL,
     ROW,
     LeftOpenError,
-    Measure,
     Question,
     Row,
-    Rows,
     Sheet,
-    column_of_the_verb,
-    measured,
-    most_of,
-    named_column,
     plain,
-    without_the_table,
 )
 from core.language.a_table_in_text import number_in, tables_in
-from core.language.options_offered import Offered, options_offered
+from core.language.days_in_text import MONTHS, WEEKDAYS
+from core.language.options_offered import options_offered
 from core.language.words_of_a_sentence import DENIES, Word, can_be_done, names_in, words_of
 
 __all__ = ["asked_of_a_table"]
+
 
 #: The parts a table has, and what is said of it when it is only being shown.
 _ABOUT_A_TABLE = frozenset({"table", "row", "line", "header", "heading", "column", "list", "entry", "data", "here", "there", "below", "above", "following", "similar",
                             "another", "second", "first", "each", "every", "subsequent", "other", "next", "where", "but", "and", "this", "these", "is", "are", "a", "an",
                             "the", "of", "in", "for", "with", "show", "give", "contain", "have", "be", "some", "all", "their", "its", ":", ",", "consider", "look",
                             "at", "on", "about", "information", "name", "that", "it", "we", "i", "you", "represent", "describe", "see", "from", "my", "our", "your", "which"})
-_STATISTICS: dict[str, Callable[[list[Fraction]], Fraction]] = {
-    **dict.fromkeys(("total", "sum", "cumulated", "cumulative", "combined", "overall", "aggregate"), lambda all_: sum(all_, Fraction())),
-    **dict.fromkeys(("average", "mean"), lambda all_: sum(all_, Fraction()) / len(all_)),
-    "maximum": max,
-    "minimum": min,
-}
-
-
-# ── what is asked of them ──────────────────────────────────────────────
-
-
-def _answered(words: Sequence[Word], sheet: Sheet) -> tuple[str | int | Fraction | bool, str]:
-    """What a question comes to, and the unit it is in."""
-    ask = Question(sheet)
-    words = [one for one in words if one.low not in ("?", ".")]
-    lows = [one.low for one in words]
-    if lows[:2] == ["how", "many"] and len(words) > 2:
-        return _how_many(ask, words[2:]), ""
-    if lows[:1] == ["how"] and len(words) > 3 and words[2].root == "be":
-        return _one_value(ask, ask.those(words[3:]), measured(lows[1])[0])
-    if lows[:2] == ["how", "much"] and words[2:3] and words[2].root == "do" and (words[-1].pos == "VERB" or can_be_done(words[-1].root)):
-        return _one_value(ask, ask.those(words[3:-1]), column_of_the_verb(words[-1].root))
-    if lows[:1] in (["what"], ["which"], ["who"]) and len(words) > 2:
-        if words[1].root == "be" and (lows[0] != "who" or lows[2] in ("the", "a", "an") or words[2].tag == ROW):
-            return _what_is(ask, words[2:])
-        verb = next((at for at, one in enumerate(words) if at > 1 and (one.pos in ("AUX", "VERB") or one.root in ("be", "have", "cost", "weigh"))), None)
-        head = words[1:verb] if lows[0] != "who" else [Word("one", "one", "NOUN", "NN", "one", words[0].start)]
-        if lows[0] == "who":
-            verb = 1
-        if verb is None:
-            raise LeftOpenError(lows)
-        rows = ask.those(head)
-        after = without_the_table(words[verb:])
-        if after[0].root == "be" and len(after) > 1 and after[1].low == "the":
-            of_them = ask.those(after[1:])
-            return _names([row for row in rows if row in of_them]), ""
-        so = ask.so(after)
-        return _names([row for row in rows if so(row)]), ""
-    if words and words[0].root in ("be", "do") and len(words) > 3 and words[1].tag == ROW:
-        row, = ask.those(words[1:2])
-        return ask.so(words[2:])(row), ""
-    raise LeftOpenError(lows)
-
-
-def _how_many(ask: Question, words: Sequence[Word]) -> int:
-    words = without_the_table(words)
-    if not words:
-        raise LeftOpenError(words)
-    if words[0].root == "column" and all(one.root in ("column", "be", "do", "have") for one in words) and len(ask.sheet.tables) == 1:
-        return len(ask.sheet.tables[0].columns)
-    if words[0].low in ("species", "kinds", "sorts", "types") and all(ask.sheet.kinds):
-        words = [one for one in words[1:] if one.root != "be"]
-        if not words or words[0].low == "of" and set(ask.of_kind(words[-1])) == set(ask.sheet.rows):
-            return len({row.kind for row in ask.sheet.rows})
-        raise LeftOpenError(words)
-    verb = next((at for at, one in enumerate(words) if at and (one.pos in ("AUX", "VERB") or one.root in ("be", "have", "weigh", "cost") or one.low == "weight" and at + 2 < len(words))), len(words))
-    rows = ask.those(words[:verb])
-    after = words[verb:]
-    if len(after) > 1 or after and after[0].root != "be":
-        so = ask.so(after)
-        rows = [row for row in rows if so(row)]
-    return len(rows)
-
-
-def _what_is(ask: Question, words: Sequence[Word]) -> tuple[str | int | Fraction, str]:
-    lows = [one.low for one in words]
-    while lows and lows[0] in ("the", "a"):
-        words, lows = words[1:], lows[1:]
-    if not words:
-        raise LeftOpenError(words)
-    if lows[0] in ("name", "names") and lows[1:2] == ["of"]:
-        return _names(ask.those(words[2:])), ""
-    if len(words) > 2 and words[0].tag == ROW and lows[1] in ("'s", "’s"):
-        return _one_value(ask, ask.those(words[:1]), named_column(" ".join(one.root for one in words[2:])))
-    of = next((at for at, low in enumerate(lows) if at and low in ("of", "for")), None)
-    works = _STATISTICS.get(lows[0])
-    if works is None and len(words) > 1 and (most := most_of(words[:1])) is not None and lows[1] in {plain(one.name) for table in ask.sheet.tables for one in table.columns}:
-        # "the shortest height"
-        works = max if measured(most[0])[1] * most[1] > 0 else min
-    if works is not None:
-        if of == 1:
-            # "the average of the prices"
-            words = [words[0], *(one for one in words[2:] if one.low not in ("all", "the"))]
-            of = next((at for at, one in enumerate(words) if one.low == "of"), None)
-        column = named_column(" ".join(one.root for one in words[1:of]))
-        rows = ask.those(_each(words[of + 1:])) if of is not None else list(ask.sheet.rows)
-        values = [ask.value(row, column) for row in rows]
-        if not values or len({unit for _, (_, unit) in ((value, (one.name, one.unit)) for value, one in values)}) != 1:
-            raise LeftOpenError(lows)
-        return works([value for value, _ in values]), values[0][1].unit
-    if of is not None:
-        said = " ".join(one.root for one in words[:of])
-        if all(plain(said) in {plain(one.name) for one in table.columns} for table in ask.sheet.tables):
-            return _one_value(ask, ask.those(words[of + 1:]), named_column(said))
-    return _names(ask.those(words)), ""
-
-
-def _each(words: Sequence[Word]) -> Sequence[Word]:
-    """"The penguins and giraffes" are all of both."""
-    kinds = [one for one in words if one.pos in ("NOUN", "PROPN") and one.tag != ROW]
-    if len(kinds) == 2 and [one.low for one in words if one not in kinds and one.low not in ("the", "all")] == ["and"]:
-        return [Word("rows", "row", "NOUN", "NNS", "rows", words[0].start)] if words else words
-    return words
-
-
-def _one_value(ask: Question, rows: Rows, of: Measure) -> tuple[str | Fraction, str]:
-    if len(rows) != 1:
-        raise LeftOpenError(rows)
-    row, = rows
-    table = ask.sheet.tables[row.table]
-    at = of(table)
-    read = number_in(row.cells[at])
-    return (read[0], table.columns[at].unit or read[1]) if read else (row.cells[at], "")
-
-
-def _names(rows: Rows) -> str:
-    names = [row.name for row in rows]
-    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "None of them"
-
-
-def _put(came: str | int | Fraction | bool, unit: str, offered: Offered | None) -> str:
-    """The answer in words, by the option that says it where there are options. "" where none does."""
-    from core.voice.duplex.spoken_form import two_digit_cardinal
-
-    if isinstance(came, (int, Fraction)) and not isinstance(came, bool):
-        if offered is not None:
-            found = [one for one in offered.options if (said := number_in(one.says.strip(" ."))) and said[0] == came or two_digit_cardinal(one.says.strip(" .")) == came]
-            return f"({found[0].label}) {found[0].says.rstrip(' .')}." if len(found) == 1 else ""
-        value = Fraction(came)
-        exact = value.denominator == 1 or not _left_over(value.denominator)
-        said_so = f"{value.numerator:,}" if value.denominator == 1 else f"{float(value):,.10g}" if exact else f"about {float(value):,.2f}"
-        return f"{unit}{said_so}." if unit in ("$", "€", "£", "¥") else f"{said_so}{'' if unit == '%' else ' ' * bool(unit)}{unit}."
-    said = {True: "Yes", False: "No"}[came] if isinstance(came, bool) else str(came)
-    if offered is None:
-        return f"{said}."
-    option = offered.that_says(said)
-    return "" if option is None else f"({option.label}) {option.says.rstrip(' .')}."
-
-
-def _left_over(denominator: int) -> int:
-    """What is left of ``denominator`` without its twos and fives: with nothing left, the number ends."""
-    for prime in (2, 5):
-        while denominator % prime == 0:
-            denominator //= prime
-    return denominator - 1
-
-
-# ── the words round the table ──────────────────────────────────────────
 
 
 def _told(words: Sequence[Word], text: str, sheet: Sheet, added: list[tuple[int, tuple[str, ...]]]) -> bool:
@@ -273,13 +120,18 @@ def _whole_names(words: Sequence[Word], text: str, sheet: Sheet) -> tuple[Word, 
     """``words`` with each name of a row, and each cell that is words, as one word, however many it is written in."""
     names = {cell.casefold(): CELL for row in sheet.rows for cell in row.cells[1:] if number_in(cell) is None}
     names |= dict.fromkeys((row.name.casefold() for row in sheet.rows), ROW)
+    # "Wed" in a table is Wednesday in the question.
+    in_full = {name[:3]: name for name in (*WEEKDAYS, *MONTHS)}
+    cut = {in_full[row.name.casefold()]: row.name.casefold() for row in sheet.rows if row.name.casefold() in in_full}
+    names |= dict.fromkeys(cut, ROW)
     longest = max((len(name.split()) for name in names), default=1) + 2
     kept: list[Word] = []
     at = 0
     while at < len(words):
         for stop in range(min(len(words), at + longest), at, -1):
             if (said := text[words[at].start:words[stop - 1].stop].casefold()) in names:
-                kept.append(Word(said, said, "PROPN", names[said], said, words[at].start))
+                said, tag = cut.get(said, said), names[said]
+                kept.append(Word(said, said, "PROPN", tag, said, words[at].start))
                 at = stop
                 break
         else:
@@ -326,10 +178,10 @@ def asked_of_a_table(text: str) -> Sheet | None:
         sheet.kinds.append(said[-1] if said else "")
     sheet.rows = [Row(sheet.kinds[at], at, row) for at, table in enumerate(tables) for row in table.rows]
     try:
-        for _, words in sentences:
+        for span, words in sentences:
             words = _whole_names(words, text, sheet)
             if words[-1].low == "?":
-                put = _put(*_answered(words, sheet), offered)
+                put = _held_against(words, span, sheet, offered)
                 if not put:
                     return None
                 sheet.answers.append(((words[0].start, words[-1].stop), put))

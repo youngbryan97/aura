@@ -230,6 +230,12 @@ def _of_free_time(request: str) -> ReadThrough | None:
     return asked_when_free(request)
 
 
+def _of_a_damaged_table(request: str) -> ReadThrough | None:
+    from core.cognition.a_damaged_table import asked_of_a_damaged_table
+
+    return asked_of_a_damaged_table(request)
+
+
 def _of_a_drawing(request: str) -> ReadThrough | None:
     from core.cognition.what_shape_is_drawn import asked_what_shape
 
@@ -612,6 +618,7 @@ FREED = _Whole("finding when somebody is free", _of_free_time)
 DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
 CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
+PUT_RIGHT = _Whole("putting a table right that was written down wrongly", _of_a_damaged_table)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)

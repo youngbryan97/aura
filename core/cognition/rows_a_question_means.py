@@ -8,6 +8,7 @@ not read, a column that could be two, a tie where one is asked for: each leaves 
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -79,8 +80,23 @@ def _numeric(table: Table) -> list[int]:
     return [at for at in range(len(table.columns)) if all(number_in(row[at]) is not None for row in table.rows)]
 
 
+def _numeric_one(table: Table) -> int:
+    return _only(_numeric(table))
+
+
 def named_column(said: str) -> Measure:
-    return lambda table: _only([at for at, one in enumerate(table.columns) if plain(one.name) == plain(said)])
+    return lambda table: _only([at for at, one in enumerate(table.columns) if plain(one.name) == plain(said)] or [at for at in _numeric(table) if counts(plain(table.columns[at].name), plain(said))])
+
+
+@functools.lru_cache(maxsize=1024)
+def counts(column: str, things: str) -> bool:
+    """Whether a column of that name says how many of the things there are, by what the word for it means: the population is of people."""
+    from core.language.what_a_word_names import _nouns
+
+    nouns = _nouns()
+    if nouns is None or not things or " " in things or column == things:
+        return column == things != ""
+    return any(things in re.findall(r"[a-z]+", nouns.definition_at(sense).lower()) for sense in nouns.senses(column)[:2])
 
 
 def measured(adjective: str) -> tuple[Measure, int]:
@@ -348,6 +364,10 @@ class Question:
             raise LeftOpenError(lows)
         rest = [one for one in words[1:] if one.low != "-"]
         unit = unit or (read[1] if read else "")
+        if rest and of is None and any(plain(one.name) == " ".join(each.low for each in rest) for table in self.sheet.tables for one in table.columns):
+            of, rest = named_column(" ".join(one.low for one in rest)), []
+        if not rest and of is None and not unit and len(self.sheet.tables) == 1 and len(_numeric(self.sheet.tables[0])) == 1:
+            of = _numeric_one  # "More than 20", where only one thing is told in numbers.
         if rest and rest[-1].pos == "ADJ" or rest and rest[-1].low == "old":
             measure, _ = measured(rest[-1].low)
             of, rest = of or measure, rest[:-1]
