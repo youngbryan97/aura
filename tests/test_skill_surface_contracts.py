@@ -23,6 +23,10 @@ from core.skills.toggle_senses import ToggleSensesSkill
 EXPECTED_REGISTERED_SKILLS = {
     # A page kept to itself, learned by trying it (core/skills/browser_workflow.py, 22 December 2026).
     "browser_workflow",
+    # Sums over a short row of whole numbers, each checked a second way (core/skills/integer_series.py, 26 December 2026).
+    "consecutive_differences",
+    "cumulative_totals",
+    "weighted_sum",
     # Her goal tools (core/skills/her_draft.py, 8 November 2026): registered and
     # run, offered only to a pass of hers at a goal she set herself.
     "what_went_wrong",
@@ -185,6 +189,9 @@ def _params_for_skill(skill_name: str, tmp_path: Path) -> dict[str, Any]:
         "browser_workflow": {"trial": "a goal with no page under it"},
         "code_repl": {"code": "1 + 1", "timeout": 1, "capture_files": False},
         "coding_skill": {"objective": "", "params": {"task": ""}},
+        "consecutive_differences": {"readings": [4, 9, 7]},
+        "cumulative_totals": {"readings": [4, 9, 7]},
+        "weighted_sum": {"readings": [4, 9, 7], "weights": [2, 1, 3]},
         "cognitive_trainer": {"dataset_name": "unsupported", "limit": 1, "dry_run": True},
         "computer_use": {"action": "click", "x": 1, "y": 1},
         "curiosity": {"action": "get_suggestion"},
