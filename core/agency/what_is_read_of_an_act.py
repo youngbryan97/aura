@@ -14,7 +14,7 @@ from core.agency.what_became_of_things import HALF, SeesWhatBecameOfThings
 from core.agency.what_is_there import A_CELL, A_THING, LARGEST, STILL_KNOWN, Act
 from core.agency.what_is_to_match import Control
 from core.agency.what_presses_send import SMALLEST
-from core.perception.a_picture_that_waits import Change, Patch
+from core.perception.a_picture_that_waits import Change, Patch, lies_on
 
 logger = logging.getLogger("Aura.AWorldThatWaits")
 
@@ -252,7 +252,8 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
                 self.writing.pressed(act.where, self.drawn_before, self.drawn_now, self.counts)):
             self.plan.clear()
         self.differing.pressed(act.where, before, after, self.counts)
-        self.each_place.pressed(act.where, before, after, self.counts, self.ground)
+        if self.each_place.pressed(act.where, before, after, self.counts, self.ground):
+            self.plan.clear()
         self.joining.pressed(act.where, before, after)
         self.sending.pressed(act.where, before, after, change)
         self.leaping.pressed(act.where, self._things_in(before), self._things_in(after), before == self.ground)
@@ -274,13 +275,21 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         alone = bool(changed[patch.places].all()) and int(changed.sum()) == patch.size
         if self.as_one.came_of(was, act, now, f"{did}, it alone" if alone else did):
             self.tried[now].setdefault(self.as_kept(act, after), was)
+        if did == "nothing" and self._is_on_hers(act.where):
+            # What is in her hand already is not taken into it. Of the others that look like it this says nothing.
+            self.pressed["hers"][did] += 1
+            return
         if act.where in self._ends_of(patch):
             self.pressed["end", patch.kind][did] += 1
         else:
             self.pressed[patch.kind][did] += 1
+        self.pressed["on", patch.kind, lies_on(patch, before)][did] += 1
         self.pressed[patch.colour,][did] += 1
         if act.where in self._bare_cells(before):
             self.pressed[A_CELL][did] += 1
+
+    def _is_on_hers(self, at: Place) -> bool:
+        return self.body is not None and self.at is not None and at in self.hers.squares(self.at)
 
     def _chose_another(self, at: Place, after: np.ndarray) -> bool:
         """Whether the press made another thing hers: the one she had lost its mark, and the one that was pressed has it."""
@@ -310,15 +319,28 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         old = self._as_it_shows(old, old_at, after, over=kind.squares(where).keys())
         if marks:
             old = Shape(tuple((place, old.main if (place, colour) in lost and colour in marks else colour) for place, colour in old.drawn))
+        self._is_hers_now(number, new, new_at, old, old_at)
+        return True
+
+    def _is_marked_now(self, number: int, marks: Iterable[Place], after: np.ndarray) -> None:
+        """The marks that show which is hers lie in the hollows of that thing now, and what was hers has none."""
+        kind, where = self.things[number]
+        new = Shape.of(kind.squares(where) | {place: int(after[place]) for place in marks})
+        old = Shape.of({place: int(after[place]) for place in self.body.squares(self.at) if after[place] != self.ground})
+        self._is_hers_now(number, *new, *old)
+
+    def _is_hers_now(self, number: int, new: Shape, new_at: Place, old: Shape, old_at: Place) -> None:
+        kind, where = self.things[number]
         logger.info("another thing is hers now, at %s", where)
         self.things[number] = old, old_at
+        # Where the one could not be brought to the other may come. What has been left in a place that it fits stays there.
+        self.met = {one for one in self.met if one in self.things} | ({(old, old_at)} if (self.body, self.at) in self.met else set())
         self.body, self.at = new, new_at
         self.chosen |= {new, old}
         self.rules.solid -= {kind, old, new}
         self.plan.clear()
         self.facing, self.held = "", None
         self.given_up.clear()
-        return True
 
     def _as_it_shows(self, one: Shape, at: Place, picture: np.ndarray, over: Iterable[Place]) -> Shape:
         """The thing that was hers with those parts of it that show now in a colour of their own, neither that of most of it, then or

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from core.agency.several_under_one_look import SeveralUnderOneLook
 from core.agency.what_a_press_carries_round import CarryingRound
 from core.agency.what_a_press_clears import Clearing
+from core.agency.what_a_press_is_known_to_do import KnownPresses
 from core.agency.what_a_press_leaps_to import Leaping
 from core.agency.what_a_press_sends import Sending
 from core.agency.what_a_press_writes import Writing
@@ -45,6 +46,7 @@ class KnowsWhatPressesDo:
     leaping: Leaping = field(default_factory=Leaping)
     differing: Differing = field(default_factory=Differing)
     each_place: EachPlace = field(default_factory=EachPlace)
+    known: KnownPresses = field(default_factory=KnownPresses)
     comes_next: ComesNext = field(default_factory=ComesNext)
     under_one_look: SeveralUnderOneLook = field(default_factory=SeveralUnderOneLook)
     joining: Joining = field(default_factory=Joining)

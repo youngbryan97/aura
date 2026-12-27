@@ -47,10 +47,20 @@ UNANSWERED_S = LEAST_WAIT_S = 0.6
 #: wrong. In five games up to 12 alike came in a row, and a busy computer shows them all more slowly.
 AT_REST_S = 1.0
 ALIKE_IN_A_ROW = 15
+#: How many answers she has to have watched as long as that before she goes by how long the pauses within an answer are here, and the least
+#: an answer then has to stand still. Each time one turns out not to have been over, she has to watch twice as many.
+WATCHED = 8
+A_MOMENT_S = 0.25
+#: How many times the longest pause there has been within an answer a picture then stands still.
+TIMES_THE_LONGEST = 2.0
+#: How many of the last answers and pauses say how long the next may take. One that came late on a busy computer is forgotten in time.
+LATELY = 30
+#: How many times as long as it takes to keep a copy of all she knows she plays on before she makes the next.
+COPIED_AFTER = 20.0
 #: How often in a row she looks again before an act because the picture has changed since she read it.
 LOOKS_AGAIN = 3
 #: How many times the usual answer, or the usual pause between two changes of one act, she gives the next. She waits as long as
-#: the longest there has been too, so one that was slow is not missed when it comes again.
+#: the longest there has been lately too, so one that was slow is not missed when it comes again.
 TIMES_THE_USUAL = 3.0
 #: The longest she waits for an answer to begin, or for the next change of one that has begun.
 MOST_WAIT_S = 3.0
@@ -89,6 +99,10 @@ class HerSeat:
     #: How long it took to answer each act that it answered, and how long each pause was between two changes of one act.
     answers: list[float] = field(default_factory=list)
     pauses: list[float] = field(default_factory=list)
+    #: How many answers she has watched for the whole rest, how many it takes, and how much of the drawing the largest of them changed.
+    watched: int = 0
+    to_watch: int = WATCHED
+    largest: float = 0.0
     _eyes: Any = None
     _hand: Any = None
 
@@ -139,8 +153,9 @@ class HerSeat:
 
     async def at_rest(self, before: np.ndarray, began: float) -> np.ndarray | None:
         """The drawing once it stands still again after an act, or as it was where the act did nothing. None where it goes on."""
-        waits, rests = self._as_long_as(self.answers, LEAST_WAIT_S if self.answers else UNANSWERED_S), self._as_long_as(self.pauses, AT_REST_S)
-        last, changed, steps, looked, until = before, 0.0, [], began, began + COMES_TO_REST_S
+        least = UNANSWERED_S if not self.answers else LEAST_WAIT_S if len(self.answers) < WATCHED else min(A_MOMENT_S, LEAST_WAIT_S)
+        waits, rests = self._as_long_as(self.answers[-LATELY:], least), AT_REST_S
+        last, changed, steps, looked, until, share = before, 0.0, [], began, began + COMES_TO_REST_S, 0.0
         while (now := monotonic_time()) < until:
             seen = await self.looks()
             if seen is None:
@@ -154,15 +169,29 @@ class HerSeat:
                 if changed:
                     self.pauses.append(now - changed)
                     steps.append(now - changed)
-                    rests = min(max(self._as_long_as(self.pauses, AT_REST_S), ALIKE_IN_A_ROW * median(steps)), MOST_WAIT_S)
                 else:
                     self.answers.append(now - began)
-                last, changed = seen, now
+                last, changed, share = seen, now, max(share, float((seen != before).any(-1).mean()))
+                rests = self._whole_rest(steps)
+                if self.watched >= self.to_watch and share <= self.largest:
+                    # One look takes as long as it takes: on a busy computer a moment has to hold a few of them all the same.
+                    longest = max(self.pauses[-LATELY:], default=0.0)
+                    rests = min(max(A_MOMENT_S, TIMES_THE_LONGEST * longest, TIMES_THE_USUAL * (looked - now)), rests)
             elif now - changed >= rests if changed else now - began >= waits:
+                if changed and rests >= AT_REST_S:
+                    self.watched, self.largest = self.watched + 1, max(self.largest, share)
                 return seen
             await asyncio.sleep(0.01)
         logger.info("no rest in %.0f s: last change after %.1f s, %d answers, %d pauses", COMES_TO_REST_S, max(changed - began, 0.0), len(self.answers), len(self.pauses))
         return None
+
+    def _whole_rest(self, steps: list[float]) -> float:
+        """How long a picture has to stand still for an answer to be over, by the pauses lately and by the steps this one is drawn in."""
+        return min(max(self._as_long_as(self.pauses[-LATELY:], AT_REST_S), ALIKE_IN_A_ROW * median(steps or [0.0])), MOST_WAIT_S)
+
+    def had_not_come_to_rest(self) -> None:
+        """What she took for the end of an answer was not."""
+        self.watched, self.to_watch = 0, 2 * self.to_watch
 
     async def does(self, act: Act, shape: tuple[int, int]) -> bool:
         if act.at is None:
@@ -220,6 +249,26 @@ def _told(fault: Exception, where: str) -> None:
 
 
 @dataclass
+class _Kept:
+    """What she knew some acts ago, as she was about to do the first of them, and what each since has come to: from it what she knew before the
+    last can be worked out again. To copy all she knows before every act would take longer than the acts, once she knows much."""
+
+    world: WorldSeenInParts
+    took: float
+    at: float
+    #: The stage the last act was done in.
+    stage: int = 0
+    since: list[tuple[Act, np.ndarray, int, bool]] = field(default_factory=list)
+
+    def before_the_last(self) -> WorldSeenInParts:
+        world = copy.deepcopy(self.world)
+        for act, picture, stage, over in self.since[:-1]:
+            world.acted(act, picture, stage, over)
+            world.next()
+        return world
+
+
+@dataclass
 class _Play:
     seat: HerSeat
     begin_again: Any
@@ -234,8 +283,8 @@ class _Play:
     lost: int = 0
     ended: str = ""
     stopped: str = ""
-    #: What she knew before her last act, the act and the stage it was done in: what came of it is learned anew where it was not over.
-    before: tuple[WorldSeenInParts, Act, int] | None = None
+    #: What she knew before her last act: what came of it is learned anew where it was not over.
+    before: _Kept | None = None
 
     async def opens(self, drawn: np.ndarray) -> None:
         self.says = await self.seat.words()
@@ -254,13 +303,13 @@ class _Play:
     async def on(self, ends_at: float) -> None:
         looked_again = 0
         while time.monotonic() < ends_at:  # on the clock of whoever gave it that time
+            act = await asyncio.to_thread(self.world.next)
             if looked_again < LOOKS_AGAIN and not await self._still_as_read():
                 looked_again += 1
                 if self.stopped or self.ended:
                     return
                 continue
             looked_again = 0
-            act = await asyncio.to_thread(self.world.next)
             if act is None:
                 self.stopped = "nothing left that I have not tried"
                 return
@@ -268,7 +317,7 @@ class _Play:
                 if not await self._again():
                     return
                 continue
-            self.before = await asyncio.to_thread(copy.deepcopy, self.world), act, self.stage
+            await self._keep()
             began = monotonic_time()
             if not await self.seat.does(act, self.world.picture.shape):
                 self.stopped = "the page did not take what I did"
@@ -276,6 +325,14 @@ class _Play:
             self.acts.append({"key": act.key, "at": act.at, "why": self.world.why})
             if not await self._came_of(act, await self.seat.at_rest(self.drawn, began)):
                 return
+
+    async def _keep(self) -> None:
+        """What she knows is copied now and then, and what she does since is kept beside it."""
+        now = monotonic_time()
+        if self.before is None or now - self.before.at >= COPIED_AFTER * self.before.took:
+            world = await asyncio.to_thread(copy.deepcopy, self.world)
+            self.before = _Kept(world, monotonic_time() - now, monotonic_time())
+        self.before.stage = self.stage
 
     async def _came_of(self, act: Act, drawn: np.ndarray | None) -> bool:
         """What came of an act is read and learned from. False where the play ends with it."""
@@ -296,6 +353,8 @@ class _Play:
         if picture.shape != self.world.picture.shape:
             self._looks_closer(picture)
         else:
+            if self.before is not None:
+                self.before.since.append((act, picture, self.stage, over))
             await asyncio.to_thread(self.world.acted, act, picture, self.stage, over)
         if self.stage != was:
             self.stages.append(len(self.acts))
@@ -312,13 +371,13 @@ class _Play:
         if seen is None or np.array_equal(seen, self.drawn):
             return True
         logger.info("it went on changing after act %d", len(self.acts))
+        self.seat.had_not_come_to_rest()
         drawn = await self.seat.at_rest(self.drawn, monotonic_time())
-        if self.before is not None:
-            world, act, was = self.before
-            if self.stage != was and self.stages:
+        if self.before is not None and self.before.since:
+            if self.stage != self.before.stage and self.stages:
                 self.stages.pop()
-            self.world, self.stage = await asyncio.to_thread(copy.deepcopy, world), was
-            await self._came_of(act, drawn)
+            self.world, self.stage = await asyncio.to_thread(self.before.before_the_last), self.before.stage
+            await self._came_of(self.before.since.pop()[0], drawn)
             return False
         picture = None if drawn is None else self.seat.squares(drawn)
         if drawn is None or picture is None:
@@ -358,6 +417,7 @@ class _Play:
     def _looks_closer(self, picture: np.ndarray) -> None:
         """Something is drawn on finer squares than all there was before: what she had made out was made out too coarsely."""
         logger.info("drawn on finer squares than it looked: %s", picture.shape)
+        self.before = None
         self.world = WorldSeenInParts(keys=self.keys, presses=self.world.presses, tells=_told)
         self.world.see(picture, self.stage)
 

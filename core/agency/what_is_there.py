@@ -18,9 +18,11 @@ from core.agency.how_a_picture_is_taken_apart import (
     _of_other_colours,
     laid_out_in,
 )
+from core.agency.how_near_it_comes import HowNear
 from core.agency.the_rules_of_a_waiting_world import EDGE, Place, Rules, Shape
 from core.agency.what_answers_as_one import lies_in
 from core.agency.what_counts_her_steps import WhatCountsHerSteps
+from core.agency.what_goes_as_she_goes import GoesAsSheGoes
 from core.agency.what_lies_there_then import Floor, Held
 from core.agency.what_she_knows_of_her_goings import KnowsWhatHerGoingsDo
 from core.agency.what_she_knows_of_presses import KnowsWhatPressesDo
@@ -213,6 +215,16 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     begun_from: set[bytes] = field(default_factory=set)
     #: How often she has set out from a state to do the same acts, on this stage.
     often_from: Counter[Any] = field(default_factory=Counter)
+    #: By what she was going by: how many acts have come to nothing she had not had before her on this stage, how many
+    #: acts it was that went to try what was untried, and how many of the present go have come to nothing new yet.
+    in_vain_by: Counter[str] = field(default_factory=Counter)
+    this_go: int = 0
+    near: HowNear = field(default_factory=HowNear)
+    went_to_try: int = 0
+    #: How often an act was tried for being likely in that degree, and how often it came to something she had not had before her.
+    tries_of: Counter[int] = field(default_factory=Counter)
+    new_of: Counter[int] = field(default_factory=Counter)
+    trying: int | None = None
     ended: list[End] = field(default_factory=list)
     #: What she came onto as a stage ended, by what it was: the things, and the colours that are of no thing.
     ended_on: list[frozenset[Shape | int]] = field(default_factory=list)
@@ -232,6 +244,12 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
     #: and what each has been led to in vain.
     led: list[tuple[Shape, Shape | int, frozenset[Shape | int]]] = field(default_factory=list)
     led_in_vain: set[tuple[Shape, Shape | int]] = field(default_factory=set)
+    #: What else goes as she goes, and how.
+    goes_too: GoesAsSheGoes = field(default_factory=GoesAsSheGoes)
+    #: What goes as she does that she is leading to a place it fits, with that, the place of hers it takes and what was hers; and how often on this stage
+    #: she has come to there in vain.
+    leads_it: tuple[Shape, Place, Place, Shape] | None = None
+    led_to_fit: Counter[tuple[Shape, Place]] = field(default_factory=Counter)
     #: Where a press has lost this stage, by what was drawn there then, and how often since one there went well.
     lost_at: dict[Place, Counter[tuple[Any, ...]]] = field(default_factory=dict)
     #: How many ways of standing a press there has left as they were in this stage, and where one has not.
@@ -449,6 +467,7 @@ class SeesWhatIsThere(KnowsWhatPressesDo, KnowsWhatHerGoingsDo):
         self.copying.begin()
         self.differing.begin()
         self.each_place.begin()
+        self.known.begin()
         self.walked.clear()
         self.did_here, self.put_none = "", False
         self.put_at.clear()

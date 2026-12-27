@@ -232,7 +232,7 @@ class BringsThingsThere(BringsOneThing):
         by_key = next((key for key in self.keys if key in self.rules.hands_on), None)
         for kind, at in things:
             came = self.pressed[self._pressed_on(self.picture, self._where_to_press(kind, at)).kind]
-            if (kind, at) in self.met or (kind, at) in self.unanswered or at in self.just_left or (came["nothing"] and not came["chosen"]):
+            if (kind, at) in self.met or (kind, at) in self.unanswered or at in self.just_left or (came.total() and not came["chosen"]):
                 continue
             if by_key is not None and kind not in self.chosen:
                 continue

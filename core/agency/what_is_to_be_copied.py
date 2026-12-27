@@ -20,7 +20,7 @@ from core.agency.the_rules_of_a_waiting_world import Place
 from core.agency.what_is_shown_at_another_size import board_about, shown_elsewhere
 from core.agency.what_is_to_look_alike import ByTheirLooks
 from core.agency.what_presses_turn import Turning
-from core.perception.a_picture_that_waits import Patch, patches, the_place
+from core.perception.a_picture_that_waits import Patch, ground_colour, patches, the_place
 from core.perception.what_is_only_trim import without_small_marks
 
 __all__ = ["TURNS", "Box", "Copying", "parts_cut_alike"]
@@ -72,7 +72,7 @@ def _halves(picture: np.ndarray, drawn: np.ndarray, box: Box) -> list[Box]:
     """The two halves of a part with a line of one colour down its middle or across it, from side to side, or a row of one figure. ``drawn`` is the
     picture with its small marks."""
     part, as_drawn = (one[box[0]:box[2], box[1]:box[3]] for one in (picture, drawn))
-    ground = int(np.bincount(part.ravel()).argmax())
+    ground = ground_colour(part)
     for down in (False, True):
         lines = part if down else part.T
         half = len(lines) // 2

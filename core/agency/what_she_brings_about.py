@@ -17,21 +17,16 @@ from core.agency.a_key_does_what_a_press_does import in_the_middle, nearest_firs
 from core.agency.how_they_go_together import how_they_go_together
 from core.agency.how_things_are_brought_there import SEVERAL, BringsThingsThere
 from core.agency.like_parts_that_meet import Meeting
-from core.agency.the_rules_of_a_waiting_world import Place, Shape, Standing
+from core.agency.the_rules_of_a_waiting_world import WAYS, Place, Shape, Standing
 from core.agency.what_an_act_swings import ONTO
 from core.agency.what_goes_on_there import TRIED_AT
 from core.agency.what_is_there import Act
 from core.agency.what_is_to_be_copied import OFTEN, TURNS
 from core.agency.what_is_to_match import Control
 from core.agency.where_it_fits import ways_to_fit
-from core.perception.a_picture_that_waits import whole_things
+from core.perception.a_picture_that_waits import ground_colour, whole_things
 
 __all__ = ["BringsAbout"]
-
-
-def _most_of(part: np.ndarray) -> int:
-    """The colour that most of a part of the picture is."""
-    return int(np.bincount(part.ravel()).argmax())
 
 
 class BringsAbout(BringsThingsThere):
@@ -80,10 +75,74 @@ class BringsAbout(BringsThingsThere):
         for place in self.body.squares(self.at):
             without[place] = self.ground
         others += [one for squares in whole_things(without, self.ground) if (one := Shape.of(squares)) not in others and one[0] not in gives_way - self.rules.alive]
-        act = self._bring_hers(lambda one, _things, reach: self._ways_it_fits(one, others, reach), "a place it fits")
+        taken = {at for _kind, at in self.met & set(self.things)}
+        act = self._bring_hers(lambda one, _things, reach: [way for way in self._ways_it_fits(one, others, reach) if way.at not in taken], "a place it fits")
         if act is not None or not self.chosen:
             return act
         return self._make_another_hers(self._ways_it_fits)
+
+    def _lead_it_where_it_fits(self) -> Act | None:
+        """What goes as she goes, whichever way about, onto what it fits: she goes to where that takes it there, or first takes in hand what
+        has it go that way."""
+        if self.body is None:
+            return None
+        if self.leads_it is not None:
+            kind, to, hers, led_by = self.leads_it
+            # On its way it may lie over something and not show. It goes on as she does all the same.
+            if self.at != hers and self.body == led_by and (act := self._lead_on(hers)) is not None:
+                return act
+            # Where she has come to where that was to take it there, the stage has not ended by it.
+            self.led_to_fit[kind, to] += self.at == hers
+            self.leads_it = None
+        goes = self.goes_too.those() - {self.body}
+        others = [(kind, at) for kind, at in self.things if kind not in goes | self.rules.pushed | self.rules.carried.keys()]
+        ways = [(abs(to[0] - at[0]) + abs(to[1] - at[1]), to, at, kind) for kind, at in self.things if kind in goes
+                for fits in ways_to_fit(kind, others) if fits.shape == kind and (to := fits.at) != at and self.led_to_fit[kind, to] < SEVERAL]
+        ways.sort(key=lambda one: one[:3])
+        if ways and (act := self._put_it_where_it_fits()) is not None:
+            # Where what is hers has a place of its own, that comes first: what goes as she goes would only be led off again.
+            return act
+        for _far, to, at, kind in ways:
+            hers, all_the_way = self.goes_too.where_she_has_to_be(self.body, self.at, kind, at, to) or (self.at, False)
+            if hers != self.at and (act := self._lead_on(hers)) is not None:
+                self.leads_it = (kind, to, hers, self.body) if all_the_way else None
+                return act
+        return self._take_in_hand_what_leads_it(ways)
+
+    def _lead_on(self, hers: Place) -> Act | None:
+        world, now, _numbers = self._world()
+
+        def there(_was: Standing, then: Standing, _key: str, _sure: bool) -> bool:
+            return then.at == hers
+
+        return self._take(world.way_there(now, self._keys_that_go(), there), "what goes as she does, onto what it fits")
+
+    def _take_in_hand_what_leads_it(self, ways: list[tuple[int, Place, Place, Shape]]) -> Act | None:
+        """What is hers does not take it there. Whether it does at all is seen by going a step the way that thing is to go. Where another
+        that has been hers would, the key that makes another hers; and where no key is known to, one that has done nothing yet as things
+        stand, for it may."""
+        done = self.tried.get(self.state(self.picture), {})
+        for _far, to, at, kind in ways:
+            toward = {key: (to[0] - at[0]) * WAYS[key][0] + (to[1] - at[1]) * WAYS[key][1] for key in self.keys if key in WAYS and Act(key) not in done}
+            side = self.goes_too.side_not_gone(self.body, kind)
+            if (side is not None or (self.body, kind) not in self.goes_too.known) and self.goes_too.asked[self.body, kind] < SEVERAL:
+                toward = {key: far for key, far in toward.items() if far > 0 and (side is None or WAYS[key][side])}
+                if toward:
+                    self.goes_too.asked[self.body, kind] += 1
+                    self.why = "whether it goes with what is hers now, to where it fits"
+                    return Act(max(toward, key=toward.__getitem__))
+        by_key = next((key for key in self.keys if key in self.rules.hands_on), None)
+        for _far, to, at, kind in ways if by_key is not None else ():
+            for other in self.goes_too.with_what(kind):
+                lies = next((where for one, where in self.things if one.outline == other.outline), None)
+                if other != self.body and lies is not None and (self.goes_too.where_she_has_to_be(other, lies, kind, at, to) or (lies,))[0] != lies:
+                    self.why = "what would take it to where it fits is not hers now"
+                    return self._unless_in_a_ring(Act(by_key))
+        untried = next((key for key in self.keys if self.rules.step(key) is None and key not in WAYS and Act(key) not in done), None)
+        if not ways or untried is None:
+            return None
+        self.why = "whether another can be taken in hand, that would take it to where it fits"
+        return Act(untried)
 
     def _ways_it_fits(self, one: Shape, things: list[tuple[Shape, Place]], reach: tuple[Place, Place] | None = None) -> list[Meeting]:
         """Where one of hers fits. Of several that are not of one form, what is of the very form of one is that one's place."""
@@ -162,13 +221,17 @@ class BringsAbout(BringsThingsThere):
         there = [act for rank, act in self.open.get(state, []) if rank == 0 and act.at is not None]
         return there[0] if there and done.isdisjoint(act.at for act in there) else None
 
-    def _set_each_place(self) -> Act | None:
+    def _set_as_those_that_are_done(self) -> Act | None:
+        """The same, by a rule read from others that stand there set already: that tells more than how things look."""
+        return self._set_each_place(by_those_done=True)
+
+    def _set_each_place(self, *, by_those_done: bool = False) -> Act | None:
         """Turn each of the places that a press turns to what it is to show."""
         if not self.presses or self.body is not None or self.taken is not None:
             return None
         # A key that has changed something is for something else than to hand in what is set.
         keys = tuple(key for key in self.keys if all(done.get(Act(key), state) == state for state, done in self.tried.items()))
-        if (found := self.each_place.next(self.picture, self.ground, keys)) is None:
+        if (found := self.each_place.next(self.picture, self.ground, keys, by_those_done=by_those_done)) is None:
             return None
         (what,), self.why = found
         return Act(what) if isinstance(what, str) else Act("press", what)
@@ -198,8 +261,8 @@ class BringsAbout(BringsThingsThere):
                     for at in beside:
                         down, across = at[0] - own[0], at[1] - own[1]
                         if 0 <= down <= part.shape[0] - self.hers.tall and 0 <= across <= part.shape[1] - self.hers.wide:
-                            asked[at] = _most_of(part[down:down + self.hers.tall, across:across + self.hers.wide])
-                            lies[at] = _most_of(self.still[at[0]:at[0] + self.hers.tall, at[1]:at[1] + self.hers.wide])
+                            asked[at] = ground_colour(part[down:down + self.hers.tall, across:across + self.hers.wide])
+                            lies[at] = ground_colour(self.still[at[0]:at[0] + self.hers.tall, at[1]:at[1] + self.hers.wide])
                     if self.painting.under is not None and now.at in lies and look is looks:
                         lies[now.at] = self.painting.under
                     if asked == lies:

@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 #: How often she sets out from one and the same state to do the same acts before she tries another way. A chance that is not seen in the picture may
 #: make a second go come out otherwise, and hardly a fourth.
 OFTEN_ENOUGH = 3
+#: How many acts an idea may come to nothing for on one stage before it has to wait its turn.
+A_FEW = 12
 #: The looks that only find something out, and go for no end she knows.
 FINDS_OUT = frozenset({"_press_what_is_new", "_go_to_each_thing", "_try_again_what_kept_her_out", "_go_everywhere", "_where_something_is_untried"})
 
@@ -78,6 +80,7 @@ class WorldThatWaits(GoesOnWithEnough):
         """The act that serves an end she knows, or tells her most of what she does not, as her hand does it. Where weighing it up fails, the
         plan goes and she looks once more."""
         self.swung_to.clear()
+        self.near.saw(self.state(self.picture), self.things if self.body is None else [*self.things, (self.hers, self.at)], self.picture)
         try:
             act = self._next()
         except Exception as fault:  # noqa: BLE001 - told of, and she chooses again without the plan it failed on
@@ -101,8 +104,17 @@ class WorldThatWaits(GoesOnWithEnough):
         self.often_from[what] += 1
         return act.key != "restart" and self.often_from[what] > OFTEN_ENOUGH
 
+    def _has_had_its_share(self, look: Callable[[], Act | None]) -> bool:
+        """Whether an idea has come to nothing for as many acts as it may, for now.
+
+        Together they may cost her a few such acts, and after that no more than she has spent on trying what is untried: then those that
+        have come to nothing here wait, and none she cannot be talked out of keeps her from finding out the rest. What a stage has ended by may
+        cost her a few by itself."""
+        spent = self.in_vain_by[look.__name__]
+        return spent > (A_FEW if look.__name__ in self.ended_by else 0) and sum(self.in_vain_by.values()) >= A_FEW + self.went_to_try
+
     def _next(self) -> Act | None:
-        looks = (self._do_there_what_ended_the_last, self._do_beside_what_ended_the_last, self._set_it_as_shown, self._make_it_as_large_as_is_shown, self._leap_there, self._go_in_the_turn_shown, self._take_them_all_at_one_go, self._bring_what_comes_with_her, self._what_ended_the_last, self._let_the_others_do_it, self._lead_it_there, self._go_where_the_last_ended, self._go_and_see_what_changed, self._see_when_it_goes, self._do_what_swung_something,
+        looks = (self._do_there_what_ended_the_last, self._do_beside_what_ended_the_last, self._set_as_those_that_are_done, self._set_it_as_shown, self._make_it_as_large_as_is_shown, self._leap_there, self._go_in_the_turn_shown, self._take_them_all_at_one_go, self._bring_what_comes_with_her, self._what_ended_the_last, self._let_the_others_do_it, self._lead_it_there, self._lead_it_where_it_fits, self._go_where_the_last_ended, self._go_and_see_what_changed, self._see_when_it_goes, self._do_what_swung_something,
                  self._put_one_on_each, self._try_it_where_it_is_untried, self._try_a_key_on_what_is_new,
                  self._take_what_can_be_taken, self._put_what_is_in_hand, self._put_with_what_it_goes_with, self._close_the_gap, self._fill_the_hollow, self._take_it_where_it_goes, self._try_a_key_in_another_look, self._find_out_whether_it_can_be_brought, self._meet_what_is_new, self._go_for_an_end, self._begin_again_for_an_end,
                  self._bring_like_parts_together, self._put_it_where_it_fits, self._make_one_like_another, self._press_where_two_parts_differ, self._paint_what_is_shown, self._join_what_is_alike, self._send_them_there, self._turn_them, self._bring_them_round, self._carry_it_round, self._clear_them_away, self._do_as_is_shown, self._press_it_there,
@@ -121,24 +133,35 @@ class WorldThatWaits(GoesOnWithEnough):
             first = [look for look in looks if look.__name__ == self.still_for] + first
             self.still_for = ""
         again, lost_by, ended = False, self._lost_by(), None
-        for look in (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._put_them_together, self._make_way, self._be_rid_of_what_undoes_it, self._take_them_all_and_end, *first, *(look for look in looks if look not in first)):
+        go_on = (self._go_on, self._try_it_on_what_she_is_on)
+        waits = {look for look in (*looks, self._try_a_key_in_this_look, self._put_them_together, self._make_way) if look != self._where_something_is_untried
+                 and self._has_had_its_share(look)}
+        before = (self._try_it_on_what_she_is_on, self._go_on, self._go_on_where_she_ran_out, self._try_a_key_in_this_look, self._see_which_is_hers, self._try_each_key, self._lead_it_where_it_fits, self._put_them_together, self._make_way,
+                  self._be_rid_of_what_undoes_it, self._take_them_all_and_end)
+        for look in (*before, *(look for look in first if look not in before), *(look for look in looks if look not in (*before, *first))):
+            if look in waits:
+                continue
             act = self._looked(look)
             if act is not None and act.at is None and act.key in lost_by:
                 # Whatever it was to be for, from just here the stage has been lost by it.
                 ended = ended or act
                 self.plan.clear()
                 continue
-            if act is not None and look not in (self._go_on, self._try_it_on_what_she_is_on, self._where_something_is_untried) and self._over_and_over(act):
+            if act is not None and look not in (*go_on, self._where_something_is_untried) and self._over_and_over(act):
                 # From here this has been chosen before, more than once, and has led back here. Something else, then.
                 self.plan.clear()
                 again = True
                 continue
             if act is not None:
-                if look not in (self._go_on, self._try_it_on_what_she_is_on):
+                if look not in go_on:
                     self.by = look.__name__ if look != self._go_on_where_she_ran_out else self.by
                     act = self._with_enough_left(act, look)
                 self._acts_done.append(act)
                 return act
+        if waits:
+            # Nothing is left to try but what has had its share.
+            self.in_vain_by.clear()
+            return self._next()
         if again:
             # Nothing else is left. What she has done over and over may yet come out otherwise.
             self.often_from.clear()

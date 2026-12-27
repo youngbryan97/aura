@@ -29,6 +29,7 @@ from core.agency.places_a_press_turns import (
     box_of,
 )
 from core.agency.the_rules_of_a_waiting_world import Place
+from core.agency.what_solved_ones_show import SolvedOnes
 from core.perception.a_picture_that_waits import patches, whole_things
 
 __all__ = ["EachPlace"]
@@ -106,6 +107,7 @@ class EachPlace:
     """What presses turn in one world, and what it is to come to."""
 
     places: PlacesThatTurn = field(default_factory=PlacesThatTurn)
+    solved: SolvedOnes = field(default_factory=SolvedOnes)
     ended_by: list[Way] = field(default_factory=list)
     at: Way | None = None
     #: What has been set and ended nothing, in this stage, and in what state one that stood out has been pressed.
@@ -139,25 +141,30 @@ class EachPlace:
         self.stood_out_at = self.handing = None
         self.handed_in.clear()
 
-    def pressed(self, at: Place, before: np.ndarray, after: np.ndarray, counts: np.ndarray, ground: int) -> None:
+    def pressed(self, at: Place, before: np.ndarray, after: np.ndarray, counts: np.ndarray, ground: int) -> bool:
+        """Told of a press. Whether it was the first to turn a place here, where a rule is known for what the places are to show."""
+        none = not self.places.turned
         self.places.pressed(at, before, after, counts, ground)
         if at != self.stood_out_at:
             self.stood_out_at = None
+        return none and bool(self.places.turned and self.solved.rules)
 
-    def next(self, picture: np.ndarray, ground: int, keys: tuple[str, ...] = ()) -> tuple[list[Place | str], str] | None:
+    def next(self, picture: np.ndarray, ground: int, keys: tuple[str, ...] = (), *, by_those_done: bool = False) -> tuple[list[Place | str], str] | None:
         """The next press, for each place to show what it is to show, and what it is for. Once all is set it may have to be handed in, by a press
-        on something else or by one of the ``keys``."""
+        on something else or by one of the ``keys``. ``by_those_done``: only as far as others that are set already show what it is to be."""
         places, self.handing = self.places, None
         if places.wavers or not places.turned and not places.begins or len(places.turned) < places.otherwise:
             return None
         sets = [boxes for boxes in places.sets(picture, ground)]
-        if not sets:
+        if not sets or (by_those_done and not any(True for _way in self.solved.ways(picture, ground, places, sets))):
             return None
         if (one := next((box for box in sorted(places.turned) if (look := places.look_at(picture, box)) is not None and places.round_from(look) is None), None)) is not None:
             if len(places.looks) > LOOKS:
                 return None
             return [self._on(picture, one, ground)], "what it turns to is not all known"
         self.not_shown_yet = False
+        if by_those_done:
+            return self._set(picture, ground, list(self.solved.ways(picture, ground, places, sets)), keys)
         ways = list(self._ways(picture, ground, sets))
         ways.sort(key=lambda one: self.ended_by.index(one[0]) if one[0] in self.ended_by else len(self.ended_by))
         if (found := self._set(picture, ground, ways, keys)) is not None:
@@ -216,6 +223,7 @@ class EachPlace:
         return min(own, key=lambda at: (picture[at] == ground, (at[0] - middle[0]) ** 2 + (at[1] - middle[1]) ** 2, at))
 
     def _ways(self, picture: np.ndarray, ground: int, sets: list[list[Box]]) -> Iterator[tuple[Way, Goal]]:
+        yield from self.solved.ways(picture, ground, self.places, sets)
         yield from self._by_what_does_not_go_together(picture, ground, sets)
         yield from self._by_what_stands_beside(picture, ground, sets)
 

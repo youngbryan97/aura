@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from core.agency.the_rules_of_a_waiting_world import Place
+from core.perception.a_picture_that_waits import ground_colour
 
 __all__ = ["ByTheirLooks"]
 
@@ -91,7 +92,7 @@ class ByTheirLooks:
         theirs, mine = (picture[box[0]:box[2], box[1]:box[3]] for box in (shown, own))
         if turn >= AS_WIDE and theirs.shape[::-1] != mine.shape:
             return None
-        ground = int(np.bincount(mine.ravel()).argmax())
+        ground = ground_colour(mine)
         looks: set[Look | None] = {*self.onward, *self.onward.values()}
         bare = next((look for look in looks if look is not None and (_drawn(look) == ground).all()), None)
         there, covered = self._lie(theirs, looks - {bare})

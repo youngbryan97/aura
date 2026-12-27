@@ -21,14 +21,16 @@ from core.agency.what_is_new_to_her import TriesWhatIsNew
 from core.agency.what_is_there import A_CELL, A_PART, A_THING, STILL_KNOWN, Act
 from core.agency.what_presses_send import SMALLEST
 from core.agency.what_she_does_there import COMING
-from core.perception.a_picture_that_waits import Patch, patches
+from core.perception.a_picture_that_waits import Patch, lies_on, patches
 
 __all__ = ["FindsOut"]
 
 logger = logging.getLogger(__name__)
 
-#: How many things of a colour have to have given nothing before another of that colour is nothing new.
+#: How many things of a colour have to have given nothing before another of that colour is nothing new, and how often one place, before it is not one that answers.
 SEVERAL = 3
+#: From where on one act is as unlikely to do something as another.
+UNLIKELY = 6
 #: How many times its size from a button another may stand.
 NEXT_TO = 4
 
@@ -387,10 +389,12 @@ class FindsOut(TriesWhatIsNew):
         here = {at for patch in patches(self.picture) if self.as_kept(Act("press", at := patch.middle), self.picture) in done} if self.where_pressed else {
             act.at for act in done}
         only = self.parts.those(self.picture, self.ground, A_THING * self.picture.size)
+        # What is known for a thing by itself is no part of another that it lies against.
+        only -= {place for kind, at in self.things if len(kind.colours) > 1 for place, colour in kind.squares(at).items() if place in only and colour == kind.main}
         # What a press drew about the one that is taken hold of is the sign of that, and no other thing.
         sign = self.marked.keys() if self.taken is not None else set()
         choices = [patch for patch in self._to_be_pressed(self.picture) if patch.colour != self.ground and patch.middle not in only and patch.middle not in sign
-                   and not self._has_lost(self.picture, patch.middle)]
+                   and not self._has_lost(self.picture, patch.middle) and not (self.pressed["hers"]["nothing"] and self._is_on_hers(patch.middle))]
         if (taken := self.taken) is not None:
             # With one taken hold of, a press elsewhere may say where to: on what is about as large first, and of which there are most.
             with_it = [patch for patch in choices if patch.kind != taken.kind and (taken.shape, patch.kind) not in self.pressed_with
@@ -407,6 +411,11 @@ class FindsOut(TriesWhatIsNew):
                                               sum(two.kind == one.kind for two in choices), -one.size))
             self.why = "a kind of thing she has not pressed"
             return Act("press", patch.middle)
+        elsewhere = [patch for patch in choices if patch.middle not in here and SMALLEST <= patch.size <= A_THING * self.picture.size and self.pressed.get(patch.kind) and not self._answers(patch)
+                     and not self.pressed.get(("on", patch.kind, lies_on(patch, self.picture)))]
+        if elsewhere:
+            self.why = "a kind of thing she has pressed in vain, where it lies on something else"
+            return Act("press", elsewhere[0].middle)
         if (one := self._next_to_one_that_answers(choices)) is not None:
             self.why = "one in a row with what answers"
             return Act("press", one.middle)
@@ -418,7 +427,7 @@ class FindsOut(TriesWhatIsNew):
         for patch in sorted(choices, key=lambda one: (0 if one.middle in self.answered_at else self.silent_at[one.middle], self.comes_next.how_far_off(state, one.middle))):
             if patch.kind in self.buttons.values():
                 continue
-            if self._answers(patch) and patch.middle not in here:
+            if self._answers(patch) and patch.middle not in here and not self.known.is_foretold(patch.middle, self.picture) and (patch.middle in self.answered_at or self.silent_at[patch.middle] < SEVERAL):
                 self.why = "a thing that answers, not pressed as things stand"
                 return Act("press", patch.middle)
         did = self.pressed.get(A_CELL) or Counter()
@@ -487,27 +496,41 @@ class FindsOut(TriesWhatIsNew):
         likely = {state: left for state in self.open if (left := self._left_to_do(state)) is not None}
         if not likely:
             return None
-        way, again = None, False
-        for best in sorted({rank for rank, _act in likely.values()}):
-            # What led to a state once need not lead there now. Where none of the likeliest can be come to, the next likeliest will do.
-            wanted = {state for state, (rank, _act) in likely.items() if rank == best}
-            way, again = self._way_to(wanted, here), False
-            if way is None and self.began != here:
-                way, again = self._way_to(wanted, self.began), True
-            if way is not None:
-                break
+        # Begin where things lie or look most as they may be meant to, and by turns where it is the least far to go.
+        wanted = self.near.nearest([state for state, (rank, _act) in likely.items() if rank <= 1])
+        way, again = self._way_to(wanted, here) if wanted else None, False
+        if wanted and way is None and self.began != here:
+            way, again = self._way_to(wanted, self.began), True
+        if way is None:
+            self.near.going_by = None
+        most = 0.0
+        for best in sorted({rank for rank, _act in likely.values()}) if way is None else ():
+            # What led to a state once need not lead there now. Of what can be come to, what promises the most that is new for what it costs.
+            those = {state for state, (rank, _act) in likely.items() if rank == best}
+            found, from_the_top = self._way_to(those, here), False
+            if found is None and self.began != here:
+                found, from_the_top = self._way_to(those, self.began), True
+            if found is not None and (worth := self._how_likely_new(best) / (len(found[1]) + 1 + from_the_top)) > most:
+                way, again, wanted, most = found, from_the_top, those, worth
         if way is None:
             return None
         state, acts = way
         act = likely[state][1]
+        self.near.cost(len(acts) + 1)
+        self.trying = min(likely[state][0], UNLIKELY)
         if again:
-            if walk := self._to_where_it_is_untried({state for state, (rank, _act) in likely.items() if rank == best}):
+            if walk := self._to_where_it_is_untried(wanted):
                 return walk
             self.why, self.begins_with = "nothing more can be done from here", (*acts, act)
             return Act("restart")
-        self.why = "something not tried from there"
+        self.why = "something not tried from there" if self.near.going_by is None else f"something not tried from where it is nearest to what it may be meant to be: {self.near.going_by[0]}"
         self.plan.extend((act, None) for act in [*acts, act])
         return self._go_on()
+
+    def _how_likely_new(self, rank: int) -> float:
+        """How often an act that likely has come to something new here, taking it that it would once and once would not."""
+        rank = min(rank, UNLIKELY)
+        return (self.new_of[rank] + 1) / (self.tries_of[rank] + 2)
 
     def _to_where_it_is_untried(self, wanted: set[bytes]) -> Act | None:
         """The way from here to where she stood in one of those states, looking as she looks now, for the key that was not tried there:

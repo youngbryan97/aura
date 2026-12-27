@@ -17,6 +17,9 @@ logger = logging.getLogger("Aura.AWorldThatWaits")
 
 __all__ = ["LearnsWhatAKeyDoes"]
 
+#: The ideas that are for finding out what an act does. What they try is untried, so none of it was in vain.
+FINDS_OUT = frozenset({"_where_something_is_untried", "_press_what_is_new"})
+
 
 def _stayed_behind(whole: dict[Place, int], went: Together, after: np.ndarray) -> bool:
     """Whether all that did not go with the part that went shows where it was, and not where it would have gone with it."""
@@ -113,6 +116,8 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         now = self.state(picture)
         if was not in self.open:
             self.open[was] = self._what_can_be_done(before)
+        if act.at is not None:
+            self.known.pressed(act.at, before, picture, self.counts)
         if act.at is not None and (was != now or over):
             self.answered_at.add(act.at)
             on = self._pressed_on(before, act.at)
@@ -128,6 +133,7 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             self.comes_next.pressed(was, now, done.at, before, self.ground, now not in self.open and not over, done not in self.tried[was])
             if not bare:
                 self.pressed_once.update(zip(*(line.tolist() for line in self._pressed_on(before, done.at).places), strict=True))
+        self._was_it_worth_it(now not in self.open)
         for one in {act, done, self.as_kept(act, before)}:
             self.tried[was][one] = now
             self.this_time.add((was, one))
@@ -140,6 +146,22 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
             # What the last one points at is as likely as a key, and of the rest the nearest to it comes first.
             acts = [(0 if one.at is not None and self.comes_next.is_pointed_at(now, one.at) else rank, one) for rank, one in self._what_can_be_done(picture)]
             self.open[now] = sorted(acts, key=lambda one: (one[0], self.comes_next.how_far_off(now, one[1].at)))
+
+    def _was_it_worth_it(self, new: bool) -> None:
+        """Told of each act, and whether it came to what she had not had before her on this stage."""
+        if self.by in FINDS_OUT:
+            self.went_to_try += 1
+            if self.trying is not None and not self.plan:
+                # This was the act itself, and not one on the way to where it was to be tried.
+                self.tries_of[self.trying] += 1
+                self.new_of[self.trying] += new
+                self.trying = None
+        else:
+            # The way to somewhere leads over what is known. What a go at it was worth shows where it ends.
+            self.this_go = 0 if new else self.this_go + 1
+            if not self.plan:
+                self.in_vain_by[self.by] += self.this_go
+                self.this_go = 0
 
     def _as_they_were_before_they_came_out(self, picture: np.ndarray) -> None:
         """Begun again, what had become something else is what it was."""
@@ -188,11 +210,20 @@ class LearnsWhatAKeyDoes(ReadsWhatAnActDid):
         elsewhere = changed - own
         # What it stands on is changed with it. It is the smallest that has changed.
         others = sorted(((kind, at) for kind, at in self.things if elsewhere & kind.squares(at).keys()), key=lambda one: len(one[0].drawn))
-        if not own or not others or elsewhere - others[0][0].squares(others[0][1]).keys():
+        marked = None
+        if own and elsewhere and not others:
+            # What marks it may lie where the one that is not hers has holes.
+            about = [number for number, (kind, at) in enumerate(self.things) if elsewhere <= kind.all_of_it(at)]
+            marked = min(about, key=lambda number: len(self.things[number][0].drawn), default=None)
+        if marked is None and (not own or not others or elsewhere - others[0][0].squares(others[0][1]).keys()):
             return False
         lost = {int(before[place]) for place in own} - {int(after[place]) for place in own}
         got = {int(after[place]) for place in elsewhere} - {int(before[place]) for place in elsewhere}
-        if not lost & got or not self._chose_another(min(elsewhere), after):
+        if not lost & got:
+            return False
+        if marked is not None:
+            self._is_marked_now(marked, elsewhere, after)
+        elif not self._chose_another(min(elsewhere), after):
             return False
         self.rules.hands_on.add(key)
         self.rules.turns.discard(key)

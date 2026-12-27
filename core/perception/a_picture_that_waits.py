@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["Change", "Patch", "Together", "colour_groups", "drawn_on_squares", "ground_colour", "ground_of_the_place", "the_place", "patches", "what_changed", "whole_things"]
+__all__ = ["Change", "Patch", "Together", "colour_groups", "drawn_on_squares", "ground_colour", "ground_of_the_place", "lies_on", "the_place", "patches", "what_changed", "whole_things"]
 
 #: The most colours a picture drawn on squares has. A photograph, or a picture with shading, has hundreds.
 MOST_COLOURS = 32
@@ -107,6 +107,22 @@ def patches(picture: np.ndarray, colours: Iterable[int] | None = None) -> list[P
 
 #: So many pieces of one form are tiles, not ground that something cuts through.
 SEVERAL_TILES = 4
+
+
+def lies_on(patch: Patch, picture: np.ndarray) -> int:
+    """The colour that most of the squares right round a piece are of."""
+    tall, wide = patch.mask.shape
+    top, left = max(patch.top - 1, 0), max(patch.left - 1, 0)
+    about = picture[top:patch.top + tall + 1, left:patch.left + wide + 1]
+    own = np.zeros(about.shape, bool)
+    own[patch.top - top:patch.top - top + tall, patch.left - left:patch.left - left + wide] = patch.mask
+    round_it = np.zeros(about.shape, bool)
+    round_it[1:] |= own[:-1]
+    round_it[:-1] |= own[1:]
+    round_it[:, 1:] |= own[:, :-1]
+    round_it[:, :-1] |= own[:, 1:]
+    colours, many = np.unique(about[round_it & ~own], return_counts=True)
+    return int(colours[many.argmax()]) if len(colours) else patch.colour
 
 
 def ground_colour(picture: np.ndarray) -> int:

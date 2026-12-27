@@ -72,8 +72,13 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
                                   and not (kept and (what in self.rules.solid or self.rules.kept_out[what]))}
             self.rules.deadly |= came or self._came_at_her(act.key, change)
         if act.at is not None:
-            lost, drawn = self.lost_at.setdefault(act.at, Counter()), self._pressed_on(before, act.at).kind
-            lost[drawn] = lost[drawn] + 1 if over else 0
+            # Only a place where a press has lost the stage is kept: what is asked of the others is asked of every press left in every state.
+            lost, drawn = self.lost_at.get(act.at, Counter()), self._pressed_on(before, act.at).kind
+            if over:
+                lost[drawn] += 1
+                self.lost_at[act.at] = lost
+            elif lost.pop(drawn, 0) and not lost:
+                del self.lost_at[act.at]
         # To run out of what she goes on with says nothing of the act it came at.
         self._keep_the_way(act, before, picture, over and not ran_out, done)
         if act.at is None and act.key != "restart" and not over:
@@ -129,6 +134,9 @@ class LearnsFromHerActs(LearnsHowAStageEnds):
             self.rules.gone_by[used_at[0]] = act.key
             logger.info("a thing of %d squares of %s goes away by %s", len(used_at[0].drawn), sorted(used_at[0].colours), act.key)
         self._how_others_went(stood, was, self.at, act.key)
+        if act.at is None and body is not None and body == self.body and self.goes_too.saw(body, (self.at[0] - was[0], self.at[1] - was[1]), stood, self.things):
+            # That may serve her better than what she was about.
+            self.plan.clear()
         self._what_it_did_to_what_she_is_on(act, (body, was), before, picture)
         if act.at is None and self.body is not None and self._goes_from_place_to_place():
             if self.does_there.saw(act.key, self.rules.step(act.key) is None, was, self.at, self._her_size(), before, picture, self.ground, self.counts):

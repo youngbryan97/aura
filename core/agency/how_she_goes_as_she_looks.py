@@ -54,6 +54,16 @@ def _turned(squares: dict[Place, int]) -> dict[Place, int]:
     return {(across, -down): colour for (down, across), colour in squares.items()}
 
 
+@lru_cache(maxsize=16384)
+def _a_step_turned(look: Shape, to: Shape, by: Place, quarters: int) -> tuple[Shape, Shape, Place]:
+    """A step from one look to another, so many quarters further round: both looks then, and by how much it goes."""
+    old, new = look.squares((0, 0)), to.squares(by)
+    for _quarter in range(quarters):
+        old, new = _turned(old), _turned(new)
+    (was, at), (is_now, lies) = look.of(old), look.of(new)
+    return was, is_now, (lies[0] - at[0], lies[1] - at[1])
+
+
 @lru_cache(maxsize=4096)
 def _is_it_with_something_beside(look: Shape, less: Shape) -> bool:
     """Whether the one look is the other, whole, with something of other colours beside it."""
@@ -85,6 +95,7 @@ class GoesAsSheLooks:
     under: dict[Place, int] = field(default_factory=dict)
     followed: deque[bool] = field(default_factory=lambda: deque(maxlen=LATELY))
     _told: dict[tuple[int, str], Outcome | None] = field(default_factory=dict)
+    _votes: dict[bool, int] = field(default_factory=dict)
 
     # -- following her --------------------------------------------------------------------------------------------------------------
 
@@ -157,7 +168,7 @@ class GoesAsSheLooks:
         self.under.update({place: int(before[place]) for place in new - old})
         self.under.update({place: int(after[place]) for place in old - new})
         self.went[was[0], key][(came[1][0] - was[1][0], came[1][1] - was[1][1]), came[0]] += 1
-        self._told.clear()
+        self._forget_what_it_told()
         self.now = came
         return True
 
@@ -167,7 +178,7 @@ class GoesAsSheLooks:
         look, at = self.now
         if (now := self._number(self.looks[look], sign)) is not None:
             self.went[look, key][(0, 0), now] += 1
-            self._told.clear()
+            self._forget_what_it_told()
             self.now = now, at
 
     def _found_at_first(self, changed: set[Place], things: list[tuple[Shape, Place]], after: list[tuple[Shape, Place]],
@@ -228,7 +239,7 @@ class GoesAsSheLooks:
             self.signs.clear()
             self.went.clear()
             self.followed.clear()
-            self._told.clear()
+            self._forget_what_it_told()
             self.now, self.holds = None, False
         elif self.followed and sum(self.followed) < len(self.followed) / 2:
             self.holds = False
@@ -301,12 +312,18 @@ class GoesAsSheLooks:
             return known[0]
         return next((by for (_look, one), many in self.went.items() if one == key for by, _to in many if by != (0, 0)), None)
 
+    def _forget_what_it_told(self) -> None:
+        self._told.clear()
+        self._votes.clear()
+
     def seen(self, look: int, key: str) -> bool:
         return (look, key) in self.went
 
     def _told_by_turning(self, look: int, key: str) -> Outcome | None:
         """What is known of another look or key, turned round until it is this one."""
-        votes = {named: self._agrees(named) for named in (False, True)}
+        if not self._votes:
+            self._votes = {named: self._agrees(named) for named in (False, True)}
+        votes = self._votes
         for named in sorted(votes, key=lambda one: -votes[one]):
             if votes[named] >= 0 and (found := self._by_turning(look, key, named)) is not None:
                 return found
@@ -328,19 +345,17 @@ class GoesAsSheLooks:
             if (other, pressed) == (look, key) or self.signs[other] != self.signs[look]:
                 continue
             (by, to), _often = many.most_common(1)[0]
-            old, new = self.looks[other].squares((0, 0)), self.looks[to].squares(by)
             turned = pressed
-            for _quarter in range(3):
-                old, new = _turned(old), _turned(new)
+            for quarters in range(1, 4):
                 if named:
                     if turned not in NEXT_ROUND:
                         break
                     turned = NEXT_ROUND[turned]
                 if turned != key:
                     continue
-                (was, at), (is_now, lies) = self.looks[look].of(old), self.looks[look].of(new)
+                was, is_now, step = _a_step_turned(self.looks[other], self.looks[to], by, quarters)
                 if was == self.looks[look] and (number := self._number(is_now, self.signs[to])) is not None:
-                    return (lies[0] - at[0], lies[1] - at[1]), number
+                    return step, number
         return None
 
     def keys(self) -> list[str]:

@@ -25,6 +25,8 @@ class LearnsHowAStageEnds(LearnsWhatAKeyDoes):
     def _a_stage_ended(self, act: Act, before: np.ndarray) -> None:
         """Keep what ``act`` ended a stage by, and begin the next one."""
         logger.info("a stage ended after %s, going for %s", act, self.why)
+        self.near.ended(self.state(before))
+        self.near.begin()
         if self.by in SERVING:
             self.ended_by = [self.by, *(name for name in self.ended_by if name != self.by)]
         if self.going_for is not None and self.going_for not in self.ended:
@@ -54,6 +56,12 @@ class LearnsHowAStageEnds(LearnsWhatAKeyDoes):
         self.tried.clear()
         self.lost.clear()
         self.often_from.clear()
+        self.in_vain_by.clear()
+        self.went_to_try = self.this_go = 0
+        self.goes_too.begin()
+        self.led_to_fit.clear()
+        self.leads_it = None
+        self.trying = None
         self.begun_from.clear()
         self.stood_in.clear()
         self.stopped.clear()

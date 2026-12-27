@@ -193,3 +193,95 @@ def test_a_key_may_hand_it_in():
     above = {(4, 0): BLUE, (4, 1): RED}
     _turned_round(each, {**above, (5, 1): BARE})
     assert each.next(_board({**above, (5, 0): BLUE, (5, 1): RED}), GROUND, ("space",))[0] == ["space"]
+
+
+# -- a rule read from those that are done -------------------------------------------------------------------------------------------------
+
+LIKE, OTHER = 3, 9
+
+
+def _with_a_map(picture, row, column, squares):
+    """A place that is a map: three squares by three, the middle in a colour of its own."""
+    top, left = 1 + 5 * row, 1 + 5 * column
+    picture[top:top + 3, left:left + 3] = squares
+
+
+def _boards(boards, tall=36, wide=36):
+    """Boards of three places by three with a map in the middle, by row and column of the first place: the map, and the colours round it."""
+    picture = np.full((tall, wide), GROUND, np.int16)
+    for (row, column), (squares, colours) in boards.items():
+        for down in range(3):
+            for across in range(3):
+                if (down, across) != (1, 1):
+                    top, left = 1 + 5 * (row + down), 1 + 5 * (column + across)
+                    picture[top:top + 3, left:left + 3] = colours[down][across]
+        _with_a_map(picture, row + 1, column + 1, squares)
+    return picture
+
+
+def _done(squares, middle, other):
+    """The colours of a board that is set as its map says."""
+    return [[middle if squares[down][across] == LIKE else other for across in range(3)] for down in range(3)]
+
+
+FIRST = [[LIKE, OTHER, LIKE], [OTHER, RED, LIKE], [OTHER, OTHER, LIKE]]
+SECOND = [[OTHER, OTHER, LIKE], [LIKE, BLUE, OTHER], [LIKE, OTHER, OTHER]]
+LEFT = [[OTHER, LIKE, OTHER], [LIKE, RED, OTHER], [OTHER, LIKE, LIKE]]
+
+
+def _set_by_presses(each, boards, last, colours, by_those_done=True):
+    """Presses where she is told to until there is nothing more to set, each turning a place of the last board between two colours."""
+    presses = []
+    for _press_of_hers in range(20):
+        picture = _boards({**boards, last: (LEFT, colours)})
+        if (found := each.next(picture, GROUND, by_those_done=by_those_done)) is None:
+            return presses
+        (at,), why = found
+        if why == "all is set, and is to be handed in":
+            return presses
+        row, column = (at[0] - 1) // 5 - last[0], (at[1] - 1) // 5 - last[1]
+        presses.append((row, column))
+        colours[row][column] = BLUE if colours[row][column] == RED else RED
+        each.pressed(at, picture, _boards({**boards, last: (LEFT, colours)}), np.zeros(picture.shape, bool), GROUND)
+    return presses
+
+
+def _touched(each, boards, last, colours):
+    """One place of the last board turned, and turned back."""
+    for _twice in range(2):
+        before = _boards({**boards, last: (LEFT, colours)})
+        colours[0][0] = BLUE if colours[0][0] == RED else RED
+        each.pressed((1 + 5 * last[0] + 1, 1 + 5 * last[1] + 1), before, _boards({**boards, last: (LEFT, colours)}), np.zeros(before.shape, bool), GROUND)
+
+
+def test_a_rule_is_read_from_boards_that_are_done_and_the_last_is_set_by_it():
+    each, colours = EachPlace(), [[RED] * 3 for _row in range(3)]
+    boards = {(0, 0): (FIRST, _done(FIRST, RED, BLUE)), (0, 4): (SECOND, _done(SECOND, BLUE, RED))}
+    _touched(each, boards, (4, 0), colours)
+    presses = _set_by_presses(each, boards, (4, 0), colours)
+    wanted = _done(LEFT, RED, BLUE)
+    assert all(colours[row][column] == wanted[row][column] for row in range(3) for column in range(3) if (row, column) != (1, 1))
+    assert len(presses) == len(set(presses)) == sum(one == BLUE for row in wanted for one in row) - (wanted[1][1] == BLUE)
+    assert each.solved.rules[0][0].startswith("a square is the look of the middle")
+
+
+def test_a_rule_read_once_holds_where_nothing_is_shown_done():
+    each, colours = EachPlace(), [[RED] * 3 for _row in range(3)]
+    boards = {(0, 0): (FIRST, _done(FIRST, RED, BLUE)), (0, 4): (SECOND, _done(SECOND, BLUE, RED))}
+    _touched(each, boards, (4, 0), colours)
+    _set_by_presses(each, boards, (4, 0), colours)
+    each.ended()
+    each.begin()
+    again = [[BLUE] * 3 for _row in range(3)]
+    _touched(each, {}, (1, 1), again)
+    _set_by_presses(each, {}, (1, 1), again)
+    wanted = _done(LEFT, RED, BLUE)
+    assert all(again[row][column] == wanted[row][column] for row in range(3) for column in range(3) if (row, column) != (1, 1))
+
+
+def test_boards_that_agree_in_nothing_show_no_rule():
+    each, colours = EachPlace(), [[RED] * 3 for _row in range(3)]
+    askew = [[RED, RED, BLUE], [RED, RED, RED], [BLUE, RED, BLUE]]
+    boards = {(0, 0): (FIRST, askew), (0, 4): (SECOND, _done(SECOND, BLUE, RED))}
+    _touched(each, boards, (4, 0), colours)
+    assert each.next(_boards({**boards, (4, 0): (LEFT, colours)}), GROUND, by_those_done=True) is None and not each.solved.rules

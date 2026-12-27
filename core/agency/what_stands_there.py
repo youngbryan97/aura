@@ -349,9 +349,12 @@ class StandsThere(NamesWhatIsDone):
             return rank
         if act.at in self.lost_at and (lost := self._has_lost(self._picture_of(state), act.at)):
             return min(1 + lost, KNOWN)
-        # One of a kind that has answered elsewhere may only want something she has not got yet.
-        if act.at in self.answered_at or rank <= 1:
+        if act.at in self.answered_at:
             return min(rank, 1)
+        # One of a kind that has answered elsewhere may only want something she has not got yet. The more it has been pressed in vain, however
+        # things stood, the less likely that is.
+        if rank <= 1:
+            return min(rank, 1) + self.silent_at[act.at]
         if rank < ANYWHERE:
             return rank + self.silent_at[act.at]
         bare = self._picture_of(state)[act.at] == self.ground

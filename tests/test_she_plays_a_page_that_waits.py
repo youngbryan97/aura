@@ -215,6 +215,77 @@ async def test_what_changed_after_she_read_it_is_read_again_before_she_acts(monk
     assert await play._still_as_read()
 
 
+async def _answered(seat, clock, *at):
+    """One act more, answered at those times after it, and how long she watched."""
+    began = clock[0]
+    before = np.zeros((2, 2, 3))
+
+    async def looks():
+        return np.full((2, 2, 3), sum(clock[0] >= began + one for one in at))
+
+    seat.looks = looks
+    came = await seat.at_rest(before, began)
+    return int(came.max()), clock[0] - began
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_answers_in_one_picture_is_not_watched_a_second_each_time(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    took = [(await _answered(seat, clock, 0.1))[1] for _act in range(waits.WATCHED + 1)]
+    assert min(took[:-1]) >= waits.AT_REST_S and took[-1] <= 0.1 + 2 * waits.A_MOMENT_S
+
+
+@pytest.mark.asyncio
+async def test_where_answers_are_drawn_in_several_pictures_she_goes_by_the_pauses_among_them(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    for _act in range(waits.WATCHED):
+        assert (await _answered(seat, clock, 0.1, 0.2, 0.6))[0] == 3
+    came, took = await _answered(seat, clock, 0.1, 0.2, 0.6)
+    assert came == 3 and took < 0.6 + waits.AT_REST_S
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_changes_more_than_any_before_is_watched_for_the_whole_rest(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    before = np.zeros((4, 4, 3))
+
+    async def changes(much, *at):
+        began = clock[0]
+
+        async def looks():
+            drawn = before.copy()
+            drawn[:much] = sum(clock[0] >= began + one for one in at)
+            return drawn
+
+        seat.looks = looks
+        return int((await seat.at_rest(before, began)).max())
+
+    for _act in range(waits.WATCHED + 1):
+        assert await changes(1, 0.1) == 1
+    assert await changes(4, 0.1, 0.9) == 2
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_had_not_come_to_rest_makes_her_watch_longer(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    for _act in range(waits.WATCHED):
+        await _answered(seat, clock, 0.1)
+    seat.had_not_come_to_rest()
+    took = [(await _answered(seat, clock, 0.1))[1] for _act in range(2 * waits.WATCHED + 1)]
+    assert min(took[:-1]) >= waits.AT_REST_S and took[-1] <= 0.1 + 2 * waits.A_MOMENT_S
+
+
+@pytest.mark.asyncio
+async def test_one_slow_answer_is_forgotten_in_time(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    await _answered(seat, clock, 0.1)
+    await _answered(seat, clock, 0.55)
+    assert (await _answered(seat, clock))[1] >= 0.55
+    for _act in range(waits.LATELY):
+        await _answered(seat, clock, 0.05)
+    assert (await _answered(seat, clock))[1] < 0.5
+
+
 class _Learns:
     """A world that keeps each picture an act came to, as she would what she takes from it."""
 
@@ -223,6 +294,9 @@ class _Learns:
 
     def acted(self, act, picture, stage, over):
         self.took.append((act.key, int(picture.max()), stage))
+
+    def next(self):
+        self.took.append("next")
 
 
 @pytest.mark.asyncio
@@ -235,7 +309,7 @@ async def test_what_she_took_from_an_act_that_was_not_over_is_put_aside(monkeypa
     seat.words, seat.squares = words, lambda drawn: drawn[..., 0]
     play = waits._Play(seat, None, stage=1, of=3)
     play.world, act = _Learns(), waits.Act("up")
-    play.before = (_Learns(), act, 1)
+    play.before = waits._Kept(_Learns(), 1.0, 100.0, stage=1)
     play.acts.append({"key": "up"})
     assert await play._came_of(act, await seat.at_rest(np.zeros((2, 2, 3)), 100.0))
     assert play.world.took == [("up", 1, 1)] and not play.stages
@@ -243,6 +317,32 @@ async def test_what_she_took_from_an_act_that_was_not_over_is_put_aside(monkeypa
     assert not await play._still_as_read()
     assert play.world.took == [("up", 2, 2)] and play.stages == [1]
     assert await play._still_as_read()
+
+
+def test_what_she_knew_before_the_last_act_is_worked_out_from_an_older_copy():
+    first = _Learns()
+    first.took.append("next")
+    kept = waits._Kept(first, 1.0, 100.0, since=[(waits.Act("up"), np.ones((2, 2)), 1, False), (waits.Act("left"), np.zeros((2, 2)), 1, False)])
+    assert kept.before_the_last().took == ["next", ("up", 1, 1), "next"]
+    assert first.took == ["next"]
+
+
+@pytest.mark.asyncio
+async def test_all_she_knows_is_copied_now_and_then_and_not_before_every_act(monkeypatch):
+    seat, clock = _seat(monkeypatch, [])
+    copied = []
+
+    def copy(world):
+        clock[0] += 0.5
+        copied.append(clock[0])
+        return world
+
+    monkeypatch.setattr(waits.copy, "deepcopy", copy)
+    play = waits._Play(seat, None, stage=2)
+    for _act in range(40):
+        await play._keep()
+        clock[0] += 1.0
+    assert play.before.stage == 2 and len(copied) == 4
 
 
 @pytest.mark.asyncio
