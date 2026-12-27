@@ -325,6 +325,8 @@ def find_farkas(constraints: Sequence[LinConstraint]) -> FarkasCertificate | Non
             if contradiction(t):
                 return FarkasCertificate(tuple(sorted(t.combo.items())))
             combined.append(t)
+            if len(rest) + len(combined) > _MAX_CONSTRAINTS:
+                return None
         work = rest + combined
         if len(work) > _MAX_CONSTRAINTS:
             return None
@@ -332,6 +334,85 @@ def find_farkas(constraints: Sequence[LinConstraint]) -> FarkasCertificate | Non
         if contradiction(t):
             return FarkasCertificate(tuple(sorted(t.combo.items())))
     return None
+
+
+def verifies_linear_assignment(constraints: Sequence[LinConstraint], values: Mapping[str, Fraction]) -> bool:
+    """Check a rational point against the original inequalities."""
+    for row in constraints:
+        if any(name not in values for name, _ in row.coeffs):
+            return False
+        lhs = sum(coefficient * values[name] for name, coefficient in row.coeffs)
+        if lhs > row.rhs or (lhs == row.rhs and row.strict):
+            return False
+    return True
+
+
+def rational_witness(constraints: Sequence[LinConstraint]) -> dict[str, Fraction] | None:
+    """Find a rational point by projection and back-substitution.
+
+    Failure to produce a point may mean the bounded search stopped. A
+    separate Farkas certificate is required to establish impossibility.
+    """
+    axes = {name for row in constraints for name, coefficient in row.coeffs if coefficient}
+    if len(axes) > 8 or len(constraints) > 64:
+        return None
+    current = list(constraints)
+    stages = []
+    remaining = set(axes)
+    while remaining:
+        strongest = strongest_parallel_constraints(current)
+        if () in strongest:
+            constant = current[strongest.pop(())[0]]
+            if not verifies_linear_assignment((constant,), {}):
+                return None
+        current = [current[index] for index, _, _ in strongest.values()]
+
+        def cost(axis: str) -> tuple[int, str]:
+            coefficients = [dict(row.coeffs).get(axis, 0) for row in current]
+            return sum(value > 0 for value in coefficients) * sum(value < 0 for value in coefficients), axis
+
+        axis = min(remaining, key=cost)
+        remaining.remove(axis)
+        upper, lower, projected = [], [], []
+        for row in current:
+            coefficient = dict(row.coeffs).get(axis, 0)
+            if coefficient > 0:
+                upper.append((row, coefficient))
+            elif coefficient < 0:
+                lower.append((row, coefficient))
+            else:
+                projected.append(row)
+        stages.append((axis, upper, lower))
+        if not remaining:
+            # The tightest bounds on the final axis directly give its interval.
+            break
+        if len(upper) * len(lower) + len(projected) > 4096:
+            return None
+        for (high, h), (low, l) in itertools.product(upper, lower):
+            coefficients = {name: value / h for name, value in high.coeffs if name != axis}
+            for name, value in low.coeffs:
+                if name != axis:
+                    coefficients[name] = coefficients.get(name, Fraction(0)) - value / l
+            projected.append(_make(coefficients, high.rhs / h - low.rhs / l, high.strict or low.strict))
+        current = list(dict.fromkeys(projected))
+    values: dict[str, Fraction] = {}
+    for axis, upper, lower in reversed(stages):
+        def limit(row: LinConstraint, coefficient: Fraction) -> Fraction:
+            return (row.rhs - sum(value * values[name] for name, value in row.coeffs if name != axis)) / coefficient
+
+        high = min(((limit(row, c), not row.strict) for row, c in upper), default=None)
+        low = max(((limit(row, c), row.strict) for row, c in lower), default=None)
+        if high is not None and low is not None:
+            if low[0] > high[0] or low[0] == high[0] and (low[1] or not high[1]):
+                return None
+            values[axis] = (low[0] + high[0]) / 2
+        elif high is not None:
+            values[axis] = high[0] - 1
+        elif low is not None:
+            values[axis] = low[0] + 1
+        else:
+            values[axis] = Fraction(0)
+    return values if verifies_linear_assignment(constraints, values) else None
 
 
 # ── Certified entailment ──────────────────────────────────────────────────

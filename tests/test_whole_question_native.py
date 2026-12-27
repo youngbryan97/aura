@@ -21,6 +21,8 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "Fastest route from bench to bay?", "routes through stated connections", "Bench → rack → bay takes 9 minutes"),
     ("Linen plus canvas is 31. Canvas is four thirds of linen. Linen is 3/4 of canvas. "
      "What is linen?", "exact quantity relations", "93/7"),
+    ("Reserve plus buffer is at most twelve. Reserve is at least seven. Must buffer be at most five?",
+     "exact linear bounds", "Yes."),
     ("After the dog barked, the phone buzzed. Before the dog barked, the door opened. "
      "What happened first?", "event precedences", "the door opened"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '

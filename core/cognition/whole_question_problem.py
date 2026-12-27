@@ -19,6 +19,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     """Rebind the original wording and rerun the one specialist that can settle it."""
     from core.cognition.dialogue_contrast import asked_about_dialogue_contrast
     from core.cognition.stated_event_order import asked_of_event_order
+    from core.cognition.stated_inequalities import asked_about_inequalities
     from core.cognition.stated_quantities import asked_about_quantities
     from core.cognition.stated_references import asked_from_stated_relations
     from core.cognition.stated_routes import asked_for_route
@@ -32,6 +33,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("letter order", asked_of_stated_alphabet),
         ("routes through stated connections", asked_for_route),
         ("exact quantity relations", asked_about_quantities),
+        ("exact linear bounds", asked_about_inequalities),
         ("event precedences", asked_of_event_order),
         ("attributed dialogue contrast", asked_about_dialogue_contrast),
         ("counting samples from a stated inventory", asked_about_sample),
@@ -54,6 +56,8 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         evidence["source_support"] = [
             {"answer": output, "spans": [list(span) for span in spans]} for output, spans in result.source_support
         ]
+    if getattr(result, "certificate", None):
+        evidence["certificate"] = result.certificate
     return asked, answer, result.how, evidence
 
 
