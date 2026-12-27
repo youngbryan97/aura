@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.cognition.prediction_disagreement import _calculation, disagreement
 from core.language.quantity_relations import require_point_observations
 from core.learning.learned_layout import compact_question
+from core.learning.measurement_notes import align_notes, complete_note, note_question
 from core.learning.measurement_revision import read_input_revision, read_value_replacement
 from core.learning.measurement_roles import (
     align_measurements,
@@ -215,6 +216,10 @@ def _read_question(text: str) -> _Question:
     try:
         return _structured_question(text)
     except ValueError as original:
+        try:
+            return _aligned_question(align_notes(text, max_inputs=MAX_SEMANTIC_PROGRAM_INPUTS, max_rows=_MAX_ROWS - 1))
+        except ValueError:
+            pass
         try:
             reading = read_pairs(text, asking=True, max_rows=_MAX_ROWS - 1)
         except ValueError:
@@ -893,7 +898,7 @@ def potential_observation_followup(said: str) -> bool:
     if not questions and said.count("(") == 1 and said.rstrip().endswith(")"):
         return True
     if questions == 1:
-        if compact_question(said.strip()):
+        if compact_question(said.strip()) or note_question(said, MAX_SEMANTIC_PROGRAM_INPUTS):
             return True
         return bool(re.search(r"\b(?:how\s+(?:many|much)|(?:when|if))\s+|(?:->|=>|→)", said, re.I))
     return questions == 0 and bool(
@@ -921,6 +926,8 @@ def is_observation_note(said: str) -> bool:
                                          min_rows=1)
             except ValueError:
                 return False
+            return True
+        if complete_note(said, MAX_SEMANTIC_PROGRAM_INPUTS):
             return True
         if not said.rstrip().endswith("."):
             return bool(assignment_note(said))
@@ -977,6 +984,13 @@ def prediction_from_notes(notes: tuple[str, ...], question: str) -> dict[str, st
     # and the question have to name the same inputs and outcome.
     if bound.reference or (bound.passage is not None and not bound.passage.roles):
         return None
+    if bound.passage and bound.passage.note_spans:
+        # A complete record must come from one exchange. A new question
+        # cannot finish the last record or silently add a check case.
+        if (len(bound.passage.note_spans) != len(notes)
+                or not all(complete_note(note, MAX_SEMANTIC_PROGRAM_INPUTS) for note in notes)
+                or not note_question(question, MAX_SEMANTIC_PROGRAM_INPUTS)):
+            return None
     return {"text": combined}
 
 
@@ -1099,6 +1113,10 @@ def _continue(
         end = observation_periods(layout, allow_sequences=True)[-count] + 1
         examples, earlier_question = previous[:end], previous[end:]
     asking = "?" in said
+    if before.passage and before.passage.note_spans:
+        # A question in the middle of a notebook can leave an unterminated
+        # last line. Never join that measurement with the next exchange.
+        examples = examples.rstrip() + "\n"
     if asking:
         if compact_question(said.strip()) and not (allow_input_revision and before.passage and before.passage.layout):
             return None

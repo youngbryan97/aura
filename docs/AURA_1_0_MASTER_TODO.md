@@ -289,6 +289,17 @@ the input unresolved.
 
 ### December 26 sentence order in measurement reports
 
+When each note names every measurement on a single line or in a
+single sentence, the field names determine the order. The question
+can appear between the notes and end with the missing name alone.
+The reader keeps the original character range of each note and value,
+including spoken corrections. A complete set of input names can
+arrive in a new order. The [note tests](../tests/test_measurement_notes.py)
+include all six arrangements of three inputs, a revised question and
+an altered receipt. The [chat tests](../tests/test_passage_procedure_chat.py)
+check the owner’s rule in a new conversation. These notes require
+distinct names, whole numbers and explicit assignments.
+
 A report may give the same named inputs in different orders and end
 with the same outcome. Each sentence must assign one value. The names
 and units recur literally. For mixed orders, each order needs at least

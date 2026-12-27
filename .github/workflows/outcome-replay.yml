@@ -71,6 +71,10 @@ on:
       - core/learning/observed_procedure.py
       - core/learning/prose_observations.py
       - core/learning/repeated_observations.py
+      - core/learning/measurement_notes.py
+      - tests/test_measurement_notes.py
+      - tests/test_anchored_trial_wording.py
+      - tests/test_mixed_trial_transfer.py
       - core/learning/passage_procedure.py
       - tests/test_passage_procedure.py
       - tests/test_passage_order.py
@@ -185,6 +189,7 @@ jobs:
           export AURA_STATE_ROOT="$RUNNER_TEMP/prose-procedure-state"
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-prose.xml \
             tests/test_prose_observations.py tests/test_passage_procedure.py tests/test_passage_order.py \
+            tests/test_measurement_notes.py tests/test_anchored_trial_wording.py tests/test_mixed_trial_transfer.py \
             tests/test_count_relations.py tests/test_procedure_connections.py \
             tests/test_a_rule_can_be_about_all_of_a_rows_measurements.py \
             tests/test_transition_account.py tests/test_paired_wording.py tests/test_parallel_wording.py tests/test_constrained_wording.py tests/test_number_wording.py tests/test_unique_correspondence.py \

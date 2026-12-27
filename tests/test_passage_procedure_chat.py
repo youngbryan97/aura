@@ -13,8 +13,8 @@ from tests.test_passage_order import FRESH, MIXED, separate_reports
 from tests.test_passage_procedure import CORRECTED, EXAMPLE, QUESTION, REPEATED, SPOKEN, acquire
 
 
-@pytest.mark.asyncio
-async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(tmp_path, monkeypatch):
+@pytest.fixture
+def ask(tmp_path, monkeypatch):
     from core.ethics.conscience import Verdict
     from core.security.defensive_runtime import IngressDecision
     from interface.routes import chat
@@ -34,6 +34,23 @@ async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(
         assert result["status"] == "native_problem_checked", result
         return result["response"]
 
+    return ask
+
+
+@pytest.mark.asyncio
+async def test_owner_can_reopen_a_named_rule_from_reordered_notes(ask):
+    from tests.test_measurement_notes import SOURCE
+
+    session = uuid4().hex
+    assert "yielded 3." in await ask(SOURCE, session)
+    kept = await ask("Keep that rule.", session)
+    reference = re.search(r"\b[0-9a-f]{64}\b", kept)[0]
+    fresh = await ask(f"Apply procedure {reference} to spills=3 and goes in=11.", uuid4().hex)
+    assert "computes 8" in fresh
+
+
+@pytest.mark.asyncio
+async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(ask):
     session = uuid4().hex
     assert "yielded 72." in await ask(REPEATED, session)
     kept = await ask("Keep that rule.", session)
@@ -61,15 +78,17 @@ async def test_keep_an_unnamed_rule_then_recognize_a_new_question_in_fresh_chat(
 
 
 @pytest.mark.asyncio
-async def test_reordered_reports_from_the_owner_survive_chat_history_and_boundaries(monkeypatch):
+@pytest.mark.parametrize("notes_format", [False, True])
+async def test_reordered_reports_from_the_owner_survive_chat_history_and_boundaries(monkeypatch, notes_format):
     from core.conversation.our_shared_past import SharedPastScope, bind_shared_past_scope
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
     from core.utils.injected_blocks import stamp_runtime_payload
     from interface.routes import chat_floor_analysis as route
     from interface.routes import chat_memory_state, chat_preflight
+    from tests.test_measurement_notes import NOTES, QUERY
 
-    notes, question = separate_reports()
+    notes, question = (NOTES, QUERY) if notes_format else separate_reports()
     session = uuid4().hex
     history = [stamp_runtime_payload({"session_id": session, "exchange_id": str(i), "user": note,
                                       "aura": "The gain is 999 marks."}) for i, note in enumerate(notes)]
@@ -83,9 +102,9 @@ async def test_reordered_reports_from_the_owner_survive_chat_history_and_boundar
     assert result["status"] == "native_problem_checked" and "yielded 3." in result["response"]
     assert not result["live_turn_contract"]["model_generation_used"]
     notation, _ = route._continued_prediction(history, question, session)
-    assert json.loads(notation)["inputs"]["text"] == MIXED
+    assert json.loads(notation)["inputs"]["text"] == (". ".join((*NOTES, QUERY)) if notes_format else MIXED)
     assert route._continued_prediction(history, question, "other") is None
-    assert route._continued_prediction(history[1:], question, session) is None
+    assert route._continued_prediction(history[3 if notes_format else 1:], question, session) is None
     assert route._continued_prediction([*history, history[0]], question, session) is None
     for change in ({"user": "A different topic."}, {"session_id": "other"}, {"user": '"The gain is 7 marks."'}):
         bad = [*history[:3], stamp_runtime_payload({**history[3], **change}), *history[4:]]

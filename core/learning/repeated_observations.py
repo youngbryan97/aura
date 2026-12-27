@@ -47,6 +47,7 @@ class PassageReading:
     layout: LearnedLayout | None = None
     case_ends: tuple[int, ...] = ()
     sentence_orders: tuple[tuple[int, ...], ...] = ()
+    note_spans: tuple[tuple[int, int], ...] = ()
 
     def reported_row(self, values: list[int], result: int) -> str:
         if self.layout:
@@ -71,6 +72,7 @@ class PassageReading:
             "sentences_per_case": self.sentences_per_case,
             **({"sentence_orders": [list(order) for order in self.sentence_orders]}
                if self.sentence_orders else {}),
+            **({"note_spans": [list(span) for span in self.note_spans]} if self.note_spans else {}),
             "value_spans": [[list(span) for span in case] for case in self.spans],
             "input_columns": list(self.input_columns),
             "target_column": self.target_column,
