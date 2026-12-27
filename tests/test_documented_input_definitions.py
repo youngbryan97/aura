@@ -35,6 +35,7 @@ class Measure(BaseSkill):
 STATEMENT = Measure.description
 REQUEST = "Compute a load index using crate readings [29, 8, 5] and a scale offset of 7."
 TYPE_DESCRIPTION = "Compute a load index. It takes a list of integers for the crate readings and an integer for the scale offset."
+MIXED = "Compute a load index. The scale offset is `z1`. It takes a list of integers for the crate readings."
 BOUNDED = "Compute a load index. It takes an integer from 0 to 200 for the scale offset. Uses a list of 1 to 6 integers for the crate readings."
 
 
@@ -47,6 +48,9 @@ def registration(description=STATEMENT, form=Inputs):
 @pytest.mark.parametrize("description", [
     STATEMENT,
     TYPE_DESCRIPTION,
+    MIXED,
+    "Compute a load index. Uses an integer as the scale offset. y0: crate readings.",
+    "Compute a load index. y0: crate readings. The scale offset is z1.",
     "Compute a load index. Accepts the scale offset (a whole number) and crate readings (a list of integers).",
     "Compute a load index. Uses an integer as the scale offset, and an array of numbers as the crate readings.",
     "Compute a load index. z1 is the scale offset, and y0 are the crate readings.",
@@ -67,6 +71,12 @@ def test_role_mapping_is_independent_of_identifier_order_and_statement_direction
     "It takes an integer for the scale offset or a list of integers for the crate readings.",
     "It takes a list of integers for crate readings and an integer for the scale offset. Also send results.",
     "It takes a list of integers for crate readings and a default of 7 for the scale offset.",
+    "The scale offset is z1. Takes a list of integers for the scale offset.",
+    "z1 is the scale offset. z1 is the scale offset. Takes a list of integers for crate readings.",
+    "z1 is the scale offset. It takes a list of integers for crate readings. Send them.",
+    "Uses a list of integers for the crate readings. z1 is the scale offset or the weight.",
+    "The crate readings are y0. It takes a whole number from 0 to 199 for the scale offset.",
+    "The crate readings are y0. It takes a list of integers for the scale offset.",
 ])
 def test_unsupported_or_incomplete_type_correspondence_cannot_select_a_tool(description):
     tool = registration("Compute a load index. " + description)
@@ -95,10 +105,11 @@ def test_types_are_matched_jointly_and_no_request_value_fills_a_documentation_ga
     assert registered_description_contract(tool, tool.name) is None
 
 
-def test_new_tool_with_unknown_fields_keeps_bound_arguments_during_clarification():
+@pytest.mark.parametrize("description", [TYPE_DESCRIPTION, MIXED])
+def test_new_tool_with_unknown_fields_keeps_bound_arguments_during_clarification(description):
     from interface.routes.chat_operation_continuation import _advance_operation
 
-    tool = registration(TYPE_DESCRIPTION)
+    tool = registration(description)
     waiting, = read_operations("Compute a load index with a scale offset of seven.", {tool.name: tool})
     assert waiting.pending and waiting.pending.missing == {"y0"}
     result, _, gap = _advance_operation(waiting, "[29,8,5]")
@@ -334,6 +345,7 @@ def test_a_boolean_choice_can_supply_a_registered_request_or_a_pending_reply():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("wording", "revision"), [
     (REQUEST, REQUEST.replace("7.", "8.")),
+    (REQUEST.replace("using", "with the"), REQUEST.replace("using", "with the").replace("7.", "8.")),
     (REQUEST.replace("using", "using the"), REQUEST.replace("using", "using the").replace("7.", "8.")),
     ("Compute a load index with crate readings twenty-nine, eight and five and a scale offset of seven.",
      "Compute a load index with crate readings twenty-nine, eight and four and a scale offset of seven."),
@@ -364,7 +376,7 @@ async def test_installed_runtime_implementation_runs_through_the_capability_engi
     calls = []
 
     class Installed(Measure):
-        description = (BOUNDED if "using the" in wording else
+        description = (MIXED if "with the" in wording else BOUNDED if "using the" in wording else
                        TYPE_DESCRIPTION if wording.startswith("Compute a load index with") else STATEMENT)
 
         async def execute(self, params, context):

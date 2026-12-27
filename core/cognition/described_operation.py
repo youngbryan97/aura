@@ -11,12 +11,24 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from core.cognition.coordinated_operands import coordinated_operands
 from core.cognition.described_input_types import typed_input_roles
-from core.cognition.documented_options import CHOICE, TRUTH_VALUES, text_options, with_documented_options
+from core.cognition.documented_options import (
+    CHOICE,
+    TRUTH_VALUES,
+    text_options,
+    with_documented_options,
+)
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
 from core.cognition.procedure import _same_constant
 from core.cognition.values_in_words import apart, exact_in
-from core.cognition.what_each_input_is import Held, _could_be, _role_words, _semantic_type, held_in
+from core.cognition.what_each_input_is import (
+    Held,
+    _argument_metadata,
+    _could_be,
+    _role_words,
+    held_in,
+)
 from core.language.action_authority import action_source
+from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.runtime.pending_arguments import PendingArguments
 
 # Separators between explicitly named arguments. Schema-specific nouns and
@@ -70,6 +82,11 @@ def _intent(phrase: str) -> tuple[str, str] | None:
 _SCALARS = (str, int, float, bool)
 
 
+def _plain(metadata: tuple[Any, ...]) -> bool:
+    """A general literal reader cannot satisfy a separate semantic binding contract."""
+    return not any(isinstance(item, (ArgumentType, ArgumentRole)) for item in metadata)
+
+
 def _container_type(annotation: Any, *, depth: int = 0) -> type | None:
     """Read a bounded, typed JSON structure from the registered declaration."""
     if depth >= 4:
@@ -77,10 +94,12 @@ def _container_type(annotation: Any, *, depth: int = 0) -> type | None:
     origin = get_origin(annotation)
     arguments = get_args(annotation)
     if origin is Annotated:
-        return _container_type(arguments[0], depth=depth)
+        return _container_type(arguments[0], depth=depth) if _plain(arguments[1:]) else None
 
     def member(nested: Any) -> bool:
         if get_origin(nested) is Annotated:
+            if not _plain(get_args(nested)[1:]):
+                return False
             nested = get_args(nested)[0]
         return nested in _SCALARS or bool(text_options(nested)) or _container_type(nested, depth=depth + 1) is not None
 
@@ -92,7 +111,7 @@ def _container_type(annotation: Any, *, depth: int = 0) -> type | None:
         fields = annotation.model_fields
         if 1 <= len(fields) <= 12 and all(
             info.is_required() and info.alias in (None, name) and info.validation_alias in (None, name)
-            and member(info.annotation) for name, info in fields.items()
+            and _plain(_argument_metadata(info)) and member(info.annotation) for name, info in fields.items()
         ):
             return dict
     return None
@@ -208,15 +227,32 @@ def _field_role(description: str, info: Any) -> str:
     return _role_phrase(description)
 
 
+def _input_definitions(sentence: str, fields: dict) -> dict[str, str] | None:
+    """Reserve explicitly named inputs before matching all remaining types jointly."""
+    named: dict[str, str] = {}
+    typed = []
+    for part in re.split(r"\.\s+", sentence):
+        explicit = _defined_roles(part, fields)
+        if explicit is None:
+            typed.append(part)
+        elif named.keys() & explicit.keys():
+            return None
+        else:
+            named.update(explicit)
+    if not typed:
+        return named
+    remaining = {name: info for name, info in fields.items() if name not in named}
+    inferred = typed_input_roles(". ".join(typed), remaining)
+    return named | inferred if inferred is not None else None
+
+
 def _documented_contract(form: type, description: str) -> tuple[tuple[str, str], dict[str, str]] | None:
     """The whole field description must denote one distinct nominal role."""
     fields = getattr(form, "model_fields", {})
     if not fields or len(fields) > 12 or getattr(form, "wanted", {}) or getattr(form, "one_of", {}):
         return None
     directive, boundary, sentence = description.strip().removesuffix(".").partition(".")
-    definitions = _defined_roles(sentence.strip(), fields) if boundary else {}
-    if definitions is None:
-        definitions = typed_input_roles(sentence.strip(), fields)
+    definitions = _input_definitions(sentence.strip(), fields) if boundary else {}
     if definitions is None:
         return None
     roles: dict[str, str] = {}
@@ -224,7 +260,7 @@ def _documented_contract(form: type, description: str) -> tuple[tuple[str, str],
         if (info.annotation not in _SCALARS and _container_type(info.annotation) is None
                 and not text_options(info.annotation)):
             return None
-        if _semantic_type(info) is not None or info.default_factory is not None:
+        if not _plain(_argument_metadata(info)) or info.default_factory is not None:
             return None
         if info.alias not in (None, name) or info.validation_alias not in (None, name):
             return None

@@ -1,6 +1,7 @@
 """Derive the mapping from registered bounds alone, before quoting any owner input."""
 
 from itertools import permutations
+from typing import Annotated
 
 import pytest
 from pydantic import BaseModel, Field, create_model
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field, create_model
 from core.cognition.described_input_types import typed_input_roles
 from core.cognition.described_operation import registered_description_contract
 from core.cognition.operation_requests import read_operations
+from core.runtime.argument_types import ArgumentRole, ArgumentType, WebAddress
 from tests.test_documented_input_definitions import registration
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
@@ -50,6 +52,53 @@ def test_order_of_declaration_and_field_order_carry_no_information():
             assert typed_input_roles("Takes " + ", ".join(clauses), form.model_fields) == {
                 "k": "tilt", "a": "width", "h": "depth",
             }
+
+
+def test_an_identifier_and_a_bound_can_jointly_determine_three_opaque_integer_roles():
+    fields = [("k", (int, Field(ge=0, le=4))), ("a", (int, ...)), ("h", (int, ...))]
+    labels = ("Takes an integer from 0 to 4 for the tilt", "The width is `a`", "Uses an integer for the depth")
+    for ordering in permutations(fields):
+        form = create_model("ThreeInputs", **dict(ordering))
+        for clauses in permutations(labels):
+            tool = gauge(". ".join(clauses), form)
+            assert registered_description_contract(tool, tool.name)[2] == {"tilt": "k", "width": "a", "depth": "h"}
+        # Even values that would fit only one particular mapping cannot settle a tie.
+        ambiguous = gauge(". ".join(labels).replace(" from 0 to 4", ""), form)
+        assert registered_description_contract(ambiguous, ambiguous.name) is None
+        request = "Compute a fold index with a width of 6, a depth of 7 and a tilt of 2."
+        assert not read_operations(request, {ambiguous.name: ambiguous})
+        reading, = read_operations(request, {tool.name: tool})
+        assert reading.arguments == {"a": 6, "h": 7, "k": 2}
+
+
+def test_requiredness_is_a_consistency_check_and_cannot_disambiguate_a_mapping():
+    class Defaults(BaseModel):
+        q: int
+        r: int = 9
+
+    required = "The width is q. Requires an integer for the depth"
+    assert registered_description_contract(gauge(required, Defaults), "unfamiliar_index") is None
+    optional = gauge(required.replace("Requires", "Accepts"), Defaults)
+    assert registered_description_contract(optional, optional.name)[2] == {"width": "q", "depth": "r"}
+    assert typed_input_roles("Requires an integer for width. Takes an integer for depth", Defaults.model_fields) is None
+
+
+def test_a_simple_literal_cannot_replace_an_inner_semantic_binding():
+    class Nested(BaseModel):
+        address: WebAddress
+
+    identity = Annotated[str, ArgumentRole("location", requires_identity=True)]
+    conflicting = Annotated[WebAddress, ArgumentType.FILESYSTEM_PATH]
+    for kind in (WebAddress, conflicting, identity, list[WebAddress], list[identity],
+                 dict[str, list[WebAddress]], list[Nested], Nested):
+        form = create_model("WithSemanticInput", k=(int, ...), y=(kind, ...))
+        tool = gauge("The width is k and the sources are y", form)
+        assert registered_description_contract(tool, tool.name) is None
+        if kind == list[WebAddress]:
+            mixed = gauge("The width is k. Takes a list of strings for the sources", form)
+            assert registered_description_contract(mixed, mixed.name) is None
+            assert not read_operations('Compute a fold index with a width of 6 and sources ["plain text"].',
+                                       {mixed.name: mixed})
 
 
 @pytest.mark.parametrize("declaration", [

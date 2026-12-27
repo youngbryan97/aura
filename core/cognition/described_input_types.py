@@ -18,7 +18,7 @@ _KINDS: dict[str, tuple[type, ...]] = {
     "integer": (int,), "whole number": (int,), "number": (int, float),
     "decimal": (float,), "string": (str,), "text": (str,), "boolean": (bool,),
 }
-_INPUTS = re.compile(r"(?:it\s+)?(?:takes|accepts|requires|uses)\s+(.+)", re.I)
+_INPUTS = re.compile(r"(?:it\s+)?(?P<verb>takes|accepts|requires|uses)\s+(?P<items>.+)", re.I)
 _SEPARATOR = re.compile(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+", re.I)
 _LABEL = re.compile(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*(?: [^\W\d_]+(?:[-’'][^\W\d_]+)*){0,6}")
 _ARTICLE = re.compile(r"^(?:a|an|the)\s+", re.I)
@@ -116,20 +116,24 @@ def typed_input_roles(sentence: str, fields: dict[str, Any]) -> dict[str, str] |
         declaration = _INPUTS.fullmatch(part)
         if not declaration:
             return None
-        clauses.extend(_SEPARATOR.split(declaration[1]))
+        required = declaration["verb"].casefold() == "requires"
+        clauses.extend((item, required) for item in _SEPARATOR.split(declaration["items"]))
     if len(clauses) != len(fields):
         return None
     named = {name: noun_phrase_role(info.description) for name, info in fields.items() if info.description}
     if not all(named.values()):
         return None
     choices = {}
-    for clause in clauses:
+    mandatory = set()
+    for clause, required in clauses:
         reading = _role_and_kind(clause)
         if reading is None:
             return None
         role = reading.role
         if role in choices:
             return None
+        if required:
+            mandatory.add(role)
         try:
             choices[role] = {
                 name for name, info in fields.items()
@@ -140,4 +144,7 @@ def typed_input_roles(sentence: str, fields: dict[str, Any]) -> dict[str, str] |
             # an alternative and make the other mapping look unique.
             return None
     unique = unique_correspondence(set(fields), choices)
-    return {name: role for role, name in unique.items()} if unique else None
+    # A default contradicts a required operand. It cannot select among ties.
+    if not unique or any(not fields[unique[role]].is_required() for role in mandatory):
+        return None
+    return {name: role for role, name in unique.items()}
