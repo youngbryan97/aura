@@ -679,3 +679,35 @@ The order for the rest of the time: the list above to the end of its fourth poin
 of GPQA Diamond and her model alone on the added sets. Arm A's second asking is run at the commit that brings this section. It may go on after 14:00 PST on 27
 December. If IFBench is not finished when the report is written, the comparison is made on the questions both have answered, taken in the
 order of the benchmark's file, and the report says how many.
+
+### Two broken replies the check had missed, and the commit for the last round
+
+*Written on the afternoon of 26 December and finished at 01:58 PST on 27 December, before any score of this run was worked out.* One of the first 40 questions of MuSR stood as answered and was
+not. On 25 December at 11:09 her app took the story in it for work on the desktop. The work was refused, and what was sent back was that it had been
+refused. The reply's own record says `desktop_objective_failed` and `delivery_state: failed`. The check for broken replies looked at neither. It does
+now, and over the 1,324 rows of the first asking it changes this one.
+
+Two faults were behind it, both general. A line of speech in the story was opened with a straight quotation mark and closed with a curly one. The reader of
+quotations did not pair them, and read everything after it inside out. And the second half of "he could open the shed and leave the key" was
+read as an order to leave the key. Both are mended at `90de72e340`. `tests/test_quotation_boundaries.py` and
+`tests/test_a_story_told_is_no_order_to_her.py` hold them, with sentences made up for the purpose.
+
+The second is a puzzle of BBEH Mini, of the kind `bbeh_sarc_triples`, asked on 24 December. It says "your task". Her app took that for a question about the
+jobs she has waiting, and sent the list of them in place of the answer she had written. The reply's record holds
+`recorded_answer_replacement` and a checksum of the text that stood there before. That text is nowhere in what was sent. The check now
+compares the two. Over all 1,423 rows kept by 15:30 it finds this one. In one other puzzle, of the kind `bbeh_nycc`, the list was put in front of her
+answer, which is whole behind it, so that reply stands. Only what a message asks or tells her to do is searched for her queue now, and "your task" by itself is no name for it. `tests/test_a_queue_reading_answers_a_question.py` holds that.
+Of 18,162 open practice questions, two had met the old wording. The new one was tried on 15,000 of them and met none.
+
+So 61 replies broke in the first asking, where 59 were counted. No reply was graded and no key was read to find this out. What was read is the records, the
+length and shape of the replies with the letters hidden, and the words of the two requests that the app had mistaken.
+
+Both questions are asked again in a last round, at `90de72e340`, and so is whatever has broken in the added sets by then. If a new cause has to be
+mended first, this page names the later commit.
+
+The order was changed once more on the evening of 26 December, for time. GPQA Diamond stopped after its first 60 questions, and MMLU-Pro went on
+from its 61st to its 120th. The last round follows, then arm A's second asking. MuSR from its 41st question to its 80th and GPQA Diamond from its 61st to
+its 100th come after that, if the clock leaves room. A set that the clock cuts short is reported with the number asked and stays out of the headline.
+
+Two rows of BBEH Mini also carry a failed delivery. In both, her model used its whole allowance, 26,705 and 27,937 tokens, and reached no answer. They
+stay misses, by the rule that was set before the run and holds for arm A too.
