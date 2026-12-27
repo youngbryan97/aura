@@ -927,6 +927,20 @@ second transaction. A unique record identifier supplies no support by
 itself. Reformatting a training record cannot qualify it as held out.
 This accepts structured readings from an instrument and searches a bounded
 field vocabulary.
+
+With two or more distinct training traces, the evaluator can also fit a
+single numeric split. It scans ordered measurements and chooses the split
+with the smallest squared error. Each validation fold refits the split and
+estimates from the other traces, then compares absolute error with the
+corresponding training-mean baseline. The selected model estimates outcomes
+for new values within the measured range. The evaluation keeps measurements
+that are missing, nonnumeric, or outside that range out of the score and
+reports their coverage separately. A synthetic trial changes the action
+names and measurements between tasks and tests the same model on an unseen
+third task. These are empirical estimates from a bounded model family.
+[Least-squares regression trees](https://stat154.berkeley.edu/fall-2026/lectures/unit4/unit4_cart.html) ·
+[Blocked validation](https://research.wright.edu/en/publications/cross-validation-strategies-for-data-with-temporal-spatial-hierar/)
+
 The acquisition, held-out scoring, outcome transfer, and separate
 connection verification also ran on clean Linux with repository-authored
 transactions. [Hosted SQLite replay](https://github.com/youngbryan97/aura/actions/runs/51119621125)

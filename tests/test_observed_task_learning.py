@@ -761,6 +761,74 @@ def test_holdout_scores_known_fields_without_guessing_at_missing_readings():
         evaluate_observed_task(ObservedTaskEvaluation(trace=holdout, feature_fields=[["signal"]]))
 
 
+def _task_with_measured_margin(domain, accepted, rejected):
+    outcomes = [(value, "satisfied") for value in accepted] + [(value, "failed") for value in rejected]
+    branches = [f"{domain} {index}" for index in range(len(outcomes))]
+    states = {
+        domain: StateObservation(
+            observation=json.dumps({"prior": domain, "measure": {"margin": 10}}), legal_actions=branches,
+        ),
+        "satisfied": StateObservation(observation="target reached", terminal=1),
+        "failed": StateObservation(observation="target missed", terminal=-1),
+    }
+    observations = []
+    operation = f"{domain} operation"
+    for branch, (value, outcome) in zip(branches, outcomes, strict=True):
+        states[branch] = StateObservation(
+            observation=json.dumps({"prior": branch, "measure": {"margin": value}}), legal_actions=[operation],
+        )
+        observations.extend((
+            {"before": domain, "action": branch, "after": branch},
+            {"before": branch, "action": operation, "after": outcome},
+        ))
+    return FiniteTraceSpec.model_validate({"start": domain, "states": states, "observations": observations})
+
+
+def _numeric_margin_trial():
+    from core.cognition.observed_task_learning import ObservedTaskEvaluation, ObservedTaskProjection
+
+    task = _task_with_measured_margin
+    return ObservedTaskEvaluation(
+        trace=task("cure", [11, 14], [1, 4]), additional_training=[task("test load", [12, 15], [2, 5])],
+        discover_feature_fields=True,
+        holdout=ObservedTaskProjection(trace=task("route survey", [10.5, 13.2], [3.4, 1.9, 0, "unmeasured"])),
+    )
+
+
+def test_fitted_numeric_projection_transfers_to_unseen_measurements_and_actions():
+    from core.cognition.observed_task_learning import describe_observed_task_evaluation, evaluate_observed_task
+
+    spec = _numeric_margin_trial()
+    result = evaluate_observed_task(spec)
+    assert result["feature_fields"] == [["measure", "margin"]]
+    assert result["numeric_projection"] == {"split": "15/2", "range": ["1", "15"]}
+    assert all(fold["mean_absolute_error"] == 0 for fold in result["projection_discovery"]["leave_trace_out"])
+    validation = result["holdout"]
+    assert validation["scored"] == 5 and validation["observations"] == 7
+    assert validation["missing_feature_observations"] == 1
+    assert validation["unsupported_classes"] == ["outside the measured numeric range"]
+    assert validation["mean_absolute_error"] == 0 < validation["baseline_mean_absolute_error"]
+    assert '"measure" → "margin" > 15/2' in describe_observed_task_evaluation(result)[2]
+
+    incompatible = _task_with_measured_margin("reversed outcome relation", [2.5, 3], [12.5, 13])
+    with pytest.raises(ValueError, match="no supported field projection"):
+        evaluate_observed_task(spec.model_copy(update={"additional_training": [incompatible]}))
+
+
+@pytest.mark.asyncio
+async def test_native_evaluator_preserves_the_measured_numeric_range():
+    from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, work_out_native_problem
+    from core.cognition.observed_task_learning import evaluate_observed_task
+
+    spec = _numeric_margin_trial()
+    native = await work_out_native_problem(json.dumps({
+        "schema": "aura.native_problem.v1", "backend": "observed task evaluation",
+        "inputs": spec.model_dump(mode="json"),
+    }), max_chars=OBSERVED_PROBLEM_CHARS, within_s=8)
+    assert native is not None and native.complete
+    assert native.receipt["worker_evidence"] == evaluate_observed_task(spec)
+
+
 def test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world(tmp_path):
     from core.cognition.finite_outcome_memory import FiniteOutcomeMemory
     from core.cognition.finite_state_abstraction import FiniteObservationWorld, abstract_finite_outcomes, recheck_finite_outcomes

@@ -34,6 +34,7 @@ on:
       - tests/test_transfer_trial_syntax.py
       - tests/test_finite_outcome_memory.py
       - core/cognition/observed_task_learning.py
+      - core/cognition/observed_task_numeric_projection.py
       - core/cognition/observed_route_memory.py
       - core/cognition/visual_probes.py
       - core/cognition/pixel_goal.py
@@ -170,6 +171,7 @@ jobs:
           python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider --junitxml=outcome-sqlite.xml \
             tests/test_observed_task_learning.py::test_learns_transaction_rules_and_replays_a_verified_commit \
             tests/test_observed_task_learning.py::test_projection_requires_support_and_checks_each_training_trace \
+            tests/test_observed_task_learning.py::test_fitted_numeric_projection_transfers_to_unseen_measurements_and_actions \
             tests/test_observed_task_learning.py::test_symbolic_outcomes_bound_an_independently_observed_sqlite_task \
             tests/test_observed_task_learning.py::test_two_small_proofs_survive_unrelated_work_and_compose_into_a_new_observed_world \
             tests/test_finite_outcome_memory.py::test_a_cheap_source_that_only_matches_shallowly_does_not_hide_an_exact_source

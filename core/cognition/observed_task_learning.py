@@ -21,6 +21,9 @@ from core.cognition.finite_state_abstraction import (
 )
 from core.cognition.finite_trace_acquisition import PublicHistoryInstrument, PublicObservation
 from core.cognition.finite_trace_model import FiniteTraceSpec, StateObservation, learn_finite_trace
+from core.cognition.observed_task_numeric_projection import (
+    NumericProjection, fit_checked_numeric_projection, measured_number,
+)
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 if TYPE_CHECKING:
@@ -112,7 +115,7 @@ class ObservedTaskProjection(BaseModel):
 
     def checked_task(
         self, *, memory: FiniteOutcomeMemory | None = None, fields: list[list[str]] | None = None,
-        allow_missing_fields: bool = False,
+        allow_missing_fields: bool = False, numeric: NumericProjection | None = None,
     ) -> tuple[ObservedTask, dict[str, str]]:
         task = ObservedTask.from_trace(self.trace, memory=memory)
         observed = _observed_readings(task)
@@ -122,7 +125,7 @@ class ObservedTaskProjection(BaseModel):
             labels = {}
             for reading in sorted(observed):
                 try:
-                    labels[reading] = _project_fields(reading, fields)
+                    labels[reading] = _project_fields(reading, fields, numeric=numeric)
                 except _MissingFeatureError:
                     if not allow_missing_fields:
                         raise
@@ -179,7 +182,7 @@ def _label(parts: list[Any]) -> str:
     return label
 
 
-def _project_fields(reading: str, fields: list[list[str]]) -> str:
+def _project_fields(reading: str, fields: list[list[str]], *, numeric: NumericProjection | None = None) -> str:
     """Apply a fixed field projection with exact scalar identity and no fallback for missing fields."""
     try:
         record = _structured_reading(reading)
@@ -193,6 +196,13 @@ def _project_fields(reading: str, fields: list[list[str]]) -> str:
             if type(value) not in (str, int, float, bool, type(None)):
                 raise ValueError("feature fields must select scalar values")
             parts.append(value)
+        if numeric is not None:
+            value = measured_number(parts[0])
+            if value is None:
+                raise KeyError("numeric field unavailable")
+            if not numeric.lower <= value <= numeric.upper:
+                return "outside the measured numeric range"
+            return _label([value > numeric.split])
         return _label(parts)
     except KeyError as exc:
         raise _MissingFeatureError(
@@ -272,7 +282,7 @@ def _leave_trace_out_errors(
 
 def _discover_fields(
     traces: list[dict[str, tuple[int, ...]]], outcomes: dict[str, tuple[int, ...]],
-) -> tuple[list[list[str]], dict[str, str], dict[str, Any]]:
+) -> tuple[list[list[str]], dict[str, str], dict[str, Any], NumericProjection | None]:
     if len(outcomes) < 2:
         raise ValueError("field discovery needs multiple distinct training readings")
     try:
@@ -299,6 +309,7 @@ def _discover_fields(
     best_errors = baseline
     best_fields = None
     best_labels = {}
+    numeric = None
     tried = 0
     for width in (1, 2):
         for fields in combinations(varying, width):
@@ -309,6 +320,22 @@ def _discover_fields(
                     and all(error <= control for error, control in zip(candidate, baseline, strict=True))):
                 best, best_fields, best_labels = sum(candidate), fields, labels
                 best_errors = candidate
+    if cross_trace:
+        for field in varying:
+            values = {reading: value for reading, row in rows.items()
+                      if (value := measured_number(row[field])) is not None}
+            if values.keys() != rows.keys():
+                continue
+            tried += 1
+            fitted = fit_checked_numeric_projection(field, values, traces)
+            if fitted is None:
+                continue
+            model, candidate = fitted
+            if (sum(candidate) < best
+                    and all(error <= control for error, control in zip(candidate, baseline, strict=True))):
+                numeric = model
+                best, best_fields, best_errors = sum(candidate), (field,), candidate
+                best_labels = {reading: _label([value > model.split]) for reading, value in values.items()}
     if best_fields is None:
         raise ValueError("no supported field projection beat the training-mean control")
     discovery = {
@@ -324,7 +351,7 @@ def _discover_fields(
     else:
         discovery["leave_reading_out_mean_absolute_error"] = float(best_errors[0])
         discovery["leave_reading_out_baseline_mean_absolute_error"] = float(baseline[0])
-    return [list(path) for path in best_fields], best_labels, discovery
+    return [list(path) for path in best_fields], best_labels, discovery, numeric
 
 
 def _holdout_evaluation(
@@ -375,6 +402,7 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
     if spec.additional_training and not spec.discover_feature_fields:
         raise ValueError("additional training traces require field discovery")
     discovery = None
+    numeric = None
     training_certificates = []
     if spec.discover_feature_fields:
         if spec.feature_classes is not None or fields is not None:
@@ -387,11 +415,11 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         for trace in traces:
             if spec.additional_training:
                 identities = {_record_identity(reading) for reading in trace}
-                if identities & seen:
+                if len(identities) != len(trace) or identities & seen:
                     raise ValueError("training traces must use distinct nonterminal readings")
                 seen.update(identities)
             outcomes.update(trace)
-        fields, labels, discovery = _discover_fields(traces, outcomes)
+        fields, labels, discovery, numeric = _discover_fields(traces, outcomes)
         fitted = {label: ObservedEstimate(total / count, count)
                   for label, (total, count) in _outcome_totals(outcomes, labels).items()}
         training_certificates = [training.certificate["receipt_sha256"] for training in tasks]
@@ -402,7 +430,7 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         fitted = fit_observed_task_evaluator(task, lambda reading: labels[reading.observation])
     held_task = held_labels = None
     if spec.holdout is not None:
-        held_task, held_labels = spec.holdout.checked_task(fields=fields, allow_missing_fields=True)
+        held_task, held_labels = spec.holdout.checked_task(fields=fields, allow_missing_fields=True, numeric=numeric)
         if fields is None:
             repeated = bool(labels.keys() & held_labels.keys())
         else:
@@ -425,6 +453,8 @@ def evaluate_observed_task(spec: ObservedTaskEvaluation, *, memory: FiniteOutcom
         body["fitted_classes"] = len(fitted)
     if discovery is not None:
         body["projection_discovery"] = discovery
+    if numeric is not None:
+        body["numeric_projection"] = {"split": str(numeric.split), "range": [str(numeric.lower), str(numeric.upper)]}
     if spec.additional_training:
         body["training_certificates"] = training_certificates
     if held_task is not None and held_labels is not None:
@@ -445,6 +475,7 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
         " → ".join(json.dumps(key, ensure_ascii=False) for key in field)
         for field in receipt.get("feature_fields", ())
     ]
+    numeric = receipt.get("numeric_projection")
     for name, row in receipt["estimates"].items():
         if row is None:
             # Unsupported requests can be arbitrary names, even when the
@@ -452,7 +483,10 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
             estimates.append(f"{json.dumps(name, ensure_ascii=False)} has no fitted estimate.")
             continue
         label = json.dumps(name, ensure_ascii=False)
-        if paths:
+        if numeric is not None:
+            operator = ">" if json.loads(name)[0] else "≤"
+            label = f"{paths[0]} {operator} {numeric['split']}"
+        elif paths:
             label = ", ".join(
                 f"{path} = {json.dumps(value, ensure_ascii=False)}"
                 for path, value in zip(paths, json.loads(name), strict=True)
@@ -463,6 +497,9 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
     detail = " ".join(estimates)
     if (discovery := receipt.get("projection_discovery")) is not None:
         detail += f" Training selected {', '.join(paths)} from {discovery['candidate_projections']} candidate projections."
+        if numeric is not None:
+            lower, upper = numeric["range"]
+            detail += f" The numeric evaluator splits at {numeric['split']} within the observed range {lower} to {upper}."
         if (folds := discovery.get("leave_trace_out")) is not None:
             mean = sum(fold["mean_absolute_error"] for fold in folds) / len(folds)
             control = sum(fold["baseline_mean_absolute_error"] for fold in folds) / len(folds)
