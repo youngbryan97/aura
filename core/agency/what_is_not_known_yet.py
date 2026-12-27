@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from math import ldexp
 
 import numpy as np
@@ -34,6 +34,37 @@ SEVERAL = 3
 UNLIKELY = 6
 #: How many times its size from a button another may stand.
 NEXT_TO = 4
+
+
+class LeftToVisit:
+    """Which of the things she wants she has not been on, for one standing after another on the ways she looks at.
+
+    What is left after a step is what was left before it, without what she came onto. So a trail is gone over whole only where the
+    looking begins. Gone over again for each of thirty thousand standings, one act took more than forty minutes."""
+
+    def __init__(self, wanted: Sequence[tuple[Shape, Place]], tall: int, wide: int) -> None:
+        self.wanted, self.tall, self.wide = wanted, tall, wide
+        self._left: dict[Standing, tuple[int, ...]] = {}
+
+    def after(self, then: Standing, was: Standing | None = None) -> tuple[int, ...]:
+        """The numbers of those left once she stands so, having stood as ``was`` the step before."""
+        if then not in self._left:
+            self._left[then] = (self._without((then.at,), self._left[was]) if was in self._left
+                                else self._without((*then.trail, then.at), range(len(self.wanted))))
+        return self._left[then]
+
+    def far(self, then: Standing, one: int) -> int:
+        """How far off the thing of that number is."""
+        kind, at = self.wanted[one]
+        return (max(at[0] - then.at[0] - self.tall + 1, then.at[0] - at[0] - kind.tall + 1, 0)
+                + max(at[1] - then.at[1] - self.wide + 1, then.at[1] - at[1] - kind.wide + 1, 0))
+
+    def _without(self, places: Iterable[Place], of: Iterable[int]) -> tuple[int, ...]:
+        return tuple(one for one in of if not any(self._is_on(place, one) for place in places))
+
+    def _is_on(self, place: Place, one: int) -> bool:
+        kind, at = self.wanted[one]
+        return at[0] < place[0] + self.tall and place[0] < at[0] + kind.tall and at[1] < place[1] + self.wide and place[1] < at[1] + kind.wide
 
 
 class FindsOut(TriesWhatIsNew):
@@ -67,15 +98,10 @@ class FindsOut(TriesWhatIsNew):
             tall, wide = self.hers.tall, self.hers.wide
             step = max((abs(by[0]) + abs(by[1]) for key in self.keys if (by := self.rules.step(key))), default=1)
 
-            def lacks(then: Standing) -> list[int]:
-                """How far off each is that she has not been on."""
-                return [max(at[0] - then.at[0] - tall + 1, then.at[0] - at[0] - kind.tall + 1, 0) + max(at[1] - then.at[1] - wide + 1, then.at[1] - at[1] - kind.wide + 1, 0)
-                        for kind, at in wanted if not any(at[0] < been[0] + tall and been[0] < at[0] + kind.tall and at[1] < been[1] + wide
-                                                          and been[1] < at[1] + kind.wide for been in (*then.trail, then.at))]
-
+            left = LeftToVisit(wanted, tall, wide)
             moving = [key for key in self.keys if self.rules.step(key)]
-            return world.way(now, moving, lambda _was, then, _key, _sure: not lacks(then),
-                             left=lambda then: max(max(lacks(then), default=0) / step, len(lacks(then)))) if wanted else None
+            return world.way(now, moving, lambda was, then, _key, _sure: not left.after(then, was),
+                             left=lambda then: max(max((left.far(then, one) for one in left.after(then)), default=0) / step, len(left.after(then)))) if wanted else None
 
         way = at_one_go()
         if way:

@@ -322,7 +322,7 @@ class MeetsWhatGoes(StandsThere):
             look, to = self.rules.by_look.looks[known[1]], (self.at[0] + known[0][0], self.at[1] + known[0][1])
             return frozenset({self.things[number][0] for number in self._on_the_way(look, to, (0, 0))} | self._lies_under(look, to) - {self.ground, EDGE})
         way = self.rules.slides.get(key)
-        if way is None and (first := self._under_her((self.at[0] + step[0], self.at[1] + step[1]))) and first <= self.rules.slick:
+        if way is None and step != (0, 0) and (first := self._under_her((self.at[0] + step[0], self.at[1] + step[1]))) and first <= self.rules.slick:
             # By this key she has not slid yet, and what she comes onto carries on whoever is on it.
             way = step
         if way is not None:
