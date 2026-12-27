@@ -102,6 +102,7 @@ from core.cognition.settled_from_the_words import (
     FILLING_IN,
     FREED,
     MARKED,
+    PLANNED,
     AMOUNTS,
     CHANCED,
     PUT_RIGHT,
@@ -560,6 +561,12 @@ async def what_the_chance_is(concern: Concern) -> Worked | None:
     return await _read_and_settled(CHANCED, concern)
 
 
+@a_way_she_can(PLANNED.producer, "plans whom to see and which places to be at, in what order and when, from who is where, how long things take and how far apart they are",
+               available=lambda concern: bool(PLANNED.parts(concern.what)), exact_input=True)
+async def where_to_be_and_when(concern: Concern) -> Worked | None:
+    return await _read_and_settled(PLANNED, concern)
+
+
 @a_way_she_can(ROUTED.producer, "finds and checks the fastest route from a supplied network of connections",
                available=lambda concern: bool(ROUTED.parts(concern.what)), exact_input=True)
 async def find_fastest_route(concern: Concern) -> Worked | None:
@@ -579,7 +586,7 @@ async def what_a_table_told(concern: Concern) -> Worked | None:
 
 
 for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_DEFINITION, CHANGED_HANDS, COUNTED,
-                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, PUT_RIGHT, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
+                WALKED, DESCRIBED, TABLED, MARKED, SPELLED, DATED, FREED, DRAWN, PUT_RIGHT, PLANNED, ROUTED, AMOUNTS, CHANCED, RELATED_QUANTITIES,
                 EVENT_ORDER, GOT_TO):
     _reads_words(_reader)
 

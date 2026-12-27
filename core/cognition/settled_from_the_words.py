@@ -230,10 +230,17 @@ def _of_free_time(request: str) -> ReadThrough | None:
     return asked_when_free(request)
 
 
+def _of_places_and_times(request: str) -> ReadThrough | None:
+    from core.cognition.where_and_when import asked_of_places_and_times
+
+    return asked_of_places_and_times(request)
+
+
 def _of_a_damaged_table(request: str) -> ReadThrough | None:
     from core.cognition.a_damaged_table import asked_of_a_damaged_table
+    from core.cognition.a_table_and_its_mistakes import asked_of_a_table_told_wrongly
 
-    return asked_of_a_damaged_table(request)
+    return asked_of_a_damaged_table(request) or asked_of_a_table_told_wrongly(request)
 
 
 def _of_a_drawing(request: str) -> ReadThrough | None:
@@ -619,6 +626,7 @@ DRAWN = _Whole("measuring a shape drawn in numbers", _of_a_drawing)
 CHANCED = _Whole("working out the chance of a draw", _of_a_draw)
 AMOUNTS = _Whole("working out the amounts a story tells of", _of_amounts)
 PUT_RIGHT = _Whole("putting a table right that was written down wrongly", _of_a_damaged_table)
+PLANNED = _Whole("planning where to be and when", _of_places_and_times)
 ROUTED = _Whole("finding the fastest route through listed connections", _of_a_route)
 RELATED_QUANTITIES = _Whole("computing quantities from stated equalities", _of_related_quantities)
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
