@@ -111,7 +111,7 @@ from core.cognition.settled_from_the_words import (
     ReadsWords,
 )
 from core.cognition.stochastic_choice_acquisition import StochasticChoiceWorld
-from core.cognition.strict_comparisons import OrderPositionProblem, StrictComparisonProblem
+from core.cognition.strict_comparisons import FiniteOrderProblem, OrderPositionProblem, StrictComparisonProblem
 from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStrategyTransfer
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.transition_account import TransitionAccount, transition_account_source
@@ -384,6 +384,12 @@ async def strict_comparison_order(concern: Concern) -> Worked | DeferredWork | N
             "produces the exact range of positions and checks complete orders at its endpoints")
 async def finite_order_position(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("finite order position", OrderPositionProblem, concern)
+
+
+@_exact_way("finite order count", FiniteOrderProblem, "counting every valid ordering",
+            "counts allowed sequences by decomposing and checking a supplied precedence graph")
+async def finite_order_count(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite order count", FiniteOrderProblem, concern)
 
 
 @_exact_way("integer list function", IntegerListFunction, "constructing a pure Python list reduction",

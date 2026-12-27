@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from core.cognition.strict_comparisons import (
-    StrictComparison, StrictComparisonProblem, position_certificate, prove_comparison_order,
+    StrictComparison, StrictComparisonProblem, checked_order_count, position_certificate, prove_comparison_order,
 )
 from core.language.action_authority import action_source
 from core.language.english_grammar import parse
@@ -18,6 +18,7 @@ _SENTENCE = re.compile(r"[^.?!;\n]+[.?!]?")
 _CONNECTIVE = re.compile(r"\b(before|after|then)\b", re.I)
 _SEQUENCE = re.compile(r"(?:(?:which event|what) (?:came|happened|occurred)) (first|last)\?", re.I)
 _BETWEEN = re.compile(r"which (?:came|happened|occurred) (first|last), (.+?) or (.+)\?", re.I)
+_COUNT = re.compile(r"how many (?:valid |possible )?(?:orders|orderings|sequences) (?:are there|are possible|could there be)\?", re.I)
 _LABEL = re.compile(r"[^\W\d_][\w'-]*(?: [^\W\d_][\w'-]*){0,7}")
 _HAPPENED = re.compile(r"\s+(?:happened|occurred|took place)$", re.I)
 _UNSETTLED = re.compile(
@@ -115,8 +116,9 @@ def asked_of_event_order(text: str) -> EventOrder | None:
     asked = question[0].strip()
     global_order = _SEQUENCE.fullmatch(asked)
     relative = _BETWEEN.fullmatch(asked)
-    ranked = _asked_rank(asked) if not global_order and not relative else None
-    if not global_order and not relative and not ranked:
+    counted = _COUNT.fullmatch(asked)
+    ranked = _asked_rank(asked) if not (global_order or relative or counted) else None
+    if not (global_order or relative or ranked or counted):
         return None
 
     names, graph, comparisons, premises = {}, {}, [], []
@@ -143,6 +145,9 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         premises.append({"before": first, "after": second, "span": list(clause.span())})
 
     span = question.start() + len(question[0]) - len(question[0].lstrip()), question.end()
+    if counted:
+        answer, how, evidence = checked_order_count(graph)
+        return EventOrder(((span, answer),), how, evidence["status"] == "proved", {**evidence, "premises": premises})
     if ranked:
         item, modal = ranked
         if item not in graph:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 
 from core.reasoning.proof_answer_types import ProofAnswer
@@ -135,17 +134,16 @@ def _solve_planning_prompt(prompt: str) -> ProofAnswer | None:
             dependencies.setdefault(node, set()).update(re.findall(r"\b[a-z]\b", deps))
             for dep in dependencies[node]:
                 dependencies.setdefault(dep, set())
-        count = 0
-        for ordering in itertools.permutations(sorted(dependencies)):
-            position = {node: index for index, node in enumerate(ordering)}
-            if all(
-                position[dep] < position[node]
-                for node, deps in dependencies.items()
-                for dep in deps
-            ):
-                count += 1
-        if count:
-            return ProofAnswer(answer=str(count), solver="topological_order_counting")
+        from core.reasoning.order_count import OrderCountLimit, count_orders, verifies_order_count
+        from core.reasoning.partial_order import InconsistentOrder
+
+        if dependencies:
+            try:
+                count = count_orders(dependencies)
+            except (InconsistentOrder, OrderCountLimit):
+                return None
+            if verifies_order_count(dependencies, count):
+                return ProofAnswer(answer=str(count.count), solver="topological_order_counting")
     return None
 
 

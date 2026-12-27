@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.reasoning.order_count import OrderCountLimit, count_orders, verifies_order_count
 from core.reasoning.partial_order import InconsistentOrder, OrderPosition, order_position
 
 
@@ -31,11 +32,24 @@ class StrictComparisonProblem(BaseModel):
     find: Literal["maximum", "minimum"] = "maximum"
 
 
-class OrderPositionProblem(BaseModel):
+class FiniteOrderProblem(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     items: list[str] = Field(min_length=1, max_length=128)
     comparisons: list[StrictComparison] = Field(max_length=512)
+
+    def graph(self) -> dict[str, set[str]]:
+        graph: dict[str, set[str]] = {item: set() for item in self.items}
+        if len(graph) != len(self.items) or any(not item for item in graph):
+            raise ValueError("An order must list each named member once.")
+        for pair in self.comparisons:
+            if pair.greater not in graph or pair.lesser not in graph:
+                raise ValueError("A comparison refers to a member outside the stated order.")
+            graph[pair.greater].add(pair.lesser)
+        return graph
+
+
+class OrderPositionProblem(FiniteOrderProblem):
     item: str
 
 
@@ -49,15 +63,8 @@ def position_certificate(ranks: OrderPosition) -> dict[str, Any]:
 
 def settle_order_position(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     request = OrderPositionProblem.model_validate({k: value for k, value in given.items() if k != "within_s"})
-    graph: dict[str, set[str]] = {item: set() for item in request.items}
-    if len(graph) != len(request.items) or any(not item for item in graph):
-        raise ValueError("An order must list each named member once.")
-    for pair in request.comparisons:
-        if pair.greater not in graph or pair.lesser not in graph:
-            raise ValueError("A comparison refers to a member outside the stated order.")
-        graph[pair.greater].add(pair.lesser)
     try:
-        ranks = order_position(graph, request.item)
+        ranks = order_position(request.graph(), request.item)
     except InconsistentOrder as error:
         return request.item, "The stated constraints form a cycle.", "The cycle replays through the stated precedences.", {
             "status": "unresolved", "cycle": list(error.cycle),
@@ -67,6 +74,33 @@ def settle_order_position(given: Mapping[str, Any]) -> tuple[str, str, str, dict
     return request.item, answer, "Every required predecessor comes before it and every required successor comes after it.", {
         "status": "proved", **position_certificate(ranks),
     }
+
+
+def checked_order_count(graph: dict[str, set[str]]) -> tuple[str, str, dict[str, Any]]:
+    try:
+        result = count_orders(graph)
+    except InconsistentOrder as error:
+        return "0 orders.", "The stated constraints form a cycle.", {
+            "status": "proved", "count": "0", "cycle": list(error.cycle),
+        }
+    except OrderCountLimit:
+        return "The exact count is still open.", "The count exceeded its state limit.", {"status": "unresolved"}
+    if not verifies_order_count(graph, result):
+        raise ValueError("The order count did not replay.")
+    word = "order" if result.count == 1 else "orders"
+    parts = result.steps[-1].parts
+    facts = {
+        "status": "proved", "count": str(result.count), "states": len(result.steps),
+        "independent_groups": [[name for i, name in enumerate(result.names) if part & (1 << i)] for part in parts],
+    }
+    return f"{result.count:,} {word}.", (
+        "I counted the valid choices for the first item of each suborder and checked how independent parts interleave."
+    ), facts
+
+
+def settle_order_count(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
+    request = FiniteOrderProblem.model_validate({k: value for k, value in given.items() if k != "within_s"})
+    return "the number of valid orders", *checked_order_count(request.graph())
 
 
 def prove_comparison_order(problem: StrictComparisonProblem) -> dict[str, Any]:

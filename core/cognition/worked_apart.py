@@ -34,7 +34,7 @@ from core.cognition.finite_transition_answer import (
 )
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 from core.cognition.predicate_reading import solve_predicate_question
-from core.cognition.strict_comparisons import settle_order_position
+from core.cognition.strict_comparisons import settle_order_count, settle_order_position
 from core.cognition.whole_question_problem import replay_with_resident_reader, work_whole_question
 from core.cognition.finite_relational_problem import (
     transfer_finite_relational_problem,
@@ -1717,6 +1717,7 @@ _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "finite relational transfer": transfer_finite_relational_problem,
     "finite relational induction": work_finite_relational_induction,
     "finite order position": settle_order_position,
+    "finite order count": settle_order_count,
     "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
