@@ -96,6 +96,10 @@ async def test_owner_can_connect_private_rules_then_transfer_the_result_to_a_sec
         text, origin, combined, apply=False, retained_artifact=None, prior_artifacts=tuple(parents[:-1]),
     )
     parents.append(combined)
+    # More plausible two-number rules than the full replay budget. Neither
+    # recency nor the check results can identify the reusable one.
+    for label in ("inventory", "quantity", "weight", "sum", "total"):
+        await retained(await ask("Learn and keep a procedure from these observations:\n" + LOAD.replace("load", label)))
     second = TABLE.replace("pan", "wing").replace("meter", "engine").replace("load", "thrust")
     hidden = HIDDEN.replace(DOCUMENT, second)
     renamed = await ask(PREFIX + 'Find table "Station" and learn "thrust".\n' + hidden.strip())

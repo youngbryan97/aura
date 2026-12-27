@@ -25,6 +25,34 @@ INSTALLATION = (
 )
 
 
+def test_one_reusable_program_among_many_same_signature_records(monkeypatch):
+    from core.learning import observed_procedure
+    from core.learning.composed_procedure import candidate_records, replay_parents
+
+    joined = learn(INSTALLATION, learn(PAN), learn(METER), learn(LOAD))
+    renamed = INSTALLATION.replace("pan", "wing").replace("meter", "engine").replace("load", "thrust")
+    others = tuple(learn(LOAD.replace("load", label)) for label in ("total", "weight", "sum", "amount", "combined"))
+    refuted = renamed.replace("thrust=4.", "thrust=5.")
+    for archive in ((joined, *others), (*others, joined)):
+        assert candidate_records(renamed, archive) == (joined,)
+        assert candidate_records(refuted, archive) == (joined,)
+    transferred = learn(renamed, *candidate_records(renamed, archive))
+    assert transferred["transfer"] == {
+        "parent": joined["receipt_sha256"], "mapping": {"pan": "wing", "meter": "engine"},
+    }
+    status, detail, _ = work_observed_procedure(
+        refuted, "workbench", apply=False, prior_artifacts=candidate_records(refuted, archive),
+    )
+    assert status == "open" and "refutes" in detail
+    # An intact digest is insufficient. The retained receipts still have to replay.
+    forged = deepcopy(joined)
+    forged["check_receipts"] = []
+    forged["receipt_sha256"] = _digest({k: v for k, v in forged.items() if k != "receipt_sha256"})
+    assert not replay_parents(candidate_records(renamed, (*others, forged)))
+    monkeypatch.setattr(observed_procedure, "_MAX_ALIGNMENT_WORK", 21)
+    assert not candidate_records(renamed, (joined, *others))
+
+
 def test_two_independent_branches_feed_a_third_checked_procedure():
     from core.learning.composed_procedure import candidate_records
 

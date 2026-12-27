@@ -14,7 +14,7 @@ from itertools import permutations
 from typing import Any, NamedTuple
 
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
-from core.learning.composed_procedure import CheckedParent, composition_candidate, replay_parents
+from core.learning.composed_procedure import ParentCandidate, composition_candidate, replay_parents
 from core.learning.labelled_sequences import (
     LabelledApplication,
     LabelValues,
@@ -286,7 +286,8 @@ def _acquire(
     return {**body, "receipt_sha256": _digest(body)}
 
 
-def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
+def _read_retained(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...], tuple[TaskInstance, ...]]:
+    """Decode an inert candidate. This does not establish that it passed its checks."""
     if not isinstance(artifact, dict) or artifact.keys() - {"transfer", "composition", "together"} != {
         "schema", "source_sha256", "examples", "program", "support_receipts", "check_receipts", "receipt_sha256",
     } or artifact["schema"] != ARTIFACT_SCHEMA:
@@ -322,6 +323,11 @@ def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
     program = Program(len(given), tuple(instructions), projection=spec.get("projection"))
     if semantic_program_structural_key(program) is None or program.to_dict() != spec:
         raise ValueError("The procedure does not match its declared computation.")
+    return program, support, checks
+
+
+def _restore(artifact: Any) -> tuple[Program, tuple[TaskInstance, ...]]:
+    program, support, checks = _read_retained(artifact)
     # A digest checks integrity. Evaluation checks the actual computation
     # and confirms the receipt's declared coverage under this runtime.
     for rows, key in ((support, "support_receipts"), (checks, "check_receipts")):
@@ -388,9 +394,9 @@ def _validate_transfer(transfer: Any, examples: dict[str, Any]) -> None:
 
 def _transfer_candidate(
     names: tuple[str, ...], outcome: str | None, support: tuple[TaskInstance, ...],
-    prior_artifacts: tuple[CheckedParent, ...],
+    prior_artifacts: tuple[ParentCandidate, ...],
 ) -> tuple[Program, dict[str, Any]] | None:
-    """Propose one computation from replayed parents. No check outcomes enter the search."""
+    """Propose one computation from support alone. Only replayed parents may establish a transfer."""
     if not prior_artifacts or not names or not outcome:
         return None
     signature = tuple(map(type, support[0].inputs))

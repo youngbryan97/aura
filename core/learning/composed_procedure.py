@@ -26,9 +26,14 @@ class _Roles:
 
 
 @dataclass(frozen=True, slots=True)
-class CheckedParent(_Roles):
+class ParentCandidate(_Roles):
     receipt: str
     program: Program
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedParent(ParentCandidate):
+    """A program whose support and check receipts were reproduced on the Floor."""
 
 
 def _roles(examples: dict[str, Any], row: TaskInstance) -> _Roles:
@@ -133,8 +138,35 @@ def _shortest_way_to_each(
     return tuple(ways.values())
 
 
+def _shortlist_transfer(
+    target: _Roles, support: tuple[TaskInstance, ...], records: list[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    """Reject incompatible records before replay. Return only a reference to the original record.
+
+    The native computation can eliminate candidates but cannot supply a proof.
+    replay_parents must still reproduce the selected record's original receipts,
+    then the ordinary transfer search has to rediscover and check the mapping.
+    """
+    from core.learning.observed_procedure import _read_retained, _transfer_candidate
+
+    candidates = []
+    try:
+        for record in records:
+            program, prior, _ = _read_retained(record)
+            roles = _roles(record["examples"], prior[0])
+            candidates.append(ParentCandidate(roles.fields, roles.types, roles.outcome, roles.outcome_type,
+                                              record["receipt_sha256"], program))
+        choice = _transfer_candidate(target.fields, target.outcome, support, tuple(candidates))
+    except (KeyError, TypeError, ValueError, IndexError, RecursionError):
+        return ()
+    if choice is None:
+        return ()
+    return (next(record for record in records if record["receipt_sha256"] == choice[1]["parent"]),)
+
+
 def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
     """Find whole connections before spending the bounded parent replay budget."""
+    from core.learning.object_observations import object_rows
     from core.learning.observed_procedure import MAX_EXAMPLES_BYTES, _partitions, _read_source
 
     if len(records) <= MAX_PARENTS:
@@ -143,7 +175,8 @@ def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple
         return ()
     try:
         query = _read_source(source, apply=False, retained_artifact=None)
-        target = _roles(query, _partitions(query)[0][0])
+        support, _ = _partitions(query)
+        target = _roles(query, support[0])
     except (KeyError, TypeError, ValueError, RecursionError):
         return ()
     available = {}
@@ -172,6 +205,8 @@ def candidate_records(source: str, records: tuple[dict[str, Any], ...]) -> tuple
                 and all(record.types[k] is target.types[k] for k in record.types.keys() & target.types.keys())):
             related.append(records[i])
     # Do not hide a rival calculation merely because it was learned earlier.
+    if not pool and len(related) > MAX_PARENTS:
+        return _shortlist_transfer(target, object_rows(support, query.get("object_names")), related)
     return tuple(pool if len(pool) + len(related) > MAX_PARENTS else pool + related)
 
 

@@ -110,9 +110,12 @@ def test_exchangeable_roles_do_not_prove_one_pairing():
 
 
 def test_rival_structures_get_no_recency_tiebreaker():
+    from core.learning.composed_procedure import candidate_records
+
     reverse = learn(REVERSE)
     identity = learn("a=[2, 3] -> b=[2, 3]. a=[3, 4] -> b=[3, 4]. a=[] -> b=[]. a=[4] -> b=[4].")
     for prior in ((identity, reverse), (reverse, identity)):
+        assert not candidate_records(PALINDROMES_FIRST, (*prior, *prior, *prior))
         status, detail, _ = work_observed_procedure(PALINDROMES_FIRST, "meter", apply=False, prior_artifacts=prior)
         assert status == "open" and "refutes" in detail
 
