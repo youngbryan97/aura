@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from core.reasoning.relational_induction import PointedRelations, RelationalPattern, predict_fitting_queries
-from core.reasoning.relational_query import Atom, Fact, QueryLimit, Variable, query, verifies_witness
+from core.reasoning.relational_query import Atom, DistinctGroup, Fact, QueryLimit, Variable, query, verifies_witness
 
 Symbol = Annotated[str, Field(min_length=1, max_length=128)]
 
@@ -35,6 +35,9 @@ class FiniteRelationalProblem(_Form):
     facts: list[RelationRow] = Field(min_length=1, max_length=512)
     constraints: list[RelationPattern] = Field(min_length=1, max_length=128)
     answers: list[Symbol] = Field(min_length=1, max_length=8)
+    all_different: list[Annotated[list[Symbol | QueryVariable], Field(min_length=2, max_length=8)]] | None = Field(
+        default=None, max_length=16, exclude_if=lambda value: value is None,
+    )
 
 
 class FiniteRelationalTransfer(_Form):
@@ -82,10 +85,13 @@ def _facts(rows: list[RelationRow]) -> list[Fact]:
     return [Fact(row.relation, tuple(row.values), (index, index + 1)) for index, row in enumerate(rows)]
 
 
-def _query(problem: FiniteRelationalProblem) -> tuple[list[Atom], tuple[Variable, ...]]:
-    atoms = [Atom(pattern.relation, tuple(Variable(term.variable) if isinstance(term, QueryVariable) else term
-                                         for term in pattern.terms)) for pattern in problem.constraints]
-    return atoms, tuple(Variable(name) for name in problem.answers)
+def _terms(values: list[Symbol | QueryVariable]) -> tuple[str | Variable, ...]:
+    return tuple(Variable(term.variable) if isinstance(term, QueryVariable) else term for term in values)
+
+
+def _query(problem: FiniteRelationalProblem) -> tuple[list[Atom], tuple[Variable, ...], tuple[DistinctGroup, ...]]:
+    atoms = [Atom(pattern.relation, _terms(pattern.terms)) for pattern in problem.constraints]
+    return atoms, tuple(Variable(name) for name in problem.answers), tuple(_terms(row) for row in problem.all_different or ())
 
 
 def _pattern_record(pattern: RelationalPattern) -> dict[str, Any]:
@@ -134,15 +140,15 @@ def work_finite_relational_induction(given: Mapping[str, Any]) -> tuple[str, str
 def work_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     problem = FiniteRelationalProblem.model_validate({k: value for k, value in given.items() if k != "within_s"})
     facts = _facts(problem.facts)
-    atoms, answers = _query(problem)
+    atoms, answers, distinct = _query(problem)
     asked = ", ".join(problem.answers)
     try:
-        witnesses = query(facts, atoms, answers)
+        witnesses = query(facts, atoms, answers, distinct=distinct)
     except QueryLimit:
         return asked, "The search stopped before it accounted for every possible binding.", (
             "The supplied relations remain available for a smaller query."
         ), {"status": "unresolved"}
-    if any(not verifies_witness(witness, facts, atoms, answers) for witness in witnesses):
+    if any(not verifies_witness(witness, facts, atoms, answers, distinct=distinct) for witness in witnesses):
         raise ValueError("The relational derivation could not be reproduced.")
     rows = [{"values": list(witness.values), "rows": [fact.source[0] for fact in witness.facts]} for witness in witnesses]
     text = "; ".join(", ".join(witness.values) for witness in witnesses) or "No match in the supplied relations"
@@ -157,7 +163,7 @@ def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, s
 
     spec = FiniteRelationalTransfer.model_validate({k: value for k, value in given.items() if k != "within_s"})
     source, target = _facts(spec.source.facts), _facts(spec.target_facts)
-    atoms, asked = _query(spec.source)
+    atoms, asked, distinct = _query(spec.source)
     label = ", ".join(spec.source.answers)
 
     def unresolved(reason: str, text: str) -> tuple[str, str, str, dict[str, Any]]:
@@ -173,13 +179,14 @@ def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, s
         return unresolved("different_coverage", "The two relation inventories have different coverage.")
 
     try:
-        original = query(source, atoms, asked)
+        original = query(source, atoms, asked, distinct=distinct)
     except QueryLimit:
         return unresolved("query_bound", "The source query reached its search limit.")
     alternatives = exact_correspondences(source_rows, target_rows)
     by_query = not alternatives.complete
     if by_query:
-        query_symbols = ({term for atom in atoms for term in atom.terms if isinstance(term, str)},
+        terms = (*distinct, *(atom.terms for atom in atoms))
+        query_symbols = ({term for row in terms for term in row if isinstance(term, str)},
                          {atom.predicate for atom in atoms})
         try:
             alternatives = exact_correspondences(source_rows, target_rows, query_symbols=query_symbols)
@@ -200,17 +207,21 @@ def transfer_finite_relational_problem(given: Mapping[str, Any]) -> tuple[str, s
     ))
     for alignment in ordered:
         objects, predicates = alignment.objects, alignment.predicates
+
+        def translate(terms: DistinctGroup) -> DistinctGroup:
+            return tuple(objects[term] if isinstance(term, str) else term for term in terms)
+
         try:
-            mapped_query = [Atom(predicates[atom.predicate], tuple(objects[value] if isinstance(value, str) else value
-                                                                    for value in atom.terms)) for atom in atoms]
-            checked = query(target, mapped_query, asked)
+            mapped_query = [Atom(predicates[atom.predicate], translate(atom.terms)) for atom in atoms]
+            mapped_distinct = tuple(translate(group) for group in distinct)
+            checked = query(target, mapped_query, asked, distinct=mapped_distinct)
         except KeyError:
             return unresolved("unmapped_term", "A query term has no observed counterpart.")
         except QueryLimit:
             return unresolved("query_bound", "The target query reached its search limit.")
         predicted = {tuple(objects[value] for value in row.values) for row in original}
         if predicted != {row.values for row in checked} or not all(
-            verifies_witness(row, target, mapped_query, asked) for row in checked
+            verifies_witness(row, target, mapped_query, asked, distinct=mapped_distinct) for row in checked
         ):
             raise ValueError("The transferred result did not match direct verification in the target.")
         if expected is not None and expected != predicted:

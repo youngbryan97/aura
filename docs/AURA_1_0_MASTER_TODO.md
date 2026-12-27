@@ -114,6 +114,14 @@ constants. All renamings in that group give the same translated query. The
 test covers twenty interchangeable objects with one target query and a
 second case where two predicate bindings produce different answers.
 [McKay and Piperno on refinement and individualization](https://arxiv.org/abs/1301.1493)
+· [Independent Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/52089323106)
+
+Relational queries can require different bindings for a group of terms,
+including an explicit excluded value. The search and the witness checker
+apply the same constraint. Transfer carries the exclusion through a
+verified renaming. A short answer-scoped follow-up such as an exception
+fragment can supply that constraint. Its source span remains part of the
+answer's evidence.
 
 The order solver computes every rank a member can occupy in a finite
 precedence graph. It keeps unconstrained members and checks complete orders

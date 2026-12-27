@@ -54,6 +54,32 @@ def test_each_join_answer_can_cite_the_independent_source_statements():
     ]
 
 
+@pytest.mark.parametrize("constraint", [
+    'Except “Cable”.',
+    'Exclude “Cable” from the results.',
+    'Omit “Cable” from the answer.',
+])
+def test_an_answer_scope_fragment_compiles_to_a_distinctness_constraint(constraint):
+    wording = FILMS + " What did Kara direct? " + constraint
+    read = asked_from_stated_relations(wording)
+    assert read is not None and read.answers[0][1] == "Winter? Again!"
+    shown, spans = read.source_support[0]
+    assert shown == "Winter? Again!"
+    assert [wording[a:b].strip() for a, b in spans] == [
+        'Kara directed “Winter? Again!”.', constraint,
+    ]
+
+
+@pytest.mark.parametrize("constraint", [
+    'Omit “Cable” from my notes.',
+    'Do not exclude “Cable”.',
+    'Exclude “a resource no one mentioned”.',
+    'Could Kara exclude “Cable”?',
+])
+def test_a_fragment_cannot_change_the_answer_without_binding_to_the_current_question(constraint):
+    assert asked_from_stated_relations(FILMS + " What did Kara direct? " + constraint) is None
+
+
 @pytest.mark.parametrize(("actors", "verbs", "past", "labels"), [
     (("Sena", "Miro"), ("braze", "polish"), ("brazed", "polished"), ("Cap Q", "Cut R")),
     (("Rafa", "Wen"), ("acquire", "exhibit"), ("acquired", "exhibited"), ("print M", "study P")),

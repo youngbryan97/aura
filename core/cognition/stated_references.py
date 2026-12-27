@@ -55,7 +55,7 @@ def _entity(span: Any, quoted: dict[str, str]) -> Entity | None:
     return Entity(display.casefold().removeprefix("the "), display)
 
 
-def _relations(sentence: str) -> tuple[Relationship, ...]:
+def _marked_names(sentence: str) -> tuple[str, dict[str, str]] | None:
     quoted = {}
     visible = _QUOTE.sub("", sentence).casefold()
 
@@ -67,8 +67,14 @@ def _relations(sentence: str) -> tuple[Relationship, ...]:
     if len(_QUOTE.findall(sentence)) > len(_ORDINALS) or any(
         f"the {ordinal} record" in visible for ordinal in _ORDINALS
     ):
+        return None
+    return _QUOTE.sub(preserve, sentence), quoted
+
+
+def _relations(sentence: str) -> tuple[Relationship, ...]:
+    if (names := _marked_names(sentence)) is None:
         return ()
-    marked = _QUOTE.sub(preserve, sentence)
+    marked, quoted = names
     if _SPEECH.search(marked):
         return ()
     doc = parse(marked)
@@ -238,6 +244,50 @@ def _patient_query(text: str, patient: Variable) -> tuple[tuple[Atom, ...], str]
     return tuple(constraints), kind
 
 
+def _answer_exclusion(clause: str) -> Entity | None:
+    """Bind an answer-set exclusion without treating an in-world act as a filter."""
+    from core.language.what_she_is_asked_to_do import directed_predicates
+
+    if (names := _marked_names(clause)) is None:
+        return None
+    marked, quoted = names
+    document = parse(marked)
+    if document is None or len(sentences := tuple(document.sents)) != 1:
+        return None
+    root = sentences[0].root
+    covered = {root.i}
+    scope = frozenset()
+    if root.lemma_ == "except" and root.pos_ in {"ADP", "SCONJ"}:
+        objects = [word for word in root.children if word.dep_ == "pobj"]
+    elif root.lemma_ in {"exclude", "omit"} and directed_predicates(document) == {root.i}:
+        objects = [word for word in root.children if word.dep_ == "dobj"]
+        if len(objects) != 1:
+            return None
+        links = [word for head in (root, objects[0]) for word in head.children
+                 if word.dep_ == "prep" and word.lemma_ == "from"]
+        if len(links) > 1:
+            return None
+        if links:
+            (link,) = links
+            destination = tuple(link.subtree)
+            arguments = [word for word in link.children if word.dep_ == "pobj"]
+            if (len(arguments) != 1 or arguments[0].lemma_ not in {"answer", "result"}
+                    or any(word not in (link, arguments[0])
+                           and (word.head != arguments[0] or word.dep_ != "det" or word.lower_ != "the")
+                           for word in destination)):
+                return None
+            scope = frozenset(word.i for word in destination)
+        elif root.lemma_ == "omit":
+            return None
+        covered.update(word.i for word in root.children if word.dep_ in {"nsubj", "aux", "intj"})
+    else:
+        return None
+    if len(objects) != 1:
+        return None
+    phrase = tuple(word for word in objects[0].subtree if word.i not in scope)
+    return _entity(phrase, quoted) if _covers(document, covered | scope | {word.i for word in phrase}) else None
+
+
 def asked_from_stated_relations(text: str) -> ReferenceReading | None:
     """Answer a join across two relationships only where each fact is bound."""
     if not 0 < len(text) <= 4096:
@@ -264,10 +314,14 @@ def asked_from_stated_relations(text: str) -> ReferenceReading | None:
     facts = []
     displays = {}
     classified = {}
+    exclusions = {}
     for a, b in clauses:
         if (a, b) == (start, stop):
             continue
         clause = text[a:b].strip()
+        if a >= stop and (excluded := _answer_exclusion(clause)) is not None:
+            exclusions.setdefault(excluded.key, (a, b))
+            continue
         if present := _MEMBERSHIP.fullmatch(clause):
             label = " ".join((present[1] or present[2]).casefold().split())
             classified.setdefault(label, {})[_kind(present[3])] = (a, b)
@@ -307,8 +361,11 @@ def asked_from_stated_relations(text: str) -> ReferenceReading | None:
             Atom(sought.predicate, (answer_variable, entity)),
         )
     outputs = (answer_variable, entity) if answer_variable != entity else (entity,)
+    if not exclusions.keys() <= displays.keys() or len(exclusions) > 8:
+        return None
+    distinct = tuple((answer_variable, excluded) for excluded in exclusions)
     try:
-        bindings = query(facts, atoms, outputs)
+        bindings = query(facts, atoms, outputs, distinct=distinct)
     except QueryLimit:
         return None
     witnesses = {}
@@ -319,11 +376,12 @@ def asked_from_stated_relations(text: str) -> ReferenceReading | None:
             kind_witness = _kind_witness(classified.get(label, {}), requested_kind)
             if kind_witness is None:
                 return None
-        if not verifies_witness(witness, facts, atoms, outputs):
+        if not verifies_witness(witness, facts, atoms, outputs, distinct=distinct):
             return None
         spans = [fact.source for fact in witness.facts]
         if kind_witness is not None:
             spans.append(kind_witness)
+        spans.extend(exclusions.values())
         support = tuple(dict.fromkeys(spans))
         witnesses.setdefault(answer, support)
 

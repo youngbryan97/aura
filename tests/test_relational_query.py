@@ -95,7 +95,7 @@ async def test_registered_reasoning_replays_results_from_structured_non_language
     assert not passes_required_replay(backend, inputs, (receipt["asked"], receipt["answer"], receipt["method"], forged))
 
 
-def _transfer(source, target, constraints):
+def _transfer(source, target, constraints, *, all_different=None):
     def rows(graph):
         return [{"relation": name, "values": list(values)} for name, *values in graph]
 
@@ -103,7 +103,7 @@ def _transfer(source, target, constraints):
         "source": {"facts": rows(source), "constraints": [
             {"relation": name, "terms": [{"variable": "answer"} if item is None else item for item in values]}
             for name, *values in constraints],
-                   "answers": ["answer"]},
+                   "answers": ["answer"], "all_different": all_different},
         "target_facts": rows(target),
     })[-1]
 
@@ -204,4 +204,35 @@ def test_interchangeable_entities_count_once_per_distinct_translation_of_the_que
     source = [("holds", f"component {i}") for i in range(10)] + [("other holds", f"piece {i}") for i in range(10)]
     target = [("includes", f"part {i}") for i in range(10)] + [("fits", f"material {i}") for i in range(10)]
     different = _transfer(source, target, [("holds", None)])
+    assert different["reason"] == "ambiguous_mapping"
+
+
+def test_distinct_assignments_use_the_same_constraints_during_search_and_witness_replay():
+    first, second = Variable("first"), Variable("second")
+    facts = (Fact("offers", ("station", "east"), (0, 1)), Fact("offers", ("station", "west"), (1, 2)),
+             Fact("offers", ("station", "north"), (2, 3)))
+    atoms = (Atom("offers", ("station", first)), Atom("offers", ("station", second)))
+    distinct = ((first, second, "north"),)
+    legal = query(facts, atoms, (first, second), distinct=distinct)
+    assert [row.values for row in legal] == [("east", "west"), ("west", "east")]
+    assert all(verifies_witness(row, facts, atoms, (first, second), distinct=distinct) for row in legal)
+
+    forged, = query(facts, atoms, (first, second), fixed={first: "east", second: "east"})
+    assert not verifies_witness(forged, facts, atoms, (first, second), distinct=distinct)
+    assert not query(facts, atoms, (first,), distinct=((first, first),))
+    assert not query(facts, atoms, (first,), fixed={first: "north"}, distinct=distinct)
+    with pytest.raises(ValueError, match="distinctness constraint"):
+        query(facts, atoms, (first,), distinct=((first, Variable("unbound")),))
+
+
+def test_relational_transfer_maps_excluded_constants_and_leaves_symmetric_exclusions_open():
+    source = [("holds", "station", "blue"), ("holds", "station", "green"), ("marked", "blue")]
+    target = [("includes", "depot", "second"), ("includes", "depot", "third"), ("printed", "second")]
+    excluded = [[{"variable": "answer"}, "blue"]]
+    result = _transfer(source, target, [("holds", "station", None)], all_different=excluded)
+    assert result["solutions"] == [["third"]]
+
+    source = [("holds", f"component {i}") for i in range(16)]
+    target = [("includes", f"part {i}") for i in range(16)]
+    different = _transfer(source, target, [("holds", None)], all_different=[[{"variable": "answer"}, "component 0"]])
     assert different["reason"] == "ambiguous_mapping"
