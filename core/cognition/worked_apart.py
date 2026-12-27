@@ -1903,6 +1903,20 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
     from core.runtime.subprocess_gateway import get_subprocess_gateway
 
     logger = logging.getLogger("Aura.Cognition.WorkedApart")
+    if engine == "mathematics in words":
+        from core.cognition.mathematics_asked import binds_to_its_words
+        from core.runtime.executors import run_interactive_cpu
+
+        started = time.monotonic()
+        try:
+            matches = await run_interactive_cpu(binds_to_its_words, given, timeout_s=within_s)
+        except TimeoutError:
+            return DeferredWork({"outcome": "timed_out", "reason": "math_readback_budget_exhausted"})
+        if not matches:
+            return None
+        within_s -= time.monotonic() - started
+        if within_s <= 0:
+            return DeferredWork({"outcome": "timed_out", "reason": "math_readback_budget_exhausted"})
     problem = json.dumps({"engine": engine, "given": {**given, "within_s": within_s}})
     family = finite_outcome_scope()
     # This namespace comes from the admitted conversation. A form cannot
@@ -1935,6 +1949,9 @@ async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float)
         return None
     if not isinstance(came, dict) or not all(isinstance(came.get(key), str) for key in ("asked", "answer", "how")):
         logger.info("%s worker did not return a complete answer", engine)
+        return None
+    if engine == "mathematics in words" and came["asked"] != given["text"]:
+        logger.info("mathematics worker returned an answer for different words")
         return None
     evidence = came.get("evidence")
     if engine in _REPLAYABLE_ENGINES and not await asyncio.to_thread(

@@ -59,3 +59,18 @@ def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
     if came is None:
         raise ValueError("the ways it can be read come to no one answer")
     return asked.text, *came
+
+
+def binds_to_its_words(given: Mapping[str, Any]) -> bool:
+    """Check the worker's transported parse against the question it names."""
+    from core.cognition.what_a_phrase_comes_to import words_of
+
+    try:
+        sent = MathematicsAsked.model_validate(given)
+        actual = [
+            [WordAsRead(text=w.text, lemma=w.lemma, tag=w.tag, tex=w.tex, begins=w.begins) for w in row]
+            for row in words_of(sent.text)
+        ]
+        return sent.sentences == actual
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return False
