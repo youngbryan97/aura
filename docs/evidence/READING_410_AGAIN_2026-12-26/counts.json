@@ -1,0 +1,205 @@
+{
+ "the first 410, asked again": {
+  "total": {
+   "open": 280,
+   "right, worked out and left to be worded": 15,
+   "right": 101,
+   "WRONG": 2,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 3,
+    "right": 3
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 3,
+    "open": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "WRONG": 2,
+    "right": 3
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "right": 5
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/number_theory": {
+    "open": 13,
+    "right": 1
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "410 new ones": {
+  "total": {
+   "open": 282,
+   "right, worked out and left to be worded": 15,
+   "right": 100,
+   "WRONG": 1,
+   "answered, graded later": 12
+  },
+  "kinds with something answered": {
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 3,
+    "right": 2,
+    "open": 1
+   },
+   "bbeh/object_counting": {
+    "open": 5,
+    "right": 1
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 3,
+    "open": 2
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "open": 1,
+    "right": 4
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  }
+ },
+ "the first 410, on the code of 21 December": {
+  "total": {
+   "open": 404,
+   "right": 6
+  },
+  "kinds with something answered": {
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "math/number_theory": {
+    "open": 13,
+    "right": 1
+   }
+  }
+ }
+}
