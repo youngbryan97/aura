@@ -15,15 +15,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
-from core.capabilities.browser_authority import (
-    BrowserAction as AuthorityAction,
-)
-from core.capabilities.browser_authority import (
-    authorize_browser_action,
-    issue_browser_lease,
-    origin_of,
-    revoke_browser_lease,
-)
+from core.capabilities.browser_authority import BrowserAction as AuthorityAction, authorize_browser_action, issue_browser_lease, origin_of, revoke_browser_lease
 from core.capabilities.phantom_browser import PhantomBrowser
 from core.governance.action_domain import ActionDomain
 from core.governance_context import get_active_governance
@@ -452,11 +444,8 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
 
     @staticmethod
     def _in_a_window(mode: str) -> bool:
-        """A pursuit is worked in a window, where it can be watched and stopped. A runtime started without a screen of its own opens none.
-
-        LIVE 2026-12-27: a copy started that way opened one over a person's work. What they typed went into the game she was
-        playing and took its page away, and they could not type where they meant to.
-        """
+        """A pursuit is worked where it can be watched and stopped. LIVE 2026-12-27 a runtime with no screen of its own opened a
+        window over a person's work, and it took their typing: it opens none."""
         return mode == "pursue" and os.environ.get("AURA_HEADLESS") != "1"
 
     async def _create_browser(
