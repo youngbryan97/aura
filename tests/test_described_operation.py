@@ -95,6 +95,61 @@ def test_numbers_and_counted_nouns_use_the_declared_numeric_types():
         assert not read_described_arguments(form, "Compute a bead index.", said, "beads")
 
 
+@pytest.mark.parametrize("suffix", ['using 6, "aperture", and -2', 'with "aperture" and -2 and 6'])
+def test_unnamed_operands_bind_by_the_same_typed_constraints_in_any_order(suffix):
+    fields = {
+        "v": (int, Field(description="The upper offset.", gt=0)),
+        "u": (int, Field(description="The lower offset.", lt=0)),
+        "l": (str, Field(description="The component label.")),
+    }
+    for schema_order in (tuple(fields), tuple(reversed(fields))):
+        form = create_model("RegisterInput", **{key: fields[key] for key in schema_order})
+        read = read_described_arguments(form, "Compute a lattice profile.", f"Compute a lattice profile {suffix}.", "new_profile")
+        assert read is not None and read.pending is None
+        assert read.arguments == {"v": 6, "u": -2, "l": "aperture"}
+
+
+@pytest.mark.parametrize("suffix", [
+    'using "aperture" and "beacon" and 6',
+    'using "aperture" or -2 and 6',
+    'using "aperture" and -2 and 6 after you read the file',
+    'using "aperture" and -2',
+])
+def test_alternatives_incomplete_and_unread_material_cannot_supply_an_operand_group(suffix):
+    form = create_model(
+        "RegisterInput", a=(str, Field(description="The component label.")),
+        b=(int, Field(description="The lower offset.", lt=0)),
+        c=(int, Field(description="The upper offset.", gt=0)),
+    )
+    assert read_described_arguments(form, "Compute a lattice profile.", f"Compute a lattice profile {suffix}.", "new_profile") is None
+
+
+def test_an_ambiguous_operand_assignment_does_not_adopt_utterance_or_schema_order():
+    form = create_model(
+        "TwoCoordinates", a=(int, Field(description="The north coordinate.")),
+        b=(int, Field(description="The east coordinate.")),
+    )
+    assert read_described_arguments(form, "Compute a station offset.",
+                                    "Compute a station offset using 6 and 9.", "new_offset") is None
+
+
+def test_the_full_contract_can_reject_a_uniquely_typed_assignment():
+    from pydantic import BaseModel, model_validator
+
+    class Offsets(BaseModel):
+        x: int = Field(description="The upper offset.", gt=0)
+        y: int = Field(description="The lower offset.", lt=0)
+
+        @model_validator(mode="after")
+        def symmetric(self):
+            if self.x != -self.y:
+                raise ValueError("The offsets must be opposite.")
+            return self
+
+    assert read_described_arguments(Offsets, "Compute a mirror check.",
+                                    "Compute a mirror check using 6 and -3.", "mirror_check") is None
+
+
 def test_inferred_question_and_continuation_keep_the_current_registration_and_scope():
     from interface.routes.chat_operation_continuation import _advance_operation, continuation_receipt
 
@@ -148,3 +203,37 @@ async def test_new_documentation_reaches_chat_dispatch_and_observed_result(monke
     assert payload["status"] == "bound_operation_observed"
     assert payload["response"] == "blue ring / double dash"
     assert payload["live_turn_contract"]["model_generation_used"] is False and len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_registered_chat_uses_only_the_forced_bindings_from_current_words(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.runtime.turn_outcome import TurnOutcome, bind_turn
+    from interface.routes import chat_capability_inventory, chat_preflight, chat_registered_binding
+    from tests.test_chat_binding_clarification import _owned_turn, _registry
+
+    form = create_model(
+        "UnfamiliarCalculation",
+        a=(int, Field(description="The ridge height.", ge=1)),
+        b=(str, Field(description="The sign code.")),
+    )
+    description = "Compute a survey profile."
+    name = "unknown_profile"
+    skill = type("NewComputation", (), {
+        "name": name, "description": description, "input_model": form, "effect_scope": "pure_compute",
+    })
+    meta = SimpleNamespace(name=name, description=description, enabled=True, effect_scope="pure_compute",
+                           skill_class=skill, input_model=form, schema_def=form.model_json_schema())
+    _registry(monkeypatch, meta)
+    dispatch = AsyncMock(return_value={"ok": True, "effect_verified": True, "message": "profile found"})
+    monkeypatch.setattr(chat_capability_inventory, "_execute_governed_live_skill", dispatch)
+    monkeypatch.setattr(chat_preflight, "_log_exchange", AsyncMock())
+    turn = TurnOutcome()
+    with _owned_turn(turn.turn_id), bind_turn(turn):
+        response = await chat_registered_binding.run_registered_binding('Compute a survey profile using "marker H" and 13.')
+    payload = json.loads(response.body)
+    assert payload["status"] == "bound_operation_observed"
+    assert payload["live_turn_contract"]["model_generation_used"] is False
+    assert dispatch.await_args.args == (name, {"a": 13, "b": "marker H"})
+    assert dispatch.await_args.kwargs["extra_context"]["authorised_effect_scope"] == "pure_compute"

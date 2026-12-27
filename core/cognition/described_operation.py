@@ -28,12 +28,15 @@ from core.cognition.what_each_input_is import (
     held_in,
 )
 from core.language.action_authority import action_source
+from core.learning.paired_roles import unique_correspondence
 from core.runtime.argument_types import ArgumentRole, ArgumentType
 from core.runtime.pending_arguments import PendingArguments
 
 # Separators between explicitly named arguments. Schema-specific nouns and
 # values come only from the registration and the current utterance.
 _JOIN = re.compile(r"^\s*(?:(?:,|\band\b|\bwith\b|\busing\b|\bfor\b)\s*)+", re.I)
+_OPERAND_GROUP = re.compile(r"\s+(?:with|using)\s+", re.I)
+_OPERAND_LINK = re.compile(r"\s*,\s*(?:and\s+)?|\s+and\s+", re.I)
 _AFTER = re.compile(r"\s+(?:as|for)\s+", re.I)
 _NEXT = re.compile(r"\s*(?:,|\band\b|\bwith\b|\busing\b)\s*", re.I)
 _POLITE = re.compile(r"^(?:(?:please\b|(?:could|can|would|will) you\b)\s+)+", re.I)
@@ -310,7 +313,10 @@ def read_described_arguments(form: type, description: str, said: str, operation:
             return None
         if bounds is None:
             bounds = _intent_boundary(said, target, values[0].at[0], values[-1].at[1])
-        return _read_operands(form, said, values, roles, bounds) if bounds is not None else None
+        if bounds is None:
+            return None
+        addressed = _read_operands(form, said, values, roles, bounds)
+        return addressed if addressed is not None else _bind_operand_group(form, said, values, bounds)
 
     given = bind(literals)
     if given is None and written:
@@ -377,6 +383,39 @@ def _read_operands(
     if said[cursor:terminal].strip(" \t\n.!?"):
         return None
     return given
+
+
+def _bind_operand_group(
+    form: type, said: str, exact: tuple[Held, ...], bounds: tuple[int, int],
+) -> dict[str, Any] | None:
+    """Use a bare operand group only where the declared schema forces every assignment."""
+    first, last = bounds
+    fields = form.model_fields
+    if (not first or not 2 <= len(exact) == len(fields) <= 12
+            or any(not info.is_required() for info in fields.values())
+            or not _OPERAND_GROUP.fullmatch(said[first:exact[0].at[0]])
+            or said[exact[-1].at[1]:last].strip(" \t\n.!?")
+            or any(not _OPERAND_LINK.fullmatch(said[left.at[1]:right.at[0]])
+                   for left, right in pairwise(exact))):
+        return None
+
+    compatible: dict[str, dict[str, Any]] = {}
+    for index, observed in enumerate(exact):
+        candidates = {}
+        for name, info in fields.items():
+            accepted, value = _addressed_value(observed, info)
+            if accepted:
+                candidates[name] = value
+        compatible[str(index)] = candidates
+    mapping = unique_correspondence(set(fields), {slot: set(values) for slot, values in compatible.items()})
+    if mapping is None:
+        return None
+    arguments = {name: compatible[slot][name] for slot, name in mapping.items()}
+    try:
+        checked = form.model_validate(arguments, strict=True).model_dump(mode="json")
+    except (TypeError, ValueError):
+        return None
+    return arguments if _same_constant(checked, arguments) else None
 
 
 def question_for_roles(roles: dict[str, str], missing: frozenset[str]) -> str:
