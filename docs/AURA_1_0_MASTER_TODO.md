@@ -127,10 +127,22 @@ assignment and the whole schema accepts it. Field declaration order and
 spoken order have no effect on the result. Unread qualifiers, overlapping
 types that leave multiple assignments, and missing values leave it open.
 
+The same pure calculation path can resolve an outcome named by its place in
+the request even when its producing operation appears later. It checks the
+dependency graph before running a calculation. Execution order follows the
+dependencies and explicit sequence constraints. Each receipt still identifies
+the operation by its original place. A cycle prevents dispatch.
+
 The isolated chat endpoint and pure readers have local regression coverage.
-The Ubuntu workflow runs the mathematical readers with the app closed.
-The signed app and the 410-question practice run still need verification on
-these changes. Keep the contemporaneous scored campaign isolated.
+The [Ubuntu replay](https://github.com/youngbryan97/aura/actions/runs/52085022832)
+runs the mathematical readers with the app closed. The signed app delivered
+six reasoning replies with no model generation and returned those same
+deliveries to their owner after restart. The second build also returned the
+checked forty-event count and two distinct results from one sequential
+calculation request. Repeated sentences without a sequence cue and an event
+order stated using gerunds missed their native routes. Their repairs have
+offline regression coverage. A new 410-question practice run remains pending.
+[Signed reasoning and restart](evidence/SIGNED_REASONING_AND_RESTART_2026-12-27.json)
 
 ### December 24 image delivery
 

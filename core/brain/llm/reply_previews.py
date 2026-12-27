@@ -177,8 +177,11 @@ class ReplyPreviewDelivery:
 
                 if unfinished_quoted_speech_attribution(candidate, user_message=self.user_message):
                     return "wait"
-                if self.dialogue and quoted_speech_attribution_conflicts(
-                    candidate, self.dialogue, user_message=self.user_message,
+                if self.dialogue and any(
+                    claim.contradicted
+                    for claim in quoted_speech_attribution_conflicts(
+                        candidate, self.dialogue, user_message=self.user_message,
+                    )
                 ):
                     return "withhold"
             except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:

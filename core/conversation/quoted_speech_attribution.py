@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal
 
 from core.conversation.interlocutor_identity import is_relayed_message
@@ -58,6 +59,10 @@ class QuotedSpeechConflict:
     reason: Literal["other_speaker", "opposite_perspective", "unverified_direct_quote"]
     evidence_role: str
     evidence: str
+
+    @property
+    def contradicted(self) -> bool:
+        return self.reason in {"other_speaker", "opposite_perspective"}
 
 
 def _masked(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -120,6 +125,48 @@ def _contains(haystack: tuple[str, ...], needle: tuple[str, ...]) -> bool:
                for index in range(len(haystack) - len(needle) + 1))
 
 
+@lru_cache(maxsize=256)
+def _quoted_report_agent(before: str, after: str) -> str | None:
+    """Bind the speaker of a direct report with the quote on either side."""
+    from core.epistemics.what_a_sentence_says import acts_in, child_of, is_past
+    from core.language.english_grammar import parse
+    from core.language.what_a_word_names import an_act_of
+
+    before, after = before.strip(), after.strip()
+    if len(before) + len(after) > 280 or "quotation" in _words(f"{before} {after}"):
+        return None
+    candidates = [f"{before.rstrip(',: ')} the quotation {after}".strip()]
+    if not before and after:
+        tail = after.lstrip(",").strip()
+        detached = parse(tail)
+        if detached is not None and len(sentences := tuple(detached.sents)) == 1:
+            root = sentences[0].root
+            if root.pos_ == "VERB":
+                at = root.idx + len(root.text)
+                candidates.append(f"{tail[:at]} the quotation{tail[at:]}")
+    speakers = set()
+    for words in candidates:
+        if not words or words.rstrip().endswith("?"):
+            continue
+        document = parse(words)
+        if document is None or len(sentences := tuple(document.sents)) != 1:
+            continue
+        root = sentences[0].root
+        for event in acts_in(document):
+            if (event.act != root or event.denied or not is_past(event) or event.of is None
+                    or event.to is None or event.to.lower_ != "quotation"):
+                continue
+            if event.of.lower_ not in {"i", "me", "you"} or event.of.pos_ != "PRON":
+                continue
+            bound = {root, event.of, event.to, child_of(root, "agent"), child_of(event.to, "det")}
+            bound.update(word for word in root.children if word.dep_ in {"aux", "auxpass"})
+            if any(word not in bound and not word.is_punct for word in document):
+                continue
+            if an_act_of(root.lemma_, usually=True, most=8, communicate=0, write=0, say=0, speak=0, utter=0):
+                speakers.add(OWNER if event.of.lower_ == "you" else AURA)
+    return speakers.pop() if len(speakers) == 1 else None
+
+
 def _requested_literal(reply: str, user_message: str, *, partial: bool = False) -> bool:
     if not user_message:
         return False
@@ -172,22 +219,29 @@ def quoted_speech_attribution_conflicts(
         start, end = sentence
         prefix = outside_quotes[start:first]
         report = _REPORT.search(prefix)
-        if report is None or _CONDITIONAL_REPORT.search(prefix[:report.start()]):
-            continue
         if outside_quotes[start:end].rstrip().endswith("?"):
             continue
+        if report is None:
+            claimed = _quoted_report_agent(prefix, outside_quotes[last:end])
+            if claimed is None:
+                continue
+            at, stop = start + len(prefix) - len(prefix.lstrip()), end
+        else:
+            if _CONDITIONAL_REPORT.search(prefix[:report.start()]):
+                continue
+            claimed = AURA if report["person"].lower() == "i" else OWNER
+            at, stop = start + report.start(), last
         quote = reply[first + 1:last - 1]
         words = _words(quote)
         if len(words) < 4 or len(_content_words(" ".join(words))) < 2 or not set(words) & (_FIRST_PERSON | _SECOND_PERSON):
             continue
-        claimed = AURA if report["person"].lower() == "i" else OWNER
-        candidates.append((sentence, report, last, quote, words, claimed))
+        candidates.append((sentence, at, stop, quote, words, claimed))
     if not candidates or _requested_literal(reply, user_message):
         return ()
 
     sources, all_words = _role_sources(dialogue, user_message)
     found = []
-    for sentence, report, last, quote, words, claimed in candidates:
+    for sentence, at, stop, quote, words, claimed in candidates:
         start, end = sentence
         if any(_contains(source, words) for source in all_words[claimed]):
             continue
@@ -200,7 +254,7 @@ def quoted_speech_attribution_conflicts(
         while end > start and reply[end - 1].isspace():
             end -= 1
         found.append(QuotedSpeechConflict(
-            sentence[0] + report.start(), last, start, end, reply[start:end], quote,
+            at, stop, start, end, reply[start:end], quote,
             claimed, reason, role, passage,
         ))
     return tuple(found)
@@ -221,16 +275,20 @@ def _role_sources(
         text = _visible(content)
         quotes = quotation_spans(text, include_unclosed=True)
         visible = _masked(text, quotes)
+        sentences = _sentence_spans(text, quotes)
         # A reported quotation names a prior utterance. Repeating the
         # attribution cannot make it evidence of the claimed original.
         at = 0
         for first, last in quotes:
             all_words[role].append(_words(text[at:first]))
-            if _REPORT.search(visible[:first]) is None:
+            containing = next(((a, b) for a, b in sentences if a <= first < last <= b), None)
+            structural = (containing is not None
+                          and _quoted_report_agent(visible[containing[0]:first], visible[last:containing[1]]))
+            if _REPORT.search(visible[:first]) is None and not structural:
                 all_words[role].append(_words(text[first + 1:last - 1]))
             at = last
         all_words[role].append(_words(text[at:]))
-        for start, end in _sentence_spans(text, quotes):
+        for start, end in sentences:
             for part in re.split(r"\s{2,}|\n", visible[start:end]):
                 if words := _words(part):
                     sources.append((role, part.strip(), words))

@@ -38,11 +38,32 @@ class EventOrder:
     certificate: dict[str, Any] | None = None
 
 
+def _named_event(phrase: str) -> tuple[str, str] | None:
+    """Check the nominal in a complete assertion, preserving its original words."""
+    document = parse(f"{phrase} occurred.")
+    if document is None or len(sentences := tuple(document.sents)) != 1:
+        return None
+    root = sentences[0].root
+    subjects = [word for word in root.children if word.dep_ == "nsubj"]
+    if root.idx != len(phrase) + 1 or root.lemma_ != "occur" or len(subjects) != 1:
+        return None
+    subject, = subjects
+    if subject.pos_ not in {"NOUN", "PROPN"} and subject.tag_ != "VBG":
+        return None
+    words = tuple(subject.subtree)
+    if (" ".join(word.text for word in words) != phrase
+            or any(word != subject and word.dep_ not in {"det", "amod", "compound", "nummod"} for word in words)):
+        return None
+    return phrase.casefold().removeprefix("the "), phrase
+
+
 def _event(text: str, *, assertion: bool = False) -> tuple[str, str] | None:
     spoken = " ".join(text.strip(" ,").split())
     if len(spoken) > 120 or not _LABEL.fullmatch(spoken) or _UNSETTLED.search(spoken):
         return None
     bare = _HAPPENED.sub("", spoken)
+    if bare != spoken:
+        return _named_event(bare)
     doc = parse(bare)
     if doc is None or len(sentences := tuple(doc.sents)) != 1:
         return None
@@ -50,18 +71,12 @@ def _event(text: str, *, assertion: bool = False) -> tuple[str, str] | None:
     words = [token for token in doc if not token.is_space and not token.is_punct]
     if any(token.dep_ in _EMBEDDED or token.pos_ == "PRON" for token in words):
         return None
-    if root.pos_ == "VERB":
-        if not any(token.dep_ in {"nsubj", "nsubjpass"} for token in root.children):
-            return None
+    if root.pos_ == "VERB" and any(token.dep_ in {"nsubj", "nsubjpass"} for token in root.children):
         if any(token != root and token.pos_ in {"VERB", "AUX"} for token in words):
             return None
         key = " ".join((root.lemma_ if token == root else token.text).casefold() for token in words)
-    elif (root.pos_ in {"NOUN", "PROPN"} and (not assertion or bare != spoken)
-          and all(token.pos_ in {"NOUN", "PROPN", "DET", "ADJ"} for token in words)):
-        key = " ".join(token.text.casefold() for token in words)
-    else:
-        return None
-    return key.removeprefix("the "), bare
+        return key.removeprefix("the "), bare
+    return _named_event(bare) if not assertion else None
 
 
 def _read_pair(statement: str) -> tuple[tuple[str, str], tuple[str, str]] | None:

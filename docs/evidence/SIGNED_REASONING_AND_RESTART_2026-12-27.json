@@ -1,0 +1,213 @@
+{
+  "schema": "aura.signed_reasoning_replay.v1",
+  "date_local": "2026-12-27",
+  "surface": "Signed macOS launcher and authenticated desktop chat API on one host.",
+  "cases_scope": "Developer-authored reasoning and delivery cases. No scored items were used.",
+  "signed_checks": [
+    {
+      "revision": "32ecb908331d55c58be778e72fc4de6c8503e123",
+      "cases": [
+        {
+          "name": "quantity",
+          "request_sha256": "fc1d4db4c665cdf94baa0e4752fe06bee7d3f7496525a4139ee5ca2de28d63cd",
+          "expected_status": "native_problem_checked",
+          "status": "native_problem_checked",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "e60627a3c77784bc73eeaacaa630be1afdddc2f7817639a76d401837c593a94d",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        },
+        {
+          "name": "counterexample",
+          "request_sha256": "4a38f54fa9b27ffef8082b62b96111daebad6d870b4521df4e727a0676c80f4d",
+          "expected_status": "native_problem_checked",
+          "status": "native_problem_checked",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "b0352d6aa6833787f686db94d44ba7b99846579e2e01997d2dee11f46a110c8e",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        },
+        {
+          "name": "position",
+          "request_sha256": "7bf8ec72d84c71297079b2cfdd3b43080813feac21fe4fa22b1be54d21c79c98",
+          "expected_status": "native_problem_checked",
+          "status": "native_problem_checked",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "06cf281737da6b197e24502bd9649395d4725c386f10886caf66d263613376b6",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        },
+        {
+          "name": "relation",
+          "request_sha256": "87a410bc43301de3a201f148fd5fafa2e48793a0978dadf33ac8f1b4171cc905",
+          "expected_status": "native_problem_checked",
+          "status": "native_problem_checked",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "28a97d1cbbe37e987c7ee6f9d0ef4373060d6b0da085e3f0e1638081622c0b0a",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        },
+        {
+          "name": "induction",
+          "request_sha256": "1a66fe3283a607325de84ee2d8e3d814dfdfbfa80c1635cd97751784c1a8050b",
+          "expected_status": "native_problem_checked",
+          "status": "native_problem_checked",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "c3246e5d8939142d8aa0ae1e0b75cbcdea739410286d954ffb4c275b27c6d468",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        },
+        {
+          "name": "induction_ambiguity",
+          "request_sha256": "61e7e5576de686cf62c415a449fd7d0d7f922566038efb46182913f8b70c5c6b",
+          "expected_status": "native_problem_unresolved",
+          "status": "native_problem_unresolved",
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": false,
+          "response_sha256": "c0835ae39976d7556f7972f0f4b2efd90cbc0201bf34a86781b069f9c8a2a85c",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404
+        }
+      ],
+      "health": {
+        "conversation_ready": true,
+        "certification_ready": true,
+        "integrity_blockers": [],
+        "blockers": []
+      },
+      "launch": {
+        "mode": "signed_app",
+        "verified": true,
+        "strict_bundle": true
+      },
+      "observed_heartbeats": [
+        {
+          "heartbeat_present": true,
+          "measured_at": 1798362151,
+          "step": 7,
+          "age_s": null,
+          "body_fields": [
+            "continuity",
+            "error_pressure",
+            "memory_pressure",
+            "novelty",
+            "social_contact",
+            "uncertainty"
+          ]
+        },
+        {
+          "heartbeat_present": true,
+          "step": 840,
+          "age_seconds": 43.289,
+          "body_fields": [
+            "continuity",
+            "error_pressure",
+            "memory_pressure",
+            "novelty",
+            "social_contact",
+            "uncertainty"
+          ],
+          "measured_at": 1798362269.0438871
+        }
+      ],
+      "repeated_operation_without_explicit_sequence": {
+        "client_timeout": true,
+        "state": "completed",
+        "api_status": 200,
+        "terminal": true,
+        "status": "cognitive_engine_recovered",
+        "model_generation": true,
+        "foreign_status": 404
+      }
+    },
+    {
+      "revision": "b7b981525d00550444f10592f16a4e6477f55abc",
+      "cases": [
+        {
+          "name": "prose_order_count",
+          "request_sha256": "753e8c467a4e50d89365260f9359e2d20d6f82a189bcc96a69aa1db39edbbbc6",
+          "status": "cognitive_engine",
+          "delivery_status": 200,
+          "foreign_status": 404,
+          "exact_readback": true,
+          "model_generation": true,
+          "response_authority": false,
+          "semantic_completion": true,
+          "response_sha256": "2e053bb3d4bf61f079eadad5e7fcd052f4a52b5005939efaf5fffb9016383e86",
+          "content_check": false
+        },
+        {
+          "name": "composed_order_count",
+          "request_sha256": "3ce323d2bcc7500ebbfc03abc72233ee634a9654608a7a1899c4b20635e3b997",
+          "status": "native_problem_checked",
+          "delivery_status": 200,
+          "foreign_status": 404,
+          "exact_readback": true,
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "e0f3ace61c7fd0cac727327ab7847d1102f81678d13224ceab3950107974f5d7",
+          "content_check": true
+        },
+        {
+          "name": "same_tool_two_dispatches",
+          "request_sha256": "dc300ba3ba60bae5c8109b2cc29f29bbbdb72556450cfd379bd89397eb9efbc0",
+          "status": "bound_operation_group_observed",
+          "delivery_status": 200,
+          "foreign_status": 404,
+          "exact_readback": true,
+          "model_generation": false,
+          "response_authority": true,
+          "semantic_completion": true,
+          "response_sha256": "06fe3a3fae715bb93cb735ae6289fec441336a68b8963ac338c0856fec5aa1b5",
+          "content_check": true
+        },
+        {
+          "name": "prose_order_count_replay",
+          "request_sha256": "2e2b5c39d48cbbd088de8a6e9bcc177c5093ad0a387e839d25333a936cbd0f19",
+          "response_sha256": "ea0f0a28131b14120c00471e25964dd1910f0ae63b10df6a27dfd5dba3594c39",
+          "status": "native_problem_checked",
+          "content_check": true,
+          "exact_readback": true,
+          "foreign_status": 404,
+          "model_generation": false
+        }
+      ],
+      "launch": {
+        "mode": "signed_app",
+        "verified": true,
+        "strict_bundle": true
+      },
+      "health": {
+        "conversation_ready": true,
+        "certification_ready": true,
+        "integrity_blockers": [],
+        "blockers": []
+      },
+      "exact_prior_deliveries_after_restart": 6
+    }
+  ],
+  "live_limits": [
+    "A repeated operation without an explicit sequence missed the registered route and used generated recovery.",
+    "A count question naming activities as gerunds missed the native reader.",
+    "The subsequent fixes have offline regression coverage and still need a fresh signed replay.",
+    "The operating-system lease was returned to the scored campaign after shutdown."
+  ]
+}

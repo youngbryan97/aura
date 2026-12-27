@@ -36,6 +36,30 @@ def test_repeated_attribution_cannot_stand_in_for_the_original_utterance():
     assert not quoted_speech_attribution_conflicts(reply, dialogue)
 
 
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("report", [
+    '“I am anxious because my orchid wilted,” I whispered.',
+    '“I am anxious because my orchid wilted” was written by me.',
+    'I murmured, “I am anxious because my orchid wilted.”',
+])
+def test_reporting_constructions_bind_the_speaker_on_either_side(report):
+    dialogue = [{"role": "user", "content": OWNER_WORDS}, {"role": "assistant", "content": report}]
+    conflict, = quoted_speech_attribution_conflicts(report, dialogue)
+    assert conflict.contradicted
+    assert (conflict.claimed_speaker, conflict.evidence_role) == (AURA, OWNER)
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("reply", [
+    '“I am anxious because my orchid wilted,” I would whisper.',
+    '“I am anxious because my orchid wilted,” I never whispered.',
+    '“I am anxious because my orchid wilted,” I whispered if you are right.',
+    '“I am anxious because my orchid wilted,” I imagined.',
+])
+def test_a_scoped_or_nonreporting_predicate_does_not_bind_the_speaker(reply):
+    assert not quoted_speech_attribution_conflicts(reply, [{"role": "user", "content": OWNER_WORDS}])
+
+
 def test_prior_assistant_address_can_prove_a_reversed_speech_frame():
     earlier = "You were worried about your climbing class."
     reply = 'I wrote “I was worried about my climbing class”.'
@@ -51,6 +75,7 @@ def test_multiple_related_other_person_descriptions_leave_a_quote_unverified():
     reply = 'If that holds, then when I said “I’m relieved because my cactus survived,” that was true.'
     conflict, = quoted_speech_attribution_conflicts(reply, dialogue)
     assert conflict.reason == "unverified_direct_quote"
+    assert not conflict.contradicted
     assert conflict.evidence_role == AURA
     assert "cactus" in conflict.evidence and "relieved" in conflict.evidence
 

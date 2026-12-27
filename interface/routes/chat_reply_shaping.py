@@ -377,7 +377,8 @@ def _hold_quoted_speech_to_transcript(
     visible = visible_user_request(user_message)
     if not visible:
         return text
-    conflicts = quoted_speech_attribution_conflicts(text, dialogue, user_message=visible)
+    conflicts = tuple(claim for claim in quoted_speech_attribution_conflicts(text, dialogue, user_message=visible)
+                      if claim.contradicted)
     if not conflicts:
         return text
     kept = without_spans(text, ((claim.sentence_start, claim.sentence_end) for claim in conflicts))

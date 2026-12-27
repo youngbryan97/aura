@@ -78,6 +78,17 @@ def test_a_partial_order_keeps_two_source_backed_counterfactuals():
     assert len(reading.certificate["premises"]) == 2
 
 
+@pytest.mark.parametrize("first, second", [
+    ("crating", "drying"), ("laminating", "sanding"),
+])
+def test_a_named_activity_gets_its_role_from_the_clause_that_asserts_it(first, second):
+    text = (f"The {first} happened after the {second}. Before the transport, the audit happened. "
+            "The briefing happened. How many valid orders are there?")
+    reading = asked_of_event_order(text)
+    assert reading is not None and reading.answers[0][1] == "30 orders."
+    assert reading.certificate["independent_groups"] == [["audit", "transport"], ["briefing"], sorted([first, second])]
+
+
 @pytest.mark.parametrize("text, subject, verb, obj", [
     ("Which documents can the clerk inspect?", "the clerk", "inspect", ("document",)),
     ("What materials could the painter mix?", "the painter", "mix", ("material",)),
