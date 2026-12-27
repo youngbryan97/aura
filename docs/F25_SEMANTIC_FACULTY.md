@@ -179,6 +179,12 @@ would separate the supplied readings in the worst case, when such a
 strategy exists. The first observation can differ from the one that
 immediately leaves the fewest candidates. The strategy remains conditional
 on the supplied readings and on the availability of measured answers.
+The same planner can choose coordinates to inspect from a single frozen
+capture. In a four-state test, a selector determines which other
+coordinate to inspect. That strategy needs at most two exact readings.
+Every fixed set of coordinates that distinguishes all four states needs
+three. A strategy from one capture cannot carry observations across a
+change of state.
 
 The inquiry scheduler checkpoints a library observation before asking
 the publication checker to judge the claim. Restart resumes that check

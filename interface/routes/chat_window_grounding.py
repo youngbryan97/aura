@@ -114,7 +114,14 @@ async def run_window_grounding(said: str) -> JSONResponse | None:
         elif result.candidates:
             text += " The reading leaves the state unresolved."
             joint = (result.next_measurement or {}).get("joint_measurement")
-            if joint:
+            adaptive = (result.next_measurement or {}).get("adaptive_measurement")
+            if adaptive:
+                axis = adaptive["first_axis"]
+                label = json.dumps(labels.get(axis, axis))
+                count = adaptive["worst_case_reads_to_isolate"]
+                text += (f" Starting with {label}, up to {count} exact readings"
+                         " from one capture could leave at most one compatible state.")
+            elif joint:
                 names = [json.dumps(labels.get(axis, axis)) for axis in joint["axes"]]
                 features = ", ".join(names[:-1]) + " and " + names[-1]
                 count = joint["max_compatible_anchors"]

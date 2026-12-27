@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import cache
 
 from core.cognition.relational_generalization import DiscriminatingInquiry, Proposition
+from core.reasoning.observation_separation import OBSERVATION_CANDIDATE_LIMIT, minimum_observation_plan
 
-_MAX_READINGS = 12
 _MAX_INQUIRIES = 192
 
 
@@ -22,18 +21,12 @@ class InquiryPlan:
 def minimum_inquiry_plan(
     readings: tuple[str, ...], inquiries: tuple[DiscriminatingInquiry, ...],
 ) -> InquiryPlan:
-    """Exact minimax over surviving readings and scoped Boolean observations.
-
-    An unconstrained reading survives either result. A question that can
-    leave the entire set alive cannot improve the worst case. Since all
-    useful branches shrink the set, the remaining readings suffice to
-    memoize the optimal continuation, without tracking question history.
-    """
+    """Let a reading without a prediction survive either measured answer."""
     if not readings:
         return InquiryPlan("no_readings_remain")
     if len(readings) == 1:
         return InquiryPlan("one_reading_remains", worst_case_observations=0)
-    if len(readings) > _MAX_READINGS or len(inquiries) > _MAX_INQUIRIES:
+    if len(readings) > OBSERVATION_CANDIDATE_LIMIT or len(inquiries) > _MAX_INQUIRIES:
         return InquiryPlan("budget_exceeded")
 
     expected = set(readings)
@@ -49,27 +42,7 @@ def minimum_inquiry_plan(
             sum(1 << i for i, name in enumerate(readings) if predictions[name] is not False),
         ))
 
-    unresolved = len(readings) + 1
-
-    @cache
-    def solve(remaining: int) -> tuple[int, int | None]:
-        if remaining.bit_count() <= 1:
-            return 0, None
-        best, first = unresolved, None
-        lower_bound = (remaining.bit_count() - 1).bit_length()
-        for index, (false_mask, true_mask) in enumerate(masks):
-            after_false, after_true = remaining & false_mask, remaining & true_mask
-            if after_false == remaining or after_true == remaining:
-                continue
-            depth = 1 + max(solve(after_false)[0], solve(after_true)[0])
-            if depth < best:
-                best, first = depth, index
-                if best == lower_bound:
-                    break
-        return best, first
-
-    worst_case, chosen = solve((1 << len(readings)) - 1)
-    checked = solve.cache_info().currsize
-    if chosen is None:
-        return InquiryPlan("unresolved", subsets_checked=checked)
-    return InquiryPlan("bounded_strategy", inquiries[chosen].proposition, worst_case, checked)
+    # An empty branch means the measurement would rule out all readings.
+    plan = minimum_observation_plan(len(readings), tuple(tuple(mask for mask in pair if mask) for pair in masks))
+    first = inquiries[plan.first].proposition if plan.first is not None else None
+    return InquiryPlan(plan.status, first, plan.worst_case_observations, plan.subsets_checked)

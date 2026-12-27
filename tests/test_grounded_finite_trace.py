@@ -489,6 +489,38 @@ async def test_grounding_delivers_a_three_axis_read_that_no_pair_can_replace(mon
     assert limited["joint_measurement"]["max_compatible_anchors"] == 2
 
 
+@pytest.mark.asyncio
+async def test_adaptive_same_capture_read_can_save_an_exact_measurement():
+    from core.cognition.grounded_finite_trace import distinguish_anchors, match_measured_anchors
+
+    axes = ("selector", "left", "right")
+    rows = {name: {axis: [value, value] for axis, value in zip(axes, point, strict=True)}
+            for name, point in {"a": (0, 0, 0), "b": (0, 1, 0), "c": (1, 0, 0), "d": (1, 0, 1)}.items()}
+    anchors = {name: StateAnchor(measurements=row, reading=StateObservation(observation=name, terminal=1))
+               for name, row in rows.items()}
+    initial = _measurement(0, [0, 1]).model_copy(update={"measurements": {"selector": [0, 1]}})
+    spec = GroundedFiniteTrace(anchors=anchors, starting_read=initial, trials=[])
+    proof = ground_finite_trace(spec)
+    assert proof["status"] == "unresolved"
+    recommendation = proof["next_observation"]["next_measurement"]
+    assert recommendation["joint_measurement"]["axes"] == ["left", "right", "selector"]
+    assert recommendation["adaptive_measurement"] == {
+        "first_axis": "selector", "worst_case_reads_to_isolate": 2, "requires_same_capture": True,
+    }
+    for selector, next_axis in ((0, "left"), (1, "right")):
+        measured = {"selector": [selector, selector]}
+        _, possible = match_measured_anchors(rows, measured)
+        _, next_measurement = distinguish_anchors(rows, measured, possible)
+        assert next_measurement["axis"] == next_axis
+        assert next_measurement["max_compatible_anchors"] == 1
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": "grounded finite trace",
+                          "inputs": spec.model_dump(mode="json")})
+    answer = await work_out_native_problem(request, within_s=8)
+    assert answer is not None and not answer.complete
+    assert 'Starting with "selector"' in answer.text
+    assert "from one capture would leave at most one compatible state" in answer.text
+
+
 def test_scoped_pixel_trials_feed_the_transition_model_from_measured_pixels(monkeypatch):
     def frame(sequence, at, level):
         pixels = bytes([level]) * (24 * 24 * 3)

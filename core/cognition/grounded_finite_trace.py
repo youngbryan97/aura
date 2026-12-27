@@ -30,6 +30,7 @@ from core.cognition.finite_trace_model import (
     TransitionObservation,
     learn_finite_trace,
 )
+from core.reasoning.observation_separation import minimum_observation_plan
 from core.runtime.chat_delivery_journal import canonical_request_hash
 
 if TYPE_CHECKING:
@@ -214,6 +215,16 @@ def distinguish_anchors(
             recommendation["joint_measurement"] = joint
         if limited:
             recommendation["joint_search_limited"] = True
+        ordered_axes = tuple(survivors)
+        plan = minimum_observation_plan(len(candidates), tuple(survivors.values()))
+        if (plan.first is not None and plan.worst_case_observations is not None
+                and (joint is None or joint["max_compatible_anchors"] > 1
+                     or plan.worst_case_observations < len(joint["axes"]))):
+            recommendation["adaptive_measurement"] = {
+                "first_axis": ordered_axes[plan.first],
+                "worst_case_reads_to_isolate": plan.worst_case_observations,
+                "requires_same_capture": True,
+            }
     return list(survivors), recommendation
 
 

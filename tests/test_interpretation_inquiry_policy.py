@@ -1,5 +1,6 @@
 from core.cognition.interpretation_inquiry_policy import minimum_inquiry_plan
 from core.cognition.relational_generalization import Interpretation, RelationalGeneralizer
+from core.reasoning.observation_separation import minimum_observation_plan
 
 
 def test_minimax_can_choose_a_better_first_question_than_the_widest_immediate_split():
@@ -37,3 +38,10 @@ def test_an_unconstrained_reading_survives_both_actions_and_prevents_certainty()
     policy = minimum_inquiry_plan(tuple(row.hypothesis for row in readings), questions)
     assert policy.status == "unresolved"
     assert policy.first_proposition is None and policy.worst_case_observations is None
+
+
+def test_shared_planner_accepts_multiple_measured_outcomes_from_one_instrument():
+    plan = minimum_observation_plan(6, ((0b000011, 0b001100, 0b110000), (0b010101, 0b101010)))
+    assert plan.status == "bounded_strategy"
+    assert plan.first == 0
+    assert plan.worst_case_observations == 2
