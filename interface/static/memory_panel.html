@@ -922,7 +922,7 @@
         };
 
         async function deleteMemory(id) {
-            if (!confirm('Are you sure you want to delete this memory? It will be query-quarantined.')) return;
+            if (!confirm('Are you sure you want to delete this memory? It cannot be brought back. To keep it but stop her recalling it, use Mark False.')) return;
             try {
                 const res = await fetch(apiUrl('/api/memory/delete'), {
                     method: 'POST',
@@ -949,6 +949,7 @@
                 });
                 const result = await res.json();
                 if (result.ok) loadSemantic();
+                else alert(result.error || 'That change was not made.');
             } catch (e) {
                 console.error(e);
             }
@@ -963,6 +964,7 @@
                 });
                 const result = await res.json();
                 if (result.ok) loadSemantic();
+                else alert(result.error || 'That change was not made.');
             } catch (e) {
                 console.error(e);
             }
@@ -977,6 +979,7 @@
                 });
                 const result = await res.json();
                 if (result.ok) loadSemantic();
+                else alert(result.error || 'That change was not made.');
             } catch (e) {
                 console.error(e);
             }

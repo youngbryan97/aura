@@ -157,7 +157,9 @@ async def _build_semantic_memory_response(limit: int, offset: int) -> JSONRespon
         sem = ServiceContainer.get("semantic_memory", default=None)
         if sem:
             if hasattr(sem, "get"):
-                raw = await asyncio.to_thread(sem.get, None, window_limit)
+                shown = getattr(sem, "shown_on_the_panel", None)
+                raw = await (asyncio.to_thread(shown, window_limit) if callable(shown)
+                             else asyncio.to_thread(sem.get, None, window_limit))
                 if isinstance(raw, dict):
                     items = _semantic_items_from_bulk_result(raw)
                     if items:

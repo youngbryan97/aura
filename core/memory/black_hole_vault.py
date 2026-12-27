@@ -24,6 +24,8 @@ from core.runtime.executors import submit_blocking_io
 from core.runtime.file_write_gateway import get_file_write_gateway
 from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
+from .black_hole_vault_controls import _AnswersToAPerson
+from .marks_by_a_person import marks_of
 from .black_hole_vault_disposal import _LetsMemoriesGo
 
 try:
@@ -60,7 +62,7 @@ def _file_revision(stat: os.stat_result) -> tuple[int, int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-class BlackHoleVault(_LetsMemoriesGo):
+class BlackHoleVault(_LetsMemoriesGo, _AnswersToAPerson):
     """The central unified interface replacing VectorMemory.
 
     Search is hybrid semantic + lexical RAG (dense MiniLM cosine blended
@@ -506,7 +508,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         metadata = memory.get("metadata", {}) or {}
         if not isinstance(metadata, dict):
             metadata = {}
-        if metadata.get("pinned") or metadata.get("core_identity") or metadata.get("never_prune"):
+        if "frozen" in marks_of(metadata) or metadata.get("pinned") or metadata.get("core_identity") or metadata.get("never_prune"):
             return float("inf")
         age_days = max(0.0, (now_ms - _safe_float(memory.get("created"), now_ms)) / 86_400_000.0)
         access_pressure = min(1.0, _safe_float(memory.get("access_count")) / 10.0)
@@ -551,7 +553,7 @@ class BlackHoleVault(_LetsMemoriesGo):
         # through its other stores while that attempt finishes.
         if limit <= 0 or not self._ensure_ready(join_in_flight=False):
             return []
-        snapshot = self._snapshot()
+        snapshot = self.recallable()
         if admits is not None:
             eligible = []
             for record in snapshot:
@@ -624,7 +626,10 @@ class BlackHoleVault(_LetsMemoriesGo):
         return self.search_similar(query, limit, **kwargs)
         
     def get(self, ids: Optional[List[str]] = None, limit: Optional[int] = None, include: Optional[List[str]] = None, **kwargs) -> Any:
-        """Bulk retrieval for ChromaDB compatibility and SemanticDefragmenter support."""
+        """Bulk retrieval for ChromaDB compatibility and SemanticDefragmenter support.
+
+        Without ids this is what she can recall. The panel reads shown_on_the_panel().
+        """
         snapshot = self._snapshot()
         # If a single string is passed as the first positional arg (legacy behavior)
         if isinstance(ids, str) and not limit and not include:
@@ -644,18 +649,20 @@ class BlackHoleVault(_LetsMemoriesGo):
                 if self._memory_id(m) in id_set or str(m.get("created")) in id_set
             ]
         else:
-            found = snapshot
+            found = self.recallable()
             
         if isinstance(found, list) and limit:
             sequence = list(found)
             found = sequence[:limit] if ids else sequence[-limit:]
             
-        ret: Dict[str, Any] = {
-            "ids": [self._memory_id(m) for m in found] if isinstance(found, list) else [],
-            "documents": [str(m.get("text", "")) for m in found] if isinstance(found, list) else [],
-            "metadatas": [deepcopy(m.get("metadata", {})) for m in found] if isinstance(found, list) else []
+        return self._as_collection(found)
+
+    def _as_collection(self, found: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "ids": [self._memory_id(m) for m in found],
+            "documents": [str(m.get("text", "")) for m in found],
+            "metadatas": [deepcopy(m.get("metadata", {})) for m in found],
         }
-        return ret
 
     def get_memory(self, memory_id: str) -> Optional[Dict[str, Any]]:
         """Alias for get() to support various component integrations."""

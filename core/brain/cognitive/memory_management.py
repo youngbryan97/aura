@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from core.memory.marks_by_a_person import marks_of
 from core.runtime.atomic_writer import atomic_write_text
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
@@ -436,7 +437,7 @@ class MemoryConsolidator:
         if not isinstance(metadata_raw, Mapping):
             raise ValueError("invalid_metadata")
         metadata = dict(metadata_raw)
-        if metadata.get("legal_hold") is True or metadata.get("consolidation_allowed") is False:
+        if metadata.get("legal_hold") is True or metadata.get("consolidation_allowed") is False or marks_of(metadata):
             raise ValueError("governance_hold")
         memory_class = _metadata_value(metadata, _CLASS_KEYS) or "general"
         sensitivity = str(metadata.get("sensitivity") or "").strip().casefold()

@@ -11,6 +11,8 @@ import logging
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
+from .marks_by_a_person import marks_of
+
 logger = logging.getLogger("Aura.BlackHoleVault")
 
 
@@ -80,6 +82,8 @@ class _LetsMemoriesGo:
 
         def metadata_matches(memory: Dict[str, Any]) -> bool:
             metadata = memory.get("metadata", {}) or {}
+            if "frozen" in marks_of(metadata):
+                return False
             return not normalized_filters or isinstance(metadata, dict) and all(
                 key in metadata and any(type(metadata[key]) is type(value) and metadata[key] == value for value in choices)
                 for key, choices in normalized_filters.items()

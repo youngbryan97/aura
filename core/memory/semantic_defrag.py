@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from core.container import ServiceContainer
+from core.memory.marks_by_a_person import marks_of
 from core.runtime.errors import FallbackClassification, Severity, record_degradation
 from core.runtime.service_access import resolve_orchestrator
 
@@ -296,7 +297,7 @@ class SemanticDefragmenter:
             memory_id = _safe_text(ids[index], max_chars=128)
             content = _safe_text(docs[index], max_chars=MAX_CONTEXT_DOC_CHARS)
             metadata = metas[index] if isinstance(metas[index], dict) else {}
-            if memory_id and content:
+            if memory_id and content and not marks_of(metadata):  # a person has said something about this one
                 batch.append({"id": memory_id, "content": content, "metadata": dict(metadata)})
         return batch
 
