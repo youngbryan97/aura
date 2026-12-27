@@ -104,10 +104,24 @@ class State:
 
 
 @dataclass(frozen=True)
-class _Operation:
+class PendingNumberOperation:
     """An operation still waiting for what it is of."""
 
     name: str
+    operands: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class NumberSolutionSet:
+    """A locally bound coordinate and the conditions that define its values."""
+
+    letter: Any
+    conditions: Condition
+    domain: Things
+    direction: int = 0
+
+    def in_state(self, state: State) -> State:
+        return replace(state.holding(self.conditions), things={**state.things, self.letter: self.domain})
 
 
 # ---- words

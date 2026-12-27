@@ -49,6 +49,15 @@ and return a counterexample when the programs differ.
 
 ## Measured results
 
+The ordinary mathematics reader now lowers supported bound calculations to
+the same typed program used by the semantic learning work. It runs the
+program through the existing Floor compiler and compares the result with
+direct mathematical evaluation. Each solution set keeps its own constraints
+before passing values to the next operation. The
+[bridge checks](../tests/test_math_program_bridge.py) exercise different
+wordings, solution sets with the same variable name, and operand order.
+They do not establish coverage of unrestricted prose.
+
 | Case | What held |
 |---|---|
 | State representations in 30 generated worlds | Each 40-state world reduced to at most 10 classes. Outcomes, distances and optimal action sets agreed with an independent uncompressed solve in the tested worlds. [Fixture results](F25_SYMBOLIC_REASONING_PLAN.md#learning-state-representations-from-complete-transition-observations) |

@@ -1,0 +1,60 @@
+"""Bridge ordinary mathematical operations into the shared semantic procedure."""
+import pytest
+
+from core.cognition import number_program
+from core.cognition.number_program import lower_number_program
+from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
+from core.cognition.words_of_numbers import PendingNumberOperation
+from core.learning.procedure_induction import Instruction, Program
+from core.learning.semantic_program_floor import semantic_program_structural_key
+
+pytestmark = pytest.mark.usefixtures("grammars_loaded")
+
+
+@pytest.mark.parametrize("text, answer", [
+    ("Find the sum of the roots of $z^2-7z+12=0$.", "7"),
+    ("What is the square of the sum of the solutions to $z^2-7z+12=0$?", "49"),
+    ("Find the sum of the positive integer solutions to $z^2<30$.", "15"),
+    (r"Find the sum of the positive integer solutions below 25 to $5z\equiv 3\pmod{7}$.", "50"),
+    ("Find the difference between the largest solution of $x^2=81$ and the largest solution of $x^2=4$.", "7"),
+    ("Find the difference between the largest solution of $x^2=4$ and the largest solution of $x^2=81$.", "-7"),
+    ("What is the product of the sum of the positive divisors of 6 and the sum of the positive divisors of 8?", "180"),
+    ("Find the product of the real solutions of $t^2+1=0$.", None),
+    ("Find the sum of the roots of $z^2-7z+12=0$ and use them to update the document.", None),
+])
+def test_operands_keep_their_scope_and_roles_in_ordinary_language(text, answer):
+    reading = asked_in_numbers(words_of(text), text)
+    result = reading and come_to(reading)
+    assert (result and result[0]) == answer
+
+
+def test_the_mathematical_turn_runs_the_existing_semantic_program_compiler(monkeypatch):
+    compile_real = number_program.compile_source_independent_program_to_floor
+    seen = []
+
+    def record(program, public_inputs, **kwargs):
+        seen.append((program, public_inputs))
+        return compile_real(program, public_inputs, **kwargs)
+
+    monkeypatch.setattr(number_program, "compile_source_independent_program_to_floor", record)
+    text = "Find the square of the product of the positive integer solutions to $b^2<5$."
+    result = come_to(asked_in_numbers(words_of(text), text))
+    assert result and result[0] == "4"
+    assert seen
+    for program, inputs in seen:
+        assert tuple(sorted(inputs)) == (1, 2)
+        assert len(program.instructions) == 2 and program.instructions[1].args == (2, 2)
+
+
+def test_the_shape_can_use_new_values_and_different_operator_word_order():
+    expression = PendingNumberOperation("square", (PendingNumberOperation("difference", (8, 3)),))
+    compiled = lower_number_program(expression)
+    shared = Program(2, (Instruction("sub", (0, 1)), Instruction("mul", (2, 2))))
+    assert compiled.program == shared
+    assert compiled.execute("square the difference between 8 and 3").result == 25
+    changed = lower_number_program(PendingNumberOperation("square", (PendingNumberOperation("difference", (5, -2)),)))
+    assert changed.execute("the square of the difference between 5 and -2").result == 49
+    assert semantic_program_structural_key(changed.program) == semantic_program_structural_key(compiled.program)
+    assert semantic_program_structural_key(Program(2, (Instruction("sub", (1, 0)), Instruction("mul", (2, 2))))) != (
+        semantic_program_structural_key(compiled.program)
+    )

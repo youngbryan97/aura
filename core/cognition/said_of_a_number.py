@@ -52,7 +52,7 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         def _says_nothing(word: Word) -> bool: ...
 
     def _only_adjectives(self, run: Sequence[Word]) -> Callable[[Things], Things] | None:
-        kept = [one for one in run if not self._says_nothing(one)]
+        kept = [one for one in run if not self._says_nothing(one) or one.low in TESTS or one.low in BOUNDS]
         if not kept:
             return None
 
@@ -187,9 +187,9 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         else:
             return
         for values, then, now in ways:
-            if any(isinstance(one, Things) for one in values):
+            if not all(map(is_value, values)):
                 continue
-            if len(values) > 1 and kind != "divisor" and "common" not in of_words and kind != "multiple":
+            if len(values) > 1 and "common" not in of_words:
                 continue
             if kind == "multiple":
                 made = things

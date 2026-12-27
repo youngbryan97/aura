@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
-from core.cognition.words_of_numbers import Condition, State, is_value, with_this
+from core.cognition.words_of_numbers import Condition, NumberSolutionSet, PendingNumberOperation, State, is_value, with_this
 from core.reasoning.figures_measured import worked_through
 from core.reasoning.numbers_described import (
     OPERATIONS,
@@ -27,16 +28,62 @@ __all__ = ["answer_of", "every_one", "the_pick", "values_of", "worked_by_name"]
 
 def worked_by_name(name: str, values: Sequence[Any]) -> Any:
     """An operation put to its values. One put to things that are described waits until they are found."""
-    if len(values) == 1 and isinstance(values[0], tuple) and values[0][:1] != ("pick",):
+    if len(values) == 1 and isinstance(values[0], tuple) and all(map(is_value, values[0])):
         values = values[0]
-    if any(isinstance(one, Things) or isinstance(one, tuple) for one in values) or len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
-                                                                                                                 "greatest common divisor", "least common multiple", "difference"):
-        if len(values) != 1:
-            raise NoOneValueError("more than one kind of thing at once")
-        return "of all", name, values[0]
+    if any(isinstance(one, (Things, tuple, NumberSolutionSet, PendingNumberOperation)) for one in values):
+        return PendingNumberOperation(name, tuple(values))
+    if len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
+                                     "greatest common divisor", "least common multiple", "difference"):
+        return PendingNumberOperation(name, tuple(values))
     if any(one.free_symbols for one in values) and name in ("remainder", "greatest common divisor", "least common multiple", "median", "mode", "range"):
         raise NoOneValueError("not settled yet")
     return OPERATIONS[name](*values)
+
+
+def _bind_number_operation(operation: PendingNumberOperation, state: State, *, closed: bool) -> PendingNumberOperation:
+    """Resolve each operand according to whether it denotes a scalar or a collection."""
+    arguments = []
+    for value in operation.operands:
+        if isinstance(value, PendingNumberOperation):
+            arguments.append(_bind_number_operation(value, state, closed=closed))
+        elif isinstance(value, tuple) and value[:1] == ("the value",):
+            if closed:
+                raise NoOneValueError("the number has not been settled")
+            arguments.append(settled(value[1], state.told()))
+        elif is_value(value):
+            if closed and not value.is_number:
+                raise NoOneValueError("the number has not been settled")
+            arguments.append(value if value.is_number else settled(value, state.told()))
+        else:
+            arguments.extend(values_of(value, state, closed=closed))
+    if not arguments:
+        raise NoOneValueError("no numbers to work with")
+    return PendingNumberOperation(operation.name, tuple(arguments))
+
+
+def resolve_number_operation(
+    operation: PendingNumberOperation, state: State, *, closed: bool = False, source: str = "",
+) -> Any:
+    bound = _bind_number_operation(operation, state, closed=closed)
+
+    def replay(node: Any) -> Any:
+        if isinstance(node, PendingNumberOperation):
+            return OPERATIONS[node.name](*(replay(value) for value in node.operands))
+        return node
+
+    reference = replay(bound)
+    if source:
+        from core.cognition.number_program import lower_number_program
+        from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
+
+        if (program := lower_number_program(bound)) is not None:
+            try:
+                checked = program.execute(source).result
+            except (FloorResourceLimit, OutOfFuel, Stuck) as problem:
+                raise NoOneValueError("the compiled number program did not finish") from problem
+            if checked != reference:
+                raise NoOneValueError("the compiled number program disagrees with direct evaluation")
+    return reference
 
 
 def the_pick(picked: tuple[Any, ...], state: State) -> Any:
@@ -93,6 +140,8 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         return _region(_reach(what[0], what[1]))
     if isinstance(what, tuple) and what[:1] == ("the value",):
         what = what[1]
+    if isinstance(what, NumberSolutionSet):
+        return answer_of(replace(what.in_state(state), asked=(kind, ("values", what.letter, what.direction))), text)
     if isinstance(what, tuple) and what[:1] == ("values",):
         if not what[2] and what[1].is_Symbol and (what[1] not in told.things or not told.things[what[1]].whole) and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations) \
                 and not any(isinstance(one, sp.Eq) for one in told.relations):
@@ -117,10 +166,8 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         _, things, end, size = what
         found = first_of(things, size, from_the_top=end > 0, known=known_outright(told))
         return ", ".join(_written(one, state) for one in found)
-    if isinstance(what, tuple) and what[:1] == ("of all",):
-        _, name, inner = what
-        values = values_of(inner, state)
-        return _written(OPERATIONS[name](*values), state)
+    if isinstance(what, PendingNumberOperation):
+        return _written(resolve_number_operation(what, state, source=text), state)
     if isinstance(what, Things):
         found = every_one(what, state)
         if not found:
@@ -151,8 +198,19 @@ def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
         return first_of(things, size, from_the_top=end > 0)
     if closed:
         raise NoOneValueError("still open")
-    if isinstance(inner, tuple) and inner[:1] in (("values",), ("the value",)):
-        return every_one(("values", inner[1], 0), state)
+    if isinstance(inner, NumberSolutionSet):
+        return values_of(("values", inner.letter, inner.direction), inner.in_state(state))
+    if isinstance(inner, tuple) and inner[:1] == ("values",):
+        _, value, direction = inner
+        if not direction:
+            return every_one(inner, state)
+        try:
+            return [least_or_greatest(value, state.told(), greatest=direction > 0)]
+        except NoOneValueError:
+            values = every_one(inner, state)
+            if not values:
+                raise NoOneValueError("no value to select")
+            return [(max if direction > 0 else min)(values)]
     if getattr(inner, "is_Symbol", False):
         # "The sum of the possible values of x" is of all there are, be it one.
         return every_one(("values", inner, 0), state)
@@ -169,6 +227,8 @@ def every_one(what: Any, state: State) -> list[Any]:
     import sympy as sp
 
     told = state.told()
+    if isinstance(what, NumberSolutionSet):
+        return values_of(what, state)
     if isinstance(what, Things):
         if what.listed is not None or what.whole and what.low is not None and what.high is not None:
             return all_of(what, known_outright(told))

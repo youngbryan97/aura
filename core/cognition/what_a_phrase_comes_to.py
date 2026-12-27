@@ -24,6 +24,7 @@ from core.cognition.what_numbers_come_to import answer_of, the_pick
 from core.cognition.words_of_numbers import (
     Condition,
     LeftError,
+    NumberSolutionSet,
     State,
     Way,
     Word,
@@ -355,7 +356,7 @@ class _Reader(_Sayings):
 
     def _how_many(self, at: int, state: State) -> Iterator[Way]:
         for one, then, now in self.noun_phrase(at, state):
-            if isinstance(one, tuple) and one[:1] == ("values",):
+            if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] == ("values",):
                 yield ("how many", one), then, now
                 continue
             things = one

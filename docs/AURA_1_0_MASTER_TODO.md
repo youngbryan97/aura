@@ -38,6 +38,17 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 ordinary mathematics and semantic programs
+
+The ordinary reader now keeps operations over described sets pending until
+their operands can be resolved. A solution set supplies its own conditions
+to that calculation. For the operations shared with the semantic learner,
+the result must agree with the existing typed Floor program. The
+[bridge tests](../tests/test_math_program_bridge.py) exercise nested
+calculations and noncommutative operand order. The
+[worker checks](../tests/test_math_worker_binding.py) reject a transported
+parse if it differs from the wording it claims to represent.
+
 ### December 27 integer optimization from relative clauses
 
 Relative clauses can attach constraints to the same collection used in a

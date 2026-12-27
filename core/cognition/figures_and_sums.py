@@ -11,6 +11,8 @@ from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     ORDINALS,
     Condition,
+    NumberSolutionSet,
+    PendingNumberOperation,
     State,
     Way,
     Word,
@@ -245,10 +247,10 @@ class Figures:
             if isinstance(one, tuple) and all(map(is_value, one)):
                 yield one, then, now
                 values: tuple[Any, ...] = one
-            elif isinstance(one, Things) or isinstance(one, tuple) and one[:1] == ("pick",):
+            elif isinstance(one, Things):
                 yield (one,), then, now  # "the first 20 positive integers" are one description too
                 continue
-            elif is_value(one):
+            elif _can_be_a_list_item(one):
                 values = (one,)
                 yield values, then, now
             else:
@@ -264,8 +266,13 @@ class Figures:
         if step == at:
             return
         for one, then, now in self.value(step, state):
-            if is_value(one):
+            if _can_be_a_list_item(one):
                 yield (*values, one), then, now
                 yield from self._more((*values, one), then, now)
             elif isinstance(one, tuple) and all(map(is_value, one)):
                 yield (*values, *one), then, now
+
+
+def _can_be_a_list_item(value: Any) -> bool:
+    return (is_value(value) or isinstance(value, (PendingNumberOperation, NumberSolutionSet))
+            or isinstance(value, tuple) and value[:1] in (("pick",), ("values",), ("the value",), ("digits",)))

@@ -10,12 +10,15 @@ from typing import TYPE_CHECKING, Any
 
 from core.cognition.figures_and_sums import Figures
 from core.cognition.said_of_a_number import SaidOfNumbers
-from core.cognition.what_numbers_come_to import values_of, worked_by_name
+from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
     BOUNDS,
     PLACES,
     SAME_THING,
     TESTS,
+    Condition,
+    NumberSolutionSet,
+    PendingNumberOperation,
     State,
     Way,
     Word,
@@ -24,8 +27,10 @@ from core.cognition.words_of_numbers import (
     is_a_collection,
     is_value,
     kind_named,
+    moved_to,
     names_what_is_written,
     operation_named,
+    with_this,
     which_end,
 )
 from core.reasoning.numbers_described import OPERATIONS
@@ -185,7 +190,8 @@ class Descriptions(SaidOfNumbers):
         if kind == "value":
             yield from self._value_of(run, at, state)
             return
-        if kind == "solution" and all(self._says_nothing(one) or one.low in BOUNDS or one.low in TESTS for one in run[:-1]):
+        if kind == "solution" and all(self._says_nothing(one) or one.low in BOUNDS or one.low in TESTS
+                                      or which_end(one.low) or kind_named(one.lemma) == "integer" for one in run[:-1]):
             yield from self._solutions_of(run, at, state)
             return
         if kind == "pair" or kind is None and not (head == "one" and len(run) > 1):
@@ -298,9 +304,9 @@ class Descriptions(SaidOfNumbers):
                 return
             try:
                 came = worked_by_name(name, values)
-                if isinstance(came, tuple):
+                if isinstance(came, PendingNumberOperation):
                     try:
-                        came = OPERATIONS[name](*values_of(came[2], now, closed=True))
+                        came = resolve_number_operation(came, now, closed=True)
                     except (NoOneValueError, TypeError, ValueError, AttributeError):
                         logger.debug("what the operation is of is still open")
                 yield came, then, now
@@ -400,7 +406,7 @@ class Descriptions(SaidOfNumbers):
             if one.is_Symbol or end:
                 # "all values of x that satisfy ...", "the least value of n for which ..."
                 yield from self._letter_said_of(one, plural or bool(end) and one.is_Symbol, end, then, now)
-            if not end:
+            if not end and not plural:
                 yield one, then, now
 
     def _letter_said_of(self, one: Any, several: bool, end: int, at: int, state: State) -> Iterator[Way]:
@@ -411,31 +417,43 @@ class Descriptions(SaidOfNumbers):
     def _solutions_of(self, run: Sequence[Word], at: int, state: State) -> Iterator[Way]:
         import sympy as sp
 
-        letter_things = self._only_adjectives(run[:-1])
-        step = at + 1 if self.word(at).low in ("of", "to", "for") else None
-        if step is None:
+        modifiers = tuple(word for word in run[:-1] if not which_end(word.low))
+        direction = {end for word in run[:-1] if (end := which_end(word.low))}
+        if len(direction) > 1:
             return
-        stated = ((cond.relations, then, now) for cond, then, now in self.satisfied(step, state) if not cond.tests)
-        for one, then, now in itertools.chain(stated, self.value(step, state)):
-            statements = one if isinstance(one, tuple) else (one,)
-            relations = []
-            for each in statements:
-                cond = self.cond_of(each)
-                if cond is not None:
-                    relations += cond.relations
-                elif is_value(each) and run[-1].lemma != "solution" and each.free_symbols:
-                    relations.append(sp.Eq(each, 0, evaluate=False))
-                else:
-                    relations = []
-                    break
-            free = set().union(*(each.free_symbols for each in relations)) if relations else set()
-            if len(free) != 1:
+        integer = any(kind_named(word.lemma) == "integer" for word in modifiers)
+        letter_things = self._only_adjectives(tuple(word for word in modifiers if kind_named(word.lemma) != "integer"))
+        placeholder = sp.Dummy("solution")
+        restrictions = itertools.chain([(Condition(), at, state)],
+                                       self.said_after(placeholder, at, state))
+        for restriction, before, restricted in restrictions:
+            if self.word(before).low not in ("of", "to", "for"):
                 continue
-            letter = free.pop()
-            kept = now.things.get(letter) or Things(letter, whole=False)
-            kept = replace(letter_things(kept) if letter_things else kept, letter=letter)
-            after = replace(now, relations=now.relations + tuple(each for each in relations if each not in now.relations), things={**now.things, letter: kept})
-            yield ("values", letter, 0), then, after
+            step = before + 1
+            conditions = self.satisfied(step, restricted)
+            if run[-1].lemma != "solution":
+                roots = ((Condition((sp.Eq(value, 0, evaluate=False),)), end, now)
+                         for value, end, now in self.value(step, restricted)
+                         if is_value(value) and value.free_symbols)
+                conditions = itertools.chain(conditions, roots)
+            for condition, then, now in conditions:
+                free = set().union(*(row.free_symbols for row in condition.relations),
+                                   *(names for names, _ in condition.tests))
+                if len(free) != 1:
+                    continue
+                letter = free.pop()
+                kept = now.things.get(letter) or Things(letter, whole=integer)
+                kept = replace(kept, whole=kept.whole or integer)
+                if letter_things:
+                    kept = letter_things(kept)
+                bounds = replace(restriction, relations=tuple(row.xreplace({placeholder: letter})
+                                                              for row in restriction.relations),
+                                 tests=tuple((frozenset(letter if name == placeholder else name for name in names),
+                                              moved_to(test, placeholder, letter)) for names, test in restriction.tests))
+                # Keep numeric bounds as a domain and replay the full
+                # conditions inside this solution set's own scope.
+                scoped = NumberSolutionSet(letter, condition, with_this(kept, bounds), next(iter(direction), 0))
+                yield scoped, then, now
 
 
     # ---- numbers described
