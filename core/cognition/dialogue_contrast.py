@@ -39,6 +39,7 @@ _NONFACTUAL = re.compile(
 class DialogueContrast:
     answers: tuple[tuple[tuple[int, int], str], ...]
     how: str
+    resolved: bool
 
 
 def _relation(words: str, source: str, ordinal: int, kind: str) -> UsageRelation | None:
@@ -118,4 +119,5 @@ def asked_about_dialogue_contrast(text: str) -> DialogueContrast | None:
     else:
         answer = f"The passage leaves open whether {speaker} was being sarcastic."
         how = "It establishes no echo contradicted by an observation available to that speaker."
-    return DialogueContrast((((boundary.end(), len(text.rstrip())), answer),), how)
+    span = boundary.end(), len(text.rstrip())
+    return DialogueContrast(((span, answer),), how, resolved=asked["owner"] is not None)

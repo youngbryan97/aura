@@ -153,7 +153,7 @@ def _in_order(items: Sequence[str], by: str, turned: bool,
             return None
         keys = {one: tuple(alphabet[symbol] for symbol in letters) for one, letters in normalized.items()}
         ordered = sorted(items, key=keys.__getitem__, reverse=turned)
-        return ordered, "I compared each pair by the first letter that differs, using the letter order you supplied."
+        return ordered, "I sorted the words using your letter order, moving to the next letter when two match."
     if by == "amount":
         amounts = {one: much for one in items if (much := _amount(one)) is not None}
         if len(amounts) != len(set(items)):
@@ -331,7 +331,15 @@ def _stated_order(text: str, match: re.Match[str]) -> Spelled | None:
         return None
     alphabet = {letter: rank for rank, letter in enumerate(letters)}
     results = set()
-    for given in _given(question):
+    given_words = _given(question)
+    quotes = tuple(_QUOTED.finditer(question))
+    if len(quotes) > 1 and all(
+        re.fullmatch(r"\s*(?:,\s*(?:and\s+|or\s+)?|and\s+|or\s+)\s*", question[left.end():right.start()], re.I)
+        for left, right in zip(quotes, quotes[1:])
+    ):
+        items = tuple(next(word for word in match.groups() if word is not None) for match in quotes)
+        given_words.append(_Given(items, ", ", (quotes[0].start(), quotes[-1].end())))
+    for given in given_words:
         spoken = _round(question, given.span)
         if spoken is not None and (read := _put_in_order(given, *spoken, alphabet)):
             results.add(read)

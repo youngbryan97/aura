@@ -42,7 +42,7 @@ class Wanted:
     span: tuple[int, int]
     who: str
     what: str
-    when: str
+    when: str | int
     stem: str
 
     def answered(self, came_to: Sequence[str], offered: Offered | None) -> str:
@@ -113,6 +113,7 @@ class _Told:
         self.things: dict[str, str] = {}
         self.kinds: set[str] = set()
         self.names: dict[tuple[str, ...], int] = {}
+        self.ambiguous_names: set[tuple[str, ...]] = set()
 
     # ── what each one holds ──────────────────────────────────────────────────
 
@@ -299,7 +300,7 @@ class _Told:
 
     def question(self, tokens: Sequence[Any], span: tuple[int, int]) -> Wanted | None:
         rest = [one for one in tokens if one.text not in ("?", ".", "…", "_", "__", "___")]
-        when, rest = _when(rest)
+        when, rest = _when(rest, self.names)
         if not rest:
             return None
         if (found := self._somebody(rest, 0)) is not None and self._how_they_hold(rest[found[1]:]):
@@ -339,12 +340,19 @@ class _Told:
         return len(words) == len(verbs) and (_is_having(verbs[-1]) or verbs[-1].lemma_.lower() == self.verb)
 
 
-def _when(tokens: Sequence[Any]) -> tuple[str, list[Any]]:
+def _when(tokens: Sequence[Any], names: dict[tuple[str, ...], int]) -> tuple[str | int, list[Any]]:
     """Which moment a question is about, and its words without the phrase that says so. "" where that phrase was not read."""
     rest = list(tokens)
     comma = next((at for at, one in enumerate(rest) if one.text == ","), None)
     for phrase, left in ((rest[:comma], rest[comma + 1:]) if comma is not None else ([], rest), _trailing(rest)):
         lemmas = {one.lemma_.lower() for one in phrase}
+        if phrase and phrase[0].lower_ in {"before", "after"}:
+            referenced = tuple(one.lower_ for one in phrase[1:])
+            if referenced[:1] == ("the",) and referenced not in names:
+                referenced = referenced[1:]
+            if referenced in names:
+                return names[referenced] + (phrase[0].lower_ == "after"), left
+            return "", []
         if phrase and lemmas & (_LAST | _AT_FIRST) and phrase[0].lower_ in ("at", "in", "by"):
             return ("end" if lemmas & _LAST else "start"), left
         if phrase and lemmas <= {"now", "finally"}:
@@ -353,7 +361,8 @@ def _when(tokens: Sequence[Any]) -> tuple[str, list[Any]]:
 
 
 def _trailing(tokens: list[Any]) -> tuple[list[Any], list[Any]]:
-    at = next((at for at in range(len(tokens) - 1, 0, -1) if tokens[at].lower_ in ("at", "in", "by", "now")
+    at = next((at for at in range(len(tokens) - 1, 0, -1) if tokens[at].lower_ in ("after", "before")
+               or tokens[at].lower_ in ("at", "in", "by", "now")
                and any(one.lemma_.lower() in _LAST | _AT_FIRST | {"now"} for one in tokens[at:at + 4])), None)
     return (tokens[at:], tokens[:at]) if at is not None else ([], tokens)
 
@@ -439,13 +448,19 @@ def what_happened(request: str) -> Happened | None:
             if None in names:
                 return None
             told.happened.changes.append(change)
-            told.names.update({name: len(told.happened.changes) - 1 for name in names if name})
+            position = len(told.happened.changes) - 1
+            for name in set(names) - {None, ()}:
+                if name in told.names:
+                    told.names.pop(name)
+                    told.ambiguous_names.add(name)
+                elif name not in told.ambiguous_names:
+                    told.names[name] = position
             told.happened.premises.append(words)
             continue
         ends = tokens[-1].text
         start = tokens[0].idx
         span = (start, start + len(words.rstrip(" .?!")))
-        if ends not in ".!" and not inside and (wanted := told.question(body, span)) is not None and wanted.when:
+        if ends not in ".!" and not inside and (wanted := told.question(body, span)) is not None and wanted.when != "":
             told.happened.wanted.append(wanted)
         elif _is_an_outline(body) and not told._names_somebody(body) and not told.happened.changes:
             told.happened.premises.append(words)

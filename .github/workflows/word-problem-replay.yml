@@ -1,0 +1,47 @@
+name: word-problem-replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/word-problem-replay.yml
+      - core/cognition/stated_quantities.py
+      - core/cognition/stated_routes.py
+      - core/cognition/stated_samples.py
+      - core/reasoning/arrival_paths.py
+      - core/reasoning/counting_samples.py
+      - core/reasoning/relational_query.py
+      - core/reasoning/artifact_synthesis.py
+      - core/utils/english_cardinals.py
+      - tests/test_stated_quantities.py
+      - tests/test_stated_routes.py
+      - tests/test_stated_samples.py
+      - tests/test_relational_query.py
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install numpy==2.4.4 pydantic==2.13.3 pytest==9.0.3 sympy==1.14.0 inflect==7.5.0 snowballstemmer==3.0.1
+      - name: Check pure readers and compare exact counts with enumeration
+        env:
+          AURA_STATE_ROOT: ${{ runner.temp }}/word-problem-state
+          AURA_LOG_DIR: ${{ runner.temp }}/word-problem-logs
+        run: |
+          python -m pytest -q -c /dev/null --noconftest -p no:cacheprovider \
+            -k 'not test_real_reader and not test_the_ordinary_reader and not test_registered_reasoning' \
+            --junitxml=word-problem-replay.xml \
+            tests/test_stated_quantities.py tests/test_stated_routes.py tests/test_stated_samples.py tests/test_relational_query.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: word-problem-replay
+          path: word-problem-replay.xml

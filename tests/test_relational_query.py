@@ -1,0 +1,132 @@
+"""Check compositional joins independently of wording and vocabulary."""
+
+from dataclasses import replace
+from itertools import product
+from random import Random
+
+import pytest
+
+from core.cognition.finite_relational_problem import transfer_finite_relational_problem
+from core.reasoning.relational_query import Atom, Fact, QueryLimit, Variable, query, verifies_witness
+
+
+def test_join_is_invariant_under_relation_entity_and_variable_renaming():
+    a, b, c = (Variable(name) for name in "abc")
+    facts = (
+        Fact("x", ("1", "2"), (0, 1)),
+        Fact("y", ("2", "3"), (2, 3)),
+        Fact("z", ("3", "1"), (4, 5)),
+        Fact("z", ("3", "4"), (6, 7)),
+    )
+    atoms = (Atom("x", (a, b)), Atom("y", (b, c)), Atom("z", (c, a)))
+    proof, = query(facts, atoms, (a, c))
+    assert proof.values == ("1", "3") and verifies_witness(proof, facts, atoms, (a, c))
+    assert not verifies_witness(replace(proof, facts=(*proof.facts[:-1], facts[-1])), facts, atoms, (a, c))
+
+    relation_names = {"x": "archives", "y": "manufactures", "z": "dispatches"}
+    entity_names = {"1": "office", "2": "site", "3": "product", "4": "decoy"}
+    variables = {a: Variable("origin"), b: Variable("handoff"), c: Variable("target")}
+    renamed = [Fact(relation_names[f.predicate], tuple(entity_names[v] for v in f.values), f.source) for f in facts]
+    questions = [Atom(relation_names[atom.predicate], tuple(variables[v] for v in atom.terms)) for atom in atoms]
+    transformed, = query(renamed[::-1], questions[::-1], (variables[a], variables[c]))
+    assert transformed.values == tuple(entity_names[value] for value in proof.values)
+    assert {fact.source for fact in transformed.facts} == {fact.source for fact in proof.facts}
+
+
+def test_generated_joins_match_an_independent_assignment_oracle():
+    rng = Random(2772)
+    values = tuple("0123")
+    a, b, c = (Variable(name) for name in "abc")
+    for _ in range(100):
+        facts = tuple(Fact(name, (first, second), (i, i + 1)) for i, (name, first, second) in
+                      enumerate(product(("p", "q", "r"), values, values)) if rng.randrange(4) == 0)
+        inventory = {(fact.predicate, fact.values) for fact in facts}
+        atoms = tuple(Atom(name, tuple(rng.choices((a, b, c, "0"), k=2))) for name in ("p", "q", "r"))
+        expected = set()
+        for assignment in product(values, repeat=3):
+            given = dict(zip((a, b, c), assignment, strict=True))
+            if all((atom.predicate, tuple(given.get(term, term) for term in atom.terms)) in inventory for atom in atoms):
+                expected.add(assignment[0])
+        if not any(a in atom.terms for atom in atoms):
+            continue
+        witnesses = query(facts, atoms, (a,))
+        assert {witness.values[0] for witness in witnesses} == expected
+        assert all(verifies_witness(witness, facts, atoms, (a,)) for witness in witnesses)
+
+
+def test_an_incomplete_search_does_not_return_an_empty_or_partial_answer():
+    a = Variable("a")
+    facts = tuple(Fact("p", (str(i),), (i, i + 1)) for i in range(10))
+    with pytest.raises(QueryLimit):
+        query(facts, (Atom("p", (a,)),), (a,), max_probes=3)
+
+
+@pytest.mark.asyncio
+async def test_registered_reasoning_replays_results_from_structured_non_language_facts():
+    import json
+
+    from core.cognition.native_problem import work_out_native_problem
+    from core.cognition.worked_apart import passes_required_replay
+
+    def variable(name):
+        return {"variable": name}
+    inputs = {
+        "facts": [
+            {"relation": "authorized", "values": ["visitor", "taking"]},
+            {"relation": "uses", "values": ["taking", "trolley"]},
+            {"relation": "capacity", "values": ["trolley", "roomy"]},
+            {"relation": "capacity", "values": ["crate", "roomy"]},
+        ],
+        "constraints": [
+            {"relation": "authorized", "terms": ["visitor", variable("activity")]},
+            {"relation": "uses", "terms": [variable("activity"), variable("resource")]},
+            {"relation": "capacity", "terms": [variable("resource"), "roomy"]},
+        ],
+        "answers": ["resource"],
+    }
+    backend = "finite relational question"
+    request = json.dumps({"schema": "aura.native_problem.v1", "backend": backend, "inputs": inputs})
+    result = await work_out_native_problem(request, within_s=10.0)
+    assert result and result.complete
+    receipt = result.receipt
+    assert receipt["worker_evidence"]["solutions"] == [{"values": ["trolley"], "rows": [0, 1, 2]}]
+    forged = {"status": "proved", "solutions": [{"values": ["crate"], "rows": [0, 1, 3]}]}
+    assert not passes_required_replay(backend, inputs, (receipt["asked"], receipt["answer"], receipt["method"], forged))
+
+
+def _transfer(source, target, constraints):
+    def rows(graph):
+        return [{"relation": name, "values": list(values)} for name, *values in graph]
+
+    return transfer_finite_relational_problem({
+        "source": {"facts": rows(source), "constraints": [
+            {"relation": name, "terms": [{"variable": "answer"} if item is None else item for item in values]}
+            for name, *values in constraints],
+                   "answers": ["answer"]},
+        "target_facts": rows(target),
+    })[-1]
+
+
+def test_the_query_transports_to_a_disjoint_vocabulary_and_rechecks_the_target():
+    source = [("stored", "shed", "battery"), ("stored", "shed", "gate"),
+              ("supports", "battery", "pump"), ("supports", "gate", "battery")]
+    target = [("authors", "chapter", "volume"), ("authors", "index", "chapter"),
+              ("includes", "collection", "index"), ("includes", "collection", "chapter")]
+    checked = _transfer(source, target, [("stored", "shed", None), ("supports", None, "pump")])
+    assert checked["status"] == "proved" and checked["solutions"] == [["chapter"]]
+    mapping, = checked["verified_mappings"]
+    assert mapping["predicates"] == {"stored": "includes", "supports": "authors"}
+    broken = [*target[:-1], ("includes", "archive", "chapter")]
+    assert _transfer(source, broken, [("stored", "shed", None)])["status"] == "unresolved"
+
+
+def test_symmetry_can_preserve_an_answer_set_or_leave_a_particular_binding_unresolved():
+    source = [("in", "box", "green"), ("in", "box", "amber"), ("reflects", "green", "amber"),
+              ("reflects", "amber", "green")]
+    target = [("assigned", "team", "ash"), ("assigned", "team", "birch"), ("pairs", "ash", "birch"),
+              ("pairs", "birch", "ash")]
+    consensus = _transfer(source, target, [("in", "box", None)])
+    assert consensus["solutions"] == [["ash"], ["birch"]]
+    assert len(consensus["verified_mappings"]) == 2
+    disagree = _transfer(source, target, [("reflects", "green", None)])
+    assert disagree["reason"] == "ambiguous_mapping" and "solutions" not in disagree

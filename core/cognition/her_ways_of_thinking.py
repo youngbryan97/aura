@@ -116,6 +116,7 @@ from core.cognition.symbolic_strategy import SymbolicStrategyInput, SymbolicStra
 from core.cognition.thermal_equilibration import ThermalEquilibration, read_thermal_request
 from core.cognition.transition_account import TransitionAccount, transition_account_source
 from core.cognition.whole_question_problem import WholeQuestionProblem, read_whole_question
+from core.cognition.finite_relational_problem import FiniteRelationalProblem, FiniteRelationalTransfer
 from core.cognition.worked_apart import DeferredWork, Worked, worked_apart
 
 __all__ = ["Advised", "Form", "the_calculation_asked"]
@@ -532,6 +533,18 @@ for _reader in (RULE_OF_EXAMPLES, SEATED, FILLING_IN, PUT_TOGETHER, ARGUED, BY_D
             read_surface=read_whole_question)
 async def check_whole_question(concern: Concern) -> Worked | DeferredWork | None:
     return await _put_to("whole question reasoning", WholeQuestionProblem, concern)
+
+
+@_exact_way("finite relational question", FiniteRelationalProblem, "matching stated relationships",
+            "finds every binding that satisfies the supplied relations and checks the supporting fact rows")
+async def matching_relations(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite relational question", FiniteRelationalProblem, concern)
+
+
+@_exact_way("finite relational transfer", FiniteRelationalTransfer, "carrying a question across renamed worlds",
+            "discovers complete relation correspondences and rechecks the transported question in the target")
+async def transferring_relations(concern: Concern) -> Worked | DeferredWork | None:
+    return await _put_to("finite relational transfer", FiniteRelationalTransfer, concern)
 
 
 @_exact_way("grid", takes.Grid, FILLING_IN.producer,

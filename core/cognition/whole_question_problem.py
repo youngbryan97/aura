@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Any
 
@@ -19,6 +20,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     from core.cognition.dialogue_contrast import asked_about_dialogue_contrast
     from core.cognition.stated_event_order import asked_of_event_order
     from core.cognition.stated_quantities import asked_about_quantities
+    from core.cognition.stated_references import asked_from_stated_relations
     from core.cognition.stated_routes import asked_for_route
     from core.cognition.stated_samples import asked_about_sample
     from core.cognition.what_is_asked_of_words import asked_of_stated_alphabet
@@ -34,6 +36,7 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
         ("attributed dialogue contrast", asked_about_dialogue_contrast),
         ("counting samples from a stated inventory", asked_about_sample),
         ("shared availability", asked_when_free),
+        ("joining stated relationships", asked_from_stated_relations),
     )
     matches = [(name, result) for name, read in available
                if (result := read(text)) is not None and len(result.answers) == 1]
@@ -42,9 +45,16 @@ def work_whole_question(given: Mapping[str, Any]) -> tuple[str, str, str, dict[s
     (name, result), = matches
     ((start, stop), answer), = result.answers
     asked = text[start:stop].strip().rstrip("?.!")
-    return asked, answer, result.how, {
-        "status": "proved", "reading": name, "question_span": [start, stop],
+    evidence = {
+        "status": "proved" if getattr(result, "resolved", True) else "unresolved",
+        "reading": name,
+        "question_span": [start, stop],
     }
+    if getattr(result, "source_support", None):
+        evidence["source_support"] = [
+            {"answer": output, "spans": [list(span) for span in spans]} for output, spans in result.source_support
+        ]
+    return asked, answer, result.how, evidence
 
 
 def read_whole_question(text: str) -> dict[str, str] | None:
@@ -53,3 +63,26 @@ def read_whole_question(text: str) -> dict[str, str] | None:
     except ValueError:
         return None
     return {"text": text}
+
+
+async def replay_with_resident_reader(
+    given: Mapping[str, Any], *, within_s: float,
+) -> tuple[str, str, str, dict[str, Any]]:
+    """Reuse the loaded grammar under the same deadline and admission lease."""
+    worker = asyncio.create_task(asyncio.to_thread(work_whole_question, given))
+    try:
+        return await asyncio.wait_for(asyncio.shield(worker), within_s)
+    except (TimeoutError, asyncio.CancelledError):
+        # A thread cannot be killed. Keep the lease until this bounded read
+        # drains, then deliver the deadline or cancellation, never its result.
+        cancelled = None
+        while not worker.done():
+            try:
+                await asyncio.wait({worker})
+            except asyncio.CancelledError as error:
+                cancelled = error
+        if not worker.cancelled():
+            worker.exception()
+        if cancelled is not None:
+            raise cancelled
+        raise

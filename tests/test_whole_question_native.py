@@ -24,11 +24,13 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
     ("After the dog barked, the phone buzzed. Before the dog barked, the door opened. "
      "What happened first?", "event precedences", "the door opened"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
-     'Was Sami being sarcastic?', "attributed dialogue contrast", "An ironic reading is plausible."),
+     'What supports a sarcastic reading of Sami’s reply?', "attributed dialogue contrast", "An ironic reading is plausible."),
     ("A drawer contains 7 copper pins and 3 silver pins. We draw two pins at random without replacement, "
      "what is the probability of exactly one silver pin?", "counting samples from a stated inventory", "7/15"),
     ("Ari is free from 9am to noon. Dev is free from 10am to 1pm. Mina is free from 11am to 2pm. "
      "When can Ari, Dev and Mina meet?", "shared availability", "From 11 a.m. to noon."),
+    ('Nola restored “Red Room”. Lev painted “Red Room”. Lev painted “Lantern”. '
+     'What did Nola restore and Lev paint?', "joining stated relationships", "Red Room"),
 ])
 async def test_plain_chat_binds_and_delivers_one_replayed_answer(tmp_path, monkeypatch, wording, kind, answer):
     from core.ethics.conscience import Verdict
@@ -61,3 +63,44 @@ async def test_plain_chat_binds_and_delivers_one_replayed_answer(tmp_path, monke
 def test_a_mixed_request_never_routes_its_unread_part_to_the_whole_question_worker():
     wording = "Amber plus jade is six. Amber is twice jade. What is jade? Also turn the camera on."
     assert read_native_request(wording) is None
+
+
+@pytest.mark.parametrize("wording", [
+    "The sum of reed and rope is 16. What is reed?",
+    "The siren sounded before the operator left. The panel lit before the operator left. What happened first?",
+    'Rin told Sami, “The lift is clean.” Sami saw that the lift was not clean. Sami replied, “The lift is clean.” '
+    'Was Sami being sarcastic?',
+])
+def test_a_proved_limitation_does_not_count_as_an_answer_to_the_unresolved_question(wording):
+    result = work_whole_question({"text": wording})
+    assert result[-1]["status"] == "unresolved"
+    assert passes_required_replay("whole question reasoning", {"text": wording}, result)
+
+
+@pytest.mark.asyncio
+async def test_the_resident_worker_discards_a_late_result_and_drains_the_read(monkeypatch):
+    import asyncio
+    from threading import Event
+
+    from core.cognition import whole_question_problem as module
+
+    loop = asyncio.get_running_loop()
+    started, released, drained = asyncio.Event(), Event(), Event()
+
+    def worker(given):
+        loop.call_soon_threadsafe(started.set)
+        assert released.wait(5)
+        drained.set()
+        return ("?", "late", "finished late", {"status": "proved"})
+
+    monkeypatch.setattr(module, "work_whole_question", worker)
+    task = asyncio.create_task(module.replay_with_resident_reader({"text": "question"}, within_s=0.01))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.sleep(0.03)
+        assert not task.done() and not drained.is_set()
+    finally:
+        released.set()
+    with pytest.raises(TimeoutError):
+        await task
+    assert drained.is_set()

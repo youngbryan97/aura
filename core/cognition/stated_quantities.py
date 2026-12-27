@@ -29,6 +29,7 @@ _SEPARATED = re.compile(r",\s*(?:and\s+)?|\s+(?:plus|and)\s+")
 class QuantityAnswer:
     answers: tuple[tuple[tuple[int, int], str], ...]
     how: str
+    resolved: bool = True
 
 
 def _number(text: str) -> Fraction | None:
@@ -89,7 +90,7 @@ def _dot(left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
 
 
 def _deduce(matrix: list[list[Fraction]], given: list[Fraction],
-            target: list[Fraction], constant: Fraction) -> tuple[str, str]:
+            target: list[Fraction], constant: Fraction) -> tuple[str, str, bool]:
     from core.reasoning.artifact_synthesis import _solve_linear_system
 
     columns = [list(column) for column in zip(*matrix, strict=True)]
@@ -97,7 +98,11 @@ def _deduce(matrix: list[list[Fraction]], given: list[Fraction],
     if model is None:
         witness = _solve_linear_system([*columns, given], [Fraction(0)] * len(target) + [Fraction(1)], len(given))
         if witness is not None and all(_dot(column, witness) == 0 for column in columns) and _dot(given, witness) == 1:
-            return "The stated quantities are inconsistent.", "Combining the equations cancels every quantity and leaves 0 equal to 1."
+            return (
+                "The stated quantities are inconsistent.",
+                "Combining the equations cancels every quantity and leaves 0 equal to 1.",
+                False,
+            )
         raise ValueError("The contradiction did not replay.")
     if any(_dot(row, model) != value for row, value in zip(matrix, given, strict=True)):
         raise ValueError("The assignment did not replay.")
@@ -107,11 +112,15 @@ def _deduce(matrix: list[list[Fraction]], given: list[Fraction],
         if direction is None or any(_dot(row, direction) != 0 for row in matrix) or _dot(target, direction) != 1:
             raise ValueError("The ambiguity did not replay.")
         first = _dot(target, model) + constant
-        return "The stated quantities do not determine one value.", f"The equations allow both {first} and {first + 1} for the requested quantity."
+        return (
+            "The stated quantities do not determine one value.",
+            f"The equations allow both {first} and {first + 1} for the requested quantity.",
+            False,
+        )
     answer = _dot(target, model) + constant
     if [_dot(column, weights) for column in columns] != target or _dot(given, weights) + constant != answer:
         raise ValueError("The deduction did not replay.")
-    return str(answer), "A linear combination of the stated equations gives the requested quantity exactly."
+    return str(answer), "A linear combination of the stated equations gives the requested quantity exactly.", True
 
 
 def asked_about_quantities(text: str) -> QuantityAnswer | None:
@@ -150,8 +159,8 @@ def asked_about_quantities(text: str) -> QuantityAnswer | None:
             return None
         ordered = sorted(labels)
         matrix = [[Fraction(row[name]) for name in ordered] for row in rows]
-        answer, how = _deduce(matrix, given, [Fraction(target[name]) for name in ordered], constant)
+        answer, how, resolved = _deduce(matrix, given, [Fraction(target[name]) for name in ordered], constant)
     except ValueError:
         return None
     start = text.rindex(question)
-    return QuantityAnswer((((start, start + len(question)), answer),), how)
+    return QuantityAnswer((((start, start + len(question)), answer),), how, resolved)

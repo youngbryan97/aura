@@ -36,6 +36,34 @@ def test_each_change_is_followed_in_order(told, answer):
     assert _answers(HELD + told) == [answer]
 
 
+@pytest.mark.parametrize(("question", "answer"), [
+    ("Before Dock Swap, who has the red kite?", "Ines has the red kite."),
+    ("Who has the red kite after Dock Swap?", "Omar has the red kite."),
+    ("After the Pier Swap, who has the red kite?", "Petra has the red kite."),
+])
+def test_an_observed_story_can_be_replayed_to_a_named_point(question, answer):
+    story = ("Ines and Omar swap kites (this is Dock Swap). "
+             "Omar and Petra swap kites (this is Pier Swap). ")
+    assert _answers(HELD + story + question) == [answer]
+
+
+def test_duplicate_or_missing_names_do_not_choose_a_checkpoint():
+    story = ("Ines and Omar swap kites (this is Dock Swap). "
+             "Omar and Petra swap kites (this is Dock Swap). ")
+    assert _answers(HELD + story + "After Dock Swap, who has the red kite?") == []
+    assert _answers(HELD + story + "After Pier Swap, who has the red kite?") == []
+
+
+def test_the_checked_native_result_retains_the_named_checkpoint():
+    from core.cognition.native_problem import work_out_native_directive
+
+    story = HELD + ("Ines and Omar swap kites (this is Checkpoint A). "
+                    "Omar and Petra swap kites. After Checkpoint A, who has the red kite?")
+    result = asyncio.run(work_out_native_directive(story, within_s=20.0))
+    assert result.complete and result.receipt["answer"] == "Omar"
+    assert result.receipt["inputs"]["asked"][0]["when"] == 1
+
+
 @pytest.mark.parametrize("told", [
     "As the afternoon goes on, everyone passes their kite to the left. Ines and Omar swap kites. At the end, who has the red kite?",
     "Ines and Omar swap kites. If it rains, Omar and Petra swap kites. At the end, who has the red kite?",

@@ -20,7 +20,7 @@ _UNSETTLED = re.compile(
     r"\b(?:not|never|didn't|isn't|wasn't|can't|might|may|can|could|should|would|will|must|"
     r"allegedly|probably|perhaps|if|unless|until|or|whether|maybe|sometimes|"
     r"before|after|then|said|thought|believed|planned|expected|claimed|remembered|"
-    r"only|neither|yet|already|again)\b", re.I,
+    r"only|neither|yet|already|again|twice|thrice|a second time)\b", re.I,
 )
 _EMBEDDED = frozenset({"advcl", "ccomp", "xcomp", "relcl", "acl", "conj", "parataxis", "neg"})
 
@@ -29,9 +29,10 @@ _EMBEDDED = frozenset({"advcl", "ccomp", "xcomp", "relcl", "acl", "conj", "parat
 class EventOrder:
     answers: tuple[tuple[tuple[int, int], str], ...]
     how: str
+    resolved: bool = True
 
 
-def _event(text: str) -> tuple[str, str] | None:
+def _event(text: str, *, assertion: bool = False) -> tuple[str, str] | None:
     spoken = " ".join(text.strip(" ,").split())
     if len(spoken) > 120 or not _LABEL.fullmatch(spoken) or _UNSETTLED.search(spoken):
         return None
@@ -49,7 +50,8 @@ def _event(text: str) -> tuple[str, str] | None:
         if any(token != root and token.pos_ in {"VERB", "AUX"} for token in words):
             return None
         key = " ".join((root.lemma_ if token == root else token.text).casefold() for token in words)
-    elif root.pos_ in {"NOUN", "PROPN"} and all(token.pos_ in {"NOUN", "PROPN", "DET", "ADJ"} for token in words):
+    elif (root.pos_ in {"NOUN", "PROPN"} and (not assertion or bare != spoken)
+          and all(token.pos_ in {"NOUN", "PROPN", "DET", "ADJ"} for token in words)):
         key = " ".join(token.text.casefold() for token in words)
     else:
         return None
@@ -96,7 +98,11 @@ def asked_of_event_order(text: str) -> EventOrder | None:
     clauses = [part for part in _SENTENCE.finditer(text) if part[0].strip()]
     if not 2 <= len(clauses) <= 21:
         return None
-    question = clauses.pop()
+    questions = [part for part in clauses if part[0].strip().endswith("?")]
+    if len(questions) != 1:
+        return None
+    question, = questions
+    clauses.remove(question)
     asked = question[0].strip()
     global_order = _SEQUENCE.fullmatch(asked)
     relative = _BETWEEN.fullmatch(asked)
@@ -105,9 +111,18 @@ def asked_of_event_order(text: str) -> EventOrder | None:
 
     names, graph, comparisons = {}, {}, []
     for clause in clauses:
-        pair = _read_pair(clause[0].strip().rstrip("."))
+        statement = clause[0].strip().rstrip(".")
+        pair = _read_pair(statement)
         if pair is None:
-            return None
+            # An asserted event with no stated time is part of the scene.
+            # The order of the sentences gives it no precedence.
+            occurrence = _event(statement, assertion=True)
+            if occurrence is None or occurrence[0] in names:
+                return None
+            key, name = occurrence
+            names[key] = name
+            graph.setdefault(key, set())
+            continue
         (first, name), (second, other_name) = pair
         names.setdefault(first, name)
         names.setdefault(second, other_name)
@@ -121,10 +136,14 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         if not left or not right or left[0] == right[0] or not {left[0], right[0]} <= names.keys():
             return None
         endpoints = left[0], right[0]
+    if not comparisons:
+        return None
     direction = (global_order or relative)[1].casefold()
+    constrained = {endpoint for edge in comparisons for endpoint in (edge.lesser, edge.greater)}
     proof = prove_comparison_order(StrictComparisonProblem(
         dimension="time", comparisons=comparisons, find="minimum" if direction == "first" else "maximum",
     ))
+    resolved = False
     if "cycle" in proof:
         answer, how = "The stated order is inconsistent.", "The stated precedences form a cycle."
     elif endpoints:
@@ -133,15 +152,17 @@ def asked_of_event_order(text: str) -> EventOrder | None:
         if len(ways) == 1:
             answer = names[ways[0][direction == "last"]]
             how = "The reverse order conflicts with the stated precedences."
+            resolved = True
         elif len(ways) == 2:
             answer, how = "Either event could come first.", "Both orders satisfy all the stated precedences."
         else:
             return None
-    elif proof["status"] == "proved":
+    elif proof["status"] == "proved" and names.keys() <= constrained:
         answer = names[proof["answer"]]
         how = "The stated precedences connect this event to all the others in the requested direction."
+        resolved = True
     else:
         answer = f"The stated order does not determine which event happened {direction}."
         how = "Several listed events can occupy that position."
     span = question.start() + len(question[0]) - len(question[0].lstrip()), question.end()
-    return EventOrder(((span, answer),), how)
+    return EventOrder(((span, answer),), how, resolved)

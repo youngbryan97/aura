@@ -24,6 +24,9 @@ THREAD = (
      "What happened first?", "The stated order does not determine which event happened first."),
     ("The door opened before the light dimmed. The light dimmed before the door opened. "
      "What happened last?", "The stated order is inconsistent."),
+    ("Which happened first, the door opened or the phone buzzed? The courier arrived. " + THREAD, "the door opened"),
+    ("The courier arrived. " + THREAD + " What happened first?",
+     "The stated order does not determine which event happened first."),
 ])
 def test_statement_order_is_independent_of_event_order(prompt, expected):
     reading = asked_of_event_order(prompt)

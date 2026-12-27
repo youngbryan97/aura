@@ -5,7 +5,7 @@ it in, a reader of words or something that already holds the parts, has it check
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -144,7 +144,7 @@ class Holds(Form):
 class WhoOrWhat(Form):
     who: str = Field("", description="Whose things are asked for, or empty where it is asked who has the thing.")
     what: str = Field("", description="The thing asked after, or empty where it is asked what one holds.")
-    when: Literal["start", "end"] = "end"
+    when: Literal["start", "end"] | Annotated[int, Field(strict=True, ge=0)] = "end"
 
 
 class ChangesOfHands(Form):
@@ -156,6 +156,8 @@ class ChangesOfHands(Form):
     def each_is_a_change(self) -> ChangesOfHands:
         if not all(map(is_a_change, self.changes)) or not all(one.who or one.what for one in self.asked):
             raise ValueError("what happened is given as changes, and a question names somebody or something")
+        if any(type(one.when) is int and one.when > len(self.changes) for one in self.asked):
+            raise ValueError("The question names a point outside the stated changes.")
         return self
 
 

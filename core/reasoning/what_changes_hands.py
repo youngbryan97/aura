@@ -61,11 +61,18 @@ def after_the_changes(held: Sequence[Mapping[str, Any]], changes: Sequence[Seque
 
 def who_and_what(given: Mapping[str, Any]) -> list[list[str]]:
     """The answer to each thing asked: what one holds, who holds a thing, or whether one holds it."""
-    start = after_the_changes(given["held"], [])
-    end = after_the_changes(given["held"], given["changes"])
+    changes = given["changes"]
+    snapshots = {0: after_the_changes(given["held"], []),
+                 len(changes): after_the_changes(given["held"], changes)}
     answers = []
     for asked in given["asked"]:
-        has = start if asked["when"] == "start" else end
+        when = asked["when"]
+        index = 0 if when == "start" else len(changes) if when == "end" else when
+        if type(index) is not int or not 0 <= index <= len(changes):
+            raise CannotBeError("the question refers to a point outside the given changes")
+        if index not in snapshots:
+            snapshots[index] = after_the_changes(given["held"], changes[:index])
+        has = snapshots[index]
         who, what = asked["who"], asked["what"]
         if who and who not in has or what and not any(what in things for things in has.values()):
             raise CannotBeError("this asks after something the text does not have")
@@ -78,7 +85,13 @@ def who_and_what(given: Mapping[str, Any]) -> list[list[str]]:
 
 def worked_out(given: Mapping[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
     """What was asked, what it comes to, how it was found, and the evidence, as every engine gives them."""
-    asked = "; ".join(" ".join(part for part in (one["who"], one["what"], f"at the {one['when']}") if part) for one in given["asked"])
+    def timing(when: int | str) -> str:
+        if type(when) is int:
+            return "at the start" if when == 0 else f"after change {when}"
+        return f"at the {when}"
+
+    asked = "; ".join(" ".join(part for part in (one["who"], one["what"], timing(one["when"])) if part)
+                      for one in given["asked"])
     evidence = {"schema": "aura.what_changes_hands.v1", "holders": len(given["held"]), "changes": len(given["changes"])}
     try:
         came_to = who_and_what(given)

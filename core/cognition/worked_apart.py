@@ -34,7 +34,8 @@ from core.cognition.finite_transition_answer import (
 )
 from core.cognition.paired_delimiters import complete_delimiter_prefix
 from core.cognition.predicate_reading import solve_predicate_question
-from core.cognition.whole_question_problem import work_whole_question
+from core.cognition.whole_question_problem import replay_with_resident_reader, work_whole_question
+from core.cognition.finite_relational_problem import transfer_finite_relational_problem, work_finite_relational_problem
 
 __all__ = ["DeferredWork", "ENGINES", "Worked", "worked_apart"]
 
@@ -1705,7 +1706,10 @@ _EngineAnswer = tuple[str, str, str] | tuple[str, str, str, dict[str, Any]]
 # These workers are pure, deterministic, and cheap enough that the result
 # can be derived again both on receipt and when retained evidence is used.
 _REPLAYABLE_ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
+    "changes of hands": _changes_of_hands,
     "whole question reasoning": work_whole_question,
+    "finite relational question": work_finite_relational_problem,
+    "finite relational transfer": transfer_finite_relational_problem,
     "scale diagram": _scale_diagram,
     "paired delimiters": complete_delimiter_prefix,
     "count relations": _count_relations,
@@ -1741,7 +1745,7 @@ def passes_required_replay(engine: str, given: Mapping[str, Any], claimed: tuple
 ENGINES: dict[str, Callable[[Mapping[str, Any]], _EngineAnswer]] = {
     "mathematics": _mathematics, "inequalities": _inequalities, "logic": _logic, "together": _together,
     "strict comparison order": _strict_comparison_order, "integer list function": _integer_list_function,
-    "arrangement": _arrangement, "statements": _statements, "definitions": _definitions, "changes of hands": _changes_of_hands,
+    "arrangement": _arrangement, "statements": _statements, "definitions": _definitions,
     "count of a kind": _count_of_a_kind, "plain statements": _plain_statements,
     "grid": _grid, "game": _game, "total": _total, "sequence": _sequence,
     "how many": _how_many, "how sure": _how_sure, "quantity": _quantity, "floor": _floor,
@@ -1863,6 +1867,14 @@ async def worked_apart(engine: str, given: Mapping[str, Any], *, within_s: float
 
 
 async def _run_worker(engine: str, given: Mapping[str, Any], *, within_s: float) -> Worked | DeferredWork | None:
+    if engine == "whole question reasoning":
+        try:
+            return Worked(engine, *await replay_with_resident_reader(given, within_s=within_s))
+        except TimeoutError:
+            return DeferredWork({"outcome": "timed_out", "reason": "execution_budget_exhausted", "budget_s": within_s})
+        except ValueError:
+            return None
+
     import asyncio
     import logging
     import signal

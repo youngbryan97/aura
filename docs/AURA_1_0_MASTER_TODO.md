@@ -40,23 +40,48 @@ additions in the linked ledgers and apply the execution contract to each item.
 
 ### December 26 reading and replay
 
-Ordinary chat can send a stated alphabet, route, quantity problem, event
-order, dialogue contrast, sampling question, or availability question to a pure specialist. The worker
-reads the complete wording, and the runtime replays the returned answer
-against the same source. The tests use original development examples and
-include unseen route graphs checked against exhaustive paths.
+Ordinary chat can send stated alphabets, routes, quantity relations, event
+orders, dialogue contrasts, sample counts, availability, and relationships
+to a pure specialist. The specialist checks the complete wording using the
+runtime's loaded grammar. Tests use original development examples and
+compare generated route graphs and sample counts against exhaustive checks.
 
 The route checker verifies a feasible journey and an arrival bound across
 the stated network, including journeys with ordered stops. The availability
 reader intersects the named participants' hours and leaves the meeting open
 when a named person's schedule is missing. The sampling checker distinguishes
-draws with and without replacement. Exact quantity relations can distinguish a fixed
-answer from inconsistent or insufficient premises. The dialogue reader
+draws with and without replacement. Exact quantity relations distinguish a
+fixed answer from inconsistent or insufficient premises. The dialogue reader
 can point to a repeated claim and an observation available to the speaker.
 The latter is evidence for an interpretation, and intent remains open.
+An event with no stated time leaves both relative orders possible unless
+other constraints settle the question. A separate reader joins source
+relationships while keeping quoted names intact. It can find a shared
+film credit or an equipment handoff from the supplied facts. The handoff
+tracker can also replay possession at a uniquely named stage of a story.
+When a requested answer remains open, the receipt carries that status even
+when a check establishes why it is open.
 
-The signed app and the 410-question practice run still need verification
-on these changes. Keep the contemporaneous scored campaign isolated.
+The relationship reader uses grammatical roles to bind facts into a
+conjunctive query. The same evaluator accepts data from another source,
+including structured facts with unfamiliar relation names. It returns
+the bindings and the fact rows supporting each one. Word order, names,
+and relation vocabulary can change without changing how the join works.
+The English binding still covers a bounded set of constructions.
+Tests vary the relations and join topology, check renaming and reordering,
+and compare with an independent enumeration of assignments.
+The structured transfer path can also discover a correspondence between
+two supplied fact inventories. It checks every admitted exact mapping
+against the target, and withholds a result if mappings yield different
+answers. This currently requires complete small inventories with the
+same relational structure.
+[Universal Dependencies syntax](https://universaldependencies.org/u/overview/syntax.html)
+· [Chandra and Merlin on conjunctive queries](https://www.cs.ubc.ca/~laks/cpsc504/chandra-merlin-1977.pdf)
+
+The isolated chat endpoint and pure readers have local regression coverage.
+The Ubuntu workflow runs the mathematical readers with the app closed.
+The signed app and the 410-question practice run still need verification on
+these changes. Keep the contemporaneous scored campaign isolated.
 
 ### December 24 image delivery
 

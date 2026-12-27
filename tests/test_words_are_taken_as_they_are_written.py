@@ -82,6 +82,7 @@ def test_what_is_not_about_how_they_are_written_is_left_alone(words):
     ("This alphabet: [β, η, α]\nSort these words alphabetically: ηβ, α, ββ, βα", "ββ, βα, ηβ, α"),
     ("The alphabet is ÉCD. Sort these words alphabetically: C, e\u0301d, É, éC", "É, éC, e\u0301d, C"),
     ("The alphabet is bca. Sort the words alphabetically: ab, A, ba, bA, a", "ba, bA, A, a, ab"),
+    ('The alphabet is qmxz. Sort “xq”, “qm”, and “q” alphabetically.', "q, qm, xq"),
 ])
 def test_a_stated_alphabet_is_used_for_every_letter_and_preserves_spelling(question, expected):
     assert answer(question) == expected
