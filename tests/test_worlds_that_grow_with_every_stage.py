@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from core.agency.a_world_seen_in_parts import WorldSeenInParts
-from core.agency.a_world_that_waits import Act
+from core.agency.a_world_that_waits import Act, WorldThatWaits
 from core.agency.the_rules_of_a_waiting_world import Rules, Shape
 from core.agency.what_is_there import End
 from core.perception.what_has_been_seen import the_dark
@@ -135,6 +135,22 @@ def test_what_shows_on_her_from_where_she_stepped_is_hers_now():
     looks = []
     ends, her = _played(_of(paint), 80, lambda her: looks.append(her.body))
     assert len(ends) == 1 and her.rules.changes_her
+
+
+def test_the_mark_of_what_is_hers_may_leave_nothing_behind():
+    """A mark came to lie in another thing, and where she had stood there was only ground: that act taught her nothing, for reading it failed."""
+    before = np.zeros((16, 16), dtype=int)
+    before[2:5, 2:5], before[10:13, 10:13], before[11, 11] = 3, 4, 0
+    her = WorldThatWaits(keys=("up", "down", "left", "right"), presses=False)
+    her.see(before, 0)
+    her.body, her.at = Shape.of({(down, across): 3 for down in range(2, 5) for across in range(2, 5)})
+    ring = {(down, across): 4 for down in range(10, 13) for across in range(10, 13) if (down, across) != (11, 11)}
+    her.things = [Shape.of(ring)]
+    after = before.copy()
+    after[2:5, 2:5], after[11, 11] = 0, 3
+    her._is_marked_now(0, [(11, 11)], after)
+    assert her.at == (10, 10) and her.body.colours == {3, 4}
+    assert [at for _kind, at in her.things] == [(2, 2)]
 
 
 GUARD = """

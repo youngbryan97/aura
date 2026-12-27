@@ -326,8 +326,9 @@ class ReadsWhatAnActDid(SeesWhatBecameOfThings):
         """The marks that show which is hers lie in the hollows of that thing now, and what was hers has none."""
         kind, where = self.things[number]
         new = Shape.of(kind.squares(where) | {place: int(after[place]) for place in marks})
-        old = Shape.of({place: int(after[place]) for place in self.body.squares(self.at) if after[place] != self.ground})
-        self._is_hers_now(number, *new, *old)
+        left = {place: int(after[place]) for place in self.body.squares(self.at) if after[place] != self.ground}
+        # Where nothing shows any more of what was hers, it keeps the look it had: it is known to have been there, and may show again.
+        self._is_hers_now(number, *new, *(Shape.of(left) if left else (self.body, self.at)))
 
     def _is_hers_now(self, number: int, new: Shape, new_at: Place, old: Shape, old_at: Place) -> None:
         kind, where = self.things[number]
