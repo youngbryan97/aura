@@ -32,7 +32,7 @@ def test_independent_tasks_compose_to_a_count_far_beyond_the_number_of_replayed_
         graph[f"finish {index}"].add(f"setup {index}")
     proof = count_orders(graph, max_states=64)
     assert proof.count == factorial(40) // (2 ** 20)
-    assert len(proof.steps[-1].parts) == 20 and len(proof.steps) <= 64
+    assert len(proof.steps[-1].parts) == 20 and len(proof.steps) == 42
     assert verifies_order_count(graph, proof)
     changed = {**graph, "finish 0": {"setup 0", "setup 1"}}
     assert not verifies_order_count(changed, proof)

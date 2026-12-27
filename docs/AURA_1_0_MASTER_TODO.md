@@ -107,10 +107,25 @@ realizing both bounds. A pairwise question with two possible orders keeps
 both witnesses. Prose and typed requests share the solver. The prose receipt
 links each precedence and independent event to its original span.
 
+The count solver splits a precedence graph wherever parts have no edges
+between them. Their valid orders can be interleaved, so their counts
+multiply with the number of interleavings. A separate checker replays that
+partition and each count over the original edges. Twenty independently
+ordered pairs require 42 states to count all valid interleavings of forty
+items. Changing an edge across those pairs invalidates the same proof.
+[Kangas et al. on counting linear extensions](https://ijcai.org/proceedings/2016/92)
+
 The effect ledger keeps independently admitted dispatches separate even
 when their tool names and actions are identical. A successful dispatch
 and an unconfirmed dispatch leave a partially verified turn. Repeated
 observations of the same dispatch do not create another required effect.
+
+For explicitly grouped inputs to a documented pure calculation, the
+argument binder tries each supplied value against the registered field
+constraints. It executes only where those constraints force one complete
+assignment and the whole schema accepts it. Field declaration order and
+spoken order have no effect on the result. Unread qualifiers, overlapping
+types that leave multiple assignments, and missing values leave it open.
 
 The isolated chat endpoint and pure readers have local regression coverage.
 The Ubuntu workflow runs the mathematical readers with the app closed.
