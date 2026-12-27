@@ -15,7 +15,7 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1028 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1030 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
@@ -291,7 +291,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-786 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+788 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -457,6 +457,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Current visual controls and reopened selectors, 10 October 2026](evidence/CURRENT_VISUAL_CONTROLS_AND_REOPENED_SELECTORS_2026-10-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Desktop placement and Stop, 11 October 2026](evidence/DESKTOP_PLACEMENT_AND_STOP_2026-10-11.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Aura Evaluation Report](evidence/EVALUATION_REPORT.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
+| [Everyday examples, 26 December 2026](evidence/EVERYDAY_EXAMPLES_2026-12-26/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [F01: her state steers her forward pass on user turns, and her words change with it (10 November 2026)](evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md) | [Language models and internal steering](PLAIN_ENGLISH_GUIDE.md#models) |
 | [F02: her endogenous pathway, at the strength it earned (10 November 2026)](evidence/F02_ENDOGENOUS_PATHWAY_PAIRED_TRIAL_2026-11-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [F03: her one-shot memory against no memory, 10 November 2026](evidence/F03_ONE_SHOT_MEMORY_PAIRED_TRIALS_2026-11-10.md) | [Memory and recall](PLAIN_ENGLISH_GUIDE.md#memory) |
@@ -865,6 +866,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [R09 service observation and desktop lifetime](evidence/R09_SERVICE_AND_DESKTOP_LIFETIMES_2026-09-09.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [R09 terminal history and worker cancellation](evidence/R09_TERMINAL_HISTORY_AND_WORKER_STOP_2026-09-08.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [R10 semantic executable examples](evidence/R10_SEMANTIC_EXECUTABLE_EXAMPLES_2026-09-08.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
+| [The 410 questions, asked again on 26 December 2026](evidence/READING_410_AGAIN_2026-12-26/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [docs/evidence — historical proofs, closeouts, and research narrative](evidence/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Aura Being Closed Loop v3 — main-15 adapted](evidence/README_BEING_CLOSED_LOOP_V3.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Retained structural state, 10 October 2026](evidence/RETAINED_STRUCTURAL_STATE_2026-10-10.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
