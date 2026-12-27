@@ -932,7 +932,10 @@ With two or more distinct training traces, the evaluator can also fit a
 single numeric split. It scans ordered measurements and chooses the split
 with the smallest squared error. Each validation fold refits the split and
 estimates from the other traces, then compares absolute error with the
-corresponding training-mean baseline. The selected model estimates outcomes
+corresponding training-mean baseline. Each fold uses its own measured
+range. A reading outside that range contributes the control error, and
+every fold requires an in-range observation. The report records validation
+coverage alongside error. The selected model estimates outcomes
 for new values within the measured range. The evaluation keeps measurements
 that are missing, nonnumeric, or outside that range out of the score and
 reports their coverage separately. A synthetic trial changes the action

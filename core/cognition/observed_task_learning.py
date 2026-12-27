@@ -310,6 +310,7 @@ def _discover_fields(
     best_fields = None
     best_labels = {}
     numeric = None
+    covered = None
     tried = 0
     for width in (1, 2):
         for fields in combinations(varying, width):
@@ -330,10 +331,11 @@ def _discover_fields(
             fitted = fit_checked_numeric_projection(field, values, traces)
             if fitted is None:
                 continue
-            model, candidate = fitted
+            model, candidate, coverage = fitted
             if (sum(candidate) < best
                     and all(error <= control for error, control in zip(candidate, baseline, strict=True))):
                 numeric = model
+                covered = coverage
                 best, best_fields, best_errors = sum(candidate), (field,), candidate
                 best_labels = {reading: _label([value > model.split]) for reading, value in values.items()}
     if best_fields is None:
@@ -344,9 +346,11 @@ def _discover_fields(
     }
     if cross_trace:
         discovery["leave_trace_out"] = [
-            {"observations": sum(map(len, trace.values())), "mean_absolute_error": float(error),
+            {"observations": sum(map(len, trace.values())),
+             **({"in_range_observations": covered[index]} if covered is not None else {}),
+             "mean_absolute_error": float(error),
              "baseline_mean_absolute_error": float(control)}
-            for trace, error, control in zip(traces, best_errors, baseline, strict=True)
+            for index, (trace, error, control) in enumerate(zip(traces, best_errors, baseline, strict=True))
         ]
     else:
         discovery["leave_reading_out_mean_absolute_error"] = float(best_errors[0])
@@ -505,6 +509,11 @@ def describe_observed_task_evaluation(receipt: dict[str, Any]) -> tuple[str, str
             control = sum(fold["baseline_mean_absolute_error"] for fold in folds) / len(folds)
             detail += (f" Leaving each of {len(folds)} training traces out in turn gave mean error"
                        f" {mean:.4g}, compared with {control:.4g} for the training-mean control.")
+            if all("in_range_observations" in fold for fold in folds):
+                covered = sum(fold["in_range_observations"] for fold in folds)
+                total = sum(fold["observations"] for fold in folds)
+                detail += (f" The fitted rule covered {covered} of {total} validation observations."
+                           " The remaining observations contributed the control error.")
         else:
             detail += (f" Leaving each reading out in turn gave error"
                        f" {discovery['leave_reading_out_mean_absolute_error']:.4g},"

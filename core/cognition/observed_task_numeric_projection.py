@@ -65,17 +65,30 @@ def _fit(observations: list[tuple[Fraction, tuple[int, ...]]]) -> _Fit | None:
 
 def fit_checked_numeric_projection(
     path: tuple[str, ...], values: dict[str, Fraction], traces: list[dict[str, tuple[int, ...]]],
-) -> tuple[NumericProjection, list[Fraction]] | None:
-    """Refit the split with each entire trace held out, then fit on all training traces."""
+) -> tuple[NumericProjection, list[Fraction], list[int]] | None:
+    """Refit each fold and credit only predictions inside that fold's measured range."""
     measured = [[(values[reading], outcomes) for reading, outcomes in trace.items()] for trace in traces]
     errors: list[Fraction] = []
+    covered: list[int] = []
     for index, held in enumerate(measured):
-        fit = _fit([row for i, trace in enumerate(measured) if i != index for row in trace])
+        training = [row for i, trace in enumerate(measured) if i != index for row in trace]
+        fit = _fit(training)
         if fit is None or not held:
             return None
-        error = sum(abs(outcome - fit.predict(value)) for value, outcomes in held for outcome in outcomes)
+        supported = sum(len(outcomes) for value, outcomes in held if fit.lower <= value <= fit.upper)
+        if not supported:
+            return None
+        # An abstention contributes the control error. It earns no improvement
+        # and cannot reduce the denominator by dropping a hard case.
+        baseline = Fraction(sum(sum(outcomes) for _, outcomes in training),
+                            sum(len(outcomes) for _, outcomes in training))
+        error = sum(
+            abs(outcome - (fit.predict(value) if fit.lower <= value <= fit.upper else baseline))
+            for value, outcomes in held for outcome in outcomes
+        )
         errors.append(error / sum(len(outcomes) for _, outcomes in held))
+        covered.append(supported)
     fitted = _fit([row for trace in measured for row in trace])
     if fitted is None:
         return None
-    return NumericProjection(path, fitted.split, fitted.lower, fitted.upper), errors
+    return NumericProjection(path, fitted.split, fitted.lower, fitted.upper), errors, covered

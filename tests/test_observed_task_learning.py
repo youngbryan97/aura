@@ -802,7 +802,10 @@ def test_fitted_numeric_projection_transfers_to_unseen_measurements_and_actions(
     result = evaluate_observed_task(spec)
     assert result["feature_fields"] == [["measure", "margin"]]
     assert result["numeric_projection"] == {"split": "15/2", "range": ["1", "15"]}
-    assert all(fold["mean_absolute_error"] == 0 for fold in result["projection_discovery"]["leave_trace_out"])
+    folds = result["projection_discovery"]["leave_trace_out"]
+    assert [fold["in_range_observations"] for fold in folds] == [4, 4]
+    assert [fold["mean_absolute_error"] for fold in folds] == pytest.approx([0.24, 0.16])
+    assert all(fold["mean_absolute_error"] < fold["baseline_mean_absolute_error"] for fold in folds)
     validation = result["holdout"]
     assert validation["scored"] == 5 and validation["observations"] == 7
     assert validation["missing_feature_observations"] == 1
@@ -813,6 +816,19 @@ def test_fitted_numeric_projection_transfers_to_unseen_measurements_and_actions(
     incompatible = _task_with_measured_margin("reversed outcome relation", [2.5, 3], [12.5, 13])
     with pytest.raises(ValueError, match="no supported field projection"):
         evaluate_observed_task(spec.model_copy(update={"additional_training": [incompatible]}))
+
+
+def test_numeric_projection_cannot_gain_cross_trace_credit_outside_measured_ranges():
+    from fractions import Fraction
+
+    from core.cognition.observed_task_numeric_projection import fit_checked_numeric_projection
+
+    values = {"high a": Fraction(40), "high b": Fraction(41), "low a": Fraction(2), "low b": Fraction(3)}
+    # The first fold's low readings cannot establish the second fold's high
+    # range, even if a training-only bin boundary would classify them.
+    assert fit_checked_numeric_projection(
+        ("reading",), values, [{"high a": (1,), "high b": (1,)}, {"low a": (-1,), "low b": (-1,)}],
+    ) is None
 
 
 @pytest.mark.asyncio
