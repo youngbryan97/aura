@@ -56,6 +56,7 @@ def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int,
 
     read = _of_what_there_is(read, registration)
     if (_asks_the_world(said, at, read, registration, _kinds_it_makes(form)) or _asks_for_words_instead(said, at, read, form)
+            or _is_to_be_written_in_her_reply(said, at, form)
             or _was_given_the_order_itself(said, at, read)):
         return None
     if read.open:
@@ -140,6 +141,22 @@ def _asks_for_words_instead(said: str, at: tuple[int, int], read: Read, form: ty
     kinds = {kind for of_it in declared.values() for kind in of_it}
     return (bool(kinds) and not any(map(is_words, kinds)) and not any(name != read.selector and not declared.get(name) for name in read.given)
             and only_words_are_to_be_made(said, at))
+
+
+def _is_to_be_written_in_her_reply(said: str, at: tuple[int, int], form: type) -> bool:
+    """Whether a tool that only puts words before whoever asks was read into a request to write something.
+
+    "Write a short notice telling residents that the gate is locked at 9" was taken for a desktop notification, and came back as a request
+    for permission (27 December 2026). A notice in her reply is before whoever asked for it already. The tool is meant where the request
+    names what the tool makes: "write me a notification"."""
+    from core.language.a_text_asked_for import the_texts_to_be_written
+    from core.runtime.argument_types import LiteralAction
+
+    actions = [one for field in getattr(form, "model_fields", {}).values() for one in field.metadata if isinstance(one, LiteralAction)]
+    if not any(one.to_caller for one in actions):
+        return False
+    texts = the_texts_to_be_written(said, at)
+    return bool(texts) and texts.isdisjoint({one.object_kind for one in actions})
 
 
 def _was_given_the_order_itself(said: str, at: tuple[int, int], read: Read) -> bool:

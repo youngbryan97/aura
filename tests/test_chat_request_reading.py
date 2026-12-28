@@ -189,6 +189,26 @@ def test_a_text_whose_size_or_style_is_given_is_painted(monkeypatch):
     assert operations[0].arguments["style"] == "watercolor"
 
 
+@pytest.mark.parametrize("said, message, title", [
+    ("Write a short notice telling residents that the garden gate will be locked at 9 pm.", "the garden gate will be locked at 9 pm", "short notice"),
+    ("Could you write a message to the neighbours about the bins?", "the bins", "message to the neighbours"),
+    ("Please write an email telling the team the meeting moved to noon. Use no commas.", "the meeting moved to noon", "email"),
+])
+def test_what_is_to_be_written_is_no_notification(monkeypatch, said, message, title):
+    assert _read(monkeypatch, said, _catalog(NotifyUserSkill), {NOTIFY[1][""].sentence: (said, 6.0), NOTIFY[2]["message"]: (message, 5.0),
+                                                                NOTIFY[2]["title"]: (title, 5.0)}) is None
+
+
+@pytest.mark.parametrize("said, message", [
+    ("Write me a notification that lunch is ready.", "lunch is ready"),
+    ("Pop up a notice saying lunch is ready.", "lunch is ready"),
+    ("Write a reminder and send it to my screen: lunch is ready.", "lunch is ready"),
+])
+def test_a_notification_that_is_asked_for_is_still_one(monkeypatch, said, message):
+    assert _read(monkeypatch, said, _catalog(NotifyUserSkill),
+                 {NOTIFY[1][""].sentence: (said, 6.0), NOTIFY[2]["message"]: (message, 5.0)}) is not None
+
+
 def test_a_tool_is_not_given_the_order_itself_to_work_with(monkeypatch):
     """The reader pointed at the asking where it was asked what the picture shows, so it found no picture."""
     assert _pictured(monkeypatch, "Create a tent for the school fair", "Create a tent") is None

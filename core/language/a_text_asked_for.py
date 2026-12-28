@@ -12,7 +12,7 @@ from typing import Any
 
 from core.language import what_a_word_names as wordnet
 
-__all__ = ["asks_for_a_text", "is_words", "only_words_are_to_be_made", "speaks_for_another", "told_to_a_worker"]
+__all__ = ["asks_for_a_text", "is_words", "only_words_are_to_be_made", "speaks_for_another", "the_texts_to_be_written", "told_to_a_worker"]
 
 #: What may be told, recited or given as well as written. Whatever a verb of writing makes is a text already.
 _A_TEXT = ("writing", "story", "literary_composition", "song", "monologue")
@@ -70,6 +70,23 @@ def _brings_about(verb: Any) -> bool:
 
 def _is_writing(verb: Any) -> bool:
     return wordnet.an_act_of(str(verb.lemma_).lower(), most=2, write=0) is True
+
+
+def the_texts_to_be_written(request: str, at: tuple[int, int] | None = None) -> frozenset[str]:
+    """What the part ``at`` of ``request`` orders written, by name: a notice, a poem. Empty where it orders anything besides writing."""
+    from core.language.english_grammar import parse
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    document = parse(request)
+    if document is None:
+        return frozenset()
+    begins, ends = at or (0, len(request))
+    verbs = [document[index] for index in requested_predicates(document) if begins <= document[index].idx < ends]
+    made = [[noun for one in verb.children if one.dep_ in ("dobj", "obj") and one.pos_ in ("NOUN", "PROPN") for noun in (one, *one.conjuncts)]
+            for verb in verbs]
+    if not made or not all(made) or not all(map(_is_writing, verbs)):
+        return frozenset()
+    return frozenset(str(noun.lemma_).lower() for nouns in made for noun in nouns)
 
 
 def _the_texts_asked_for(document: Any, asked: frozenset[int]) -> Iterator[Any]:
