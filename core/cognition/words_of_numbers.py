@@ -87,6 +87,7 @@ class State:
     fresh: int = 0
     earlier: tuple[State, ...] = ()
     required_nonzero: tuple[Any, ...] = ()
+    case_base: State | None = None
 
     def next_question(self) -> State:
         """Retain the earlier question with the facts and output form it had."""
@@ -94,7 +95,18 @@ class State:
             return self
         if len(self.earlier) >= 7:
             raise LeftError("too many requests in a single reading")
-        return replace(self, earlier=(*self.earlier, replace(self, earlier=())), asked=None, form=None)
+        return replace(self, earlier=(*self.earlier, replace(self, earlier=(), case_base=None)), asked=None, form=None)
+
+    def opening_case(self) -> State:
+        """Begin a separate qualification while retaining the completed questions."""
+        opened = self.next_question()
+        if self.case_base is None:
+            return opened
+        return replace(self.case_base, earlier=opened.earlier)
+
+    def under_case(self, base: State) -> State:
+        # The context before the qualification holds shared facts only.
+        return replace(self, case_base=replace(base, earlier=(), case_base=None))
 
     def told(self) -> Told:
         return Told(list(self.relations), dict(self.things), list(self.tests), dict(self.functions))

@@ -35,6 +35,19 @@ def test_every_question_in_order_with_its_own_output_type(text, outputs):
     assert work_out_mathematics(inputs)[1].splitlines() == [f"{i}. {v}" for i, v in enumerate(outputs, 1)]
 
 
+@pytest.mark.parametrize("text, outputs", [
+    ("If $x=3$, what is $x^2$? If $x=4$, what is $x^2$?", (9, 16)),
+    ("Find $x^2$ when $x=3$ and find $x^2$ when $x=4$.", (9, 16)),
+    ("Find $x^2$ where $x=3$. Given $x=4$, evaluate $x^2$.", (9, 16)),
+    ("If $x=3$, what is $x^2$? And $x^3$?", (9, 27)),
+    ("Let $y=2$. If $x=3$, what is $x+y$? If $x=4$, what is $x+y$?", (5, 6)),
+    ("If $x=4$, what is $x^2/x$? If $x=0$, what is $x^2$?", (4, 0)),
+    ("If $x=0$, what is $x^2$? If $x=4$, what is $x^2/x$?", (0, 4)),
+])
+def test_conditional_questions_share_declarations_and_keep_local_facts(text, outputs):
+    assert result(text) == "\n".join(f"{i}. {value}" for i, value in enumerate(outputs, 1))
+
+
 @pytest.mark.parametrize("text", [
     "If $x=0$, what is $x/x$?",
     "If $x^2=4$, what is $(x-2)/(x-2)$?",
@@ -44,6 +57,10 @@ def test_every_question_in_order_with_its_own_output_type(text, outputs):
     "What is $x/x$?",
     "If $x=0$, what is $x/x$? What is $2+3$?",
     "What is $2+3$? If $x=0$, what is $x/x$?",
+    "If $x=0$, what is $x/x$? If $x=4$, what is $x^2$?",
+    "Find $x/x$ when $x=0$ and find $x$ when $x=4$.",
+    "Let $x=3$. If $y=4$, what is $x+y$? If $x=5$, what is $x^2$?",
+    "If $x=3$, what is $x^2$? If $y=4$, what is $x+y$?",
     "What is $m+n$? What is $6+7$?",
     "Never compute $3+4$.",
     "Approximately compute $3+4$.",

@@ -52,6 +52,7 @@ __all__ = ["Word", "asked_in_numbers", "come_to", "words_of"]
 
 #: The most ways of reading one question that are followed.
 _WAYS = 400
+_TRAILING_CASE_CONNECTIVES = frozenset({"if", "when", "given", "where", "for", "provided", "with"})
 
 
 class _Sayings(Likenesses):
@@ -157,7 +158,7 @@ class _Reader(_Sayings):
         mine = _Reader(self.words[:last], self.functions)
         for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state)):
             if at == last:
-                yield came
+                yield mine._keep_definedness(came, 0, last)
         # Conjunctions may be inside an operand. Only split when both
         # sides are independently complete requests, and retain both
         # interpretations for the agreement check.
@@ -165,16 +166,26 @@ class _Reader(_Sayings):
             if mine.word(i).tag != "CC" or mine.word(i).low != "and":
                 continue
             end = i - int(mine.word(i-1).text == ",")
-            for first, stop in _Reader(self.words[:end], self.functions)._asked(0, state):
+            part = _Reader(self.words[:end], self.functions)
+            for first, stop in part._asked(0, state):
                 if stop == end:
+                    first = part._keep_definedness(first, 0, stop)
                     for second, final in mine._asked(i+1, first):
                         if final == last:
-                            yield second
+                            yield mine._keep_definedness(second, i + 1, final)
         if (state.asked and state.asked[0] == "value" and self.words[-1].text == "?"
                 and mine.said(0, "and")):
             for value, stop, after in mine.value(1, state.next_question()):
                 if stop == last and is_value(value):
-                    yield replace(after, asked=("value", value))
+                    yield mine._keep_definedness(replace(after, asked=("value", value)), 1, stop)
+
+    def _keep_definedness(self, state: State, start: int, end: int) -> State:
+        lost = tuple(divisor for word in self.words[start:end]
+                     if word.tag == "MATH" and (part := tex_of(word.tex, self.functions))
+                     for divisor in part.cancelled_divisors())
+        if not lost:
+            return state
+        return replace(state, required_nonzero=tuple(dict.fromkeys((*state.required_nonzero, *lost))))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         word = self.word(at)
@@ -240,10 +251,13 @@ class _Reader(_Sayings):
         if word.low in ("if", "when", "given", "suppose", "for", "let", "and") or word.low == "then":
             begins = at + 1 + (1 if self.said(at + 1, "that") else 0)
             if word.low != "then":
-                for cond, then, now in self.clauses(begins, state):
+                base = state.next_question() if word.low == "and" else state.opening_case()
+                for cond, then, now in self.clauses(begins, base):
                     step = then + 1 if self.said(then, ",") else then
                     step = step + 1 if self.said(step, "then") else step
-                    yield from self._asked(step, now.holding(cond)) if step < len(self.words) else ()
+                    if step < len(self.words):
+                        for requested, end in self._asked(step, now.holding(cond)):
+                            yield (requested if word.low == "and" else requested.under_case(base)), end
                 if word.low == "for":
                     yield from self._for_how_many(at + 1, state)
             else:
@@ -253,7 +267,8 @@ class _Reader(_Sayings):
             yield from self._written_as(at, state)
             if any(one.lemma == "answer" for one in self.words[at:]):
                 return
-        for asked, then, now in self._request(at, state.next_question()):
+        context = state.next_question()
+        for asked, then, now in self._request(at, context):
             came = replace(now, asked=asked)
             yield came, then
             if self.said(then, "in", "terms", "of") and asked[0] == "value":
@@ -264,12 +279,20 @@ class _Reader(_Sayings):
             if self.word(stop).low in ("as", "in") and stop + 1 < len(self.words):
                 for form, end, last in self._a_form(stop + 1, came):
                     yield replace(last, form=form), end
-            # "Find x if ...", "What is n, given that ..."
-            step = then + 1 if self.said(then, ",") else then
-            if self.word(step).low in ("if", "when", "given", "where", "for", "provided", "with"):
-                step += 2 if self.said(step + 1, "that") else 1
-                for cond, end, last in self.clauses(step, came):
-                    yield last.holding(cond), end
+            if state.case_base is None:
+                yield from self._qualified_after(then, came, context)
+        if state.case_base is not None and any(word.low in _TRAILING_CASE_CONNECTIVES for word in self.words[at:]):
+            base = state.opening_case()
+            for asked, then, now in self._request(at, base):
+                yield from self._qualified_after(then, replace(now, asked=asked), base)
+
+    def _qualified_after(self, then: int, came: State, base: State) -> Iterator[tuple[State, int]]:
+        """Attach the complete trailing condition to the question it qualifies."""
+        step = then + 1 if self.said(then, ",") else then
+        if self.word(step).low in _TRAILING_CASE_CONNECTIVES:
+            step += 2 if self.said(step + 1, "that") else 1
+            for cond, end, last in self.clauses(step, came):
+                yield last.holding(cond).under_case(base), end
 
     def _for_how_many(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         """"For how many integers n is ...?", "For what value of x does ...?"."""
@@ -530,8 +553,6 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
     functions = functions_named_in(text)
     states = [State()]
     for words in sentences:
-        lost = tuple(d for word in words if word.tag == "MATH" and (part := tex_of(word.tex, functions))
-                     for d in part.cancelled_divisors())
         found: list[State] = []
         for state in states:
             try:
@@ -544,8 +565,7 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InN
                 return None
             except (NoOneValueError, TypeError, AttributeError, RecursionError):
                 continue
-        states = [replace(row, required_nonzero=tuple(dict.fromkeys((*row.required_nonzero, *lost))))
-                  for row in found] if lost else found
+        states = found
         if not states:
             return None
     states = [one for one in states if one.asked is not None]
