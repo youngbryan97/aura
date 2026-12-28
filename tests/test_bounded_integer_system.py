@@ -4,7 +4,11 @@ from itertools import product
 import pytest
 import sympy as sp
 
-from core.cognition.mathematics_asked import binds_to_its_words, read_mathematics, work_out_mathematics
+from core.cognition.mathematics_asked import (
+    binds_to_its_words,
+    read_mathematics,
+    work_out_mathematics,
+)
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
 from core.reasoning.bounded_integer_system import bounded_integer_points
 from core.reasoning.integer_equation_filter import integer_equation_filter
@@ -28,6 +32,35 @@ def test_integer_filter_never_replaces_the_original_membership_tests():
     given = Told([sp.Eq(x*y, 42*85)], domains, [(frozenset({x}), lambda p: p[x] % 3 == 0)])
     actual = {(p[x], p[y]) for p in solutions(given, (x, y))}
     assert actual == {(a,b) for a,b in product(range(10,100), repeat=2) if a*b == 42*85 and a % 3 == 0}
+
+
+@pytest.mark.parametrize(("left_power", "right_power", "original"), [
+    (2, 2, (3, -2)), (2, 3, (2, -3)), (3, 4, (-2, 1)), (1, 3, (0, 2)),
+])
+def test_power_coordinates_pull_back_to_all_and_only_integer_witnesses(left_power, right_power, original):
+    x, y = sp.symbols("x y")
+    expected_product = (2 * original[0]**left_power - 3) * (3 * original[1]**right_power + 5)
+    relation = sp.Eq((2*x**left_power-3)*(3*y**right_power+5), expected_product)
+    told = Told([relation], {x: Things(x), y: Things(y)})
+    actual = bounded_integer_points(told, (x, y))
+    assert actual is not None
+    assert {(p[x], p[y]) for p in actual} == {
+        (a, b) for a, b in product(range(-300, 301), repeat=2)
+        if (2*a**left_power-3)*(3*b**right_power+5) == expected_product
+    }
+
+
+def test_no_coercion_of_nonpower_coordinates_or_zero_products():
+    x, y = sp.symbols("x y")
+    domains = {x: Things(x), y: Things(y)}
+    for relation in [sp.Eq((x**2-1)*(y**2-1), 0), sp.Eq((x**2+x)*(y**2-y), 64)]:
+        assert bounded_integer_points(Told([relation], domains), (x, y)) is None
+
+
+def test_named_power_coordinates_reach_the_native_reader():
+    text = r"Let $p$ and $q$ be integers such that $q^2+2p^2q^2=80p^2+769$. Find $p^2q^2$."
+    read = asked_in_numbers(words_of(text), text)
+    assert read and come_to(read) and come_to(read)[0] == "484"
 
 
 def test_power_enclosures_are_exact_after_replaying_the_original_rows():

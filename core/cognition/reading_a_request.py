@@ -202,20 +202,28 @@ def _ways(tools: Mapping[str, type]) -> list[_Way]:
             for selector, wants, asked in [wants_of(form)] for action, wanted in wants.items()]
 
 
-def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mapping[str, Pointed],
-                    given: dict[str, Any]) -> list[tuple[int, int]] | None:
-    """Bind the original number and both written units together. Never discard a unit to fit a numeric field."""
-    measured = [one for one in exact if one.measure is not None]
-    if not measured or len(way.wanted.needs) != 3 or given or set(way.wanted.needs) - answers.keys():
-        return []
+def scale_fields(way: _Way) -> tuple[str, str, str] | None:
+    """Read the magnitude, existing and requested scale from the declared interface."""
+    if len(way.wanted.needs) != 3:
+        return None
     numeric = [name for name in way.wanted.needs if _kinds(way.form.model_fields[name]) & {int, float}]
     if len(numeric) != 1:
-        return []
+        return None
     amount = numeric[0]
     roles = {unit_role(way.asked_for[name]): name for name in way.wanted.needs
              if name != amount and str in _kinds(way.form.model_fields[name])}
     if roles.keys() != {"existing", "requested"}:
+        return None
+    return amount, roles["existing"], roles["requested"]
+
+
+def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mapping[str, Pointed],
+                    given: dict[str, Any]) -> list[tuple[int, int]] | None:
+    """Bind the original number and both written units together. Never discard a unit to fit a numeric field."""
+    measured = [one for one in exact if one.measure is not None]
+    if not measured or given or set(way.wanted.needs) - answers.keys() or not (fields := scale_fields(way)):
         return []
+    amount, existing, requested = fields
     if len(measured) != 1:
         return None
     one = measured[0]
@@ -239,14 +247,14 @@ def _separate_units(way: _Way, said: str, exact: Sequence[Held], answers: Mappin
     target_span = (target.idx, target.idx + len(target))
     if (target.head.i != source.i + 1 or target.head.head not in (source, source.head)
             or any(not child.is_punct for child in target.children)
-            or answers[roles["requested"]].of(*target_span) <= 0):
+            or answers[requested].of(*target_span) <= 0):
         return None
     try:
         QuantityInput(unit.unit).value_of(one.measure)
     except ValueError:
         return None
     values = {amount: way.as_the_input(amount, one, separate_unit=QuantityInput(one.measure.unit))}
-    for name, token in ((roles["existing"], source), (roles["requested"], target)):
+    for name, token in ((existing, source), (requested, target)):
         words = Held(token.text, "words", "words", "what was said", (token.idx, token.idx + len(token)))
         values[name] = way.as_the_input(name, words)
     if None in values.values():

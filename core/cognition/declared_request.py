@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
-from core.cognition.described_operation import _intent, _OPERAND_GROUP, _OPERAND_LINK
+from core.cognition.described_operation import _OPERAND_GROUP, _OPERAND_LINK, _intent
 from core.cognition.explicit_role_addresses import directed_document, noun_phrase_role
 from core.cognition.reading_a_request import Part, Read, _Way, _ways
 from core.cognition.units_asked_about import _counts, nominal_role
@@ -18,7 +18,8 @@ from core.cognition.values_in_words import exact_in
 from core.cognition.what_each_input_is import Held, _role_words, held_in
 from core.cognition.who_is_spoken_of import sentences_by_their_marks
 from core.language.action_authority import action_source
-from core.language.english_grammar import held as grammar_ready, parse
+from core.language.english_grammar import held as grammar_ready
+from core.language.english_grammar import parse
 from core.learning.paired_roles import unique_correspondence
 from core.runtime.what_is_wanted import one_of_few
 
@@ -142,14 +143,7 @@ def _definition(text: str, start: int, stop: int, literal: Held) -> Address | No
     return Address(role, literal) if role else None
 
 
-def _request(text: str) -> tuple[_Intent, tuple[Address, ...]] | None:
-    if len(text) > 1200 or not grammar_ready() or not action_source(text).allows(0, len(text)):
-        return None
-    values = exact_in(text, held_in(text))
-    if not 1 <= len(values) <= 12 or any(
-        v.at is None or v.outside or v.reference or v.sort not in ("number", "quoted words") for v in values
-    ):
-        return None
+def _request(text: str, values: tuple[Held, ...]) -> tuple[_Intent, tuple[Address, ...]] | None:
     # Preserve offsets and keep punctuation inside a literal out of the
     # sentence grammar. Only the original Held can supply an argument.
     masked = list(text)
@@ -247,7 +241,19 @@ def declared_parts(text: str, forms: Mapping[str, type], eligible: Callable[[str
     """None leaves the route open. An owned but contested act must abstain."""
     from core.language.how_a_reply_is_to_be_written import is_writing_no_tool_was_told_of
 
-    if not forms or (request := _request(text)) is None:
+    if not forms or len(text) > 1200 or not grammar_ready() or not action_source(text).allows(0, len(text)):
+        return None
+    values = exact_in(text, held_in(text))
+    if not 1 <= len(values) <= 12 or any(
+        v.at is None or v.outside or v.reference or v.sort not in ("number", "quoted words") for v in values
+    ):
+        return None
+    if any(v.measure is not None for v in values):
+        from core.cognition.declared_scales import declared_scales
+
+        if (scaled := declared_scales(text, forms, eligible)) is not None:
+            return scaled
+    if (request := _request(text, values)) is None:
         return None
     intent, addresses = request
     ways = [way for way in _ways(forms) if _goal(way.wanted.sentence) == intent]

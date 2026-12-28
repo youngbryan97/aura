@@ -10,7 +10,7 @@ Everything is built part by part. Nothing here is run as code, and a power too l
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +18,7 @@ from core.reasoning.tex_and_its_words import (
     _SPACE,
     _TERMS,
     _TOKEN,
+    ArraySumError,
     Named,
     NotReadError,
     _base_of,
@@ -117,6 +118,8 @@ class Written:
     function_calls: list[Any] = field(default_factory=list)
 
     def require_nonzero(self, divisor: Any) -> None:
+        if getattr(divisor, "is_Matrix", False):
+            raise NotReadError("a denominator must be scalar")
         if divisor == 0:
             raise NotReadError("a division by nothing")
         if getattr(divisor, "free_symbols", None) and divisor not in self.denominators:
@@ -161,6 +164,7 @@ class _Reader:
         self.at = 0
         self.functions = functions
         self.defined = defined
+        self.arrays: Mapping[str, Any] = {}
         self.out = Written()
         #: The greatest digit written in each base that is only a letter.
         self.over: dict[Any, int] = {}
@@ -416,6 +420,10 @@ class _Reader:
                 raise NotReadError("two values at once")
             sign = self.sign(needed=True)
         if not gaps:
+            if any(isinstance(t, sp.MatrixBase) for t in terms):
+                if not all(isinstance(t, sp.MatrixBase) and t.shape == terms[0].shape for t in terms):
+                    raise ArraySumError("addition needs arrays of the same shape")
+                return sum(terms[1:], terms[0])
             return sp.Add(*terms) if len(terms) > 1 else terms[0]
         return self.gone_on(terms, cut, gaps, sp.Add)
 
@@ -651,7 +659,12 @@ class _Reader:
                     raise NotReadError("a power of a point")
                 if exponent.is_nonpositive and not getattr(value, "is_Matrix", False):
                     self.out.require_nonzero(value)
-                value = value ** exponent if getattr(value, "is_Matrix", False) else _pow(value, exponent)
+                if getattr(value, "is_Matrix", False):
+                    from core.reasoning.matrix_conditions import matrix_power
+
+                    value = matrix_power(value, exponent)
+                else:
+                    value = _pow(value, exponent)
             elif token in ("\\degree",):
                 self.take()
                 self.out.in_degrees = True
@@ -665,6 +678,8 @@ class _Reader:
         token = self.take()
         if not token:
             raise NotReadError("something is missing")
+        if self.arrays and (key := "".join(token.split())) in self.arrays:
+            return self.arrays[key]
         if re.fullmatch(r"\d[\d,{}\\!]*(?:\.\d*)?|\.\d+", token):
             return self.number(token)
         if token in ("(", "[", "{"):
@@ -901,7 +916,12 @@ class _Reader:
             if self.peek() == "\\nextcell":
                 self.take()
                 continue
-            rows[-1].append(self.sum())
+            cell = self.sum()
+            if isinstance(cell, sp.MatrixBase):
+                raise NotReadError("an array entry must be scalar")
+            rows[-1].append(cell)
+            if self.arrays and (len(rows) > 4 or len(rows[-1]) > 4):
+                raise NotReadError("array outside the supported dimensions")
         self.take()
         if self.raw_group().rstrip("*") != kind:
             raise NotReadError("the matrix closes a different environment")
@@ -1056,7 +1076,8 @@ def read_with_occurrences(text: str) -> tuple[Written, dict[Any, Any]]:
     return found, bindings
 
 
-def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None) -> Written:
+def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None,
+             arrays: Mapping[str, Any] | None = None) -> Written:
     """What ``text`` states. NotReadError where some of it is not read."""
     import sympy as sp
 
@@ -1067,7 +1088,9 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
                   lambda one: one[1] + one[3].replace("&", " \\nextcell ") + one[4], text, flags=re.DOTALL)
     text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray)\*?\}(?:\{[lcr|]*\})?", " ", text)
     try:
-        return _Reader(text.replace("\\rm ", " "), functions, defined or {}).statements()
+        reader = _Reader(text.replace("\\rm ", " "), functions, defined or {})
+        reader.arrays = arrays or {}
+        return reader.statements()
     except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError,
             sp.matrices.exceptions.ShapeError) as why:
         raise NotReadError(f"it could not be built: {type(why).__name__}") from why

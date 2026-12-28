@@ -932,7 +932,17 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "", *,
                      check_dimensions: bool = False) -> InNumbers | None:
     """Every way ``sentences`` can be read to the last word as asking for something of numbers. None where there is none."""
     functions = functions_named_in(text)
-    states = [State(dimension_pairs=() if check_dimensions else None)]
+    initial = State(dimension_pairs=() if check_dimensions else None)
+    if any("\\begin" in word.tex for row in sentences for word in row):
+        from core.cognition.column_equations import bind_column
+        from core.cognition.vector_product_projection import bind_vector_product
+
+        sentences, equation = bind_column(sentences)
+        if equation is not None:
+            initial = replace(initial, tests=((frozenset(equation.coordinates), equation),))
+        else:
+            sentences = bind_vector_product(sentences)
+    states = [initial]
     for sentence in sentences:
         found: list[State] = []
         for index, (state, words) in enumerate(itertools.product(states, _as_words_or_symbols(sentence))):

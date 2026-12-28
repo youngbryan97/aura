@@ -288,21 +288,42 @@ def _between(text: str, pattern: re.Pattern[str], spans: Sequence[_Span]) -> Ite
     yield from pattern.finditer(text, start)
 
 
-#: A letter that is told to be a matrix, and the matrix.
-_IS_A_MATRIX = re.compile(r"(?<![\\A-Za-z}])(?P<name>\\(?:mathbf|bold|boldsymbol|vec|overrightarrow)\s*\{\s*[A-Za-z]\s*\}|[A-Z])\s*=\s*(?P<matrix>\\begin\{(?P<kind>[pb]matrix)\}.*?\\end\{(?P=kind)\})", re.S)
+# Only a whole equality can bind a name. The last factor of a product
+# and the first summand of an expression each have a surrounding scope.
+_IS_A_MATRIX = re.compile(
+    r"(?P<name>\\(?:mathbf|bold|boldsymbol|vec|overrightarrow)\s*\{\s*[A-Za-z]\s*\}|[A-Z])\s*=\s*"
+    r"(?P<matrix>\\begin\{(?P<kind>[pb]matrix)\}(?:(?!\\(?:begin|end)\b).)*\\end\{(?P=kind)\})", re.S)
 
 
 def _with_their_columns(formulas: list[_Span]) -> list[_Span]:
     """"Let A = (1 2; 0 3)": wherever A is written, that matrix is meant. A letter told twice is left as it is, for what is said of it to settle."""
     told: dict[str, str] = {}
-    for one in (each for _, _, tex in formulas for each in _IS_A_MATRIX.finditer(tex)):
+    for _, _, tex in formulas:
+        one = _IS_A_MATRIX.fullmatch(tex.strip().rstrip(" .,;?"))
+        if one is None:
+            continue
         name = re.sub(r"\s", "", one["name"])
         told[name] = "" if name in told else one["matrix"]
-    for name, matrix in told.items():
-        if matrix:
-            written = re.compile(r"(?<![\\A-Za-z{])" + r"\s*".join(map(re.escape, name)) + r"(?![A-Za-z}])")
-            formulas = [(low, high, written.sub(lambda _, held=matrix: f"\\left( {held} \\right)", tex)) for low, high, tex in formulas]
-    return formulas
+    if not told:
+        return formulas
+    names = [r"\s*".join(map(re.escape, name)) for name, matrix in told.items() if matrix]
+    if not names:
+        return formulas
+    written = re.compile(r"(?<![\\A-Za-z{])(?:" + "|".join(names) + r")(?![A-Za-z}])")
+    if any(written.search(matrix) for matrix in told.values()):
+        raise LeftError("interdependent matrix declarations")
+
+    def expand(match: re.Match[str]) -> str:
+        matrix = told[re.sub(r"\s", "", match[0])]
+        return f"\\left( {matrix} \\right)"
+
+    result = []
+    for low, high, tex in formulas:
+        expanded = written.sub(expand, tex)
+        if len(expanded) > 4096:
+            raise LeftError("matrix expansion too long")
+        result.append((low, high, expanded))
+    return result
 
 
 def _symbols_in(formulas: Iterator[str], functions: frozenset[str]) -> set[str]:

@@ -19,6 +19,10 @@ class NotReadError(ValueError):
     """The marks do not fit the grammar, or stand for something that is not known here."""
 
 
+class ArraySumError(NotReadError):
+    """One summand forces an array shape the other operands lack."""
+
+
 @dataclass(frozen=True, slots=True)
 class Named:
     """A name in capitals or with a mark over it that stands for a thing of geometry: "AB", "\\angle ABC"."""

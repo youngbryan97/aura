@@ -15,7 +15,7 @@ import sympy as sp
 from core.cognition.numerical_units import checked_quantity
 from core.cognition.sentences_about_amounts import _NotReadError
 from core.cognition.what_a_phrase_comes_to import InNumbers, asked_in_numbers
-from core.cognition.words_of_numbers import LeftError, Word, _MATH, words_of
+from core.cognition.words_of_numbers import _MATH, LeftError, Word, words_of
 from core.engineering.units import Dimension, DimensionError, rational_unit_scale
 from core.language.complete_readings import changes_in, complete_reading
 
@@ -152,7 +152,14 @@ def asked_in_units(text: str) -> Told | None:
     """Keep the full premise and question together through ordinary delivery."""
     from core.cognition.amounts_in_a_story import Told
 
-    if len(text) > 1200 or not any(c.isdigit() for c in text) or "in" not in text.lower().split():
+    if len(text) > 1200 or not any(c.isdigit() for c in text):
+        return None
+    from core.cognition.quantities_by_scale import projection
+
+    if direct := projection(text):
+        return Told((((0, len(text)), f"{direct.value} {direct.unit}."),),
+                    "I checked that both quantities have the same dimension and the same value in SI units.")
+    if "in" not in text.lower().split():
         return None
     try:
         result = _answer(text)

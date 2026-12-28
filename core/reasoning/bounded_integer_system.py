@@ -45,12 +45,13 @@ def _fraction(value: Any) -> Fraction:
 
 
 def _factor_domains(row: Any) -> dict[Any, set[int]]:
-    """Exact outer projections for a bilinear constraint on two integers.
+    """Exact outer projections for a relation bilinear in integer powers.
 
-    Clearing denominators supplies a necessary condition. For a primitive
-    numerator Axy + Bx + Cy + D = 0 the product (Ax+C)(Ay+B) = BC-AD.
-    When the product is nonzero every integral solution must occur among
-    its signed factor pairs. Keep the original relation for final replay.
+    In coordinates u = x**m and v = y**n the primitive numerator has
+    form Auv + Bu + Cv + D. Every solution gives signed factors of
+    BC-AD. Pull each factor pair back through the exact integer powers
+    before keeping either coordinate. The original relation stays in
+    the solver for replay.
     """
     import sympy as sp
 
@@ -58,18 +59,21 @@ def _factor_domains(row: Any) -> dict[Any, set[int]]:
         return {}
     x, y = sorted(row.free_symbols, key=sp.default_sort_key)
     difference = row.lhs - row.rhs
-    if (difference.count_ops() > 48 or any(not term.exp.is_Integer or abs(term.exp) > 2
+    if (difference.count_ops() > 48 or any(not term.exp.is_Integer or abs(term.exp) > 8
                                             for term in difference.atoms(sp.Pow))):
         return {}
     numerator, _ = sp.together(difference).as_numer_denom()
     if not numerator.is_polynomial(x, y):
         return {}
     poly = sp.Poly(numerator, x, y)
-    if poly.degree_list() != (1, 1) or not all(c.is_Rational for c in poly.coeffs()):
+    m, n = poly.degree_list()
+    if not 1 <= m <= 8 or not 1 <= n <= 8 or not all(c.is_Rational for c in poly.coeffs()):
+        return {}
+    if any(i not in (0, m) or j not in (0, n) for i, j in poly.monoms()):
         return {}
     _, whole = poly.clear_denoms(convert=True)
     _, primitive = whole.primitive()
-    a, b, c, d = (int(primitive.coeff_monomial(m)) for m in (x*y, x, y, 1))
+    a, b, c, d = (int(primitive.coeff_monomial(term)) for term in ((m, n), (m, 0), (0, n), (0, 0)))
     product = b*c - a*d
     if not a or not product or abs(product) > 10**8:
         return {}
@@ -80,9 +84,28 @@ def _factor_domains(row: Any) -> dict[Any, set[int]]:
         for first in (div, -div, product // div, -product // div):
             second = product // first
             if (first - c) % a == 0 and (second - b) % a == 0:
-                supported[x].add((first - c) // a)
-                supported[y].add((second - b) // a)
+                left = _integer_preimages((first - c) // a, m)
+                right = _integer_preimages((second - b) // a, n)
+                if left and right:
+                    supported[x].update(left)
+                    supported[y].update(right)
     return supported
+
+
+def _integer_preimages(value: int, exponent: int) -> tuple[int, ...]:
+    """Invert a positive power over the integers without approximations."""
+    import sympy as sp
+
+    if exponent == 1:
+        return (value,)
+    if value < 0 and exponent % 2 == 0:
+        return ()
+    root, exact = sp.integer_nthroot(abs(value), exponent)
+    if not exact:
+        return ()
+    if value < 0:
+        return (-root,)
+    return (-root, root) if root and exponent % 2 == 0 else (root,)
 
 
 def _restrict(bounds: dict[str, Bounds], rows: Sequence[LinConstraint]) -> None:
