@@ -749,7 +749,8 @@ class TestMLXClientResilience(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Aura:", stops)
         self.assertNotIn("user:", stops)
         self.assertIn("\nAssistant:", stops)
-        self.assertIn("\nuser:", stops)
+        self.assertIn("\nuser:", stops)  # the job asked for it; her own list holds the capitals only
+        self.assertNotIn("\nSystem:", stops)
         self.assertIn("\nHuman:", stops)
 
     async def test_surface_generation_controls_clamp_steering_and_recurrent_depth(self):

@@ -5,8 +5,9 @@ Her answer, 7,389 characters on how a system could out-strategize Stockfish, end
 `... rather than just "playing well."` and her model stopped there on its own. Her runtime's last clean-up of a reply
 stripped every straight quote from both of its ends, so the closing quote went. That left 49 straight quotes, an odd
 number, and her reliability gate read the answer as cut off mid-quotation (truncated_tail). Three more tries and two
-smaller models later, 512 s after the message, Bryan was told "I lost the reply lane for a moment." The quotes around a
-whole reply are taken off only when they wrap all of it.
+smaller models later, 512 s after the message, Bryan was told "I lost the reply lane for a moment." Quotes are taken off
+only when they wrap a whole reply that came under a speaker's label, as a line of a transcript does. Quotes with no label
+are the reply's: on 27 December 2026, 31 of 541 published replies had been asked for in quotes and lost them here.
 """
 from __future__ import annotations
 
@@ -35,7 +36,8 @@ HER_ENDING = (
 ])
 def test_only_quotes_around_the_whole_reply_come_off(written, kept):
     assert without_wrapping_quotes(written) == kept
-    assert strip_role_artifacts(written) == kept
+    assert strip_role_artifacts("Aura: " + written) == kept
+    assert strip_role_artifacts(written) == written.strip()
 
 
 def test_her_answer_keeps_its_closing_quote_and_is_not_read_as_cut_off():

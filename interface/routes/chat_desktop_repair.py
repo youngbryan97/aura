@@ -686,7 +686,7 @@ def _apply_aura_voice_shaping(text: str, user_message: str = "") -> str:
     try:
         from core.synthesis import cure_personality_leak, stabilize_user_facing_response
 
-        shaped = cure_personality_leak(shaped)
+        shaped = cure_personality_leak(shaped, user_message)
         shaped = stabilize_user_facing_response(shaped, user_message)
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat", exc)

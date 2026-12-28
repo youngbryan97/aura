@@ -61,22 +61,14 @@ def __getattr__(name: str) -> Any:
 _LEADING_ROLE_PREFIX_RE = re.compile(
     r"^\s*(?:"
     r"<\|im_start\|>\s*(?:assistant|aura|user|human|system)\b\s*[:：]?\s*"
-    r"|(?:assistant|aura|user|human|system)\s*[:：]\s*"
+    r"|(?P<role>assistant|aura|user|human)\s*[:：]\s*"
     r")",
     re.IGNORECASE,
 )
 _INLINE_ROLE_BOUNDARY_PATTERNS = (
     re.compile(r"(?is)<\|im_start\|>\s*(?:user|human|assistant|system|aura)\b.*$"),
     re.compile(r"(?is)<\|im_end\|>.*$"),
-    re.compile(r"(?is)(?<=[.!?])\s*(?:User|Human|Assistant|System|Aura)\s*[:：]\s*.*$"),
-    re.compile(r"(?s)(?<=\S)\s+(?:User|Human|Assistant|System)\s*[:：]\s*.*$"),
-    re.compile(
-        r"(?s)(?<=\S)\s+(?:User|Human)\s+"
-        r"(?=(?i:(?:what|who|when|where|why|how|can|could|would|if|i\b|you\b|"
-        r"yes\b|no\b|tell\b|translate\b|name\b|write\b|hello\b|hi\b|[\"'0-9]))).*$"
-    ),
 )
-_DANGLING_ROLE_TOKEN_RE = re.compile(r"(?i)(?:\s|\b)(?:user|human|assistant|aura)\s*$")
 
 _SAFE_BINOPS = {
     ast.Add: operator.add,
@@ -88,8 +80,9 @@ _SAFE_BINOPS = {
     ast.Pow: operator.pow,
 }
 _SAFE_UNARYOPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
-def strip_role_artifacts(text: str) -> str:
-    """Remove leaked chat-role labels and one-turn continuation artifacts."""
+def strip_role_artifacts(text: str, said: str = "") -> str:
+    """Remove leaked chat-role labels and one-turn continuation artifacts. ``said`` is what the person asked: a speaker
+    they named is theirs (core/utils/whose_turn_a_label_opens.py)."""
     if not text:
         return text
 
@@ -99,29 +92,33 @@ def strip_role_artifacts(text: str) -> str:
 
     # Leading role labels are often useful answers wearing the wrong hat:
     # "User: 180" should become "180", not an empty response.
+    from core.runtime.what_this_turn_asks import words_of_this_turn
+    from core.utils.whose_turn_a_label_opens import (
+        roles_spoken_of,
+        where_another_turn_begins,
+        without_a_label_left_at_the_end,
+    )
+
+    spoken_of = roles_spoken_of(said or words_of_this_turn())
+    as_written = cleaned
     for _ in range(3):
-        new_cleaned = _LEADING_ROLE_PREFIX_RE.sub("", cleaned).lstrip()
-        if new_cleaned == cleaned:
+        leading = _LEADING_ROLE_PREFIX_RE.match(cleaned)
+        if leading is None or (leading["role"] or "").casefold() in spoken_of:
             break
-        cleaned = new_cleaned
+        cleaned = cleaned[leading.end():].lstrip()
+    labelled = cleaned != as_written
 
     # Inline role labels mean the model started simulating the next turn.
     for pattern in _INLINE_ROLE_BOUNDARY_PATTERNS:
         cleaned = pattern.sub("", cleaned).strip()
 
-    cleaned = _DANGLING_ROLE_TOKEN_RE.sub("", cleaned).strip()
-    # Tidying the space a removed role label left behind is right about prose
-    # and wrong inside a fence: it turned this repository's own
-    # ``# NO .strip()`` into ``# NO.strip()`` in an excerpt Aura had correctly
-    # read from disk. Measured live 2026-08-03.
-    from core.conversation.response_reliability import apply_outside_fenced_code
-
-    cleaned = apply_outside_fenced_code(
-        cleaned, lambda body: re.sub(r"\s+([,.!?;:])", r"\1", body)
-    )
+    cleaned = cleaned[:where_another_turn_begins(cleaned, spoken_of)].strip()
+    cleaned = without_a_label_left_at_the_end(cleaned, spoken_of).strip()
+    # Quotes come round a whole reply when it is written out as a line of a transcript, "Aura: "Hello."", and go with the
+    # label. Without one they are the reply's: of 541 published replies 31 had been asked for in quotes, and lost them.
     from core.utils.text_after_removal import without_wrapping_quotes
 
-    return without_wrapping_quotes(cleaned)
+    return without_wrapping_quotes(cleaned) if labelled else cleaned
 
 
 #: A chat-role label that leaked into the reply: at the start of the text or a
@@ -442,9 +439,10 @@ def _conversation_response_floor(user_message: str) -> str:
 
 def stabilize_user_facing_response(text: str, user_message: str = "") -> str:
     """Shared final cleanup for user-visible conversational text."""
-    cleaned = normalize_user_facing_format(strip_role_artifacts(text))
+    cleaned = normalize_user_facing_format(strip_role_artifacts(text, user_message))
     if user_message:
-        cleaned = normalize_user_facing_format(strip_role_artifacts(repair_instruction_shape(user_message, cleaned)))
+        shaped = repair_instruction_shape(user_message, cleaned)
+        cleaned = normalize_user_facing_format(strip_role_artifacts(shaped, user_message))
     # If the response contains code blocks, JSON/brackets, or multiple newlines,
     # we preserve the formatting (newlines/indentation) instead of folding whitespace.
     if "```" in cleaned or "{" in cleaned or "[" in cleaned or "\n" in cleaned:
@@ -687,12 +685,13 @@ def _is_meta_hallmark_line(
     return len(value.split()) <= _META_VALUE_MAX_WORDS
 
 
-def strip_meta_commentary(text: str) -> str:
-    """Remove meta-commentary, tech leaks, and narration from response text."""
+def strip_meta_commentary(text: str, said: str = "") -> str:
+    """Remove meta-commentary, tech leaks, and narration from response text. ``said`` is what the person asked."""
+    from core.utils.labels_of_her_instructions import is_one_of_hers
+
     if not text:
         return text
-    text = strip_role_artifacts(text)
-        
+    text = strip_role_artifacts(text, said)
     lines = text.split('\n')
     cleaned_lines = []
     
@@ -745,10 +744,12 @@ def strip_meta_commentary(text: str) -> str:
         # "GOAL: ship by Friday" in a plan the user asked for. A telemetry line
         # is a SHORT key-and-value with no sentence in it; that is the property
         # being matched, rather than the first token alone.
-        if _is_meta_bracket_line(stripped):
+        if _is_meta_bracket_line(stripped) and is_one_of_hers(stripped, said):
             continue
 
-        if _is_meta_hallmark_line(stripped, up_stripped, hallmarks):
+        if _is_meta_hallmark_line(stripped, up_stripped, hallmarks) and (
+            not stripped.endswith(":") or is_one_of_hers(stripped, said)  # a bare heading may be the reply's own
+        ):
             continue
 
         # If we were in a block, we only exit on a blank line or a new non-internal header
@@ -763,15 +764,15 @@ def strip_meta_commentary(text: str) -> str:
 
         cleaned_lines.append(line)
         
-    result = strip_role_artifacts('\n'.join(cleaned_lines))
+    result = strip_role_artifacts('\n'.join(cleaned_lines), said)
     
     # 3. Apply precise inline META_PATTERNS
     for pattern in META_PATTERNS:
         result = _remove_whole_sentences(result, pattern)
 
     result = re.sub(r"\[Persona Instruction (?:Start|End)\]", "", result)
-    return strip_role_artifacts(result).strip()
+    return strip_role_artifacts(result, said).strip()
 
-def cure_personality_leak(text: str) -> str:
+def cure_personality_leak(text: str, said: str = "") -> str:
     """Remove response scaffold while preserving the wording of the reply."""
-    return strip_meta_commentary(text)
+    return strip_meta_commentary(text, said)

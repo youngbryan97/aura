@@ -108,6 +108,7 @@ from core.utils.deadlines import (  # noqa: F401  (read at call time by the lift
     Deadline,
     get_deadline,
 )
+from core.utils.labels_of_her_instructions import note_the_labels_in
 from core.utils.memory_monitor import (
     get_memory_pressure_snapshot,  # noqa: F401  (read at call time by the lifted module)
     process_memory_bytes,
@@ -4787,6 +4788,7 @@ def _build_the_generation_request(
     ).strip().lower()
     if not re.fullmatch(r"[0-9a-f]{32}", conversation_resume_handle):
         conversation_resume_handle = ""
+    note_the_labels_in(kwargs.get("messages"), prompt)
     req = {
         "id": req_id,
         "seq": self._job_seq_counter,
@@ -10212,8 +10214,6 @@ class MLXLocalClient(_RecordsWhatTheWorkerDid, _WaitsForTheResult, _KeepsTheWork
         default_stops = [
             "<|im_end|>",
             "<|im_start|>",
-            "\nuser:",
-            "\nassistant:",
             "\nUser:",
             "\nAssistant:",
         ]

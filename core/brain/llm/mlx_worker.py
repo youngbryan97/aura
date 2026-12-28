@@ -45,8 +45,9 @@ from core.runtime.flags import FlagKind as _FlagKind
 from core.runtime.flags import declare as _declare_flag
 from core.runtime.state_ownership import shared_asset_root, state_root
 from core.runtime.wall_clock import monotonic_time, wall_time
-from core.runtime.what_this_turn_asks import begin_request_reading
+from core.runtime.what_this_turn_asks import begin_request_reading, words_of_this_turn
 from core.runtime.what_this_turn_asks import take as take_what_is_asked
+from core.utils.whose_turn_a_label_opens import roles_spoken_of
 from core.utils.words_not_markup import as_words
 
 from .mlx_worker_loop_steps import (  # noqa: F401  (re-exported: they were defined here)
@@ -1182,12 +1183,7 @@ _BASE_STOP_SEQUENCES = (
     "<|im_start|>assistant",
     "\nUser:",
     "\nHuman:",
-    "\nSystem:",
     "\nAssistant:",
-    "\nuser:",
-    "\nhuman:",
-    "\nsystem:",
-    "\nassistant:",
 )
 _ROLE_LABEL_STOPS = {
     "User:",
@@ -1232,7 +1228,9 @@ def _merge_stop_sequences(job_stops: Any = None) -> list[str]:
             stop = "\n" + stop
         if stop not in merged:
             merged.append(stop)
-    return merged
+    # A speaker the person's own words name is part of what they asked for.
+    named = {f"\n{role}:" for role in roles_spoken_of(words_of_this_turn())}
+    return [stop for stop in merged if stop.casefold() not in named] if named else merged
 
 
 def _message_content_to_text(content: Any) -> str:

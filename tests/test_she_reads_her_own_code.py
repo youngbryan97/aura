@@ -492,13 +492,13 @@ class TestTheWholeDeliveryChainPreservesCode:
     def test_the_parking_helper_is_shared_not_copied(self):
         """A second copy is how one caller keeps protecting code and another
         quietly stops."""
-        import inspect
-
         from core import synthesis
         from core.conversation import response_reliability
 
         assert hasattr(response_reliability, "apply_outside_fenced_code")
-        assert "apply_outside_fenced_code" in inspect.getsource(synthesis.strip_role_artifacts)
+        # What takes a leaked speaker off a reply leaves an excerpt as it was read from disk.
+        excerpt = "Here it is.\n\n```python\nx = 1  # NO .strip()\nUser: str\n```"
+        assert synthesis.strip_role_artifacts(excerpt) == excerpt
 
     def test_text_without_a_fence_is_unaffected(self):
         from core.conversation.response_reliability import apply_outside_fenced_code

@@ -2808,8 +2808,7 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
                         mumbling = f"*...{snippet.lower()}...*\n\n"
 
         text = re.sub(r"<thought>.*?</thought>", "", text, flags=re.DOTALL)
-        text = re.sub(r"^Aura:\s*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"^Assistant:\s*", "", text, flags=re.IGNORECASE)
+        asked = str(getattr(getattr(state, "cognition", None), "current_objective", "") or "")
 
         # COGNITIVE WIRING: Affect-Gated Prompt Hunting
         # Instead of using a 'fake band-aid' system prompt to forbid questions,
@@ -2820,14 +2819,10 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             if curiosity < 0.70:
                 # She is not curious enough to warrant a reflexive follow-up question.
                 # Strip the trailing question (e.g. 'What do you think?').
-                asked = getattr(getattr(state, "cognition", None), "current_objective", "") or ""
-                text = without_a_question_of_her_own_at_the_end(text, str(asked)).strip()
+                text = without_a_question_of_her_own_at_the_end(text, asked).strip()
 
         # Apply aggressive centralized scrubbing
-        text = strip_meta_commentary(text)
-        text = stabilize_user_facing_response(
-            text,
-            getattr(getattr(state, "cognition", None), "current_objective", "") or "",
-        )
+        text = strip_meta_commentary(text, asked)
+        text = stabilize_user_facing_response(text, asked)
 
         return (mumbling + text.strip()).strip()

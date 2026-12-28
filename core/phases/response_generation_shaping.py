@@ -29,7 +29,7 @@ class _ShapesTheReply:
         try:
             from core.synthesis import cure_personality_leak, stabilize_user_facing_response
 
-            shaped = cure_personality_leak(shaped)
+            shaped = cure_personality_leak(shaped, user_message)
             shaped = stabilize_user_facing_response(shaped, user_message)
         except _RESPONSE_RECOVERABLE_ERRORS as exc:
             _record_response_degradation(

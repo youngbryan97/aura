@@ -2651,8 +2651,10 @@ def _normalize_prose_format(text: str) -> str:
     # defect as a welded number: "Let's break this down:- Total marbles: …".
     # A hyphen only counts as a marker when it follows a terminator or colon
     # and is followed by a space and the start of a phrase, so arithmetic and
-    # ordinary dashes are untouched.
-    text = re.sub(r"(?<=[.!?:])\s*-\s+(?=[A-Za-z(\[*_\"'])", "\n- ", text)
+    # ordinary dashes are untouched. One that already starts its line is welded
+    # to nothing. Its indent says which item it belongs to, and the empty line
+    # above it was put there: taking both flattened every list inside a list.
+    text = re.sub(r"(?<=[.!?:])[ \t]*-\s+(?=[A-Za-z(\[*_\"'])", "\n- ", text)
     # …and welded after an ordinary word, which is what the local model
     # actually produces: "### Case 1: Both are red- Probability that first
     # marble is red: 3/12- Probability that second…". A hyphen only counts

@@ -48,6 +48,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.runtime.what_this_turn_asks import words_of_this_turn
+from core.utils.whose_turn_a_label_opens import roles_spoken_of, where_another_turn_begins
+
 __all__ = [
     "_BACKEND_SYMBOLIC_SURFACE_MARKERS",
     "_CORRUPT_LANGUAGE_MARKERS",
@@ -96,21 +99,15 @@ def _strip_leading_chatml_prefix(text: str) -> str:
 _ROLE_CONTINUATION_RE = re.compile(
     r"(?is)(?:<\|im_end\|>\s*)?<\|im_start\|>\s*"
     r"(?:user|human|system|assistant|aura)\b.*$"
-    r"|(?:^|\n|(?<=[.!?]))\s*(?:User|Human|System|Assistant|Aura)\s*[:：].*$"
 )
 _LEADING_GENERATION_ROLE_RE = re.compile(
-    r"^\s*(?:<\|im_start\|>\s*)?(?:User|Human|Assistant|Aura|System)\s*[:：]\s*",
+    r"^\s*(?:<\|im_start\|>\s*)?(?P<role>User|Human|Assistant|Aura)\s*[:：]\s*",
     re.IGNORECASE,
 )
 _LEADING_ROLE_NO_SEPARATOR_RE = re.compile(
     r"^\s*(?:user|human|assistant|system)(?=(?:i['’]?m\b|i\b|you\b|"
     r"what\b|who\b|when\b|where\b|why\b|how\b|yes\b|no\b|the\b))",
     re.IGNORECASE,
-)
-_USER_CONTINUATION_NO_COLON_RE = re.compile(
-    r"(?is)(?:^|\n)\s*(?:User|Human)\s+"
-    r"(?=(?:what|who|when|where|why|how|can|could|would|if|i\b|you\b|"
-    r"yes\b|no\b|tell\b|translate\b|name\b|write\b|hello\b|hi\b|[\"'0-9])).*$"
 )
 
 
@@ -154,15 +151,16 @@ def _truncate_role_continuation(text: str, *, final: bool = False) -> tuple[str,
     trailing — it is the next line beginning.
     """
     cleaned = _strip_leading_chatml_prefix(str(text or ""))
+    spoken_of = roles_spoken_of(words_of_this_turn())
     for _ in range(2):
-        stripped = _LEADING_GENERATION_ROLE_RE.sub("", cleaned).lstrip()
-        if stripped == cleaned:
+        leading = _LEADING_GENERATION_ROLE_RE.match(cleaned)
+        if leading is None or leading["role"].casefold() in spoken_of:
             break
-        cleaned = stripped
+        cleaned = cleaned[leading.end():].lstrip()
     cleaned = _LEADING_ROLE_NO_SEPARATOR_RE.sub("", cleaned).lstrip()
     original = cleaned
     cleaned = _ROLE_CONTINUATION_RE.sub("", cleaned)
-    cleaned = _USER_CONTINUATION_NO_COLON_RE.sub("", cleaned)
+    cleaned = cleaned[:where_another_turn_begins(cleaned, spoken_of)]
     return (cleaned.strip() if final else cleaned), cleaned != original
 
 

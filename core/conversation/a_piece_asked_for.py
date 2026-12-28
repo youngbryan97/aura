@@ -106,13 +106,13 @@ def said_beside_the_piece(draft: str, request: str, sentences: Iterable[str]) ->
 def without_a_question_of_her_own_at_the_end(text: str, request: str) -> str:
     """The reply without the question she ends on out of habit ("What do you think?").
 
-    A question that belongs to what was asked for stays: the last line of a story, the riddle somebody wanted, an ending the
-    request itself set out. Of 300 replies of 23 and 24 December 2026 the cleanup this is a part of changed five, and one of
+    A question that belongs to what was asked for stays: the last line of a story, the riddle somebody wanted, words the
+    request itself holds, an ending it set out. Of 300 replies of 23 and 24 December 2026 the cleanup this is a part of changed five, and one of
     the five came out right.
     """
     from core.runtime.what_this_turn_asks import the_reply_is_the_work
 
     closing = re.search(r"(?<=[.!?])\s+([A-Z][^.!?]*\?)\s*$", text)
-    if closing is None or the_reply_is_the_work(request) or not said_beside_the_piece(text, request, [closing[1]]):
+    if closing is None or closing[1].casefold() in request.casefold() or the_reply_is_the_work(request) or not said_beside_the_piece(text, request, [closing[1]]):
         return text
     return text[:closing.start()]
