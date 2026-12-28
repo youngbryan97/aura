@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 
-__all__ = ["BLOCK", "ThePiece", "said_beside_the_piece", "the_piece_asked_for"]
+__all__ = ["BLOCK", "ThePiece", "said_beside_the_piece", "the_piece_asked_for", "without_a_question_of_her_own_at_the_end"]
 
 #: A line of marks that ends one part of a page.
 _RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
@@ -101,3 +101,18 @@ def said_beside_the_piece(draft: str, request: str, sentences: Iterable[str]) ->
     said = list(sentences)
     piece = the_piece_asked_for(draft, request) if said else None
     return said if piece is None else [one for one in said if (at := draft.find(one)) < 0 or piece.is_beside(at, one)]
+
+
+def without_a_question_of_her_own_at_the_end(text: str, request: str) -> str:
+    """The reply without the question she ends on out of habit ("What do you think?").
+
+    A question that belongs to what was asked for stays: the last line of a story, the riddle somebody wanted, an ending the
+    request itself set out. Of 300 replies of 23 and 24 December 2026 the cleanup this is a part of changed five, and one of
+    the five came out right.
+    """
+    from core.runtime.what_this_turn_asks import the_reply_is_the_work
+
+    closing = re.search(r"(?<=[.!?])\s+([A-Z][^.!?]*\?)\s*$", text)
+    if closing is None or the_reply_is_the_work(request) or not said_beside_the_piece(text, request, [closing[1]]):
+        return text
+    return text[:closing.start()]

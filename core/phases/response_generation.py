@@ -24,6 +24,7 @@ from core.brain.request_contract import (
     project_user_surface_resume_capability,  # noqa: F401  (read at call time by the lifted module)
 )
 from core.container import ServiceContainer
+from core.conversation.a_piece_asked_for import without_a_question_of_her_own_at_the_end
 from core.conversation.response_reliability import (
     assess_user_facing_reply,
     repair_generic_assistant_language,
@@ -2819,9 +2820,8 @@ class ResponseGenerationPhase(_RunsTheGenerationSteps, _RunsTheRequiredSearch, B
             if curiosity < 0.70:
                 # She is not curious enough to warrant a reflexive follow-up question.
                 # Strip the trailing question (e.g. 'What do you think?').
-                # This matches the last sentence if it ends in a question mark.
-                text = re.sub(r"(?<=[.!?])\s+[A-Z][^.!?]*\?\s*$", "", text)
-                text = text.strip()
+                asked = getattr(getattr(state, "cognition", None), "current_objective", "") or ""
+                text = without_a_question_of_her_own_at_the_end(text, str(asked)).strip()
 
         # Apply aggressive centralized scrubbing
         text = strip_meta_commentary(text)

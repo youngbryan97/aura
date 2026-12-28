@@ -12,7 +12,10 @@ from datetime import datetime
 import pytest
 
 from core.conversation import request_coverage
-from core.conversation.a_piece_asked_for import said_beside_the_piece
+from core.conversation.a_piece_asked_for import (
+    said_beside_the_piece,
+    without_a_question_of_her_own_at_the_end,
+)
 from core.conversation.asks_about_the_world_now import asks_about_the_world_now
 from core.conversation.grounded_claim_guard import verify_grounded_claims
 from core.conversation.response_reliability import _has_truncated_tail, complete_truncated_tail
@@ -287,3 +290,36 @@ async def test_what_the_writer_of_a_letter_lacks_is_no_claim_of_hers(monkeypatch
     reply = await chat._reanswer_when_the_runtime_contradicts_her(
         letter, user_message=asked, turn_trace={"live_mind_surface_control_receipt": {}})
     assert (reply == letter) is kept
+
+
+@pytest.mark.parametrize("asked, effect, reply, stays", [
+    ("How do tides work?", None, "The Moon pulls on the water. What do you think?", False),
+    ("Write a story about a lost dog.", None, "A dog sat by the road.\n\nThe rain came down. Who would come for him?", True),
+    ("Give me a riddle about bread.", "written", "I rise and never wake. What am I?", True),
+    ("Look up how bread rises.", "known", "Yeast makes gas. What do you think?", False),
+])
+def test_a_question_that_belongs_to_what_was_asked_for_stays_at_the_end(
+    read_as, monkeypatch, asked: str, effect: str | None, reply: str, stays: bool,
+) -> None:
+    from types import SimpleNamespace
+
+    from core.phases.response_generation import ResponseGenerationPhase
+
+    if effect:
+        read_as(asked, effect)
+    calm = SimpleNamespace(affect=SimpleNamespace(curiosity=0.2), cognition=SimpleNamespace(current_objective=asked))
+    cleaned = ResponseGenerationPhase._clean_response(object.__new__(ResponseGenerationPhase), reply, calm)
+    assert cleaned.endswith("?") is stays
+
+
+def test_an_ending_the_request_sets_out_is_kept() -> None:
+    from core.runtime import what_this_turn_asks as turn
+
+    asked = "Tell me how tides work. The reply must end with a question."
+    turn.clear()
+    try:
+        turn.hold_what_is_due(asked)
+        reply = "The Moon pulls on the water. Does that help?"
+        assert without_a_question_of_her_own_at_the_end(reply, asked) == reply
+    finally:
+        turn.clear()
