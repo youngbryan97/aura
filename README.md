@@ -38,7 +38,7 @@ building, work that can resume after a restart, and what Aura learned from play.
 
 [Semantic binder](docs/SEMANTIC_BINDER.md) · [Universal Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](docs/STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](docs/F_LEDGER_STATUS.md)
 
-**Papers:** [The Universal Floor That Math, Code, and Language Stand On](https://zenodo.org/records/25708440) (December 2026) · [A preregistered test of computational subjecthood in a running AI system](https://zenodo.org/records/24075466) (November 2026)
+**Papers:** [Make the System the Calculator](https://zenodo.org/records/25714286) (December 2026) · [The Universal Floor That Math, Code, and Language Stand On](https://zenodo.org/records/25708440) (December 2026) · [A preregistered test of computational subjecthood in a running AI system](https://zenodo.org/records/24075466) (November 2026)
 
 [What the learning tests found](#knowledge-procedures-and-learning-in-use) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8) · [Outside reviews](#outside-reviews)
 
