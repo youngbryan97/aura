@@ -988,5 +988,455 @@
     "blank": 2
    }
   }
+ },
+ "the fourth 410, version d53541e0a": {
+  "kinds": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right, worked out and left to be worded": 3,
+    "right": 3
+   },
+   "bbeh/object_counting": {
+    "open": 1,
+    "right": 5
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 5,
+    "WRONG, worked out and left to be worded": 1
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbeh/word_sorting": {
+    "WRONG": 1,
+    "right": 5
+   },
+   "bbeh/zebra_puzzles": {
+    "right, worked out and left to be worded": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "open": 2,
+    "right": 3
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/snarks": {
+    "WRONG": 1,
+    "open": 4
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 9,
+    "right": 5
+   },
+   "math/intermediate_algebra": {
+    "open": 11,
+    "right": 3
+   },
+   "math/number_theory": {
+    "open": 9,
+    "right": 5
+   },
+   "math/prealgebra": {
+    "open": 10,
+    "right": 4
+   },
+   "plan/calendar_scheduling": {
+    "right": 5
+   },
+   "plan/meeting_planning": {
+    "right": 5
+   },
+   "plan/trip_planning": {
+    "right": 5
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  },
+  "note": "kinds with nothing answered are left out; the 12 block puzzles were graded by plans.py, and all 12 are right"
+ },
+ "the fourth 410, version 3d3f0d15a5": {
+  "kinds": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right": 6
+   },
+   "bbeh/object_counting": {
+    "right": 6
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 6
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right": 6
+   },
+   "bbeh/word_sorting": {
+    "WRONG": 1,
+    "right": 5
+   },
+   "bbeh/zebra_puzzles": {
+    "right": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "open": 2,
+    "right": 3
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/snarks": {
+    "WRONG": 1,
+    "open": 4
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 9,
+    "right": 5
+   },
+   "math/intermediate_algebra": {
+    "open": 12,
+    "right": 2
+   },
+   "math/number_theory": {
+    "open": 9,
+    "right": 5
+   },
+   "math/prealgebra": {
+    "open": 10,
+    "right": 4
+   },
+   "plan/calendar_scheduling": {
+    "right": 5
+   },
+   "plan/meeting_planning": {
+    "WRONG, worked out and left to be worded": 5
+   },
+   "plan/trip_planning": {
+    "right": 5
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  },
+  "note": "kinds with nothing answered are left out; the 12 block puzzles were graded by plans.py, and all 12 are right"
+ },
+ "the fourth 410, version d1544e61fb": {
+  "kinds": {
+   "bbeh/boolean_expressions": {
+    "right": 6
+   },
+   "bbeh/buggy_tables": {
+    "right": 6
+   },
+   "bbeh/dyck_languages": {
+    "right": 6
+   },
+   "bbeh/geometric_shapes": {
+    "right": 6
+   },
+   "bbeh/hyperbaton": {
+    "right": 6
+   },
+   "bbeh/multistep_arithmetic": {
+    "right": 6
+   },
+   "bbeh/object_counting": {
+    "right": 6
+   },
+   "bbeh/object_properties": {
+    "right": 6
+   },
+   "bbeh/shuffled_objects": {
+    "right": 6
+   },
+   "bbeh/spatial_reasoning": {
+    "right": 6
+   },
+   "bbeh/temporal_sequence": {
+    "right": 6
+   },
+   "bbeh/time_arithmetic": {
+    "right": 6
+   },
+   "bbeh/web_of_lies": {
+    "right": 6
+   },
+   "bbeh/word_sorting": {
+    "WRONG": 1,
+    "right": 5
+   },
+   "bbeh/zebra_puzzles": {
+    "right": 6
+   },
+   "bbh/boolean_expressions": {
+    "right": 5
+   },
+   "bbh/date_understanding": {
+    "right": 4,
+    "open": 1
+   },
+   "bbh/dyck_languages": {
+    "right": 5
+   },
+   "bbh/formal_fallacies": {
+    "right": 5
+   },
+   "bbh/geometric_shapes": {
+    "right": 4,
+    "WRONG": 1
+   },
+   "bbh/hyperbaton": {
+    "right": 5
+   },
+   "bbh/logical_deduction_five_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_seven_objects": {
+    "right": 5
+   },
+   "bbh/logical_deduction_three_objects": {
+    "right": 5
+   },
+   "bbh/multistep_arithmetic_two": {
+    "right": 5
+   },
+   "bbh/navigate": {
+    "right": 5
+   },
+   "bbh/object_counting": {
+    "open": 2,
+    "right": 3
+   },
+   "bbh/penguins_in_a_table": {
+    "right": 5
+   },
+   "bbh/reasoning_about_colored_objects": {
+    "right": 5
+   },
+   "bbh/snarks": {
+    "WRONG": 1,
+    "open": 4
+   },
+   "bbh/temporal_sequences": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_five_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_seven_objects": {
+    "right": 5
+   },
+   "bbh/tracking_shuffled_objects_three_objects": {
+    "right": 5
+   },
+   "bbh/web_of_lies": {
+    "right": 5
+   },
+   "bbh/word_sorting": {
+    "right": 5
+   },
+   "math/algebra": {
+    "open": 9,
+    "right": 5
+   },
+   "math/intermediate_algebra": {
+    "open": 11,
+    "right": 3
+   },
+   "math/number_theory": {
+    "open": 9,
+    "right": 5
+   },
+   "math/prealgebra": {
+    "open": 10,
+    "right": 4
+   },
+   "plan/calendar_scheduling": {
+    "right": 5
+   },
+   "plan/meeting_planning": {
+    "right": 5
+   },
+   "plan/trip_planning": {
+    "right": 5
+   },
+   "planbench/blocksworld": {
+    "answered, graded later": 6
+   },
+   "planbench/mystery_blocksworld": {
+    "answered, graded later": 6
+   }
+  },
+  "note": "kinds with nothing answered are left out; the 12 block puzzles were graded by plans.py, and all 12 are right"
  }
 }

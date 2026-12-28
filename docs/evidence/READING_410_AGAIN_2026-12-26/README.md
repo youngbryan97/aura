@@ -29,6 +29,30 @@ Written at 19:17 on 27 December 2026, before the set is opened. The readers have
 - Until 13:47 its questions were among those open for practice, and the practice of this evening went over whole collections. How many of the 410 anyone who builds may have read is counted from the records and given beside the score, and so is the score without them.
 - If newer code comes tonight, the set may be given to it too, and every version's score is given. Nobody builds from it.
 
+### What came of it
+
+Opened at 19:18. Four versions have been given the set, all with no language model.
+
+| | morning, `d53541e0a` | `3d3f0d15a5` | `104aaa4002` | `d1544e61fb` |
+| --- | --- | --- | --- | --- |
+| BIG-Bench Hard (135) | 96 | 96 | 96 | 96 |
+| BIG-Bench Extra Hard (138) | 87 | 89 | 89 | 89 |
+| MATH (98) | 17 | 16 | 17 | 17 |
+| Natural Plan (15) | 15 | 10 | 15 | 15 |
+| MuSR (12) | 0 | 0 | 0 | 0 |
+| PlanBench (12) | 12 | 12 | 12 | 12 |
+| **right, of 410** | **227** | **223** | **229** | **229** |
+| wrong | 4 | 3 | 3 | 3 |
+| left open | 179 | 184 | 178 | 178 |
+
+- `3d3f0d15a5` worked out five meeting plans and left them to the language model to put in words. All five were right. They are counted as left open here. A change made that evening had caused it, and `018430d6c2` fixed it.
+- `104aaa4002` narrows four checks that had cost right answers on open practice problems. `d1544e61fb` corrects four kinds of wrong answer, also found on practice problems.
+- Of the 410, 375 have a stretch of text of their own to search for. Thirty-four of those turn up in the records of the two agents that build the readers: 34 in Claude's, none in Codex's. Without the 34, the morning's version has 207 of 376 and `d1544e61fb` has 209 of 376.
+- The first three sets at `d1544e61fb`: 225, 223 and 229 right. In the morning they were 225, 219 and 227.
+- Only counts by kind were looked at. No question of the set and no wrong answer was read.
+
+**Why a day of work moved it by two.** 1,200 other problems from the training half of MATH were put to `d1544e61fb` as plain questions. The reader of mathematics could not account for every word of 927 of them. It read 55 more, and nothing worked those out. The other 218 were answered, 202 of them right by the MATH-500 grader. The morning's version has 191 right on the same problems. Most of the day's work was on solving and checking, which begins only once a problem has been read. With a closing sentence that says how the answer is to be given, the morning's version answered 6 of the 1,200, and `d1544e61fb` answers 146, with 138 right. No question of the 410 ends that way.
+
 ## Everyday questions in fresh wording
 
 Benchmarks fill in patterns, so four batches of everyday questions were written, each before any of it was tried, and each asked once. What a batch showed was mended before the next one was written. The last was written after the readers were finished.
@@ -42,4 +66,4 @@ Benchmarks fill in patterns, so four batches of everyday questions were written,
 
 The questions are in `everyday/`, and `ask.py` there asks them. `counts.json` has batch 3 as the key has it, 26 right and 3 wrong: one answer was in minutes where the key had hours. The one wrong answer of batch 4 names the two months where their number was asked for. The questions were written by Claude, which also wrote the readers, so another writer's may come out differently.
 
-`draw.py` makes the draws, `again.py` asks, `count.py` counts, `plans.py` grades the planning puzzles, `which_reader.py` asks each reader by itself, and `first_count.py` is the script of 21 December. `counts.json` has the counts by kind. The 410 questions belong to the authors of the collections and are not here.
+`draw.py` makes the first two draws, `draw_four.py` makes all four, and `by_collection.py` counts one by collection, with and without the questions that may have been read. `again.py` asks, `count.py` counts, `plans.py` grades the planning puzzles, `which_reader.py` asks each reader by itself, and `first_count.py` is the script of 21 December. `counts.json` has the counts by kind. The 410 questions belong to the authors of the collections and are not here.
