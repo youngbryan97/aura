@@ -9,7 +9,6 @@ from typing import Any
 from core.runtime.errors import FallbackClassification, record_degradation
 from core.soma.effort import note_effort
 from core.utils.queues import decode_stringified_priority_message, role_for_origin
-from core.utils.task_tracker import get_task_tracker
 
 from ..state.aura_state import AuraState
 from . import BasePhase
@@ -1389,8 +1388,13 @@ class MemoryRetrievalPhase(BasePhase):
             score = max(0.0, min(1.0, _safe_float(getattr(hit, "score", 0.0))))
             memory_candidates.append((score, f"[{getattr(hit, 'store_type', 'memory')}] {content}"))
 
-        # The nudge is pushed after the cut, below, from what came back.
-        def _push_affect_of_recalled(recalled_texts: list[str]) -> tuple[float, int]:
+        # The nudge is given after the cut, below, from what came back, and the
+        # phase waits for it: what a memory brings is felt in the step that
+        # recalled it. Handed to a task of its own it reached her whenever its
+        # appraisal's thread got a turn, in this step or in the next. Replays
+        # of one saved moment parted there, about one in thirty on a busy Mac
+        # (28 December 2026).
+        async def _push_affect_of_recalled(recalled_texts: list[str]) -> tuple[float, int]:
             total_valence_hit = 0.0
             total_arousal_hit = 0.0
             memory_hits = 0
@@ -1426,17 +1430,12 @@ class MemoryRetrievalPhase(BasePhase):
                             de=0.0,
                             source="memory_retrieval",
                         )
-                        get_task_tracker().create_task(
-                            modification,
-                            name="memory_retrieval.affective_hit",
-                        )
+                        if inspect.isawaitable(modification):
+                            await modification
                 except _MEMORY_RECOVERABLE_ERRORS as exc:
-                    close = getattr(locals().get("modification", None), "close", None)
-                    if callable(close):
-                        close()
                     _record_memory_degradation(
                         exc,
-                        action="kept retrieved memories after affect scheduling failed",
+                        action="kept retrieved memories without the feeling they bring",
                         stage="affective_memory_hit",
                     )
                     logger.debug("Failed to push memory affect: %s", exc)
@@ -1485,7 +1484,7 @@ class MemoryRetrievalPhase(BasePhase):
             # list of strings and had to treat a recollection that answered the
             # question exactly the same as one that scraped in last.
             scores = [round(float(score), 4) for score, _ in kept]
-            recalled_valence_total, recalled_with_feeling = _push_affect_of_recalled(memories)
+            recalled_valence_total, recalled_with_feeling = await _push_affect_of_recalled(memories)
 
         if not memories:
             return state

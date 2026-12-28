@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -391,34 +392,7 @@ async def test_memory_retrieval_treats_source_timeout_as_optional_context_miss()
     tracker.reset()
 
 
-@pytest.mark.asyncio
-async def test_memory_retrieval_keeps_memories_when_affect_scheduling_fails(monkeypatch):
-    tracker = get_degradation_tracker()
-    tracker.reset()
-
-    class AffectEngine:
-        def __init__(self):
-            self.calls = 0
-
-        def modify(self, **_kwargs):
-            self.calls += 1
-
-            async def apply_shift():
-                return None
-
-            return apply_shift()
-
-    class TaskTrackerUnavailable:
-        def __init__(self):
-            self.names = []
-
-        def create_task(self, _coroutine, name=None):
-            self.names.append(name)
-            raise RuntimeError("task tracker unavailable")
-
-    affect_engine = AffectEngine()
-    task_tracker = TaskTrackerUnavailable()
-    monkeypatch.setattr(memory_module, "get_task_tracker", lambda: task_tracker)
+def _recalling_one_warm_memory(monkeypatch, affect_engine):
     monkeypatch.setattr(
         "core.container.ServiceContainer.get",
         staticmethod(
@@ -438,23 +412,58 @@ async def test_memory_retrieval_keeps_memories_when_affect_scheduling_fails(monk
     container = SimpleNamespace(
         get=lambda name, default=None: memory_facade if name == "memory_facade" else default
     )
-    phase = MemoryRetrievalPhase(container)
     state = AuraState.default()
     state.affect.valence = 0.7
     state.cognition.working_memory.append(
         {"role": "user", "content": "Recall the emotional memory safely."}
     )
+    return MemoryRetrievalPhase(container), state
+
+
+@pytest.mark.asyncio
+async def test_memory_retrieval_keeps_memories_when_the_feeling_cannot_be_given(monkeypatch):
+    tracker = get_degradation_tracker()
+    tracker.reset()
+
+    class AffectEngine:
+        calls = 0
+
+        async def modify(self, **_kwargs):
+            self.calls += 1
+            raise RuntimeError("affect engine unavailable")
+
+    affect_engine = AffectEngine()
+    phase, state = _recalling_one_warm_memory(monkeypatch, affect_engine)
 
     new_state = await phase.execute(state)
 
     assert affect_engine.calls == 1
-    assert task_tracker.names == ["memory_retrieval.affective_hit"]
     assert any("warm memory" in item for item in new_state.cognition.long_term_memory)
     assert any(
-        "affect scheduling failed" in record.action
+        "without the feeling they bring" in record.action
         for record in tracker.recent(subsystem="memory_retrieval")
     )
     tracker.reset()
+
+
+@pytest.mark.asyncio
+async def test_what_a_memory_brings_is_felt_before_the_phase_that_recalled_it_ends(monkeypatch):
+    """The appraisal runs in a thread, and the phase used to leave without it: the feeling then reached
+    her in this step or the next, as the machine had time. Two replays of one saved moment differed by it."""
+
+    class AffectEngine:
+        landed = False
+
+        async def modify(self, **_kwargs):
+            await asyncio.to_thread(time.sleep, 0.05)
+            self.landed = True
+
+    affect_engine = AffectEngine()
+    phase, state = _recalling_one_warm_memory(monkeypatch, affect_engine)
+
+    await phase.execute(state)
+
+    assert affect_engine.landed
 
 
 @pytest.mark.asyncio
