@@ -7,7 +7,7 @@ import re
 from datetime import datetime
 from fractions import Fraction
 from hashlib import sha256
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote, urlsplit
 
 from core.conversation.inquiry_delivery import OBSERVED, PARTIAL, inquiry_excerpt
@@ -19,6 +19,9 @@ from core.conversation.turn_evidence_custody import (
 from core.runtime.chat_delivery_journal import canonical_request_hash
 from core.runtime.turn_outcome import current_turn
 from core.security.structural_redaction import CREDENTIAL_PATTERNS, redact_text
+
+if TYPE_CHECKING:
+    from core.language.how_an_answer_is_to_be_given import HowGiven
 
 _RECEIPT_KIND = "supporting_reply_evidence"
 _DISPOSITION_KIND = "supporting_computation_disposition"
@@ -291,11 +294,7 @@ def complete_supported_reply(request: str) -> str:
     """Render a whole response only when checked findings answer every written clause.
 
     A sentence that says only how the answer is to be given asks for nothing more. The answer is given that way, or not from here."""
-    from core.language.how_an_answer_is_to_be_given import (
-        fits_what_is_wanted,
-        how_it_is_to_be_given,
-    )
-    from core.language.an_answer_in_its_place import answer_alone, in_its_place
+    from core.language.how_an_answer_is_to_be_given import how_it_is_to_be_given
     from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
 
     findings = checked_specialist_observations()
@@ -318,8 +317,10 @@ def complete_supported_reply(request: str) -> str:
     says_how = {sha256(request[slice(*way.span)].rstrip(" .!?").encode()).hexdigest() for way in ways}
     prose = ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request))
     partitions = (_literal_reply_parts(request), *(tuple(part.rstrip(" .!?") for part in parts) for parts in prose))
-    ordered = _that_answer_all(findings, digest)
-    for segments in partitions if not ordered else ():
+    # What was worked out together comes first. Where it cannot be given as the request wants it, another part's answer may still be.
+    if (together := _that_answer_all(findings, digest)) and (reply := _put_as_asked(request, together, ways)):
+        return reply
+    for segments in partitions:
         if not segments:
             continue
         identities = [sha256(segment.encode()).hexdigest() for segment in segments]
@@ -329,13 +330,21 @@ def complete_supported_reply(request: str) -> str:
         premises = set().union(*(premises_by_answer[identity] for identity in matched))
         if set(identities) <= matched | premises | says_how:
             ordered = list(dict.fromkeys(next(iter(answered[identity])) for identity in identities if identity in matched))
-            break
-    if not ordered:
-        return ""
-    # An answer that cannot go where the request wants it is no whole reply. Her own words can still take the finding there.
+            return _put_as_asked(request, ordered, ways)
+    return ""
+
+
+def _put_as_asked(request: str, ordered: list[tuple[str, str, str]], ways: tuple[HowGiven, ...]) -> str:
+    """The whole reply made of ``ordered``, each an answer, what it rests on and the answer alone, given the way the request wants it.
+    "" where an answer cannot go where the request wants it: that is no whole reply, and her own words can still take the finding there."""
+    from core.language.an_answer_in_its_place import answer_alone, in_its_place
+    from core.language.how_an_answer_is_to_be_given import fits_what_is_wanted
+
     alone = ", ".join(short or answer for answer, _, short in ordered) if len(ordered) == 1 or all(short for _, _, short in ordered) else ""
     placed = in_its_place(request, alone, short=alone if all(short for _, _, short in ordered) else "")
-    if placed is None or ways and not fits_what_is_wanted(request, answer_alone(request, alone) or alone):
+    # "[thursday]" is a list with one word in it, and not the word.
+    bare = alone if re.fullmatch(r"\[.*\]", alone.strip()) else answer_alone(request, alone) or alone
+    if placed is None or ways and not fits_what_is_wanted(request, bare):
         return ""
     ends = [placed] if placed else []
     begins = [alone] if not placed and any(way.kinds or way.one_of for way in ways) and any(short for _, _, short in ordered) else []

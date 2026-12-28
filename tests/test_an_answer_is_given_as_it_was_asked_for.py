@@ -4,7 +4,10 @@ from __future__ import annotations
 import pytest
 
 from core.cognition.settled_from_the_words import asks_nothing_else, settled_parts
-from core.conversation.supporting_evidence import complete_supported_reply
+from core.conversation.supporting_evidence import (
+    complete_supported_reply,
+    record_supporting_reply_evidence,
+)
 from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
 from core.language.how_an_answer_is_to_be_given import (
     fits_what_is_wanted,
@@ -24,7 +27,8 @@ HOW = 'Reason step by step, and when you provide the final answer, use the prefi
 
 @pytest.mark.parametrize(("said", "kinds"), [
     ("Your answer should be a list of two words, yes or no (for example, yes, no).", ("list",)), ("Answer with just the integer.", ("integer",)),
-    ("Your final answer must be in number form.", ("number",)), ("Express your answer as a common fraction.", ("fraction",)), ("Give only the letter.", ("letter",)), ("Reply with one word.", ("word",)),
+    ("Your final answer must be in number form.", ("number",)), ("Express your answer as a common fraction.", ("fraction",)),
+    ("Give only the letter of the option.", ("letter",)), ("Give only the letter.", ("letter",)), ("Reply with one word.", ("word",)),
     ("Your final answer must be only the object name.", ("name",)), (HOW, ()), ("Please reason step by step, and put your final answer within \\boxed{}.", ())])
 def test_a_sentence_on_how_to_give_the_answer_is_known(said, kinds):
     way, = how_it_is_to_be_given(f"What is six times seven? {said}")
@@ -67,6 +71,15 @@ def test_what_is_hoped_of_two_coins_is_not_hoped_of_the_third(hoped, chance):
     assert [part.answer.rstrip(".") for part in parts] == ([chance] if chance else [])
 
 
+def test_a_list_with_one_word_in_it_is_a_list():
+    request = "On which days of the week could it be? Your answer should be an ordered list (for example, [answer1, answer2])."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="s", turn_id=turn.turn_id):
+        record_supporting_reply_evidence(request, producer="the calendar", source=request.rstrip("."), observed="[monday]", scope="Worked out in order.",
+                                         completes_clause=True, evidence_roots=("a" * 64,))
+        assert complete_supported_reply(request).startswith("[monday]")
+
+
 async def _reply_with_no_model(request):
     turn = TurnOutcome(origin="user_chat")
     with bind_turn(turn), bind_turn_evidence_custody(session_id="s", turn_id=turn.turn_id):
@@ -92,6 +105,28 @@ async def test_an_answer_of_hers_goes_out_as_it_was_asked_for(problem, last):
 async def test_an_exact_result_of_several_signs_goes_in_the_place_left_for_it(asked, boxed):
     reply = await _reply_with_no_model(f"{asked}\n\nPlease reason step by step, and put your final answer within \\boxed{{}}.")
     assert reply.splitlines()[-1] == boxed
+
+
+TRADES = ("Three friends each bring a kite: Ines has the red kite, Omar has the blue kite, and Petra has the green kite. Omar and Petra swap kites. "
+          "At the end, Omar has the\nOptions:\n(A) red kite\n(B) blue kite\n(C) green kite")
+
+
+@pytest.mark.asyncio
+async def test_an_option_told_of_in_a_sentence_is_given_by_its_letter():
+    reply = await _reply_with_no_model(f"{TRADES}\n\nPlease give your final answer using the prefix \"The answer is:\". Give only the letter of the option.")
+    assert reply.splitlines()[-1] == "The answer is: (C)"
+
+
+def test_an_answer_that_cannot_be_put_as_asked_does_not_stop_one_that_can():
+    request = f"{TRADES}\n\nAnswer with the letter only."
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="s", turn_id=turn.turn_id):
+        record_supporting_reply_evidence(request, producer="one part", source=TRADES, observed="Omar ends with the last of the three kites.", scope="Followed in order.",
+                                         completes_clause=True, source_span=(0, len(TRADES)), one_of=1, evidence_roots=("b" * 64,))
+        assert not complete_supported_reply(request)
+        record_supporting_reply_evidence(request, producer="another part", source=request.rstrip("."), observed="(C)", scope="Proven on its kind.",
+                                         completes_clause=True, source_span=(0, len(request) - 1), evidence_roots=("c" * 64,))
+        assert complete_supported_reply(request).startswith("(C)")
 
 
 @pytest.mark.asyncio

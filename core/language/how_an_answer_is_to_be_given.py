@@ -67,6 +67,10 @@ def _is_the_answer(noun: Any) -> bool:
     return noun.pos_ == "NOUN" and names_a_kind_of(noun.lemma_.lower(), "reply")
 
 
+def _is_an_option(noun: Any) -> bool:
+    return noun.pos_ == "NOUN" and names_a_kind_of(noun.lemma_.lower(), "option")
+
+
 def _is_quoted(noun: Any) -> bool:
     """The quoted words, or what they are called with them behind it: "the prefix 'Total:'"."""
     return _stands_for_quoted(noun) or any(map(_stands_for_quoted, noun.children))
@@ -94,7 +98,7 @@ def _kinds_of(noun: Any) -> Iterator[str]:
     for child in noun.children:
         if child.dep_ == "prep" and child.lemma_ == "of":
             for of_what in child.children:
-                if of_what.dep_ == "pobj":
+                if of_what.dep_ == "pobj" and not _is_an_option(of_what):
                     list(_kinds_of(of_what))
         elif child.dep_ == "relcl":
             raise _NotOfTheAnswerError(child.text)
@@ -152,12 +156,18 @@ def _wanted_by(act: Any, follows: bool) -> tuple[list[str], list[str]]:
         return [kind for thing in things for kind in _kinds_of(thing)], words
     if objects:
         named = [thing for thing in objects if not (_is_the_answer(thing) or _is_quoted(thing) or follows and thing.lemma_.lower() in ("it", "they"))]
-        if not _gives(act) or any(not _only(thing, act) or any(child.dep_ in ("prep", "acl", "relcl") for child in thing.children) for thing in named):
+        if not _gives(act) or any(not _only(thing, act) or any(child.dep_ in ("acl", "relcl") or child.dep_ == "prep" and not _of_an_option(child)
+                                                               for child in thing.children) for thing in named):
             raise _NotOfTheAnswerError(act.text)
         return [kind for thing in (*named, *under) for kind in _kinds_of(thing)], []
     if under and an_act_of(act.lemma_.lower(), most=0, answer=0, reply=0):
         return [kind for thing in under for kind in _kinds_of(thing)], []
     raise _NotOfTheAnswerError(act.text)
+
+
+def _of_an_option(word: Any) -> bool:
+    """"Only the letter of the option", "of your answer": it is still the letter that is wanted."""
+    return word.lemma_ == "of" and all(_is_an_option(child) or _is_the_answer(child) for child in word.children if child.dep_ == "pobj")
 
 
 def _gives(act: Any) -> bool:

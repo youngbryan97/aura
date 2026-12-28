@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from core.language.options_offered import option_written_out
+from core.language.options_offered import option_written_out, options_offered
 from core.language.the_place_for_the_answer import place_for_the_answer, the_value, words_before_the_answer
 
 __all__ = ["answer_alone", "in_its_place"]
@@ -20,6 +20,9 @@ def answer_alone(request: str, found: str) -> str:
     said = found.strip().removesuffix(".").strip()
     if (label := re.match(r"\(\w{1,2}\)(?=\s)", said)) is not None:
         return "" if option_written_out(request, said) is None else label[0]
+    if len(named := set(re.findall(r"\((\w{1,2})\)", said))) == 1 and (offered := options_offered(request)) is not None and any(
+            option.label in named for option in offered.options):
+        return f"({named.pop()})"  # "Ann has the kite, which is option (B)."
     if (value := the_value(found)) is not None:
         return value
     if (listed := [part.strip() for part in said.split(",")])[1:] and all(part and len(part.split()) < 4 and part in request for part in listed):
