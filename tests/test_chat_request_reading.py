@@ -199,6 +199,18 @@ def test_what_is_to_be_written_is_no_notification(monkeypatch, said, message, ti
                                                                 NOTIFY[2]["title"]: (title, 5.0)}) is None
 
 
+@pytest.mark.parametrize("second, texts", [
+    ("The notice must be entirely in lowercase, and it must end with the words mind the step.", {"notice"}),
+    ("Delete the old notice.", set()),
+])
+def test_a_sentence_that_orders_nothing_is_about_the_text_that_was_ordered(second, texts):
+    """In the running app the first sentence was left alone, and the second was read as a notification by itself (27 December 2026)."""
+    from core.language.a_text_asked_for import the_texts_to_be_written
+
+    said = f"Write a short notice telling visitors that the lift is out of order. {second}"
+    assert the_texts_to_be_written(said, (said.index(second), len(said))) == texts
+
+
 @pytest.mark.parametrize("said, message", [
     ("Write me a notification that lunch is ready.", "lunch is ready"),
     ("Pop up a notice saying lunch is ready.", "lunch is ready"),

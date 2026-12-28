@@ -489,8 +489,9 @@ async def test_followup_needs_a_delivered_link_to_a_recent_observed_article(monk
     from core.conversation.supporting_evidence import supporting_reading_status
     from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
     from core.runtime.turn_outcome import TurnOutcome, bind_turn
-    from interface.routes import chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
+    from interface.routes import chat, chat_capability_inventory, chat_desktop_evidence as route, chat_memory_state
 
+    assert chat  # opened before the conversation is replaced, or the module keeps the stand-in for the tests after this one
     asked = "Any news today?"
     followup = "What did you find?"
     calls = []

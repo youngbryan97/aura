@@ -73,7 +73,8 @@ def _is_writing(verb: Any) -> bool:
 
 
 def the_texts_to_be_written(request: str, at: tuple[int, int] | None = None) -> frozenset[str]:
-    """What the part ``at`` of ``request`` orders written, by name: a notice, a poem. Empty where it orders anything besides writing."""
+    """What the part ``at`` of ``request`` orders written, by name: a notice, a poem. Empty where it orders anything besides writing.
+    A part that orders nothing ("The notice must be in lowercase") says more of what the rest of the request orders."""
     from core.language.english_grammar import parse
     from core.language.what_she_is_asked_to_do import requested_predicates
 
@@ -81,7 +82,8 @@ def the_texts_to_be_written(request: str, at: tuple[int, int] | None = None) -> 
     if document is None:
         return frozenset()
     begins, ends = at or (0, len(request))
-    verbs = [document[index] for index in requested_predicates(document) if begins <= document[index].idx < ends]
+    ordered = [document[index] for index in requested_predicates(document)]
+    verbs = [verb for verb in ordered if begins <= verb.idx < ends] or ordered
     made = [[noun for one in verb.children if one.dep_ in ("dobj", "obj") and one.pos_ in ("NOUN", "PROPN") for noun in (one, *one.conjuncts)]
             for verb in verbs]
     if not made or not all(made) or not all(map(_is_writing, verbs)):
