@@ -287,6 +287,12 @@ async def _reanswer_when_the_runtime_contradicts_her(
         capability_reconciler = _reconcile_capability_claims
         ledger = get_capability_ledger()
         claims = ledger.contradicted_claims(text)
+        if claims:
+            # "I can't wait until tomorrow" in a letter she was asked for is said by whoever signs it.
+            from core.conversation.a_piece_asked_for import said_beside_the_piece
+
+            hers = said_beside_the_piece(text, user_message, [claim.sentence for claim in claims])
+            claims = [claim for claim in claims if claim.sentence in hers]
     except _CHAT_RECOVERABLE_ERRORS as exc:
         record_degradation("chat.capability_ledger", exc)
         if not sensory_contradictions:

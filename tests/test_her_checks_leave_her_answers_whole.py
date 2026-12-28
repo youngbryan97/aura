@@ -233,3 +233,57 @@ def test_words_she_was_given_to_say_are_no_promise(grammars_loaded, request_text
 ])
 def test_a_promise_of_her_own_is_still_one(grammars_loaded, request_text: str, reply: str) -> None:
     assert unbacked_work_claims(reply, user_message=request_text)
+
+
+@pytest.fixture
+def read_as():
+    """The turn as her reader of requests has read it."""
+    from core.runtime import what_this_turn_asks as turn
+
+    def hold(said: str, effect: str) -> str:
+        turn.hold(turn.Asked(said, effect, "act", sure=0.9, asking=0.9))
+        return said
+
+    turn.clear()
+    yield hold
+    turn.clear()
+
+
+@pytest.mark.parametrize("asked", [
+    "A dialogue between two cats, please.",
+    "Come up with a sketch in which two old friends meet at a pier.",
+    "Could you come up with a sketch in which two old friends meet at a pier?",
+])
+def test_a_text_her_grammar_has_no_word_for_is_a_text_where_she_read_it_so(read_as, asked: str) -> None:
+    sketch = "PIP: Hello.\n\nMOSS: You told me last week that you would bring the fish.\n\nPIP: So I did."
+    line = "You told me last week that you would bring the fish."
+    assert said_beside_the_piece(sketch, asked, [line]) == [line]
+    assert said_beside_the_piece(sketch, read_as(asked, "written"), [line]) == []
+
+
+@pytest.mark.parametrize("asked, effect", [
+    ("Come up with a name for my boat. What did I tell you last week?", "written"),
+    ("Look up what a pier is.", "known"),
+])
+def test_what_she_answers_herself_is_hers_whatever_else_was_read(read_as, asked: str, effect: str) -> None:
+    answer = "Try Heron.\n\nYou told me last week that you would bring the fish.\n\nThat is all I have."
+    line = "You told me last week that you would bring the fish."
+    assert said_beside_the_piece(answer, read_as(asked, effect), [line]) == [line]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked, kept", [
+    ("Write a letter from a soldier to his aunt.", True),
+    ("Do you have a camera?", False),
+])
+async def test_what_the_writer_of_a_letter_lacks_is_no_claim_of_hers(monkeypatch, asked: str, kept: bool) -> None:
+    from interface.routes import chat
+
+    ledger = capability_ledger.CapabilityLedger()
+    has_one = capability_ledger.Availability(name="camera", present=True, usable_now=True, summary="I have a camera and it is on.")
+    ledger.register(capability_ledger.LiveCapability("camera", ("camera",), lambda: has_one))
+    monkeypatch.setattr(capability_ledger, "get_capability_ledger", lambda: ledger)
+    letter = "Dear Aunt May,\n\nThe hills here are green. I don't have a camera. You will have to picture them.\n\nYour Tom"
+    reply = await chat._reanswer_when_the_runtime_contradicts_her(
+        letter, user_message=asked, turn_trace={"live_mind_surface_control_receipt": {}})
+    assert (reply == letter) is kept

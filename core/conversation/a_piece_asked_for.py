@@ -73,7 +73,27 @@ def the_piece_asked_for(draft: str, request: str) -> ThePiece | None:
     if _FENCE.search(draft):
         return None
     called = what_she_is_to_write(request) if request.strip() else None
+    if called is None and _was_read_as_asking_for_a_text(request):
+        called = frozenset()
     return None if called is None else ThePiece(draft, called)
+
+
+def _was_read_as_asking_for_a_text(request: str) -> bool:
+    """Whether this turn was read as asking for a text, in words her grammar does not take for writing ("a dialogue between two
+    cats, please"). On 23 and 24 December 2026 lines of six replies were taken out as a past she had made up, and her grammar had
+    seen no writing asked for in any of the six. A question put to her is answered by her, so what it is answered with is hers
+    whatever else was read."""
+    from core.language.what_she_is_asked_to_do import (
+        the_acts_asked_of_her,
+        the_questions_put_to_her,
+    )
+    from core.runtime.what_this_turn_asks import licensed
+
+    if not licensed(request, "written"):
+        return False
+    acts = [act.casefold() for act in the_acts_asked_of_her(request) or ()]
+    # "Could you give me an email that says no?" asks for the email. "What did we agree on?" is a question.
+    return all(any(act in question.casefold() for act in acts) for question in the_questions_put_to_her(request) or ())
 
 
 def said_beside_the_piece(draft: str, request: str, sentences: Iterable[str]) -> list[str]:
