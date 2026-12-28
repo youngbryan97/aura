@@ -6,12 +6,14 @@ is parsed as an ordinary scalar domain. The notation supplies the order.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from core.cognition.number_projections import introduce
-from core.cognition.words_of_numbers import OrderedNumbers, State, Way, _senses
+from core.cognition.words_of_numbers import OrderedNumbers, State, Way, Word, _senses
 from core.reasoning.numbers_that_fit import Things
 from core.utils.english_cardinals import read_spoken_integer
 
@@ -19,8 +21,37 @@ if TYPE_CHECKING:
     from core.cognition.what_a_phrase_comes_to import _Reader
 
 
-@lru_cache(maxsize=256)
+#: What the definitions of the nouns of one question say, where whoever read it sends that along.
+_SENT_ALONG: ContextVar[Mapping[str, int] | None] = ContextVar("sizes_sent_along", default=None)
+
+
+@contextmanager
+def with_the_sizes(sizes: Mapping[str, int]) -> Iterator[None]:
+    """Go by ``sizes`` for the nouns in it. A worker that is handed a question's words has no grammar in hand, and takes 5 seconds to
+    load one."""
+    before = _SENT_ALONG.set(sizes)
+    try:
+        yield
+    finally:
+        _SENT_ALONG.reset(before)
+
+
+def sizes_said_in(sentences: Sequence[Sequence[Word]]) -> dict[str, int]:
+    """How many each noun that may name a written group has, by its definition: 0 where that says no number."""
+    if not any(one.tag == "MATH" and "," in one.tex for words in sentences for one in words):
+        return {}
+    nouns = {one.lemma for words in sentences for one, then in zip(words, words[1:], strict=False) if one.tag.startswith("NN") and then.low == "of"}
+    return {noun: _arity(noun) or 0 for noun in sorted(nouns)}
+
+
 def _arity(noun: str) -> int | None:
+    """How many members the noun for a group says it has."""
+    sent = _SENT_ALONG.get()
+    return sent[noun] or None if sent is not None and noun in sent else _arity_by_definition(noun)
+
+
+@lru_cache(maxsize=256)
+def _arity_by_definition(noun: str) -> int | None:
     """Require agreement of the cardinal modifiers of set senses."""
     from core.language.english_grammar import parse
     from core.language.what_a_word_names import _nouns, is_a

@@ -71,6 +71,8 @@ class MathematicsAsked(BaseModel):
     text: str = Field(min_length=1, max_length=LONGEST)
     sentences: list[list[WordAsRead]] = Field(min_length=1, max_length=64)
     edits: list[SourceEdit] = Field(default_factory=list, max_length=6)
+    #: How many each noun for a group has by its definition, which takes a grammar to read.
+    sizes: dict[str, int] = Field(default_factory=dict, max_length=256)
 
 
 def read_mathematics(text: str) -> dict[str, Any] | None:
@@ -99,9 +101,12 @@ def read_mathematics(text: str) -> dict[str, Any] | None:
         return None
     if result is None:
         return None
+    from core.cognition.coordinate_groups import sizes_said_in
+
     sentences, edits = result
     return {
         "text": text,
+        "sizes": sizes_said_in(sentences),
         "sentences": [[{"text": one.text, "lemma": one.lemma, "tag": one.tag, "tex": one.tex, "begins": one.begins,
                         "can_name": one.can_name}
                        for one in words] for words in sentences],
@@ -111,6 +116,7 @@ def read_mathematics(text: str) -> dict[str, Any] | None:
 
 def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
     """What the question comes to, by every way its words can be read."""
+    from core.cognition.coordinate_groups import with_the_sizes
     from core.cognition.what_a_phrase_comes_to import Word, asked_in_numbers, come_to
 
     asked = MathematicsAsked.model_validate({key: value for key, value in given.items() if key != "within_s"})
@@ -118,8 +124,9 @@ def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
     revised = revised_text(asked.text, edits)
     rows = [[Word(one.text, one.lemma, one.tag, one.tex, one.begins, can_name=one.can_name) for one in words]
             for words in asked.sentences]
-    read = asked_in_numbers(rows, revised)
-    came = come_to(read) if read is not None else None
+    with with_the_sizes(asked.sizes):
+        read = asked_in_numbers(rows, revised)
+        came = come_to(read) if read is not None else None
     if came is None:
         raise ValueError("the ways it can be read come to no one answer")
     if edits:

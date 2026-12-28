@@ -32,6 +32,23 @@ def test_coordinate_proof_reaches_the_source_bound_route(question, expected):
     assert work_out_mathematics(packet)[1] == expected
 
 
+def test_the_worker_needs_no_grammar_for_what_was_read_already(monkeypatch):
+    """A process handed the words of a question had to load a grammar for the word "pair", 5 of the 6 seconds it is given."""
+    import core.language.english_grammar as grammar
+    from core.cognition import coordinate_groups
+
+    packet = read_mathematics("How many ordered pairs of positive integers $(u,v)$ satisfy $u+v=9$?")
+    assert packet["sizes"]["pair"] == 2
+    coordinate_groups._arity_by_definition.cache_clear()
+    monkeypatch.setattr(grammar, "parse", lambda *_a, **_k: pytest.fail("the worker asked for the grammar"))
+    assert work_out_mathematics(packet)[1] == "8"
+
+
+def test_sizes_that_were_changed_on_the_way_are_not_the_question_that_was_read():
+    packet = read_mathematics("How many ordered pairs of positive integers $(u,v)$ satisfy $u+v=9$?")
+    assert binds_to_its_words(packet) and not binds_to_its_words({**packet, "sizes": {"pair": 3}})
+
+
 @pytest.mark.parametrize("question", [
     "Find the ordered pair of integers $(a,b)$ for which $a+b=7$ and $a-b=2$.",
     "Find the ordered pair of integers $(a,b)$ for which $a+b=7$.",

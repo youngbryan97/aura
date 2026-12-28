@@ -710,12 +710,42 @@ def every_one(what: Any, state: State) -> list[Any]:
     return kept
 
 
+def _opened(root: Any) -> Any:
+    """The square root of a + b, where b squared is rational, as two roots: "the root of 6 + 4 root 2" is 2 + root 2. As it was where a
+    squared less b squared is no square."""
+    import sympy as sp
+
+    whole, rest = root.base.as_coeff_Add()
+    apart = sp.sqrt(whole ** 2 - sp.expand(rest ** 2))
+    if not (whole.is_Rational and whole > 0 and sp.expand(rest ** 2).is_Rational and apart.is_Rational):
+        return root
+    return sp.sqrt((whole + apart) / 2) + sp.sign(rest) * sp.sqrt((whole - apart) / 2)
+
+
+def _without_its_angles(value: Any) -> Any:
+    """A number with sines and tangents left in it, by the least polynomial it is a root of: exact, where that is of degree 1 or 2."""
+    import sympy as sp
+    from sympy.functions.elementary.trigonometric import TrigonometricFunction
+    from sympy.polys.polyerrors import PolynomialError
+
+    if not getattr(value, "is_real", False) or not value.has(TrigonometricFunction):
+        return value
+    try:
+        least = sp.minimal_polynomial(value.rewrite((sp.sec, sp.csc), sp.cos).rewrite(sp.cot, sp.tan), sp.Dummy("x"), polys=True)
+    except (sp.polys.polyerrors.NotAlgebraic, PolynomialError, NotImplementedError, ZeroDivisionError):
+        return value
+    # A polynomial that no smaller one divides has no root twice, so the nearest of its roots is the number.
+    return min(sp.roots(least), key=lambda root: abs(sp.N(root - value, 40))) if least.degree() <= 2 else value
+
+
 def _simplest(what: Any) -> Any:
     import sympy as sp
 
+    if not what.free_symbols:
+        what = what.replace(lambda one: one.is_Pow and one.exp == sp.Rational(1, 2) and one.base.is_Add, _opened)
     ways = [sp.simplify(what), sp.radsimp(sp.simplify(what)), sp.expand(what), sp.factor(what) if what.free_symbols else sp.simplify(what)]
     if not what.free_symbols:
-        return ways[1]
+        return _without_its_angles(ways[1])
     return min(ways, key=lambda one: (one.count_ops(), len(str(one))))
 
 
@@ -852,6 +882,20 @@ def _terminating_decimal(value: Any) -> str:
     return _decimal_digits(scaled, places)
 
 
+def _roots_as_roots(value: Any) -> str:
+    """``value`` in TeX, with the cube root of 9 written as that and not as 3 to the two thirds."""
+    from sympy.printing.latex import LatexPrinter
+
+    class Written(LatexPrinter):  # type: ignore[misc]
+        def _print_Pow(self, expr: Any) -> str:
+            base, raised = expr.base, expr.exp
+            if base.is_Integer and base > 0 and raised.is_Rational and raised.q > 2 and 1 < raised.p < raised.q:
+                return rf"\sqrt[{raised.q}]{{{base ** raised.p}}}"
+            return super()._print_Pow(expr)
+
+    return Written({"mul_symbol": None, "fold_short_frac": False}).doprint(value)
+
+
 def _written(value: Any, state: State) -> str:
     import sympy as sp
 
@@ -891,7 +935,9 @@ def _written(value: Any, state: State) -> str:
         raise NoOneValueError("a function that is not known")
     if value.has(sp.Sum, sp.Product, sp.Integral, sp.Limit, sp.nan, sp.zoo):
         raise NoOneValueError("a sum that was not worked out")
-    said = sp.latex(value, mul_symbol=None, fold_short_frac=False)
+    if value.is_Add and value.is_number and value.has(sp.Pow):
+        value = sp.together(value)  # one number with a root in it is one fraction
+    said = _roots_as_roots(value)
     return re.sub(r"\bn__\d+\b", "n", said) if "n__" not in str(value) else _no_letter()
 
 

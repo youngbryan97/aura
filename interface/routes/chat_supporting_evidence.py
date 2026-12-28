@@ -380,7 +380,6 @@ async def _keep_what_a_reader_of_the_field_works_out(request: str) -> None:
     against the reply."""
     from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request, work_out_native_problem
-    from core.cognition.mathematics_asked import closed_quantity
     from core.language.how_an_answer_is_to_be_given import problem_span
 
     read = partial(read_native_request, of_a_whole_field=True)
@@ -410,8 +409,8 @@ async def _keep_what_a_reader_of_the_field_works_out(request: str) -> None:
                 )
                 if result is None or not result.complete:
                     continue
-                if span and not await asyncio.to_thread(closed_quantity, str(result.receipt["answer"])):
-                    continue
+                if span and "\n" in str(result.receipt["answer"]).strip():
+                    continue  # several answers, and the place kept for the answer holds one
                 record_supporting_reply_evidence(
                     request, producer=result.backend, source=source, observed=f"{result.receipt['answer']}.",
                     scope=result.receipt["method"], evidence_roots=(result.receipt["receipt_sha256"],), completes_clause=True,

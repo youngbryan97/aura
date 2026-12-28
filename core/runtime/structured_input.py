@@ -934,9 +934,38 @@ def literal_question_segments(text: str) -> tuple[str, ...]:
     return segments
 
 
+#: A formula between its marks. A dollar sign opens one only beside what it encloses, and closes none before a figure, so "$5. You have $3"
+#: is two prices.
+_A_FORMULA = re.compile(
+    r"\$\$.+?\$\$|\\\[.+?\\\]|\\\(.+?\\\)|\\begin\{([a-z]+\*?)\}.+?\\end\{\1\}"
+    r"|(?<![\\$])\$(?=[^\s$])(?:\\.|(?!\n\s*\n)[^$\\])*(?<=[^\s\\])\$(?![\d$])", re.S)
+#: Where a sentence may end: behind its mark, or at an empty line that no colon or comma leads over.
+_AN_ENDING = re.compile(r"(?<=[.!?])\s+|(?<=[^\s:,;])[ \t]*\n[ \t]*\n\s*")
+_ENDS_INSIDE = re.compile(r"(?:(?<!\.)\.|\?)\s*(?:\$\$?|\\[\])]|\\end\{[a-z]+\*?\})\Z")
+
+
 def literal_sentence_segments(text: str) -> tuple[str, ...]:
-    """Split at written sentence endings while preserving each part's words."""
-    return tuple(re.split(r"(?<=[.!?])\s+", text.strip())) if text.strip() else ()
+    """Split at written sentence endings while preserving each part's words.
+
+    A formula is not cut, whatever stands inside it, and a sentence may end inside its last one: "Factor $x^2 - 9.$". A factorial before
+    another operator ends nothing."""
+    text = text.strip()
+    if not text:
+        return ()
+    formulas = [one.span() for one in _A_FORMULA.finditer(text)]
+    cuts = {one.span() for one in _AN_ENDING.finditer(text)
+            if not any(low < one.start() < high for low, high in formulas)
+            and not (text[one.start() - 1] == "!" and re.match(r"[+*/=<>^×·÷≤≥)]|[-−]\s", text[one.end():])
+                     and re.search(r"[\w)]!\Z", text[:one.start()]))}
+    for low, high in formulas:
+        if _ENDS_INSIDE.search(text[low:high]) and (gap := re.match(r"\s+(?![a-z])", text[high:])) and gap.end() + high < len(text):
+            cuts.add((high, high + gap.end()))
+    pieces, last = [], 0
+    for low, high in sorted(cuts):
+        if low >= last:
+            pieces.append(text[last:low])
+            last = high
+    return (*pieces, text[last:])
 
 
 def analyze_prompt_shape(text: str) -> PromptShape:

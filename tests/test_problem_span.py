@@ -75,7 +75,8 @@ async def test_field_worker_proves_the_intact_source_and_delivery_still_checks_c
             return
         assert reply.splitlines()[-1] == r"\boxed{" + answer + "}"
         row, = checked_specialist_observations()
-        assert said[slice(*row["source_span"])] == body
+        # A sentence that stands by itself is kept by its words, and a problem of several by its place.
+        assert said[slice(*row["source_span"])] == body if "source_span" in row else said.count(body) == 1
         assert row["source_sha256"] == sha256(body.encode()).hexdigest()
         assert row["request_sha256"] == sha256(said.encode()).hexdigest()
         assert not complete_supported_reply(said + " Also, what is $x+3$?")

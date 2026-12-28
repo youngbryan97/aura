@@ -48,7 +48,7 @@ class InAnotherOrder:
         orders: list[tuple[Word, ...]] = [tuple(self.words)]
         for words in orders:  # one that was turned may be turned again: "Without a calculator, simplify and write as a fraction: ..."
             here = type(self)(words, self.functions)
-            for other in itertools.chain(here._without_the_means(), here._what_comes_after_a_colon(), here._the_question_first(), here._there_are(), here._equal_to_what(), here._the_units_last(), here._as_a_decimal(), here._said_beside_it(), here._where_it_is_least()):
+            for other in itertools.chain(here._without_the_means(), here._what_comes_after_a_colon(), here._the_question_first(), here._there_are(), here._equal_to_what(), here._what_it_is(), here._the_units_last(), here._as_a_decimal(), here._said_beside_it(), here._where_it_is_least()):
                 if other not in orders and len(orders) < 12:
                     orders.append(other)
         for at, words in enumerate(orders):
@@ -137,6 +137,13 @@ class InAnotherOrder:
                 if self.word(ends).low == "equal":
                     yield (*self.words[:at + 1], Word("is", "be", "VBZ"), *self.words[at + 2:ends])
 
+    def _what_it_is(self) -> Iterator[tuple[Word, ...]]:
+        """"What percent of 48 is 12?" asks it of 12: "12 is what percent of 48?". The two sides of "is" are one number."""
+        if self.word(0).low in _ASKING and self.word(1).tag in ("NN", "NNS", "JJ"):
+            for at in range(3, len(self.words) - 1):
+                if self.word(at).lemma == "be" and self.word(at).tag in ("VBZ", "VBP"):
+                    yield (*self.words[at + 1:], self.words[at], *self.words[:at])
+
     def _where_it_is_least(self) -> Iterator[tuple[Word, ...]]:
         """"What value of x gives the minimum value of E?", "E takes its least value at what value of x?": for what value of x is E least."""
         begins = next((at for at, word in enumerate(self.words) if word.low in ("what", "which")), None)
@@ -195,8 +202,13 @@ class InAnotherOrder:
                 continue
             noun = self.word(at + 1)
             found: list[tuple[Any, int, State]] = []
-            if noun.low in ("percent", "%"):
+            behind = self.words[at + 2:]
+            if noun.low in ("percent", "%", "percentage"):
                 found = [(sp.Symbol(f"n__{state.fresh}"), at + 1, replace(state, fresh=state.fresh + 1))]
+                behind = (Word("percent", "percent", "NN"), *behind)
+            elif noun.low == "fraction" and self.said(at + 2, "of"):
+                found = [(sp.Symbol(f"n__{state.fresh}"), at + 1, replace(state, fresh=state.fresh + 1))]
+                behind = (Word("times", "time", "NNS"), *behind[1:])
             elif kind_named(noun.lemma) == "power":
                 found = [(sp.Symbol(f"n__{state.fresh}"), at + 2, replace(state, fresh=state.fresh + 1))]
             else:
@@ -205,7 +217,7 @@ class InAnotherOrder:
                         found.append((one.letter, then, replace(now, things={**now.things, one.letter: one})))
             for letter, then, now in found:
                 stands = Word(str(letter), str(letter), "MATH", stands=letter)
-                whole = type(self)((*self.words[:at], stands, *self.words[then:]), self.functions)
+                whole = type(self)((*self.words[:at], stands, *(behind if then == at + 1 else self.words[then:])), self.functions)
                 for came, end in whole._stated(0, now):
                     if end == len(whole.words) and is_value(letter):
                         yield replace(came, asked=("value", letter))

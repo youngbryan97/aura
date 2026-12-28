@@ -61,6 +61,27 @@ def test_never_salvage_a_fragment_or_guess_at_division_scope(formula):
     assert _answer(source) is None
 
 
+@pytest.mark.parametrize("bare,marked", [
+    ("If f(x) = 4x - 3, find f(f(3)).", "If $f(x) = 4x - 3$, find $f(f(3))$."),
+    ("If g(t) = t^2 - 1 and h(t) = t + 2, what is g(h(4))?", "If $g(t) = t^2 - 1$ and $h(t) = t + 2$, what is $g(h(4))$?"),
+    ("Solve for y: 9y - 4 = 2y + 31.", "Solve for $y$: $9y - 4 = 2y + 31$."),
+    ("What is the remainder when 3^{40} is divided by 11?", "What is the remainder when $3^{40}$ is divided by 11?"),
+    ("If x = 5, what is x^{-2}?", "If $x = 5$, what is $x^{-2}$?"),
+    ("What is the slope of the line through (1, -2) and (4, 10)?", "What is the slope of the line through $(1, -2)$ and $(4, 10)$?"),
+    ("What is the distance between the points (2,1) and (10,16)?", "What is the distance between the points $(2,1)$ and $(10,16)$?"),
+])
+def test_a_formula_needs_no_marks_to_be_the_same_question(bare, marked):
+    assert _answer(bare) == _answer(marked) is not None
+
+
+@pytest.mark.parametrize("remark", [
+    "Take one of the two (either a, or b) along.", "I have (1) tea and (2) coffee.", "Give me a: b, c and d.",
+    "The town (2, 5 km away) is small.", "The town has (4,321) people.", "Part (a) comes before part (b).",
+])
+def test_brackets_and_colons_of_a_sentence_are_no_formula(remark):
+    assert not list(_tex_spans(remark))
+
+
 def test_no_binding_power_changes_in_marked_formula_or_mixed_prose():
     source = "Suppose $p^{12} + 5=8$. What is the product of $p$ and 2?"
     assert [source[i:j] for i,j,_ in _tex_spans(source)] == ["$p^{12} + 5=8$", "$p$"]
