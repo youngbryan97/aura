@@ -67,6 +67,39 @@ class Condition:
         lows = [one for one in (self.low, other.low) if one is not None]
         return Condition(self.relations + other.relations, self.tests + other.tests, self.whole or other.whole, max(lows) if lows else None)
 
+    def as_test(self) -> tuple[frozenset[Any], Test]:
+        """Check an entire branch, keeping the letters required by every part."""
+        letters = frozenset().union(*(one.free_symbols for one in self.relations), *(one for one, _ in self.tests))
+
+        predicates = (*map(StatedNumberRelation, self.relations), *(test for _, test in self.tests))
+
+        def tried(known: dict[Any, Any]) -> bool:
+            return all(test(known) for test in predicates)
+
+        return letters, tried
+
+    def __or__(self, other: Condition) -> Condition:
+        """Each alternative keeps its own conjunction and its own tests."""
+        import sympy as sp
+
+        relations: tuple[Any, ...] = ()
+        if self.relations and other.relations:
+            # A necessary region even for tested branches, e.g. a divisor of either of two numbers.
+            relations = (sp.Or(sp.And(*self.relations), sp.And(*other.relations)),)
+        tests: tuple[tuple[frozenset[Any], Test], ...] = ()
+        if self.tests or other.tests:
+            first, left = self.as_test()
+            second, right = other.as_test()
+
+            def either(known: dict[Any, Any]) -> bool:
+                # Test both even when the first passes. An unresolved operand
+                # must not disappear when the alternatives change places.
+                return any((left(known), right(known)))
+
+            tests = ((first | second, either),)
+        low = min(self.low, other.low) if self.low is not None and other.low is not None else None
+        return Condition(relations, tests, self.whole and other.whole, low)
+
 
 @dataclass(frozen=True)
 class State:
@@ -577,18 +610,15 @@ def not_so(cond: Condition) -> Condition:
     """That not all of what a condition says holds."""
     import sympy as sp
 
-    from core.reasoning.numbers_that_fit import _so
-
     if len(cond.relations) == 1 and not cond.tests and isinstance(cond.relations[0], (sp.Lt, sp.Le, sp.Gt, sp.Ge)):
         one = cond.relations[0]
         other = {sp.Lt: sp.Ge, sp.Le: sp.Gt, sp.Gt: sp.Le, sp.Ge: sp.Lt}[type(one)]
         return Condition((other(one.lhs, one.rhs, evaluate=False),))
 
-    letters = frozenset().union(*(one.free_symbols for one in cond.relations), *(one for one, _ in cond.tests))
-
-    def tried(known: dict[Any, Any]) -> bool:
-        return not (all(_so(one.subs(known)) is True for one in cond.relations) and all(test(known) for _, test in cond.tests))
-    return Condition(tests=((letters, tried),))
+    if not cond.tests:
+        return Condition((sp.Not(sp.And(*cond.relations), evaluate=False),))
+    letters, tried = cond.as_test()
+    return Condition(tests=((letters, lambda known: not tried(known)),))
 
 
 def moved_to(test: Test, old: Any, new: Any) -> Test:

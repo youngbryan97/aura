@@ -30,7 +30,6 @@ from core.cognition.words_of_numbers import (
     Word,
     asks_for,
     definitions,
-    divides,
     is_value,
     kind_named,
     moved_to,
@@ -62,10 +61,27 @@ class _Sayings(Likenesses):
 
     def predicate(self, one: Any, at: int, state: State) -> Iterator[Way]:
         """What a verb and what follows it say of something."""
+        for cond, then, now in self._coordinated(at, state, functools.partial(self._one_predicate, one)):
+            yield cond, then, now
+            if self.said(then, "and") or self.said(then, ",", "and") or self.said(then, "but"):
+                step = then + (2 if self.said(then, ",") else 1)
+                # In "divisible by 2, 3 and 5" the last number belongs to the others.
+                listed = self._is_figure(then - 1) and self._is_figure(step)
+                for other, end, last in itertools.chain(self.predicate(one, step, now), self.complement(one, step, now) if self.word(at).lemma == "be" and not listed else ()):
+                    yield cond + other, end, last
+
+    def _one_predicate(self, one: Any, at: int, state: State, *, modal: bool = False) -> Iterator[Way]:
         word = self.word(at)
         if word.tag in ("MD",) and word.low in ("can", "must", "will", "may"):
+            modal = True
             at += 1
             word = self.word(at)
+            if word.low in ("not", "n't"):
+                # Keep the modal attached to its participle even under negation.
+                for cond, then, now in self._one_predicate(one, at + 1, state, modal=True):
+                    if now == state and (cond.relations or cond.tests):
+                        yield not_so(cond), then, now
+                return
         ways: Iterator[Way] = iter(())
         if word.lemma == "be" and self.word(at + 1).tag == "VBN" and any(verb_is(self.word(at + 1).lemma, each) for each in ("write", "express")) and self.word(at + 2).low in ("as", "in"):
             step = at + 5 if self.said(at + 2, "in", "the", "form") else at + 3
@@ -73,23 +89,19 @@ class _Sayings(Likenesses):
                 import sympy as sp
 
                 ways = ((Condition((sp.Eq(one, other, evaluate=False),)), then, now) for other, then, now in self.value(step, state) if is_value(other))
-        elif word.lemma == "be" and self.word(at - 1).tag == "MD" and verb_is(self.word(at + 1).lemma, "divide"):
+        elif word.lemma == "be" and modal and verb_is(self.word(at + 1).lemma, "divide"):
             # "Can be divided evenly by both 6 and 8" says that they go into it.
             step = at + 2
-            while self.word(step).tag == "RB":
+            while self.word(step).tag == "RB" and self.word(step).low not in ("not", "n't"):
                 step += 1
             if self.said(step, "by"):
-                step += 2 if self.word(step + 1).low in ("both", "either") else 1
-                ways = ((functools.reduce(lambda a, b: a + b, (divides(each, one) for each in by)), then, now) for by, then, now in self.listed(step, state) if all(map(is_value, by)))
+                ways = self._divisibility(one, step + 1, state)
         elif word.lemma == "be":
-            step = at + 1
-            if self.word(step).low in ("not",) or self.word(step).low == "n't":
-                ways = ((not_so(cond), then, now) for cond, then, now in self.complement(one, step + 1, state))
-            else:
-                step = step + 1 if self.word(step).low in ("both", "also", "a") and self.word(step + 1).tag != "NN" and self.word(step).low != "a" else step
-                ways = self.complement(one, step, state)
+            step = at + 1 + int(self.said(at + 1, "also"))
+            ways = self.complement(one, step, state)
         elif word.lemma == "do" and self.word(at + 1).low in ("not", "n't"):
-            ways = ((not_so(cond), then, now) for cond, then, now in self.predicate(one, at + 2, state))
+            ways = ((not_so(cond), then, now) for cond, then, now in self._one_predicate(one, at + 2, state)
+                    if now == state and (cond.relations or cond.tests))
         elif word.lemma in ("have", "contain"):
             ways = self._having(one, at + 1, state)
         elif verb_is(word.lemma, "satisfy"):
@@ -102,15 +114,7 @@ class _Sayings(Likenesses):
             ways = self._leaving(one, at + 1, state)
         elif word.lemma in ("form", "make") and isinstance(one, tuple) and len(one) > 2 and all(map(is_value, one)):
             ways = ((form_a_row(one, row[0]), then, now) for row, then, now in self.the_row(at + 1, replace(state, row=None)))
-        for cond, then, now in ways:
-            yield cond, then, now
-            if self.said(then, "and") or self.said(then, ",", "and") or self.said(then, "but"):
-                step = then + (2 if self.said(then, ",") else 1)
-                # In "divisible by 2, 3 and 5" the last number belongs to the others.
-                listed = self._is_figure(then - 1) and self._is_figure(step)
-                for other, end, last in itertools.chain(self.predicate(one, step, now), self.complement(one, step, now) if word.lemma == "be" and not listed else ()):
-                    yield cond + other, end, last
-
+        yield from ways
 
     # ---- clauses
 

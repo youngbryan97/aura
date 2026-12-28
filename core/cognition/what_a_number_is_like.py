@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import functools
 import itertools
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
 
@@ -28,6 +28,7 @@ from core.cognition.words_of_numbers import (
     member_of,
     moved_to,
     names_what_is_written,
+    not_so,
     operation_named,
     remainder_holds,
     verb_is,
@@ -35,24 +36,80 @@ from core.cognition.words_of_numbers import (
 from core.reasoning.numbers_described import digits_of
 from core.reasoning.numbers_that_fit import Things
 
+_PAIRS = {"both": "and", "either": "or", "neither": "nor"}
+
 
 class Likenesses(Descriptions):
     """What follows "is" in a sentence about a number."""
 
+    def _coordinated(self, at: int, state: State, read: Callable[[int, State], Iterator[Way]], *,
+                     operands: bool = False, prefix: str = "") -> Iterator[Way]:
+        """Coordinate like constituents. A paired marker needs its matching connective.
+
+        Neither branch may introduce declarations or change what a later phrase refers to.
+        A bare numeric continuation belongs to the governing operation, e.g. "by 2 or 3".
+        """
+        marker = prefix or self.word(at).low
+        paired = marker in _PAIRS
+        join = _PAIRS.get(marker, "or")
+        start = at + int(paired and not prefix)
+
+        def rest(first: Condition, then: int) -> Iterator[Way]:
+            comma = self.said(then, ",")
+            step = then + int(comma)
+            connected = self.said(step, join)
+            if not connected and not (comma and (paired or operands)):
+                return
+            step += int(connected)
+            if not operands and (self._is_figure(step) or self.word(step).tag == "MATH") and not (
+                self._is_figure(start) or self.word(start).tag == "MATH"
+            ):
+                return
+            for other, end, last in read(step, state):
+                if last != state or not (other.relations or other.tests):
+                    continue
+                combined = first + other if join == "and" else first | other
+                if connected:
+                    yield not_so(combined) if join == "nor" else combined, end, state
+                if not connected or self.said(end, join):
+                    yield from rest(combined, end)
+
+        for first, then, now in read(start, state):
+            if not paired:
+                yield first, then, now
+            if now == state and (first.relations or first.tests):
+                yield from rest(first, then)
+
+    def _divisibility(self, one: Any, at: int, state: State, *, reverse: bool = False, prefix: str = "") -> Iterator[Way]:
+        if not is_value(one):
+            return
+
+        def operand(step: int, before: State) -> Iterator[Way]:
+            if step > at + 1 and not reverse and self.said(step, "by"):
+                step += 1
+            for other, then, now in self.value(step, before):
+                if is_value(other):
+                    yield divides(one, other) if reverse else divides(other, one), then, now
+
+        yield from self._coordinated(at, state, operand, operands=True, prefix=prefix)
+        if not prefix and self.word(at).low not in _PAIRS:
+            for others, then, now in self.listed(at, state):
+                if len(others) > 1 and all(map(is_value, others)):
+                    conditions = (divides(one, other) if reverse else divides(other, one) for other in others)
+                    yield functools.reduce(lambda a, b: a + b, conditions), then, now
+
     def _going_into(self, one: Any, at: int, state: State) -> Iterator[Way]:
         """"divides both 84 and 126 evenly", "divides 60 without a remainder"."""
-        while self.word(at).tag == "RB" or self.word(at).low == "both":
+        while self.word(at).tag == "RB" and self.word(at).low not in _PAIRS and self.word(at).low not in ("not", "n't"):
             at += 1
-        for others, then, now in self.listed(at, state):
-            if not is_value(one) or not all(map(is_value, others)):
-                continue
-            if self.word(then).tag == "RB":
+        for condition, then, now in self._divisibility(one, at, state, reverse=True):
+            if self.word(then).tag == "RB" and self.word(then).low not in ("not", "n't"):
                 then += 1
             elif self.said(then, "without") or self.said(then, "with", "no"):
                 step = then + (1 if self.said(then, "without") else 2)
                 step += self.word(step).tag == "DT"
                 then = step + 1 if operation_named(self.word(step).lemma) == "remainder" else then
-            yield functools.reduce(lambda a, b: a + b, (divides(one, other) for other in others)), then, now
+            yield condition, then, now
 
     def _against(self, one: Any, word: Word, at: int, state: State) -> Iterator[Way]:
         import sympy as sp
@@ -86,7 +143,16 @@ class Likenesses(Descriptions):
         """An equation, an inequality or several that hold."""
         while (word := self.word(at)).tag in ("DT", "CD", "PDT") or self.said(at, ":") or self.said(at, "of") or self._says_nothing(word) and word.tag == "JJ" \
                 or word.tag in ("NN", "NNS", "VBG") and (names_what_is_written(word.lemma) or word.low == "following" or self.word(at + 1).tag == "MATH") or is_a_collection(word.lemma) and word.tag == "NN":
+            if word.low in _PAIRS:
+                break
             at += 1
+        if self.word(at).low in _PAIRS or self.said(at + 1, "or") or self.said(at + 1, ",", "or"):
+            def written(step: int, before: State) -> Iterator[Way]:
+                if (condition := self._whole_cond(step, before)) is not None:
+                    yield condition, step + 1, before
+
+            yield from self._coordinated(at, state, written, operands=True)
+            return
         cond = self._whole_cond(at, state)
         if cond is None:
             return
@@ -101,8 +167,27 @@ class Likenesses(Descriptions):
             cond, at = cond + other, step + 1
             yield cond, at, state
 
-    def complement(self, one: Any, at: int, state: State, *, after_noun: bool = False) -> Iterator[Way]:  # noqa: PLR0912
+    def complement(self, one: Any, at: int, state: State, *, after_noun: bool = False) -> Iterator[Way]:
         """What something is said to be."""
+        if isinstance(one, tuple) and len(one) == 2 and self.said(at, "both"):
+            # The determiner can quantify the two subjects of a single predicate.
+            yield from self._one_complement(one, at + 1, state, after_noun=after_noun)
+
+        def part(step: int, before: State) -> Iterator[Way]:
+            if self.word(step).low in ("not", "n't"):
+                read = self.complement if self.word(step + 1).low in _PAIRS else self._one_complement
+                for cond, then, now in read(one, step + 1, before, after_noun=after_noun):
+                    if now == before and (cond.relations or cond.tests):
+                        yield not_so(cond), then, now
+            else:
+                yield from self._one_complement(one, step, before, after_noun=after_noun)
+
+        yield from self._coordinated(at, state, part)
+        # "Either divisible by A or B" has one predicate and two operands.
+        if self.word(at).low in _PAIRS and self.said(at + 1, "divisible", "by"):
+            yield from self._divisibility(one, at + 3, state, prefix=self.word(at).low)
+
+    def _one_complement(self, one: Any, at: int, state: State, *, after_noun: bool) -> Iterator[Way]:  # noqa: PLR0912
         import sympy as sp
 
         from core.language.quantity_relations import RELATIONS
@@ -162,11 +247,7 @@ class Likenesses(Descriptions):
                         if is_value(by) and (step == then or self.said(end, ")")):
                             yield divides(by, one - left), end + (step > then), last
         if word.low == "divisible" and self.said(at + 1, "by"):
-            step = at + 2
-            step += 1 if self.word(step).low in ("both", "either") else 0
-            for by, then, now in self.listed(step, state):
-                if all(map(is_value, by)):
-                    yield functools.reduce(lambda a, b: a + b, (divides(each, one) for each in by)), then, now
+            yield from self._divisibility(one, at + 2, state)
             return
         if after_noun:
             return
@@ -276,21 +357,19 @@ class Likenesses(Descriptions):
 
     def clauses(self, at: int, state: State) -> Iterator[Way]:
         """One thing said to hold, and what is joined to it."""
-        import sympy as sp
-
-        either = self.said(at, "either")
-        for condition, then, now in self._conjoined(at + int(either), state):
-            if not either:
-                yield condition, then, now
+        for condition, then, now in self._conjoined(at, state):
+            yield condition, then, now
             following = then + int(self.said(then, ","))
-            if not self.said(following, "or") or now != state or not condition.relations or condition.tests:
+            if not self.said(following, "or") or now != state or not (condition.relations or condition.tests):
                 continue
             for other, end, last in self.clauses(following + 1, state):
-                if last == state and other.relations and not other.tests:
-                    yield Condition((sp.Or(sp.And(*condition.relations), sp.And(*other.relations)),)), end, state
+                if last == state and (other.relations or other.tests):
+                    yield condition | other, end, state
 
     def _conjoined(self, at: int, state: State) -> Iterator[Way]:
-        for cond, then, now in self.clause(at, state):
+        readings = (self._coordinated(at, state, self.clause, operands=True)
+                    if self.word(at).low in _PAIRS else self.clause(at, state))
+        for cond, then, now in readings:
             yield cond, then, now
             if self.said(then, "for") or self.said(then, ",", "for"):
                 for restriction, end, last in self.said_after(None, then, now):

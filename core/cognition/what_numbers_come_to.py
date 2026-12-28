@@ -275,7 +275,7 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     assert state.asked is not None
     kind, what = state.asked[0], state.asked[1]
     told = state.told()
-    if told.relations and len(told.relations) <= 24:
+    if (told.relations or told.tests) and len(told.relations) <= 24:
         from core.reasoning.numbers_that_fit import _holds
 
         if _holds(told, known_outright(told)) is False:
@@ -461,7 +461,8 @@ def _solved(letters: Sequence[Any], state: State) -> str:
             raise NoOneValueError("unresolved alternatives")
         if not isinstance(region, sp.FiniteSet):
             return _region(region)
-    if len(letters) == 1 and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations):
+    # Intersecting intervals cannot enforce the remaining tests of an alternative.
+    if len(letters) == 1 and not told.tests and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations):
         letter = letters[0]
         if any(one.free_symbols != {letter} for one in told.relations):
             raise NoOneValueError("more letters than one")
