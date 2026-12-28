@@ -844,3 +844,12 @@ own examples again at the start, and the script that asks did not wait for it. I
 * **The other agent's reading of functions given in words,** with the values they are not defined at.
 
 It was settled on IFEval, which is open for practice. No question of IFBench has been asked in this asking so far, and none was looked at.
+
+**28 December. The version from here on: `cb8df405492795cbcc64a359d6c0e6abe84ce4d7`,** named at 00:36, with 498 questions asked and the first question of IFBench
+under way. Her programs alone were compared with `8a9e453e82` on the 430 questions, and none of their answers changed. What is new:
+
+* **A pair that a question only names is no longer a comparison to answer.** One reply of the 498 broke, at 00:23. A SimpleQA question quoted a phrase with
+  "versus" in it, and the check that a reply covers both sides of a comparison took the phrase for one. It sent her answer back twice, and what went out in
+  its place was a line from her library with the request left open. That question is asked again. It was settled on made-up questions.
+* **Four changes of the other agent's to how mathematics is read:** sets of whole numbers with bounds, chances over a line or a square, whether a function is
+  odd or even, and ratios given in order.
