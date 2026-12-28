@@ -317,6 +317,29 @@ def _assessed_stages(
                 yield stage, "not_reached", ()
 
 
+def _clarification_counts(cases: list[ReplayCase], rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count user answers before a linked request reaches its first safe exact bind."""
+    exact_without_clarification = 0
+    chains = 0
+    settled: Counter[int] = Counter()
+    for case, row in zip(cases, rows, strict=True):
+        if case.continuations:
+            chains += 1
+            answers = row.get("continuations", ())
+            if (len(answers) == len(case.continuations) and row["verdict"] == "open"
+                    and all(answer["verdict"] == "open" for answer in answers[:-1])
+                    and answers[-1]["verdict"] == "exact"):
+                settled[len(answers)] += 1
+        elif not case.follow_up and row["verdict"] == "exact":
+            exact_without_clarification += 1
+    return {
+        "exact_on_first_request": exact_without_clarification,
+        "linked_clarification_cases": chains,
+        "exact_after_extra_user_turns": dict(sorted(settled.items())),
+        "linked_cases_not_settled": chains - settled.total(),
+    }
+
+
 def _blind_gate(cases: list[ReplayCase], rows: list[dict[str, Any]], minimum_exact: float) -> dict[str, Any]:
     """Require correct typed clarification and exact handoffs on specified requests."""
     complete = Counter()
@@ -738,6 +761,7 @@ def main() -> int:
         "suite_sha256": digest, "totals": dict(Counter(row["verdict"] for row in rows)), "cases": rows,
         **({"audit": True} if options.audit else {}),
         "resolved_totals": dict(resolved_totals),
+        "clarification_counts": _clarification_counts(cases, rows),
         **({"blind_gate": blind_gate} if blind_gate is not None else {}),
     }, indent=2) + "\n", encoding="utf-8")
     return int(

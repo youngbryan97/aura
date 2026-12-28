@@ -3088,6 +3088,25 @@ def test_ingress_replay_requires_a_completed_response_and_keeps_wrong_handoffs_v
     assert _grade(case, Turn(0, "replay_timeout", "Deadline elapsed.", [], [wrong]))[0] == "wrong"
 
 
+def test_clarification_counts_include_unreached_and_misdirected_chains():
+    from tools.replay_binder_ingress import ReplayCase, _clarification_counts
+
+    one_turn = ReplayCase(None)
+    one_reply = ReplayCase(None, continuations=(one_turn,))
+    two_replies = ReplayCase(None, continuations=(one_turn, one_turn))
+    exact = {"verdict": "exact"}
+    open_ = {"verdict": "open"}
+    cases = [one_turn, one_reply, one_reply, two_replies, two_replies, ReplayCase(None, follow_up="Confirm")]
+    rows = [exact, {**open_, "continuations": [exact]}, open_,
+            {**open_, "continuations": [open_, exact]}, {**open_, "continuations": [{"verdict": "wrong"}, exact]}, exact]
+    assert _clarification_counts(cases, rows) == {
+        "exact_on_first_request": 1,
+        "linked_clarification_cases": 4,
+        "exact_after_extra_user_turns": {1: 1, 2: 1},
+        "linked_cases_not_settled": 2,
+    }
+
+
 def test_blind_gate_requires_generation_evidence_for_every_credited_turn():
     from tests.fixtures.inputs_to_work_out import Case
     from tools.replay_binder_ingress import OpenBinding, ReplayCase, _blind_gate
