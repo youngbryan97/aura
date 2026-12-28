@@ -38,7 +38,9 @@ building, work that can resume after a restart, and what Aura learned from play.
 
 [Semantic binder](docs/SEMANTIC_BINDER.md) · [Universal Floor results](docs/F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](docs/STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](docs/F_LEDGER_STATUS.md)
 
-[What the learning tests found](#knowledge-procedures-and-learning-in-use) · [ISC preprint on Zenodo](https://zenodo.org/records/24075466) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8) · [Outside reviews](#outside-reviews)
+**Papers:** [The Universal Floor That Math, Code, and Language Stand On](https://zenodo.org/records/25708440) (December 2026) · [A preregistered test of computational subjecthood in a running AI system](https://zenodo.org/records/24075466) (November 2026)
+
+[What the learning tests found](#knowledge-procedures-and-learning-in-use) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8) · [Outside reviews](#outside-reviews)
 
 [![License: All Rights Reserved with Research-Use Grant](https://img.shields.io/badge/License-All_Rights_Reserved_(Research_Use)-red.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)
@@ -1774,8 +1776,9 @@ found faults that Aura's own tests had missed.
 **All rights reserved, with a research-use grant.** The source is public for
 viewing, review, and education. The grant permits downloading, installing,
 running, and making the local changes needed to reproduce, verify, or test the
-ISC paper's results, including testing other systems. It permits publication
-of your findings with citation to the paper.
+results of the ISC paper and the Universal Floor paper, including testing
+other systems. It permits publication of your findings with citation to the
+paper you tested.
 
 The grant limits copying to the private copies needed for that work. It
 excludes redistribution, derivative works, commercial use, and training or
