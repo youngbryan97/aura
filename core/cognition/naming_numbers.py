@@ -4,16 +4,24 @@ from __future__ import annotations
 import contextlib
 import itertools
 import logging
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from core.cognition.columns_rows_and_series import ColumnsRowsAndSeries
 from core.cognition.figures_and_sums import Figures
-from core.cognition.number_projections import coordinated_heads, group_referent, operation_domain, unary
+from core.cognition.number_projections import (
+    coordinated_heads,
+    group_referent,
+    operation_domain,
+    unary,
+)
 from core.cognition.said_of_a_number import SaidOfNumbers
 from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
     BOUNDS,
+    ORDINALS,
     PLACES,
     SAME_THING,
     TESTS,
@@ -33,10 +41,12 @@ from core.cognition.words_of_numbers import (
     names_what_is_written,
     number_in,
     operation_named,
-    with_this,
+    verb_is,
     which_end,
+    with_this,
 )
-from core.reasoning.numbers_described import OPERATIONS
+from core.reasoning.forms_of_an_expression import term_with
+from core.reasoning.numbers_described import OPERATIONS, digits_of, first_of
 from core.reasoning.numbers_that_fit import NoOneValueError, Things
 from core.utils.english_cardinals import read_spoken_integer
 
@@ -45,7 +55,7 @@ __all__ = ["Descriptions", "Figures"]
 logger = logging.getLogger(__name__)
 
 
-class Descriptions(SaidOfNumbers):
+class Descriptions(ColumnsRowsAndSeries, SaidOfNumbers):
     """Numbers that are described: by a noun, by what is said of it before and after, and by an operation."""
 
     if TYPE_CHECKING:
@@ -62,7 +72,7 @@ class Descriptions(SaidOfNumbers):
         if state.counterpart is not None and self.said(at, "the", "other"):
             yield state.counterpart, at + 2, state
             return
-        if named := list(self.in_a_row(at, state)) or list(self.measured(at, state)):
+        if named := list(self.measured_on_the_plane(at, state)) or list(self.in_a_row(at, state)) or list(self.measured(at, state)):
             yield from named
             return
         whose, then, state = self._whose(at, state)
@@ -75,6 +85,7 @@ class Descriptions(SaidOfNumbers):
                 yield (values[0] if len(values) == 1 else values), then + 1, state
         if word.tag == "DT" or word.low in ("all", "each", "every", "any", "both"):
             then += 1
+            then += int(self.said(then, "of") and self.word(then + 1).tag == "DT")  # "all of the factors"
             if self.word(then).tag == "DT":
                 then += 1
         definite = word.low in ("the", "both", "this", "these", "that", "those")
@@ -132,6 +143,8 @@ class Descriptions(SaidOfNumbers):
             for values, then, now in self.noun_phrase(at + 1, state):
                 if isinstance(values, tuple) and len(values) > 1 and all(map(is_value, values)):
                     yield pick(*values), then, now
+                elif isinstance(values, NumberSolutionSet) and not values.direction:
+                    yield replace(values, direction=end), then, now  # "the greater of the solutions to x^2 = 9"
         elif self.word(at).tag in (".", "END", ",", "VB", "VBP", "VBZ", "VBD", "MD"):
             values = next((said for _, said in reversed(state.spoken) if len(said) > 1), ())
             if values and all(map(is_value, values)):
@@ -170,6 +183,27 @@ class Descriptions(SaidOfNumbers):
             if many is None:
                 yield from self._projection(run, at, state, whose)
             return
+        if len(run) > 2 and run[0].low in ORDINALS and which_end(run[1].low) and many is None:
+            # "The second smallest prime"
+            place = ORDINALS.index(run[0].low)
+            for things, then, now in self._headed(run[2:], at, state, whose, False, None):
+                if isinstance(things, Things):
+                    with contextlib.suppress(NoOneValueError, TypeError, ValueError, AttributeError):
+                        yield first_of(things, place + 1, from_the_top=which_end(run[1].low) > 0)[place], then, now
+            return
+        if run[-1].lemma == "residue" and len(run) == 1 and self.said(at, "of"):
+            for one in self.math(at + 1, state):
+                if isinstance(one, tuple) and one[:1] == ("residue",):
+                    yield OPERATIONS["remainder"](*one[1:]), at + 2, state
+        if run[-1].lemma == "inverse" and self.said(at, "of") and all(self._says_nothing(one) for one in run[:-1]):
+            yield from self.inverse_of(at + 1, state)
+        if whose is None and run[-1].lemma == "digit":
+            yield from self.digit_beyond_the_point(run, at, state)
+        if whose is None and kind_named(run[-1].lemma) in ("number", "integer"):
+            yield from self.represented_by(run, at, state)
+            if letters := list(self.number_in_letters(run, at, state)):
+                yield from letters
+                return
         if run[-1].lemma in ("domain", "range") and self.said(at, "of") and all(self._says_nothing(one) for one in run[:-1]):
             yield from self._reach_of(run[-1].lemma, at + 1, state)
         # The longest name wins: "greatest common divisor" before "divisor".
@@ -183,6 +217,11 @@ class Descriptions(SaidOfNumbers):
                     yield from self._operated(operation, at, state, whose)
                     if size > 1 or whose is not None:
                         return
+                if operation == "difference" and all(one.low in ("positive", "absolute") for one in modifiers) and modifiers:
+                    import sympy as sp
+
+                    yield from ((sp.Abs(value), then, now) for value, then, now in self._operated(operation, at, state, whose) if is_value(value))
+                    return
                 if len(modifiers) == 1 and (direction := which_end(modifiers[0].low)):
                     for value, then, now in self._operated(operation, at, state, whose):
                         if is_value(value):
@@ -201,7 +240,7 @@ class Descriptions(SaidOfNumbers):
         if self.said(at, ":") and self.word(at + 1).tag == "MATH":
             at += 1
         found = self.math(at, state)
-        if head == "matrix" and all(self._says_nothing(one) for one in run[:-1]):
+        if head in ("matrix", "vector") and all(self._says_nothing(one) for one in run[:-1]):
             for values, then, now in self.listed(at, state):
                 if values and all(getattr(value, "is_Matrix", False) for value in values):
                     yield values[0] if len(values) == 1 else values, then, now
@@ -210,6 +249,11 @@ class Descriptions(SaidOfNumbers):
             for value, then, now in self.term(at, state):
                 if isinstance(value, OrderedNumbers) and len(value.coordinates) == 2:
                     yield value, then, now
+                    for cond, end, last in self.said_after(value, then, now):
+                        yield value, end, last.holding(cond)
+            return
+        if kind in ("number", "integer", "numeral") and (based := self._in_its_base(run[:-1], at)) is not None:
+            yield based, at + 1, state
             return
         if kind in ("number", "integer") and self.word(at).tag == "CD" and all(self._says_nothing(one) for one in run[:-1]):
             for values, then, now in self.listed(at, state) if run[-1].tag == "NNS" else self.term(at, state):
@@ -267,6 +311,8 @@ class Descriptions(SaidOfNumbers):
 
     def _projection(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         """Bind the requested monomial separately from the polynomial it belongs to."""
+        import sympy as sp
+
         from core.cognition.polynomial_projections import expansion
 
         head = run[-1]
@@ -284,11 +330,12 @@ class Descriptions(SaidOfNumbers):
             return
         target = None
         if name == "coefficient":
-            selected = self.math(at + 1, state)
-            if not self.said(at, "of") or len(selected) != 1:
+            its = at + 1 + int(self.word(at + 1).tag == "DT")  # "of x^2", "of the x^2 term"
+            selected = self.math(its, state)
+            if not self.said(at, "of") or len(selected) != 1 or its > at + 1 and self.word(its + 1).lemma != "term":
                 return
             target = selected[0]
-            at += 2
+            at = its + 1 + int(self.word(its + 1).lemma == "term")
         if whose is not None:
             sources = ((whose[0], at, state),) if len(whose) == 1 else ()
         elif self.word(at).low in (("in",) if target is not None else ("of", "in")):
@@ -298,14 +345,23 @@ class Descriptions(SaidOfNumbers):
             if self.word(at).tag == "DT" and self.word(at + 1).lemma == "expansion" and self.said(at + 2, "of"):
                 at += 3
             sources = self.value(at, state)
+        elif self.said(at, "when"):
+            # "The coefficient of x when 2(x + 1) is simplified": writing it out another way changes no coefficient.
+            sources = ((one, then + 2, now) for one, then, now in self.value(at + 1, state)
+                       if self.word(then).lemma == "be" and any(verb_is(self.word(then + 1).lemma, verb) for verb in ("simplify", "expand")))
         else:
             sources = ()
         for source, then, now in sources:
             if not is_value(source):
                 continue
             expression = now.told().with_functions_worked(source)
-            if (form := expansion(expression)) is not None and (result := form.project(name, target)) is not None:
+            if (form := expansion(expression)) is not None:
+                if (result := form.project(name, target)) is not None:
+                    yield result, then, now
+            elif name in ("constant", "coefficient") and (result := term_with(expression, sp.S.One if name == "constant" else target)) is not None:
                 yield result, then, now
+            elif name == "degree" and expression.free_symbols and (written := expression.as_poly(*expression.free_symbols)) is not None:
+                yield sp.Integer(written.total_degree()), then, now
 
     def _reach_of(self, name: str, at: int, state: State) -> Iterator[Way]:
         """"The domain of the function f(x) = ...", "the range of f": what may be put into it, or what comes out."""
@@ -342,6 +398,23 @@ class Descriptions(SaidOfNumbers):
     def _says_nothing(word: Word) -> bool:
         return word.low in SAME_THING or word.low in ("-", "numerical", "exact", "simplified", "common")
 
+    def _in_its_base(self, before: Sequence[Word], at: int) -> Any | None:
+        """"the base-7 number 524", "the base 10 integer 300": what the figures come to in the base that is named."""
+        import sympy as sp
+
+        said = " ".join(one.text for one in before if not self._says_nothing(one)).lower().replace("-", " ").split()
+        if len(said) != 2 or said[0] != "base":
+            return None
+        base = int(said[1]) if said[1].isdigit() else read_spoken_integer(said[1])
+        word = self.word(at)
+        figures = re.sub(r"_\{?\d+\}?$|[\s,{}!\\]", "", word.tex if word.tag == "MATH" else word.text)
+        if base is None or not 2 <= base <= 36 or not re.fullmatch(r"[0-9A-Z]+", figures):
+            return None
+        try:
+            return sp.Integer(int(figures, base))
+        except ValueError:
+            return None
+
     # ---- operations
 
     def _shared_object(self, at: int, state: State) -> Iterator[Way]:
@@ -363,6 +436,9 @@ class Descriptions(SaidOfNumbers):
 
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:
+            if len(values) == 1 and getattr(values[0], "is_number", False) and name in ("sum", "product") and self.word(at + 1).tag == "DT" and any(
+                    operation_named(" ".join([*(one.low for one in self.words[at + 2:at + size]), self.word(at + size).lemma])) for size in (2, 3, 4)):
+                return  # "the sum of the greatest common divisor of 12 and 18 ..." is a sum of that and of something more
             # A declared function without arguments is not a scalar or
             # collection of numbers. Its image is handled by _reach_of.
             if any(getattr(value, "is_Symbol", False) and str(value) in now.functions for value in values):
@@ -389,7 +465,9 @@ class Descriptions(SaidOfNumbers):
         if name in ("remainder", "quotient"):
             if state.division is not None:
                 yield from done(state.division, at, state)
-            step = at + 1 if self.word(at).low in ("when", "if", "of") else None
+            step = at + 1 if self.word(at).low in ("when", "if", "of", "upon", "on", "after") else None
+            if self.said(at, "of") and name == "remainder" and len(left := self.math(at + 1, state)) == 1 and isinstance(left[0], tuple) and left[0][:1] == ("residue",):
+                yield from done(left[0][1:], at + 2, state)
             if step is not None:
                 for (one, other), then, now in self._a_division(step, state):
                     yield from done((one, other), then, now)
@@ -435,8 +513,21 @@ class Descriptions(SaidOfNumbers):
         if not last and len(run) > 2:
             return
 
+        if self.word(at).low in ("of", "in") and size == 1:
+            for (_, one), then, now in self._written_in_a_base(at + 1, state):
+                if one.is_Integer and one > 0:
+                    digits = digits_of(one, now.form[1])
+                    yield sp.Integer(digits[-1 - place] if place < len(digits) else 0), then, replace(now, form=state.form)
+
+        # "The last two digits" are one number, and "the sum of the last two digits" is of each of them.
+        begins = at - len(run)
+        apart = last and size > 1 and self.word(begins - 1).tag == "DT" and self.word(begins - 2).low == "of" and operation_named(self.word(begins - 3).lemma) is not None
+
         def digit(value: Any) -> Any:
             by = 10 ** (place + size)
+            if apart and value.is_number:
+                end = int(OPERATIONS["remainder"](value, sp.Integer(by))) if value > 0 else 0
+                return tuple(sp.Integer(one) for one in str(end).zfill(size))
             if value.is_number:
                 return sp.Integer((int(OPERATIONS["remainder"](value, sp.Integer(by))) if value > 0 else 0) // 10 ** place)
             return sp.floor(sp.Mod(value, by) / 10 ** place)
@@ -457,7 +548,10 @@ class Descriptions(SaidOfNumbers):
         if self.word(at).low not in ("of", "for") and self.word(at).tag != "MATH" or len(ends) > 1:
             return
         plural = run[-1].tag == "NNS"
-        for one, then, now in self.value(at if self.word(at).tag == "MATH" else at + 1, state):
+        begins = at if self.word(at).tag == "MATH" else at + 1
+        bounded = self.word(begins + 1).low in ("less", "greater") and self.said(begins + 2, "than") and [one for one in self.math(begins, state) if getattr(one, "is_Symbol", False)]
+        # "The largest value of n less than 100": n is less than 100, and nothing is taken from it.
+        for one, then, now in ((each, begins + 1, state) for each in bounded) if bounded else self.value(begins, state):
             if isinstance(one, Things) and one.many in (None, 1):
                 one, now = self._as_letter(one, now)
             if not is_value(one):
@@ -485,6 +579,8 @@ class Descriptions(SaidOfNumbers):
         for cond, then, now in itertools.chain([(None, at, state)], self.said_after(one, at, state)):
             after = now.holding(cond) if cond is not None else now
             yield ("values", one, end if end else 0) if several or end else ("the value", one), then, after
+            for more, stop, last in self.said_after(one, then, after) if cond is not None else ():  # "less than 100, for which ..."
+                yield ("values", one, end if end else 0) if several or end else ("the value", one), stop, last.holding(more)
 
     def _solutions_of(self, run: Sequence[Word], at: int, state: State) -> Iterator[Way]:
         import sympy as sp
@@ -504,6 +600,9 @@ class Descriptions(SaidOfNumbers):
             step = before + 1
             conditions = self.satisfied(step, restricted)
             if run[-1].lemma != "solution":
+                step += int(self.word(step).tag == "DT")
+                while self.word(step).tag in ("NN", "JJ") and names_what_is_written(self.word(step).lemma) or self.word(step).lemma in ("polynomial", "quadratic"):
+                    step += 1
                 roots = ((Condition((sp.Eq(value, 0, evaluate=False),)), end, now)
                          for value, end, now in self.value(step, restricted)
                          if is_value(value) and value.free_symbols)
@@ -511,6 +610,9 @@ class Descriptions(SaidOfNumbers):
             for condition, then, now in conditions:
                 free = set().union(*(row.free_symbols for row in condition.relations),
                                    *(names for names, _ in condition.tests))
+                if len(free) > 1:
+                    # "3 is a root of x² − 7x + v": the unknown of a polynomial is x, or the one of x, y and z that stands in it.
+                    free = {one for one in free if str(one) in ("x", "y", "z")}
                 if len(free) != 1:
                     continue
                 letter = free.pop()

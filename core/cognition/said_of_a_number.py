@@ -28,6 +28,7 @@ from core.cognition.words_of_numbers import (
     is_value,
     kind_named,
     member_of,
+    names_what_is_written,
     number_in,
     remainder_holds,
     verb_is,
@@ -51,6 +52,7 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         def _having(self, one: Any, at: int, state: State) -> Iterator[Way]: ...
         def clauses(self, at: int, state: State) -> Iterator[Way]: ...
         def noun_phrase(self, at: int, state: State) -> Iterator[Way]: ...
+        def _written_in_a_base(self, at: int, state: State) -> Iterator[Way]: ...
         @staticmethod
         def _says_nothing(word: Word) -> bool: ...
 
@@ -191,6 +193,10 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
             ways = iter([(whose, at, state)])
         elif self.word(at).low in ("of", "in"):
             ways = self.listed(at + 1, state)
+            if kind == "digit" and things.many is None and not things.tests:
+                for (_, one), then, now in self._written_in_a_base(at + 1, state):
+                    if one.is_Integer and one > 0:
+                        yield replace(things, listed=tuple(map(sp.Integer, digits_of(one, now.form[1])))), then, replace(now, form=state.form)
         elif kind == "digit":
             yield things.also(low=0, high=9), at, state
             return
@@ -220,10 +226,12 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
                             made = made.also(high=abs(one) - 1)
                         if made.listed is None and abs(one) < 10 ** 30:
                             made = replace(made, listed=tuple(side * each for each in sp.divisors(int(abs(one))) for side in (sp.Integer(1), sp.Integer(-1))))
-                yield replace(made, whole=True), then, now
                 if things.low is None and things.high is None:
                     # Divisors are the positive ones where nothing else is said.
                     yield replace(made.also(low=1), whole=True), then, now
+                    if "integer" not in of_words:
+                        continue
+                yield replace(made, whole=True), then, now
             elif kind == "digit" and len(values) == 1:
                 if things.in_a_row or things.many is not None:
                     continue
@@ -273,8 +281,12 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
                 yield from self.clauses(begins + 1, state)
         elif word.tag == "VBG" and verb_is(word.lemma, "satisfy"):
             yield from self.satisfied(begins + 1, state)
-        elif self.word(begins).tag == "MATH" and (cond := self._whole_cond(begins, state)) is not None and begins == at:
-            yield cond, begins + 1, state
+        elif word.tag == "MATH" and (cond := self._whole_cond(begins, state)) is not None and (
+                begins == at or self.said(at, ",") and (self.said(begins + 1, ",") or begins + 1 == len(self.words))):
+            yield cond, begins + 1, state  # "the integer n, 0 < n < 5, such that ..."
+        elif word.low == "in" and self.word(begins + 1).tag == "DT" and self.word(begins + 2).tag in ("NN", "NNS") and (
+                cond := self._whole_cond(begins + 3, state)) is not None and names_what_is_written(self.word(begins + 2).lemma):
+            yield cond, begins + 4, state  # "the value of n in the equation n + 2 = 9"
         else:
             yield from self.complement(one, begins, state, after_noun=True)
 

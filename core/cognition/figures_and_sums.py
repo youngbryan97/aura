@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.figure_labels import bound_segments
+from core.cognition.figure_labels import bound_segments, named_corner
 from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     ORDINALS,
@@ -50,9 +50,11 @@ class Figures:
         word = self.word(at)
         if word.tag != "MATH":
             return []
+        if word.stands is not None:
+            return [word.stands]
         found = tex_of(word.tex, self.functions)
         if found is None:
-            return []
+            return named_corner(word.tex, state) if state.figures else []
         return [bound_segments(statement, state) for statement in found.statements] if state.figures else found.statements
 
     def cond_of(self, statement: Any) -> Condition | None:
@@ -96,6 +98,10 @@ class Figures:
                         yield one * other, then, now
         if word.low in ("squared", "cubed"):
             yield one ** (2 if word.low == "squared" else 3), at + 1, state
+        if word.low == "raised" and self.said(at + 1, "to"):
+            step = at + 4 if self.said(at + 2, "the", "power") and self.said(at + 4, "of") else at + 2
+            for other, then, now in self.one_number(step + int(self.said(step, "of")), state):
+                yield one ** other, then, now
         # "5 more than x", "x less than 7"
         if word.low in ("more", "less", "greater", "fewer") and self.said(at + 1, "than"):
             for other, then, now in self.value(at + 2, state):

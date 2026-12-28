@@ -70,6 +70,17 @@ class InARow:
     def in_a_row(self, at: int, state: State) -> Iterator[Way]:
         """"The second and fourth terms", "the first ten terms", "the common difference": of the sequence that is named after it or was before."""
         step = at + 1 if self.word(at).tag == "DT" else at
+        if self.word(step).lemma == "sum" and self.said(step + 1, "of", "the", "first") and self.word(step + 4).tag == "MATH" and self.word(step + 5).lemma == "term":
+            # "The sum of the first n terms": as many as the letter says.
+            found = self.math(step + 4, state)
+            if len(found) == 1 and getattr(found[0], "is_Symbol", False):
+                for (kind, first, by), then, now in self._of_which(step + 6, state):
+                    much = found[0]
+                    if kind == "arithmetic":
+                        yield first * much + by * much * (much - 1) / 2, then, now
+                    elif by != 1:
+                        yield first * (1 - by ** much) / (1 - by), then, now
+            return
         if self.word(step).low == "common" and self.word(step + 1).low in ("difference", "ratio"):
             kind = "arithmetic" if self.word(step + 1).low == "difference" else "geometric"
             for (of, _, by), then, now in self._of_which(step + 2, state):
@@ -119,6 +130,8 @@ class InARow:
             return
         step += 1
         kind = kinds[0] if kinds else ""
+        if first.low in ("a", "an") and self.word(step).lemma in ("start", "begin") and self.word(step).tag.startswith("VB"):  # "A geometric sequence starts 16, -24, 36"
+            step += 1 + int(self.said(step + 1, "with"))
         shown, then = self._shown(step, state)
         if shown:
             row = _by_its_terms(shown, kind)
@@ -144,7 +157,8 @@ class InARow:
             if word.low in _DOTS or word.tag == "MATH" and word.tex.strip().rstrip(".,") in _DOTS:
                 return (terms, step + 1) if len(terms) > 1 else ([], at)
             if word.tag == "MATH" and "," in word.tex:
-                pieces = [one.strip() for one in re.split(r",", word.tex)]
+                bare = re.fullmatch(r"\s*(?:\\left\s*)?\\\{(.*?)(?:\\right\s*)?\\\}\s*[.,]?\s*", word.tex, re.S)  # a row written in braces
+                pieces = [one.strip() for one in re.split(r",", bare[1] if bare else word.tex)]
                 if pieces[-1].rstrip(".") not in _DOTS or terms or len(pieces) < 3:
                     return [], at
                 for piece in pieces[:-1]:

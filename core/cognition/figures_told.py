@@ -158,7 +158,7 @@ class FiguresTold:
                 continue
             then = begins + size
             vertices = ""
-            if self.word(then).tag == "MATH" and re.fullmatch(r"(?:\\triangle\s*)?[A-Z]{1,8}", self.word(then).tex.strip()):
+            if self.word(then).tag == "MATH" and re.fullmatch(r"(?:\\triangle\s*)?[A-Z]{1,8}", self.word(then).tex.strip(" .,")):
                 vertices = re.sub(r"[^A-Z]", "", self.word(then).tex)
                 then += 1
             yield from self._figure_in_scope(kind, called, vertices, then, state, definite=first in ("the", "this", "that"))
@@ -212,7 +212,7 @@ class FiguresTold:
                 yield _Meant(name, end, some), at + size
                 break
         if self.word(at).lemma in _LENGTH and self.said(at + 1, "of"):
-            yield from self._measure(at + 2, of)
+            yield from self._measure(at + 2 + int(self.word(at + 2).tag == "DT"), of)
 
     def measured(self, at: int, state: State) -> Iterator[Way]:
         """"The area of a circle with radius 5", "its diameter", "the hypotenuse": one measure, or all that go by the name."""
@@ -247,6 +247,15 @@ class FiguresTold:
         """"Radius 5 and height 12", "a perimeter of 36", "legs of length 5 and 12"."""
         import sympy as sp
 
+        if self.word(at).tag == "MATH" and figure.boundary and (found := self.math(at, state)) and all(isinstance(one, sp.Eq) for one in found):
+            # "with \\angle R = 90^\\circ and PQ = 13"
+            told_so, step = state.holding(Condition(tuple(found))), at + 1
+            yield step, told_so
+            more = step + int(self.said(step, ","))
+            more += int(self.said(more, "and"))
+            if more > step:
+                yield from self.properties(more, figure, told_so)
+            return
         for meant, then in self._measure(at, figure):
             letters = figure.named(meant.name)[meant.some]
             if meant.end or not letters:
@@ -294,6 +303,13 @@ class FiguresTold:
             if self.word(then).lemma == "have":
                 for end, last in self.properties(then + 1, figure, now):
                     yield Condition(), end, last
+                if self.said(then + 1, "the", "same"):  # "a rectangle has the same width as the square"
+                    for meant, after in self._measure(then + 3, figure):
+                        if self.said(after, "as"):
+                            for other, end, last in self.the_figure(after + 1, now):
+                                pair = figure.named(meant.name), other.named(meant.name) or (other.named("side")[:1] if other.kind == "square" else ())
+                                if len(pair[0]) == len(pair[1]) == 1 and other is not figure:
+                                    yield Condition((sp.Eq(pair[0][0], pair[1][0], evaluate=False),)), end, last
                 if figure.boundary:
                     yield from self.satisfied(then + 1, now)
             if self.word(then).lemma == "be":
@@ -305,6 +321,10 @@ class FiguresTold:
             if self.word(step).low == "in" and self.word(step + 2).lemma == "ratio" or self.word(step + 1).lemma == "ratio":
                 step += 3 if self.word(step).low == "in" else 2
                 step += 1 if self.word(step).low == "of" else 0
+                spoken = self.number(step), self.word(step + 1).low, self.number(step + 2)
+                if len(letters) == 2 and spoken[1] == "to" and spoken[0][1] == step + 1 and spoken[2][1] == step + 3 and None not in (spoken[0][0], spoken[2][0]):
+                    yield Condition((sp.Eq(letters[1] * spoken[0][0], letters[0] * spoken[2][0], evaluate=False),)), step + 3, now
+                    continue
                 parts = [int(one) for one in re.findall(r"\d+", self.word(step).tex)] if re.fullmatch(r"\s*\d+(?:\s*:\s*\d+)+\s*", self.word(step).tex or "") else []
                 if len(parts) == len(letters):
                     yield Condition(tuple(sp.Eq(one, letters[0] * part / parts[0], evaluate=False) for one, part in zip(letters[1:], parts[1:], strict=True))), step + 1, now
