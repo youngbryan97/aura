@@ -283,6 +283,10 @@ async def main(argv: list[str] | None = None) -> int:
         help="swap alone only the units whose name matches this pattern (validation runs); the joint row is whole",
     )
     parser.add_argument(
+        "--follow-outside", action="store_true",
+        help="after every roll read each part outside K* too, and record which of them the swap reached",
+    )
+    parser.add_argument(
         "--planted", default="",
         help="validation only: plant these known-answer units outside K* (cause,gate,record; core/subject/planted.py)",
     )
@@ -297,6 +301,7 @@ async def main(argv: list[str] | None = None) -> int:
 
     import numpy as np
 
+    from core.subject.influence import changed_parts, outside_parts, repeatable
     from core.subject.carrier_reads import HELD, ORGANS_WHOLE, held_attributes_of, held_whole, read_held
     from core.subject.closure import _core_attributes
     from core.subject.driver import CONDITIONS, build_runtime, calibrate_clock, quiesce_organism, start_organism
@@ -351,10 +356,16 @@ async def main(argv: list[str] | None = None) -> int:
     print(f"donors at {offsets} anchors, {distances} turns away; periods in phase with every donor: {hidden}", flush=True)
     held_units = {entry.unit for entry in HELD}
 
+    #: What stood outside K* after each roll since this was last emptied.
+    outside_read: list[dict[str, str]] = []
+    outside_comparable: list[frozenset[str]] = []
+
     async def roll(snapshot: Any, index: int) -> tuple[Any, dict[str, Any]]:
         runtime.restore(snapshot)
         frames = await _run_turns(runtime, CONDITIONS[index % len(CONDITIONS)], args.turns)
         held_readings: dict[str, Any] = read_held(runtime.kernel, organs=runtime.organs)
+        if args.follow_outside:
+            outside_read.append(outside_parts(runtime.kernel, runtime.organs))
         if observations is not None:
             held_readings.update(observations.digests(runtime.kernel, runtime.organs))
         return build_recording(frames).x, held_readings
@@ -362,8 +373,10 @@ async def main(argv: list[str] | None = None) -> int:
     base: list[Any] = []
     comparable: list[set[str]] = []
     for a, snap in enumerate(snaps):
+        outside_read.clear()
         x1, h1 = await roll(snap, a)
         x2, h2 = await roll(snap, a)
+        outside_comparable.append(repeatable(*outside_read) if args.follow_outside else frozenset())
         if observations is not None:
             observations.require_repeatable_digests(h1, h2)
         if float(np.max(np.abs(x1 - x2))) > 0.0:
@@ -436,12 +449,14 @@ async def main(argv: list[str] | None = None) -> int:
         await async_atomic_write_text(out / "interventional_closure.json", json.dumps(
             {**payload, "evidence_source": source, "joint_periphery": args.joint_periphery,
              "turns_per_roll": args.turns,
+             "reached_outside": reached if args.follow_outside else None,
              "coalition_plan": coalition_plan.description(),
              "anchor_turns": positions, "donor_turn_distances": distances,
              "declared_array_plan": observation_declaration,
              "declared_array_observations": observations.description() if observations else None}, indent=1))
 
     results: dict[str, dict[str, Any]] = {}
+    reached: dict[str, dict[str, int]] = {}
     moved: list[str] = []
     residue: list[dict[str, Any]] = []
     previous = None
@@ -459,6 +474,7 @@ async def main(argv: list[str] | None = None) -> int:
         if not in_shard(index, args.shard):
             continue
         label = name if key is None else f"{name}.{key}"
+        swap = name if key is None else f"{name}|{key}"
         if args.units and name != "joint-periphery" and name not in coalition_units and not re.search(args.units, label):
             continue
         if key is None and name != "joint-periphery" and name not in coalition_units:
@@ -472,7 +488,15 @@ async def main(argv: list[str] | None = None) -> int:
                 if swapped is None:
                     continue
                 row["tested"] += 1
+                outside_read.clear()
                 _hit, apart, changed, drift = await moves(swapped, a, label)
+                if args.follow_outside:
+                    # The untouched roll and the swapped one, and where that moved K*, the same two again.
+                    pairs = zip(outside_read[::2], outside_read[1::2], strict=True)
+                    seen = [set(changed_parts(one, two, outside_comparable[a], swap)) for one, two in pairs]
+                    for part in sorted(set.intersection(*seen)):
+                        reached.setdefault(swap, {}).setdefault(part, 0)
+                        reached[swap][part] += 1
                 if drift > 0.0:
                     residue.append({"after": previous, "anchor": a, "drift": drift})
                     print(f"  RESIDUE: an untouched roll at anchor {a} moved {drift:.3g} after {previous}", flush=True)
