@@ -235,6 +235,11 @@ def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
 
     if (points := finite_assignments(told, letters)) is not None:
         return points
+    if 2 <= len(told.things) <= 8 and all(domain.whole for domain in told.things.values()):
+        from core.reasoning.bounded_integer_system import bounded_integer_points
+
+        if (points := bounded_integer_points(told, letters)) is not None:
+            return points
     told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
     if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
         return _solutions_of_boolean_region(told, letters)
@@ -393,6 +398,8 @@ def _searched(told: Told, unknown: Sequence[Any], equations: Sequence[Any], came
     if not free:
         raise NoOneValueError("the letters are not settled")
     size = math.prod(max(0, spans[one][1] - spans[one][0] + 1) for one in free)
+    if not size:
+        return []
     if size > FURTHEST:
         raise NoOneValueError("too many to go through")
     found = []
@@ -442,12 +449,20 @@ def _span(told: Told, letter: Any) -> tuple[int, int] | None:
                     at_least = one.subs({each: told.things[each].low for each in one.free_symbols - {letter}})
                     grown = sp.Poly(at_least, letter) if at_least.is_polynomial(letter) else None
                     if grown is not None and grown.degree() > 0 and all(each >= 0 for each in grown.all_coeffs()) and sp.Poly(one, *one.free_symbols).coeffs() and min(sp.Poly(one, *one.free_symbols).coeffs()) >= 0:
-                        top = 0
-                        while at_least.subs(letter, top + 1) <= other and top < FURTHEST:
-                            top = top * 2 + 1
-                        while at_least.subs(letter, top) > other and top > 0:
-                            top -= max(1, top // 64)
-                        high = top + max(1, top // 32) if high is None else min(high, top + max(1, top // 32))
+                        top = 1
+                        while top < FURTHEST and at_least.subs(letter, top) <= other:
+                            top *= 2
+                        if at_least.subs(letter, top) <= other:
+                            # A work limit never establishes a mathematical bound.
+                            continue
+                        bottom = -1
+                        while top - bottom > 1:
+                            middle = (bottom + top) // 2
+                            if at_least.subs(letter, middle) <= other:
+                                bottom = middle
+                            else:
+                                top = middle
+                        high = bottom if high is None else min(high, bottom)
     if low is None or high is None:
         return None
     return math.ceil(low), math.floor(high)
