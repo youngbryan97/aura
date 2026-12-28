@@ -42,11 +42,12 @@ def an_action_that_writes_a_word(monkeypatch):
 
     # What is held here is that a promotion carries what it replaced. The
     # evidence gate is a different subject with its own tests, and a word
-    # written by a fixture pays nothing on any held-out family, so without
-    # this the promotion under test never happens.
+    # written by a fixture pays nothing on any held-out family, so the gate is
+    # told here that it paid. Without that the word is put back, and the
+    # promotion under test never happens.
     from core.cognition import what_she_could_do_next as gate
 
-    monkeypatch.setattr(gate, "_held_out_says_it_paid", lambda *a, **k: None)
+    monkeypatch.setattr(gate, "_held_out_says_it_paid", lambda *a, **k: True)
 
     def writes_a_word(situation=None):
         WHERE_FROM["a_word_she_promoted"] = lambda a, b: a

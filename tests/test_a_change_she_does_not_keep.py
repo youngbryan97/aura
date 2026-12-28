@@ -26,6 +26,7 @@ from core.cognition.what_she_can_take_back import (
     put_it_back,
 )
 from core.cognition.what_she_could_do_next import (
+    HOW_CHANGES_WERE_JUDGED,
     WHAT_SHE_COULD_DO,
     what_she_could_do,
 )
@@ -176,12 +177,13 @@ def test_an_action_that_says_it_acted_and_does_not_pay_is_put_back():
     assert not kept, "a change that did not pay was left in place"
 
 
-def test_an_action_nobody_can_measure_is_kept_and_counted():
-    """No probe is not a no. Refusing every unmeasurable change would stop
-    development on any faculty without one."""
+def test_an_action_nobody_can_measure_is_put_back_and_counted():
+    """No probe is no evidence. The change waits for some, and the count says so."""
+    waiting = HOW_CHANGES_WERE_JUDGED["awaiting evidence"]
     said, kept = _saying_so("an action nobody can measure", paid=None)
-    assert said == "wrote a word"
-    assert kept
+    assert said is None
+    assert not kept, "a change nobody could measure was left in place"
+    assert HOW_CHANGES_WERE_JUDGED["awaiting evidence"] == waiting + 1
 
 
 def test_a_change_that_raises_halfway_leaves_nothing_behind():

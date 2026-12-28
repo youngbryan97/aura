@@ -46,11 +46,12 @@ def test_a_pinned_world_is_not_asked_about() -> None:
 def test_the_live_answer_names_a_rival_only_when_one_stands() -> None:
     thin = answer_sequence_question("[1, 2, 3] becomes [3, 2, 1]. What is [7, 8, 9]?")
     assert "[9, 8, 7]" in thin
-    assert "just as well" in thin
+    assert "fitting rules give that result" in thin
 
     pinned = answer_sequence_question(
         "[1,2,3,4] becomes [4,3,2,1], [1,2,3,4,5] becomes [5,4,3,2,1]. "
         "What does [7,8,9] become?"
     )
     assert "[9, 8, 7]" in pinned
-    assert "just as well" not in pinned
+    assert "fitting rules" not in pinned
+    assert "The rule, worked out from the examples" in pinned
