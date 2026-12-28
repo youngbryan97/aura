@@ -835,14 +835,37 @@ def selected_numbers(words: Sequence[Word], domain: tuple[int, ...]) -> frozense
     return agreement
 
 
+def _as_words_or_symbols(words: Sequence[Word]) -> Iterator[Sequence[Word]]:
+    """Each mention has its own grammatical role even when it has the same spelling.
+
+    The complete clause must license the choice. All surviving interpretations
+    participate in the ordinary agreement check, including the literal one.
+    """
+    slots = [i for i, word in enumerate(words) if word.can_name]
+    if not slots:
+        yield words
+        return
+    if 2 ** len(slots) > _WAYS:
+        return
+    for choices in itertools.product((False, True), repeat=len(slots)):
+        row = list(words)
+        for i, symbolic in zip(slots, choices, strict=True):
+            if symbolic:
+                word = words[i]
+                row[i] = Word(f"#{i}", f"#{i}", "MATH", word.text, word.begins)
+        yield row
+
+
 def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "", *,
                      check_dimensions: bool = False) -> InNumbers | None:
     """Every way ``sentences`` can be read to the last word as asking for something of numbers. None where there is none."""
     functions = functions_named_in(text)
     states = [State(dimension_pairs=() if check_dimensions else None)]
-    for words in sentences:
+    for sentence in sentences:
         found: list[State] = []
-        for state in states:
+        for index, (state, words) in enumerate(itertools.product(states, _as_words_or_symbols(sentence))):
+            if index >= _WAYS:
+                return None
             try:
                 # One more derivation is evidence the frontier is incomplete.
                 # A surviving prefix cannot establish unanimous agreement.

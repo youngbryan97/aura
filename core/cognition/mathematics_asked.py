@@ -25,6 +25,7 @@ class WordAsRead(BaseModel):
     tag: str = Field(max_length=16)
     tex: str = Field(default="", max_length=LONGEST)
     begins: bool = False
+    can_name: bool = False
 
 
 class SourceEdit(BaseModel):
@@ -74,7 +75,8 @@ def read_mathematics(text: str) -> dict[str, Any] | None:
     sentences, edits = result
     return {
         "text": text,
-        "sentences": [[{"text": one.text, "lemma": one.lemma, "tag": one.tag, "tex": one.tex, "begins": one.begins}
+        "sentences": [[{"text": one.text, "lemma": one.lemma, "tag": one.tag, "tex": one.tex, "begins": one.begins,
+                        "can_name": one.can_name}
                        for one in words] for words in sentences],
         "edits": [{"start": edit.start, "stop": edit.stop, "replacement": edit.replacement} for edit in edits],
     }
@@ -87,7 +89,9 @@ def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
     asked = MathematicsAsked.model_validate({key: value for key, value in given.items() if key != "within_s"})
     edits = [Revision(e.start, e.stop, e.replacement) for e in asked.edits]
     revised = revised_text(asked.text, edits)
-    read = asked_in_numbers([[Word(one.text, one.lemma, one.tag, one.tex, one.begins) for one in words] for words in asked.sentences], revised)
+    rows = [[Word(one.text, one.lemma, one.tag, one.tex, one.begins, can_name=one.can_name) for one in words]
+            for words in asked.sentences]
+    read = asked_in_numbers(rows, revised)
     came = come_to(read) if read is not None else None
     if came is None:
         raise ValueError("the ways it can be read come to no one answer")

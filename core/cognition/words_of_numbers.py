@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -51,6 +52,8 @@ class Word:
     begins: bool = False
     #: A number that the word itself stands for, where no mathematics is written for it.
     stands: Any = None
+    #: The original source also admits this ordinary word as a mathematical name.
+    can_name: bool = False
 
     @property
     def low(self) -> str:
@@ -260,7 +263,7 @@ class NumberSolutionSet:
 
 # ---- words
 
-_REFERENCE = re.compile(r"(?<![\w'$.-])\d*([a-z])(?:\([^()\s]{1,12}\))?(?![\w'$-])")
+_REFERENCE = re.compile(r"(?<![\w\\'’$.-])\d*([a-zA-Z])(?:\([^()\s]{1,12}\))?(?![\w'’$-])")
 _Span = tuple[int, int, str]
 
 
@@ -290,28 +293,57 @@ def _with_their_columns(formulas: list[_Span]) -> list[_Span]:
     return formulas
 
 
-def _tex_spans(text: str) -> Iterator[_Span]:
+def _symbols_in(formulas: Iterator[str], functions: frozenset[str]) -> set[str]:
+    """A command, bound index or unit abbreviation cannot introduce a free coordinate."""
+    names = set()
+    for tex in formulas:
+        if (part := tex_of(tex, functions)) is None:
+            continue
+        pending = [*part.statements, *part.denominators]
+        while pending:
+            expr = pending.pop()
+            if isinstance(expr, (tuple, list)):
+                pending.extend(expr)
+            else:
+                names.update(s.name for s in getattr(expr, "free_symbols", ()) if getattr(s, "is_Symbol", False))
+    return names
+
+
+def _tex_spans(text: str, *, ambiguous: set[int] | None = None) -> Iterator[_Span]:
     marked = [(one.start(), one.end(), next(group for group in one.groups() if group is not None))
               for one in _MATH.finditer(text)]
     functions = functions_named_in(text)
     formulas = _with_their_columns(list(inline_formulas(text, marked, valid=lambda tex: tex_of(tex, functions) is not None)))
+    possible = [one for one in _between(text, _REFERENCE, formulas) if whole_formula(text, *one.span())]
+    if not possible:
+        yield from formulas
+        return
+    declared = _symbols_in((tex for _, _, tex in formulas), functions)
+    letters = set(declared)
+    # A name can be introduced entirely in prose. Count independent mentions,
+    # excluding the unit slot of a measurement, even beside a displayed value.
+    ends = {high for _, high, _ in formulas}
+    candidates = []
+    measures = set()
+    for one in possible:
+        before = text[:one.start()].rstrip()
+        if not before[-1:].isdigit() and len(before) not in ends:
+            candidates.append(one)
+        else:
+            measures.add(one[1])
+    mentions = Counter(one[1] for one in candidates)
+    shared = {name for name, count in mentions.items() if count >= 2 and name not in measures}
+    unmarked = (name for name in mentions if name not in measures and (name in shared or not formulas and shared))
+    letters.update(_symbols_in(unmarked, functions))
     references = []
-    letters: set[str] | None = None
-    for one in _between(text, _REFERENCE, formulas):
-        if not whole_formula(text, one.start(), one.end()):
-            continue
-        # A bare 'a' before another word may be an article, even if the
-        # author also uses that letter as a variable in an equation.
-        if one[0] == "a" and text[one.end():].lstrip()[:1] not in (".", ",", "?", "!", ";", ""):
-            continue
-        if letters is None:
-            if formulas:
-                letters = {symbol.name for _, _, tex in formulas if (part := tex_of(tex, functions))
-                           for expr in (*part.statements, *part.denominators)
-                           for symbol in getattr(expr, "free_symbols", ()) if getattr(symbol, "is_Symbol", False)}
-            else:
-                letters = set(re.findall(r"(?<!\d )(?<![\w'$.-])([xyznk])(?![\w'$-])", text))
+    for one in candidates:
+        # Keep a possible determiner or pronoun available for both readings
+        # in the sentence grammar. Marked operands have no such ambiguity.
         if one[1] in letters or (one[1] in functions and "(" in one[0]):
+            if one[0] in ("a", "A", "I") and text[one.end():].lstrip()[:1] not in (".", ",", "?", "!", ";", ""):
+                if ambiguous is None or one[1] not in shared and one[1] not in declared:
+                    continue
+                ambiguous.add(one.start())
             references.append((one.start(), one.end(), one[0].replace("*", " \\cdot ")))
     yield from sorted(formulas + references)
 
@@ -336,11 +368,21 @@ def words_of(text: str) -> list[list[Word]]:
     stands: dict[str, str] = {}
     occupied = set(re.findall(r"X[a-j]+\b", text))
     out, last = [], 0
-    for low, high, tex in _tex_spans(text):
+    ambiguous: set[int] = set()
+    # A one-character marker preserves the exact offsets even when whitespace
+    # is normalized. Restore the English surface before the grammar sees it.
+    markers: dict[str, str] = {}
+    for low, high, tex in _tex_spans(text, ambiguous=ambiguous):
         out.append(text[last:low])
         plain = tex.strip()
         after = text[high:high + 1]
-        if re.fullmatch(r"\d+", plain):
+        if low in ambiguous:
+            mark = chr(0xE000 + len(markers))
+            if mark in text:
+                raise LeftError("a lexical marker collides with the source")
+            markers[mark] = plain
+            out.append(mark)
+        elif re.fullmatch(r"\d+", plain):
             out.append(plain)
         else:
             # The mark a display ends with stands inside it: "\\begin{align*} ... = 5, \\end{align*} what is ...".
@@ -354,6 +396,9 @@ def words_of(text: str) -> list[list[Word]]:
         last = high
     out.append(text[last:])
     whole = " ".join("".join(out).split())
+    optional = {i for i, char in enumerate(whole) if char in markers}
+    if markers:
+        whole = whole.translate(str.maketrans(markers))
     # A word written large only because a sentence begins with it is read as it is written elsewhere.
     whole = re.sub(r"(^|[.?!:]\s+)([A-Z])(?=[a-z]+\b)(?!\w*\b(?<=X)[a-z])", lambda one: one[0] if re.match(r"X[a-j]+\b", whole[one.start(2):]) else one[1] + one[2].lower(), whole)
     read = parse(whole)
@@ -368,7 +413,7 @@ def words_of(text: str) -> list[list[Word]]:
         if one.text in stands:
             sentences[-1].append(Word(one.text, one.text, "MATH", stands[one.text], begins))
         else:
-            sentences[-1].append(Word(one.text, one.lemma_.lower(), one.tag_, "", begins))
+            sentences[-1].append(Word(one.text, one.lemma_.lower(), one.tag_, "", begins, can_name=one.idx in optional))
         begins = False
         if one.text in (".", "?", "!") or one.text == ";" and one.i + 1 < len(read) and read[one.i + 1].tag_ in ("VB", "WP", "WRB", "WDT"):
             sentences.append([])
