@@ -2185,8 +2185,9 @@ def test_background_tool_deferrals_do_not_train_as_failures():
         encoding="utf-8"
     )
 
+    assert 'result.get("status", "") or "").lower() == "deferred"' in executor
+    assert "if tool_result_is_deferred(result):" in orchestrator_mixin
     for source in (executor, orchestrator_mixin):
-        assert 'result.get("status", "") or "").lower() == "deferred"' in source
         assert "Tool %s execution deferred" in source
         assert "return result\n            logger.info(\"Tool %s execution completed" in source
 
