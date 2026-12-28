@@ -768,3 +768,18 @@ The rules:
 * If the clock ends SimpleQA before its last question, the comparison is made on those it reached, and the page says how many.
 
 The version: `cba0463c188e77755d01193eaf9e847722c2bb4f`, named at 18:45 PST.
+
+**Changed on 27 December at 18:49 PST**, with 3 of the new puzzles asked and no answer of this section read or marked by anybody. Bryan asked that
+whatever breaks tonight be mended, and that the results be as up to date by morning as they can be. The other development agent goes on pushing
+through the night, and some of its work may change what her own programs answer. Three of the rules above change with that:
+
+* **What breaks is mended, and asked again at the mended version.** Two figures are given: one where the first try that broke is a miss, and
+  one where the last answer counts. An answer that is whole and wrong stands.
+* **A newer version is taken in between two copies of her,** and named below before anything is asked of it. What she has been asked by then is
+  put to her programs alone, at the old version and at the new one. Where the two give different answers, or only one gives any, the whole
+  of her is asked that question again. The two answers are compared with each other and not with the right one, so nobody knows whether a
+  question asked again was right the first time. The last answer counts, and the count of the first answers stands beside it.
+* **After the new puzzles come those of the 115, and of MATH-500's 150, that her programs now answer by themselves.** They answered 75 and 16 of
+  them at the version of 18:27, 73 and 16 of those right, so what the whole of her makes of them is no surprise to us. For the rest of the 115
+  and the 150 the first reply stands until there is time to ask again. A score put together that way is given as such: so many asked
+  again, so many from the first asking. Her programs answered none of the questions of GPQA, MMLU-Pro or MuSR.
