@@ -40,3 +40,32 @@ her and for her model alone. The rules say "at her serving effort" and do not sa
 
 The scores that the makers of the model publish are higher than hers on GPQA Diamond (89.2 against 81.4) and on IFBench (79.5 against 49.0). What the setting
 has to do with that is not known. A test of it began on 28 December, on questions already asked.
+
+## Her programs alone, on the morning of 28 December
+
+These two were asked after the second asking had stopped, at `6b8598761`, with no language model and at most 30 seconds a puzzle. The rules were written before
+the first puzzle, on this laptop. They were not published first.
+
+**BBEH Mini, every puzzle she had never met: 108 right of 172 (62.8%, 95% interval 55 to 70).** She answered 109. The 172 are in 21 kinds. Her programs answered
+nothing in seven of those, because she has none for them. Another 29 puzzles had not been asked in any kept run, but she had met their two kinds in October.
+They are left out, and she got 28 of them.
+
+**PlanBench, eight sets she had never been given: 0 answered of 1,333.**
+
+| Set | Puzzles | Answered |
+|---|---|---|
+| Blocksworld with random names | 499 and 100 | 0 |
+| Hard Blocksworld, in PDDL | 109 | 0 |
+| Logistics, in PDDL | 199 | 0 |
+| Logistics with random names, in PDDL | 199 | 0 |
+| Sokoban, in PDDL | 29 | 0 |
+| Blocksworld with no solution, in words | 99 | 0 |
+| Blocksworld with no solution, random names, in PDDL | 99 | 0 |
+
+On the 600 with random names in words, o1-preview's answers in PlanBench's repository are right 224 times. The first puzzle of seven of the sets was opened to
+learn the layout and is not counted. The same script got an answer to all eight practice puzzles in the usual wording.
+
+**What this says of the 359 of 359.** Her programs for Blocksworld and Mystery Blocksworld have the rules of the puzzle built in. They read the start and the
+goal, and they do not read the rules. On four practice puzzles, other names were enough to stop them, and so was taking out the solved example. The 359 hold for
+those two puzzles in their usual wording. They do not show that she can plan under rules she is told, and the scores of systems that read the rules are for a
+harder job.

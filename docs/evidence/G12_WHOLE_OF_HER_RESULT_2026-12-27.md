@@ -82,3 +82,6 @@ rules page.
 ## What it took
 
 2,293 watt-hours for the whole laptop over 67.5 hours. Other programs ran beside many of the questions, so the middle times in the table are upper figures.
+
+**28 December.** The planning scores above need a limit beside them. The programs that made them have the rules of those two puzzles built in, and on 1,333 other
+PlanBench puzzles they answered none. The counts are in [G12_SECOND_ASKING_RESULT_2026-12-28.md](G12_SECOND_ASKING_RESULT_2026-12-28.md).

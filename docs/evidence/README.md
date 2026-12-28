@@ -416,6 +416,8 @@ description is that document's own title.
 | `G10_READER_QUALIFICATION_2026-10-07.md` | G10: the program reader qualified on her current model, as her runtime runs it |
 | `G12_FRONTIER_EVALUATION_2026-10-07.md` | G12: her performance against named current baselines, with resources stated |
 | `G12_NAMED_BASELINES_READ_2026-10-14.md` | G12: the named systems' published numbers, as read on 14 October 2026 |
+| `G12_SECOND_ASKING_RESULT_2026-12-28.md` | G12: what the second asking came to, and what her programs do alone (28 December 2026) |
+| `G12_WHOLE_OF_HER_RESULT_2026-12-27.md` | G12: the first scores of the whole of her (27 December 2026) |
 | `GENERAL_CONTROL_DEMO_2026-10-05.md` | Autonomous repair and three-attempt replay, 5 October 2026 |
 | `GENERAL_ENVIRONMENT_RESEARCH_APPLICATION_2026-10-10.md` | General environment research application, 10 October 2026 |
 | `GENERAL_INPUT_RETENTION_REPAIR_2026-10-08.md` | Input composition and retained state, 8 October 2026 |
