@@ -214,33 +214,6 @@ class TestLocalCorpusStore:
         assert status["exists"] is True
 
 
-class TestWikitextCleaning:
-    def test_clean_strips_markup_preserves_prose(self):
-        from tools.knowledge_substrate.ingest_wikipedia import clean_wikitext
-
-        raw = (
-            "{{Infobox planet|name=Mars}}\n"
-            "'''Mars''' is the [[Solar System|fourth planet]] from the "
-            "[[Sun]].<ref>NASA fact sheet</ref>\n"
-            "== Exploration ==\n"
-            "{| class=\"wikitable\"\n|rover|Curiosity\n|}\n"
-            "Rovers include [https://nasa.gov Curiosity] and Perseverance."
-            "<!-- hidden editorial note -->\n"
-            "[[File:Mars.jpg|thumb|Mars photo]]"
-        )
-        cleaned = clean_wikitext(raw)
-        assert "Mars is the fourth planet from the Sun." in cleaned
-        assert "Exploration." in cleaned
-        assert "Curiosity and Perseverance" in cleaned
-        for artifact in ("{{", "[[", "<ref", "wikitable", "hidden editorial"):
-            assert artifact not in cleaned
-
-    def test_nested_templates_removed(self):
-        from tools.knowledge_substrate.ingest_wikipedia import strip_templates
-
-        assert strip_templates("a {{outer {{inner}} rest}} b").split() == ["a", "b"]
-
-
 class TestBoundedIngest:
     def _write_fixture_dump(self, path: Path) -> None:
         import bz2

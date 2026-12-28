@@ -13,10 +13,8 @@ One command, bounded, resumable:
 - any other dump goes bz2 → xml.etree.iterparse: the ~100GB decompressed
   stream is never materialized; memory stays flat
 - namespace-0 articles only; redirects skipped
-- wikitext cleaned with a deliberately simple, honest pass (templates,
-  tables, refs, markup) — BM25 retrieval tolerates residual markup, and
-  no cleaner short of a full parser is lossless; snippets may show
-  occasional artifacts
+- wikitext becomes plain text in wikitext.py, which keeps what the fact
+  boxes, the tables and the templates say
 - resumable: pages_processed persists in corpus meta; --resume fast-skips
   that many pages (parse-only) before inserting again
 - bounded: --max-pages and --deadline-minutes both stop the run cleanly,
@@ -51,6 +49,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from core.knowledge.local_corpus import LocalCorpusStore, default_corpus_db_path
+from tools.knowledge_substrate.wikitext import text_of  # noqa: E402
 
 logger = logging.getLogger("Aura.Knowledge.WikipediaIngest")
 
@@ -60,57 +59,6 @@ _STREAM = b"BZh91AY&SY"
 _STREAMS_AT_ONCE = 8
 _MIN_BODY_CHARS = 200          # stubs below this add index noise, not knowledge
 _MAX_BODY_CHARS = 60_000       # cap pathological pages; FTS rows stay bounded
-
-_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_REF_RE = re.compile(r"<ref[^>/]*/>|<ref[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
-_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
-_FILE_LINK_RE = re.compile(r"\[\[(?:File|Image|Category):[^\]]*\]\]", re.IGNORECASE)
-_PIPED_LINK_RE = re.compile(r"\[\[[^\]|]*\|([^\]]+)\]\]")
-_PLAIN_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
-_EXT_LINK_RE = re.compile(r"\[https?://[^\s\]]+\s+([^\]]+)\]")
-_BARE_EXT_LINK_RE = re.compile(r"\[https?://[^\]]+\]")
-_HEADING_RE = re.compile(r"^=+\s*(.*?)\s*=+\s*$", re.MULTILINE)
-_BOLD_ITALIC_RE = re.compile(r"'{2,}")
-_MULTI_BLANK_RE = re.compile(r"\n{3,}")
-
-
-def strip_templates(text: str) -> str:
-    """Remove {{...}} template calls, handling nesting iteratively."""
-    # Innermost-first passes; bounded iterations guard against pathology.
-    pattern = re.compile(r"\{\{[^{}]*\}\}")
-    for _ in range(12):
-        text, n = pattern.subn("", text)
-        if n == 0:
-            break
-    return text
-
-
-def strip_tables(text: str) -> str:
-    """Remove {| ... |} wiki tables (non-nested pass, iterated)."""
-    pattern = re.compile(r"\{\|.*?\|\}", re.DOTALL)
-    for _ in range(6):
-        text, n = pattern.subn("", text)
-        if n == 0:
-            break
-    return text
-
-
-def clean_wikitext(raw: str) -> str:
-    """Reduce wikitext to plain-ish prose for BM25 indexing."""
-    text = _COMMENT_RE.sub("", raw)
-    text = _REF_RE.sub("", text)
-    text = strip_templates(text)
-    text = strip_tables(text)
-    text = _FILE_LINK_RE.sub("", text)
-    text = _PIPED_LINK_RE.sub(r"\1", text)
-    text = _PLAIN_LINK_RE.sub(r"\1", text)
-    text = _EXT_LINK_RE.sub(r"\1", text)
-    text = _BARE_EXT_LINK_RE.sub("", text)
-    text = _HEADING_RE.sub(r"\1.", text)
-    text = _TAG_RE.sub("", text)
-    text = _BOLD_ITALIC_RE.sub("", text)
-    text = _MULTI_BLANK_RE.sub("\n\n", text)
-    return text.strip()
 
 
 def iter_articles(dump_path: Path):
@@ -137,9 +85,14 @@ def _article(page: ElementTree.Element, ns: str) -> tuple[str, str] | None:
     return (title, text) if title and text else None
 
 
-def _body(wikitext: str) -> str:
-    """The prose of an article, or empty where there is too little of it to keep."""
-    body = clean_wikitext(wikitext)
+def _body(title: str, wikitext: str) -> str:
+    """The prose of an article, or empty where there is too little of it to keep. One that cannot be read is named and left out:
+    a build takes two hours, and one page in seven million does not end it."""
+    try:
+        body = text_of(wikitext)
+    except (ArithmeticError, LookupError, RecursionError, ValueError) as exc:
+        logger.warning("%r could not be read and is left out: %s: %s", title, type(exc).__name__, exc)
+        return ""
     return body[:_MAX_BODY_CHARS] if len(body) >= _MIN_BODY_CHARS else ""
 
 
@@ -164,14 +117,14 @@ def _read_streams(dump_path: Path, start: int, end: int) -> list[tuple[str, str]
     if first < 0:
         return []
     root = ElementTree.fromstring(b"<pages>" + pages[first:last + len(b"</page>")] + b"</pages>")
-    return [(article[0], _body(article[1])) for page in root.iter("page") if (article := _article(page, "")) is not None]
+    return [(article[0], _body(*article)) for page in root.iter("page") if (article := _article(page, "")) is not None]
 
 
 def _articles_in_order(dump_path: Path, workers: int) -> Iterator[tuple[str, str]]:
     """(title, body) of every article in the order of the dump, the body empty where it is too short to keep."""
     at = _streams(dump_path) if workers > 1 else []
     if len(at) <= 2:
-        yield from ((title, _body(text)) for title, text in iter_articles(dump_path))
+        yield from ((title, _body(title, text)) for title, text in iter_articles(dump_path))
         return
     edges = [*at[:-1:_STREAMS_AT_ONCE], at[-1]]
     with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
