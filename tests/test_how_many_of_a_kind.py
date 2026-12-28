@@ -67,6 +67,8 @@ def test_what_each_one_has_is_counted_by_kind(asked, answer):
     ("Ola bought two apples, a chair and five pears. How many pieces of fruit did she buy?", "Ola has 7 pieces of fruit."),
     ("I packed two shirts, a novel, a map and a jacket. How many items of clothing did I pack?", "You have 3 items of clothing."),
     ("I have three apple cores and a pear. How many fruits do I have?", "You have 1 fruit."),
+    # Crane and Chameleon are two constellations as well, side by side in the sky.
+    ("I have 24 cranes, 3 chameleons and 40 cars. How many animals do I have?", "You have 27 animals, taking a crane to be an animal."),
     # A head of lettuce is one lettuce. It is no head of cattle, and an apple's core is no apple.
     ("I have a head of broccoli, two lettuce heads and three stalks of celery. How many vegetables do I have?", "You have 6 vegetables."),
     ("I have a lettuce head, a cow and two frogs. How many animals do I have?", "You have 3 animals."),

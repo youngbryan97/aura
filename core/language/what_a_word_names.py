@@ -56,7 +56,8 @@ logger = logging.getLogger("Language.WhatAWordNames")
 _LOADING = checked_lock("language.what_a_word_names.loading")
 
 #: The pointers that say a sense is a kind of another, or an instance of it, in WordNet's data files.
-_IS_A = (b"@", b"@i")
+_ONE_OF = b"@i"
+_IS_A = (b"@", _ONE_OF)
 #: The pointer that says a word in one sense is the opposite of a word in another.
 _OPPOSITE = b"!"
 _CAUSES = b">"
@@ -440,14 +441,16 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
 @functools.lru_cache(maxsize=16384)
 def things_called(noun: str) -> tuple[int, ...]:
     """Those of ``noun``'s senses somebody could have eleven of, most often met first: something made, grown or picked to eat, an
-    animal or a plant. A person, a substance, a dance and a place are none of these."""
+    animal or a plant. A person, a substance, a dance and a place are none of these, nor is what there is one of: Crane and Chameleon are
+    two constellations, and nobody with twenty cranes has either."""
     nouns = _nouns()
     if nouns is None:
         return ()
     # A plant is a factory first to WordNet, so living things are asked for by the name of them all.
     had = frozenset(at for one in ("artifact", "natural_object", "produce", "organism") for at in nouns.senses(one)[:1])
     people = frozenset(nouns.senses("person")[:1])
-    return tuple(at for at in nouns.senses("_".join(noun.lower().split())) if _has_ancestor(nouns, at, had) and not _has_ancestor(nouns, at, people))
+    return tuple(at for at in nouns.senses("_".join(noun.lower().split())) if _has_ancestor(nouns, at, had) and not _has_ancestor(nouns, at, people)
+                 and not nouns.points_at(at, _ONE_OF, b"n"))
 
 
 def is_a(sense: int, kind: str) -> bool:

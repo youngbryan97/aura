@@ -60,7 +60,7 @@ class Asked:
         if came.left:
             left = ", ".join(f"{count} {what}" for count, what in came.left)
             return f"{said}, counting everything but these, which are still to be placed: {left}."
-        said += "".join(f", taking a {word} to be a {meant}" for word, meant in dict(came.trusted).items())
+        said += "".join(f", taking {_a(word)} to be {_a(meant)}" for word, meant in dict(came.trusted).items())
         if self.how == "apart":
             return f"{said}. The difference is {abs(counts[0] - counts[1])}."
         return f"{said}." if len(each) == 1 else f"{said}. That is {sum(counts)} together."
@@ -68,6 +68,10 @@ class Asked:
     def in_short(self, came: Counted) -> str:
         """The one number asked for, or "" where something is still to be placed."""
         return "" if came.left else str(abs(came.counts[0] - came.counts[1]) if self.how == "apart" else sum(came.counts))
+
+
+def _a(thing: str) -> str:
+    return f"{'an' if thing[:1].lower() in 'aeiou' else 'a'} {thing}"
 
 
 def _told_back(who: str) -> str:
