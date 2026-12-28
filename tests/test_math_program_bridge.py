@@ -95,3 +95,17 @@ def test_case_notation_reaches_the_ordinary_mathematical_reader(asked, expected)
     readings = asked_in_numbers(words_of(text), text)
     result = readings and come_to(readings)
     assert (result and result[0]) == expected
+
+
+@pytest.mark.parametrize("rule, question, expected", [
+    (r"f(n)=\begin{cases}1 & n=0 \\ n f(n-1) & n>0 \end{cases}", "What is $f(25)$?", "15511210043330985984000000"),
+    (r"g(k)=\begin{cases}k & 0\le k<2 \\ g(k-1)+g(k-2) & k\ge 2 \end{cases}",
+     "Could you find $g(20)$?", "6765"),
+    (r"h(n)=\begin{cases}42 & n=0 \\ h(n) & n>0 \end{cases}", "Find $h(1)$.", None),
+    (r"f(n)=\begin{cases}7 & n=0 \\ f(n-2)+3 & n>0 \end{cases}", "Find $f(19)$.", None),
+])
+def test_closed_function_rules_flow_through_the_math_reader(rule, question, expected):
+    text = f"Let ${rule}$. {question}"
+    readings = asked_in_numbers(words_of(text), text)
+    result = readings and come_to(readings)
+    assert (result and result[0]) == expected

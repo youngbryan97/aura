@@ -19,6 +19,8 @@ on:
       - core/reasoning/coefficient_identity.py
       - core/reasoning/real_condition.py
       - core/reasoning/piecewise_image.py
+      - core/reasoning/exact_ground_rules.py
+      - tests/test_exact_ground_rules.py
       - core/reasoning/mathematics_in_tex.py
       - core/reasoning/integer_polynomial_extreme.py
       - tests/test_integer_polynomial_extreme.py
@@ -85,7 +87,7 @@ jobs:
             tests/test_polynomial_consequence.py tests/test_defined_quotient.py \
             tests/test_polynomial_proof_transfer.py \
             tests/test_quadratic_witness.py tests/test_polynomial_projections.py tests/test_real_condition.py \
-            tests/test_integer_polynomial_extreme.py \
+            tests/test_integer_polynomial_extreme.py tests/test_exact_ground_rules.py \
             tests/test_stated_coordinates.py \
             tests/test_finite_strings.py \
             tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py

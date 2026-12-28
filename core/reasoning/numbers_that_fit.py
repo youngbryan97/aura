@@ -62,6 +62,16 @@ class Told:
         """``expression`` with every function the text defines put in by its definition."""
         import sympy as sp
 
+        if self.functions and not getattr(expression, "free_symbols", None):
+            from core.reasoning.exact_ground_rules import UnfinishedRule, evaluate_closed_rule
+
+            try:
+                closed = evaluate_closed_rule(expression, self.functions)
+            except UnfinishedRule as exc:
+                raise NoOneValueError(str(exc)) from exc
+            if closed is not None:
+                return closed
+
         for _ in range(12):
             calls = [one for one in getattr(expression, "atoms", lambda *_: ())(sp.core.function.AppliedUndef) if one.func.__name__.removesuffix("^-1") in self.functions]
             if not calls:

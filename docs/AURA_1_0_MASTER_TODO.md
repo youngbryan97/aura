@@ -48,6 +48,15 @@ The [geometry tests](../tests/test_stated_coordinates.py) cover both
 planar and higher-dimensional cases. The existing proof budget still
 limits the total number of coordinates admitted at once.
 
+### December 27 exact evaluation of declared recursive functions
+
+Closed calls can follow a supplied definition across several functions
+and reuse the value of an earlier call with equal arguments. Each call
+selects a case before evaluating its expression. A missing branch,
+repeated active call or exhausted arithmetic budget leaves the request
+open. The [tests](../tests/test_exact_ground_rules.py) check distinct
+recurrences against independent calculations.
+
 ### December 27 piecewise functions and exact regions
 
 TeX cases retain their original branch order in ordinary mathematics.
