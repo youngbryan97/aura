@@ -5196,6 +5196,7 @@ from .chat_reply_repair import (
     _evaluate_reply_topicality,
     _is_actionably_stale_response,
     _is_same_answer_different_prompt,
+    _kept_to_what_was_asked,
     _looks_semantically_glitched,
     _measure_reply_quality_candidate,
     _original_reply_is_safe_to_surface,  # noqa: F401
@@ -11269,10 +11270,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             return work_notice
 
         if _qualified_exact_delivery:
-            _bind_qualified_recurrent_terminal_contract(
-                _live_turn_trace,
-                _final_reply,
-            )
+            _bind_qualified_recurrent_terminal_contract(_live_turn_trace, _final_reply)
         else:
             _final_reply = _enforce_or_bind_terminal_output_contract(
                 _live_turn_trace,
@@ -11352,6 +11350,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
                 )
                 _final_reply = _with_sources
 
+        if not _qualified_exact_delivery:
+            _final_reply = await _kept_to_what_was_asked(_semantic_user_message, _final_reply, _live_turn_trace)
+
         # Grounding and fact custody can change the exact bytes that will be
         # delivered. Their inputs may have satisfied a word/list/sentence
         # contract while their outputs do not, so terminal proof is always
@@ -11359,10 +11360,7 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
         # an earlier candidate.
         if _qualified_exact_delivery:
             _final_reply = _qualified_exact_reply
-            _bind_qualified_recurrent_terminal_contract(
-                _live_turn_trace,
-                _final_reply,
-            )
+            _bind_qualified_recurrent_terminal_contract(_live_turn_trace, _final_reply)
         else:
             _final_reply = _enforce_or_bind_terminal_output_contract(
                 _live_turn_trace,

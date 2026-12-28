@@ -4,9 +4,8 @@ from __future__ import annotations
 from core.conversation import surface_disposition
 from core.conversation.response_request_coverage import _instruction_coverage_reasons
 
-_ASKED = ("Under core/brain in your own source, find the three largest Python files by line count. For each one, tell me "
-          "its line count and how many functions it defines, counting methods and async functions too. Actually run "
-          "something to get the numbers, then tell me which of the three has the most functions.")
+_ASKED = ("Under core/brain in your own source, find the largest Python files by line count. Compare the two largest, and "
+          "recommend which one to split first. Actually run something to get the numbers.")
 _TABLE = "| File | Lines | Functions |\n|---|---|---|\n| `mlx_client.py` | 12,589 | 324 |\n\n`mlx_client.py` has the most."
 _KEY = ("code_repl", "run", "", "done", "observed output")
 

@@ -49,7 +49,7 @@ from core.runtime.lockdep import checked_lock
 
 __all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing", "nearest_among",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites", "polygons_by_sides", "said_to_be",
-           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in"]
+           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in", "last_word_in_one", "words_that_share_a_sense"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -436,6 +436,27 @@ def noun_senses_of_kind(noun: str, kind: str) -> tuple[int, int] | None:
     if not senses or not roots:
         return None
     return sum(_has_ancestor(nouns, sense, roots) for sense in senses), len(senses)
+
+
+@functools.lru_cache(maxsize=4096)
+def last_word_in_one(noun: str) -> str:
+    """The noun a name written as one word ends in, where WordNet has not the whole: "word" for "keyword". The name itself where it has it,
+    or where the two halves are not both nouns."""
+    nouns, name = _nouns(), noun.lower()
+    if nouns is None or nouns.senses(name):
+        return noun
+    return next((name[at:] for at in range(3, len(name) - 2) if nouns.senses(name[:at]) and nouns.senses(name[at:])), noun)
+
+
+@functools.lru_cache(maxsize=4096)
+def words_that_share_a_sense(noun: str, *kinds: str) -> frozenset[str]:
+    """The nouns that name what ``noun`` names, in those of its senses that are of one of ``kinds``: "exclamation_point" for
+    "exclamation_mark". Empty where it has no such sense."""
+    nouns = _nouns()
+    if nouns is None:
+        return frozenset()
+    roots = frozenset(at for kind in kinds for at in nouns.senses(kind))
+    return frozenset(word for at in nouns.senses("_".join(noun.lower().split())) if _has_ancestor(nouns, at, roots) for word in nouns.words_at(at))
 
 
 @functools.lru_cache(maxsize=16384)

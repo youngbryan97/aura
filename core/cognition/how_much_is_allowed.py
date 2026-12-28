@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-__all__ = ["Allowed", "how_long_a_reply_is_to_be", "how_many_times", "intervals_in", "is_said_of_a_part", "number_said", "what_a_count_allows"]
+__all__ = ["Allowed", "count_beside", "how_long_a_reply_is_to_be", "how_many_times", "intervals_in", "is_a_part_of_the_text", "is_said_of_a_part", "number_said", "what_a_count_allows"]
 
 #: Prepositions of place that say which side of a number is meant, and the verb for going past one. WordNet has no opposite
 #: for them. The second value says whether the number itself is allowed.
@@ -235,6 +235,16 @@ def _names_a_part(noun: Any) -> bool:
             or names_a_kind_of(name, "section") and any(one.lower_ in {"your", "the", "its"} for one in noun.children))
 
 
+def is_a_part_of_the_text(noun: Any) -> bool:
+    """Whether ``noun`` is a part of what is to be written. An article is a section of a book, and where one was asked for it is the whole."""
+    from core.language.a_text_asked_for import the_texts_to_be_written
+    from core.language.what_a_word_names import first_sense_is_a
+
+    name = noun.lemma_.lower()
+    return _names_a_part(noun) and (name in _WRITING_IS_COUNTED_IN or name == "line" or bool(first_sense_is_a(name, "heading"))
+                                    or name not in the_texts_to_be_written(noun.doc.text))
+
+
 def is_said_of_a_part(request: str, start: int, end: int) -> bool:
     """Whether the length written from ``start`` to ``end`` of ``request`` is that of each part of the reply, of one part, or of one
     thing asked for among several. False where it is the whole reply's, where no length ends there, and without her grammar.
@@ -402,11 +412,32 @@ def how_many_times(document: Any) -> list[tuple[int, int, Allowed]]:
         if at in ends:
             lower, upper, first = ends[at]
         else:
-            lower, upper = _allowed(document, at, at, noun, number) or (number, math.inf)
+            lower, upper = _allowed(document, at, at, noun, number) or (number, number if _no_other(document, at) else math.inf)
             first = at
         if Fraction(lower).denominator == 1:
             found.append((first, index, Allowed("time", int(lower), upper if upper == math.inf else int(upper))))
     return found
+
+
+def _no_other(document: Any, number: int) -> bool:
+    """Whether the word before a number says it is that number and no other: "exactly twice"."""
+    return number > 0 and document[number - 1].lower_ in {"exactly", "precisely", "just", "only"}
+
+
+def count_beside(document: Any, noun: Any) -> tuple[int, float] | None:
+    """The fewest and the most of ``noun`` that the number beside it allows: "at least three question marks", "fewer than 4 commas". A bare
+    number is a floor. None where it has no number of its own."""
+    number = next((child for child in noun.children if number_said(child) is not None), None)
+    if number is None and noun.head.lower_ == "of" and noun.head.head.lemma_.lower() in _HOW_MANY:
+        number = next((one for one in noun.sent if one.i > noun.i and number_said(one) is not None), None)  # "limit the number of them to four"
+    if number is None:
+        return None
+    ends = {last: (lower, upper) for lower, upper, _first, last in intervals_in(document)}
+    limit = (ends.get(number.i) or _either_of_two(number) or _allowed(document, number.i, number.i, noun)
+             or (number_said(number), number_said(number) if _no_other(document, number.i) else math.inf))
+    if limit[0] is None or Fraction(limit[0]).denominator != 1:
+        return None
+    return int(limit[0]), limit[1] if limit[1] == math.inf else int(limit[1])
 
 
 def _what_it_counts(document: Any, number: int) -> Any | None:

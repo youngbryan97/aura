@@ -16,9 +16,9 @@ from typing import Any
 
 from core.language import english_grammar
 from core.language.typography import quotation_spans
-from core.language.what_a_word_names import an_act_of, degree_of, first_sense_is_a
+from core.language.what_a_word_names import an_act_of, degree_of, first_sense_is_a, last_word_in_one
 
-__all__ = ["how_often_words_are_to_be_said", "words_a_reply_is_to_hold"]
+__all__ = ["how_often_words_are_to_be_said", "is_ordered", "names_words", "only_shows", "words_a_reply_is_to_hold", "words_called_so"]
 
 #: The acts that put words in a reply. "Contain" is said of the reply itself: "your answer must contain".
 _PUTS_IN = frozenset({"include", "mention", "use", "contain"})
@@ -27,9 +27,9 @@ _OBJECT = frozenset({"dobj", "obj"})
 MOST_WORDS = 8
 
 
-def _names_words(noun: Any) -> bool:
+def names_words(noun: Any) -> bool:
     """A word, a phrase, a term, a keyword: what follows it is the word itself."""
-    return bool(first_sense_is_a(noun.lemma_.lower(), "language_unit", "string_of_words"))
+    return bool(first_sense_is_a(last_word_in_one(noun.lemma_.lower()), "language_unit", "string_of_words"))
 
 
 def _ruled_out(verb: Any) -> bool:
@@ -68,7 +68,7 @@ def _act_over(word: Any) -> Any | None:
     return None
 
 
-def _only_shows(word: Any) -> bool:
+def only_shows(word: Any) -> bool:
     """Whether the word is an example of what is meant: "such as", "like"."""
     below = word
     while below.head != below and below.pos_ not in ("VERB", "AUX"):
@@ -106,7 +106,7 @@ def _called_a_word(document: Any, *, put_in: bool = True) -> list[Any]:
     that puts words in a reply."""
     runs = []
     for noun in document:
-        if noun.pos_ != "NOUN" or not _names_words(noun) or _is_a_length(noun, document):
+        if noun.pos_ != "NOUN" or not names_words(noun) or _is_a_length(noun, document):
             continue
         end = noun.i + 1
         while end < len(document) and end - noun.i <= MOST_WORDS and document[end].pos_ in ("NOUN", "PROPN", "ADJ", "INTJ", "X"):
@@ -116,6 +116,11 @@ def _called_a_word(document: Any, *, put_in: bool = True) -> list[Any]:
         if end > noun.i + 1 and (not put_in or _act_over(noun) is not None):
             runs.append(document[noun.i + 1:end])
     return runs
+
+
+def words_called_so(document: Any) -> list[Any]:
+    """The runs of words a request calls a word or a phrase, whatever is asked of them: "the word rain"."""
+    return _called_a_word(document, put_in=False)
 
 
 def _all_it_has(document: Any) -> list[Any]:
@@ -134,7 +139,7 @@ def _all_it_has(document: Any) -> list[Any]:
     return found
 
 
-def _is_ordered(word: Any) -> bool:
+def is_ordered(word: Any) -> bool:
     """Whether ``word`` stands under an order, or under something said to have to be so: "use it twice", "it should appear"."""
     return any(act.pos_ in ("VERB", "AUX") and (
         act.tag_ in ("VB", "VBP") and not any(child.dep_ in ("nsubj", "nsubjpass") for child in act.children)
@@ -157,7 +162,7 @@ def how_often_words_are_to_be_said(request: str) -> tuple[tuple[str, Any], ...] 
     quoted = quotation_spans(text)
     named = [(inside[0].i, inside[-1].i, text[start + 1:end - 1]) for start, end in quoted
              if (inside := [word for word in document if start < word.idx < end - 1 and not word.is_punct]) and len(inside) <= MOST_WORDS
-             and not _only_shows(next((word for word in inside if word.head not in inside), inside[0]))]
+             and not only_shows(next((word for word in inside if word.head not in inside), inside[0]))]
     named += [(run.start, run.end - 1, run.text) for run in _called_a_word(document, put_in=False)
               if not any(start < run.start_char < end for start, end in quoted)]
     named.sort()
@@ -174,7 +179,7 @@ def how_often_words_are_to_be_said(request: str) -> tuple[tuple[str, Any], ...] 
                 break
             joined.insert(0, one)
         before = last
-        if _is_ordered(document[first]):
+        if is_ordered(document[first]):
             for _start, _end, words in joined:
                 key = " ".join(words.strip(" .,:;!?\"'“”‘’").lower().split())
                 # One letter is counted inside words, which is another count.

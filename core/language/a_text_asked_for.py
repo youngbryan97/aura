@@ -129,6 +129,11 @@ def is_of_the_reply(noun: Any) -> bool:
     return any(one.lower_ in ("your", "the", "this") for one in noun.children) and _is_a(noun, _OF_THE_REPLY[:4])
 
 
+def can_be_the_text(noun: Any) -> bool:
+    """Whether ``noun`` is the whole of what is to be written: "your answer", or the poem in "write a poem in capitals"."""
+    return is_of_the_reply(noun) or noun.lemma_.lower() in the_texts_to_be_written(noun.doc.text)
+
+
 def _is_of_her(word: Any, asked: frozenset[int], texts: frozenset[int]) -> bool:
     """Whether this word of the request makes the text one about her."""
     if word.lower_ in _YOU:

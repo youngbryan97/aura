@@ -16,8 +16,9 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 from core.conversation.how_a_reply_ended import only_closes_it
+from core.conversation.keeping_to_what_was_asked import kept_to_what_was_asked
 from core.runtime.errors import record_degradation
-from core.runtime.service_access import resolve_inference_gate
+from core.runtime.service_access import optional_service, resolve_inference_gate
 from interface.routes import chat_conversation_repair as _chat_conversation_repair  # noqa: E402
 from interface.routes import chat_desktop_repair as _chat_desktop_repair  # noqa: E402
 from interface.routes import chat_memory_state as _chat_memory_state  # noqa: E402
@@ -1190,3 +1191,44 @@ __all__ = [
     "_repair_a_degraded_identity_reply",
     "_serve_the_bounded_repair",
 ]
+
+
+async def _kept_to_what_was_asked(user_message: Any, reply_text: Any, trace: Any) -> Any:
+    """``reply_text`` put right where it breaks a rule the request set for the writing, and as it was where it breaks none."""
+    from core.runtime.the_turn_clock import ROOM_KEPT_FOR_DELIVERY_S, the_turn_clock
+
+    clock = the_turn_clock()
+    try:
+        text, mended = await kept_to_what_was_asked(
+            str(user_message or ""), str(reply_text or ""), _said_another_way if clock is not None else None,
+            left_s=clock.remaining(reserve=ROOM_KEPT_FOR_DELIVERY_S) if clock is not None else 0.0,
+        )
+    except _CHAT_RECOVERABLE_ERRORS as exc:
+        record_degradation("chat.kept_to_what_was_asked", exc, severity="warning", action="sent the reply as it was written")
+        return reply_text
+    if text != str(reply_text or ""):
+        _append_turn_text_mutation(
+            trace, stage="chat.kept_to_what_was_asked", method="writing_put_right_as_asked", reasons=sorted(set(mended)) or ["nearer_to_what_was_asked"],
+            before=reply_text, after=text, deterministic=False, authorship_effect="augmented_by_runtime",
+        )
+        return text
+    return reply_text
+
+
+async def _said_another_way(ask: str, left_s: float) -> str:
+    """Her model's words for one sentence; "" where it gives none in time. Whether they are taken is decided by who asked."""
+    router = optional_service("llm_router", default=None)
+    if router is None or not hasattr(router, "think"):
+        return ""
+    room = max(1, len(ask))  # A token is a character at the least, and the sentence is most of what is asked.
+    try:
+        said = await asyncio.wait_for(router.think(
+            messages=[{"role": "user", "content": ask}], origin="user_said_another_way", purpose="said_another_way", prefer_tier="primary",
+            is_background=False, foreground_request=True, allow_cloud_fallback=False, deep_handoff=False, allow_deep_handoff=False,
+            skip_runtime_payload=True, clean_user_surface_contract=True, read_by_a_machine=True, allow_tools=False,
+            max_tokens=room, num_predict=room, timeout=left_s,
+        ), timeout=left_s)
+    except (OSError, ConnectionError, TimeoutError, RuntimeError, AttributeError, TypeError, ValueError) as exc:
+        record_degradation("chat.said_another_way", exc, severity="warning", action="kept the sentence as it was written")
+        return ""
+    return str((said.get("content") or said.get("response") or "") if isinstance(said, dict) else (said or ""))
