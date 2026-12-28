@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.figures_and_sums import Figures
+from core.cognition.number_projections import coordinated_heads, group_referent, unary
 from core.cognition.said_of_a_number import SaidOfNumbers
 from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
@@ -30,6 +31,7 @@ from core.cognition.words_of_numbers import (
     kind_named,
     moved_to,
     names_what_is_written,
+    number_in,
     operation_named,
     with_this,
     which_end,
@@ -64,12 +66,15 @@ class Descriptions(SaidOfNumbers):
         word = self.word(then)
         if whose is None and word.low in ("it", "they", "them", "this", "that", "these", "those") and state.spoken:
             _, values = state.spoken[-1]
-            yield (values[0] if len(values) == 1 else values), then + 1, state
+            if (len(values) == 1) == (word.low in ("it", "this", "that")):
+                yield (values[0] if len(values) == 1 else values), then + 1, state
         if word.tag == "DT" or word.low in ("all", "each", "every", "any", "both"):
             then += 1
             if self.word(then).tag == "DT":
                 then += 1
         definite = word.low in ("the", "both", "this", "these", "that", "those")
+        if whose is None and (word.tag != "DT" or word.low == "the"):
+            yield from self._shared_object(then, state)
         if whose is None and definite and state.spoken and (end := which_end(self.word(then).low) or end_of_two(self.word(then).low)):
             yield from self._an_end_of_them(end, then + 1, state)
         if whose is None and word.low in ("all", "each", "every", "any") and (found := self.math(then, state)) and all(getattr(one, "is_Symbol", False) for one in found):
@@ -116,7 +121,9 @@ class Descriptions(SaidOfNumbers):
     def _whose(self, at: int, state: State) -> tuple[tuple[Any, ...] | None, int, State]:
         word = self.word(at)
         if word.tag == "PRP$" and state.spoken and word.low in ("its", "their"):
-            return state.spoken[-1][1], at + 1, state
+            values = state.spoken[-1][1]
+            if (len(values) == 1) == (word.low == "its"):
+                return values, at + 1, state
         if word.tag == "MATH" and self.word(at + 1).tag == "POS":
             found = self.math(at, state)
             if found and all(map(is_value, found)):
@@ -155,7 +162,7 @@ class Descriptions(SaidOfNumbers):
                 modifiers = tuple(one for one in before if not self._says_nothing(one))
                 if not modifiers:
                     yield from self._operated(operation, at, state, whose)
-                    if size > 1:
+                    if size > 1 or whose is not None:
                         return
                 if len(modifiers) == 1 and (direction := which_end(modifiers[0].low)):
                     for value, then, now in self._operated(operation, at, state, whose):
@@ -209,11 +216,19 @@ class Descriptions(SaidOfNumbers):
             return
         # One already spoken of.
         if definite and state.spoken and whose is None:
+            cardinal, end = number_in(run, 0)
+            if cardinal is not None and end == len(run) - 1 and many is None:
+                # _named also visits the head with its cardinal attached.
+                # Both forms of the same definite mention must refer back.
+                yield from self._headed(run[end:], at, state, whose, definite, cardinal)
+                return
             for said, values in reversed(state.spoken):
                 # "The larger one", "the larger number": what was called an integer goes by these as well.
                 if (said == head or head == "one" or kind == "number" and kind_named(said) == "integer") and (many is None or many == len(values)):
                     if len(run) == 1:
                         yield (values[0] if len(values) == 1 else values), at, state
+                        if at == len(self.words):
+                            return
                     elif len(run) == 2 and len(values) > 1 and (end := end_of_two(run[0].low) if len(values) == 2 else which_end(run[0].low)):
                         import sympy as sp
 
@@ -307,6 +322,17 @@ class Descriptions(SaidOfNumbers):
 
     # ---- operations
 
+    def _shared_object(self, at: int, state: State) -> Iterator[Way]:
+        """Read the object once. Re-reading it per head would allocate distinct variables."""
+        for heads, start in coordinated_heads(self.words, at):
+            for values, then, now in self.listed(start, state):
+                if not values or not all(map(is_value, values)) or any(str(v) in now.functions for v in values):
+                    continue
+                with contextlib.suppress(NoOneValueError, TypeError, ValueError):
+                    projected = tuple(worked_by_name(head, values) for head in heads)
+                    if all(map(is_value, projected)):
+                        yield projected, then, group_referent(now, values)
+
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:
             # A declared function without arguments is not a scalar or
@@ -320,11 +346,14 @@ class Descriptions(SaidOfNumbers):
                         came = resolve_number_operation(came, now, closed=True)
                     except (NoOneValueError, TypeError, ValueError, AttributeError):
                         logger.debug("what the operation is of is still open")
-                yield came, then, now
+                yield came, then, group_referent(now, values)
             except (NoOneValueError, TypeError, ValueError):
                 return
 
         if whose is not None:
+            if self.word(at - 1).tag == "NNS" and len(whose) > 1:
+                yield from self._done_to_each(name, [(whose, at, state)])
+                return
             yield from done(whose, at, state)
             return
         if name in ("remainder", "quotient"):
@@ -349,15 +378,14 @@ class Descriptions(SaidOfNumbers):
 
     def _done_to_each(self, name: str, lists: Sequence[Way]) -> Iterator[Way]:
         """"The squares of 18 and 16" are two squares: what is done to one number, said of several, is done to every one of them."""
+        if not unary(name):
+            return
         most = max((len(values) for values, _, _ in lists), default=0)  # the list is as long as it is told
         for values, then, now in lists:
             if len(values) != most or most < 2 or any(isinstance(one, Things) or not is_value(one) for one in values):
                 continue
-            try:
-                worked_by_name(name, values)
-            except (NoOneValueError, TypeError, ValueError):
-                with contextlib.suppress(NoOneValueError, TypeError, ValueError):
-                    yield tuple(worked_by_name(name, [one]) for one in values), then, now
+            with contextlib.suppress(NoOneValueError, TypeError, ValueError):
+                yield tuple(worked_by_name(name, [one]) for one in values), then, group_referent(now, values)
 
     # ---- a digit, a value, a solution
 

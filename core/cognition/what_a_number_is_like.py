@@ -203,6 +203,10 @@ class Likenesses(Descriptions):
             elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
                 end = then + int(self.said(then, ",", "respectively"))
                 end += int(self.said(end, "respectively"))
+                if end == then and not all(one.is_Symbol for one in letters):
+                    # Without an alignment, assigning different right sides
+                    # to collective properties would choose a reading.
+                    continue
                 yield Condition(tuple(sp.Eq(a, b, evaluate=False) for a, b in zip(letters, other, strict=True))), end, now
 
     @staticmethod
@@ -222,7 +226,8 @@ class Likenesses(Descriptions):
         """"has exactly three positive divisors", "with a units digit of 3"."""
         import sympy as sp
 
-        if not is_value(one):
+        owners = one if isinstance(one, tuple) else (one,)
+        if not owners or not all(map(is_value, owners)):
             return
         sign, step = "==", at
         for said, (each, _) in (("exactly", ("==", "")), ("at least", (">=", "")), ("at most", ("<=", "")), ("more than", (">", "")), ("fewer than", ("<", ""))):
@@ -230,13 +235,23 @@ class Likenesses(Descriptions):
                 sign, step = each, at + len(said.split())
         # A property with its value: "a units digit of 3".
         name = self.word(step)
-        if name.tag == "DT":
+        if name.low in ("a", "an", "the") and sign == "==":
             for high in range(step + 2, min(step + 5, len(self.words)) + 1):
-                for value, _, _ in self._headed(self.words[step + 1:high], high, state, (one,), True, None):
+                for value, stop, owned in self._headed(self.words[step + 1:high], high, state, owners, True, None):
+                    if stop != high or not is_value(value):
+                        continue
                     after = high + 1 if self.said(high, "of") else high
-                    for other, then, now in self.term(after, state):
-                        if is_value(value) and is_value(other):
-                            yield Condition((sp.Eq(value, other, evaluate=False),)), then, now
+                    for other, then, now in self.value(after, owned):
+                        if not is_value(other):
+                            continue
+                        relation = Condition((sp.Eq(value, other, evaluate=False),))
+                        yield relation, then, now
+                        nxt = then + int(self.said(then, ","))
+                        if self.said(nxt, "and") and self.word(nxt + 1).tag == "DT":
+                            for more, end, last in self._having(one, nxt + 1, now):
+                                yield relation + more, end, last
+        if not is_value(one):
+            return
         many, then = self.number(step)
         parity = None
         if many is None and name.tag == "DT" and self.word(step + 1).low in ("even", "odd") and self.said(step + 2, "number", "of"):
