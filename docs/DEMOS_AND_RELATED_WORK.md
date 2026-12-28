@@ -85,7 +85,7 @@ runs with recorded comparisons.
 
 ## Interaction
 
-**Why a user cares:** replies should arrive promptly, survive interruptions
+**Why you'd care:** replies should arrive promptly, survive interruptions
 sensibly, and reflect the current request. Text generation, first audio and
 finished playback are different stages.
 
@@ -99,9 +99,9 @@ for timing definitions.
 
 ## Memory
 
-**Why a user cares:** an assistant should find relevant past information
-without forcing you to paste the whole history again, and should preserve the
-source and correction history of a remembered claim.
+**Why you'd care:** you shouldn't have to paste the whole history in every
+time. Aura should find the part that matters, and it should still know where
+it heard something and whether you corrected it later.
 
 [Lewis et al.'s RAG paper](https://arxiv.org/abs/2005.11401) combines language
 models with retrieved external information. [MemGPT](https://arxiv.org/abs/2310.08560)
@@ -122,7 +122,7 @@ The November paired trial measured the qualified 27B basis. At strength
 qualification checks. A 71-turn desktop sample had steering applied on
 each recorded user turn. [Qualification and live-turn record](evidence/F01_STEERING_ON_USER_TURNS_2026-11-10.md)
 
-**Why a user cares:** a persistent internal condition should influence the
+**Why you'd care:** a persistent internal condition should influence the
 intended behavior through a checked mechanism, without corrupting ordinary
 answers or silently changing the installed model configuration.
 
@@ -144,9 +144,9 @@ recorded result remains evidence of what that earlier setup reported.
 
 ## Cognitive architectures
 
-**Why a user cares:** an assistant should recognise when it cannot choose
-between alternatives and should avoid repeatedly paying to solve the same
-kind of deadlock.
+**Why you'd care:** when two choices look just as good, a system can get stuck.
+It should notice that it's stuck, and it shouldn't have to work its way out of
+the same spot from scratch every time.
 
 The official [Soar architecture manual](https://soar.eecs.umich.edu/soar_manual/02_TheSoarArchitecture/)
 describes impasses and work in a substate; its
@@ -165,7 +165,7 @@ routes. These checks do not make Aura a complete Soar or ACT-R implementation.
 
 ## Reasoning
 
-**Why a user cares:** spending longer on a difficult question should improve
+**Why you'd care:** spending longer on a difficult question should improve
 its answer or expose a real uncertainty. More processing is not useful merely
 because it happens out of view.
 
@@ -183,7 +183,7 @@ cannot establish a general reasoning advantage.
 
 ## Learning
 
-**Why a user cares:** solving something once can be useful again, provided the
+**Why you'd care:** solving something once can be useful again, provided the
 retained method fits the later problem and has not become an expensive or
 unreliable shortcut.
 
@@ -197,9 +197,9 @@ by itself, evidence of Voyager-level performance or broader generality.
 
 ## Agents
 
-**Why a user cares:** an assistant acting on a screen should use what happened
-after an action to choose the next one. Repeating a plan after the world
-changes is not enough.
+**Why you'd care:** if Aura clicks something and the screen changes, the next
+click should depend on what's there now. Sticking to the old plan doesn't work
+once the screen has moved on.
 
 [ReAct](https://arxiv.org/abs/2210.03629) studies interleaved reasoning and
 action. [Voyager](https://arxiv.org/abs/2305.16291) adds a concrete skill-library
@@ -222,7 +222,7 @@ wins in the owner's live Flash-game demonstration.
 
 ## Affect
 
-**Why a user cares:** an internal condition becomes meaningful to an agent's
+**Why you'd care:** an internal condition becomes meaningful to an agent's
 operation when it changes which information is recalled, what receives
 attention or how a choice is made.
 
@@ -240,9 +240,9 @@ interpretation.
 
 ## Runtime
 
-**Why a user cares:** a working assistant should preserve work, report a real
-failure honestly and avoid restarting a slow model into another copy that
-exhausts memory.
+**Why you'd care:** Aura shouldn't lose your work, and it should tell you when
+something really failed. It also shouldn't answer a slow model by starting a
+second copy of it and running the Mac out of memory.
 
 The [Linux lockdep documentation](https://www.kernel.org/doc/html/latest/locking/lockdep-design.html)
 explains detecting problematic lock dependencies. Kubernetes separates
@@ -258,7 +258,7 @@ maturity, scale or aerospace qualification for Aura.
 
 ## Engineering
 
-**Why a user cares:** a drawing or calculated answer needs traceable inputs,
+**Why you'd care:** a drawing or calculated answer needs traceable inputs,
 units and assumptions before it is useful for making something or deciding
 whether a request is physically reachable.
 
@@ -270,7 +270,7 @@ from the existence of these interfaces.
 
 ## ISC
 
-**Why a user cares:** the project needs to show what its internal organisation
+**Why you'd care:** the project needs to show what its internal organisation
 actually does before making an argument that Aura could be a subject.
 
 [Butlin et al.](https://arxiv.org/html/2308.08708v3) propose theory-derived
@@ -288,7 +288,7 @@ operational checks passed in that run. [Current results](ISC_STATUS.md) ·
 
 ## Measurement
 
-**Why a user cares:** evidence should tell you what worked, what failed and
+**Why you'd care:** evidence should tell you what worked, what failed and
 what was never measured, so a persuasive name or one good demonstration does
 not become a claim about every use.
 

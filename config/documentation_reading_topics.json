@@ -601,7 +601,7 @@
         },
         {
           "name": "Prompt injection",
-          "meaning": "Content trying to redirect the assistant’s instructions",
+          "meaning": "Content trying to redirect Aura’s instructions",
           "practical": "Must not acquire the authority of the person’s request",
           "example": "A downloaded document can contain adversarial instructions"
         },

@@ -11,9 +11,9 @@
 
 ## Core Principle
 
-An assistant can suggest work on its own. Before a proposed action runs,
-the same permission path should apply whether the user requested it or a
-background job suggested it. On governed routes, the Unified Will checks the
+Aura can come up with things to do by itself. Before it does any of them, it
+has to go through the same permission check, whether you asked for it or one of
+its background jobs did. On governed routes, the Unified Will checks the
 proposal and the authority gateway checks the tool action. The design covers
 maintenance, learning, self-repair, background reasoning, and memory cleanup.
 The [claim ledger](CLAIMS_NOT_SUPPORTED.md#10-process-level-non-bypassable-governance)

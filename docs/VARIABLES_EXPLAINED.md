@@ -218,7 +218,7 @@ Aura can read files and webpages that contain instructions. Permission checks ha
 | Variable or term | Accessible definition | What it means in practice | Example |
 |---|---|---|---|
 | Trust boundary | A point where data or authority changes scope | Defines which checks are required | A local browser page can still be untrusted input |
-| Prompt injection | Content trying to redirect the assistant’s instructions | Must not acquire the authority of the person’s request | A downloaded document can contain adversarial instructions |
+| Prompt injection | Content trying to redirect Aura’s instructions | Must not acquire the authority of the person’s request | A downloaded document can contain adversarial instructions |
 | Credential | A secret or token used to authenticate access | Must be handled within its authorised scope | A token name in documentation is not the secret value |
 | Permission | A rule authorising a defined action | Limits consequences | Access to read does not imply authority to publish |
 

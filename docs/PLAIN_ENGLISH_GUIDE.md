@@ -2,16 +2,14 @@
 
 Status: Guide · Reading explanations updated 2026-11-21
 
-Aura is an experimental AI desktop assistant and a cognitive architecture for Apple Silicon Macs. You can talk to it, ask it to look something up, or give it work in an app. The language model drafts the reply. Other parts keep track of work, decide what to do, check permissions, and record what happened.
-
+Aura is an AI system that runs on one Mac. You can talk to it, ask it to look something up, or give it something to do in an app. There's a language model inside, and its job is to read and to talk. Aura's own programs keep track of the work, decide what to do, check what's allowed, and write down what happened.
 Start with a task you recognise. You can watch Aura work through a game or build a small document editor in the [recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos), including a [full chess game against Stockfish 19](DEMOS_AND_RELATED_WORK.md#demo-08). The topics below explain the software behind those examples. For measured outcomes, see each topic’s evidence and the [claim boundaries](../CLAIMS_NOT_SUPPORTED.md). The [ISC status page](ISC_STATUS.md) covers the separate subjecthood experiments.
 
 The [scientific source map](SCIENCE_AND_SOURCES.md) explains the research behind the ideas, what each source supports and where Aura's own evidence is required.
 
 ## A short explanation you can use
 
-> Aura is a Mac assistant built to carry work across conversations. It can pick up an earlier task, use information you gave it, and check whether it has permission to act. If it changes a file, the record can tell you what it tried and what happened. The research measures where those features actually help.
-
+> Aura is an AI system that lives on a Mac. The language model reads and talks, and the rest of Aura does the remembering, the deciding, and as much of the working out as it can. It can pick up something you started last week, and it checks what it's allowed to do before it does it. If it changes a file, you can look up what it tried and what happened. The research is about where all of that helps and where it doesn't.
 ## Choose a topic
 
 - [Getting started](#getting-started)

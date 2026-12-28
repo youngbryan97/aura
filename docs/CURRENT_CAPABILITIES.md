@@ -10,10 +10,9 @@
 <!-- reader-navigation:end -->
 
 Source reviewed on 21 December 2026 at [`635032024`](https://github.com/youngbryan97/aura/commit/635032024a5de6dde8d79dfafb33c1a5377c2f25).
-Aura is a local Mac assistant that can talk with you, keep track of work,
-use tools, and learn some things from what happens. This guide describes what
-the current software can attempt, examples that worked, and what the tests
-still leave open.
+Aura is an AI system that runs on one Mac. It can talk with you, keep track of
+work, use tools, and learn some things from what happens. This page covers what
+it can try today, examples that worked, and what the tests still leave open.
 
 [Watch the demos](DEMOS_AND_RELATED_WORK.md#recorded-demos) ·
 [Install Aura](../INSTALL.md) · [Technical architecture](../ARCHITECTURE.md)

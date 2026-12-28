@@ -1,32 +1,40 @@
 # Aura
 
-Aura is an experimental AI desktop assistant and a cognitive architecture
-for Apple Silicon Macs. It can talk with you by voice or text, look things up
-in a local copy of Wikipedia, and work with apps, files, and webpages when
-given access. In the latest demo, Aura plays chess through the En Croissant
-desktop app and draws Stockfish 19 by threefold repetition after 63 moves.
-Earlier demos show Aura reaching 2048, fixing and test-playing Pong, and
-building a small document editor that exports a file.
+Aura is an AI system that runs on one Mac laptop. It has its own memory, its
+own goals, and its own programs for working things out. It uses a language
+model to read and to talk.
 
-The **cognitive architecture** is the software that coordinates how Aura pays
-attention, remembers, decides what to do, and checks what happened. The language
-model runs on the Mac. Other parts interpret screen and sound input, keep goals
-and memories across restarts, and manage background work and the resources it
-uses. When Aura uses a tool through its permission system, it records what was
-allowed and what happened. It can also test proposed fixes to its own code in
-a separate workspace before the running app takes them up.
+With most AI, the language model is in charge, and everything else is a tool
+it can pick up. In Aura, the system is in charge. When you ask a question,
+Aura's programs figure out what you're asking for, get the answer, and check
+it. If none of them can, the language model answers by itself, like it would
+have anyway.
 
-The research asks how much a desktop assistant can learn from doing the work.
-In one live test, Aura learned a method from corrections to date calculations
-and answered three new questions the next day. Reusing checked methods helped
-on fresh math and planning problems. A separate test of everyday requests found
-no reliable improvement. The subjecthood experiments look at how Aura's parts
-depend on each other while it runs. The preprint reports a pass on all 24
-checks in its confirmatory run. What those results mean for subjective
-experience remains open.
+Aura remembers what happened after it's been shut down. It learns games by
+playing them. It can use apps with the mouse and keyboard, build small
+programs and try them out, and test fixes to its own code in a separate copy
+first. When it uses a tool through its permission system, it writes down what
+was allowed and what happened.
 
-[What Aura can do today](docs/CURRENT_CAPABILITIES.md) covers program
-building, work that can resume after a restart, and what Aura learned from play.
+**Where that helps, and where it doesn't.** On 48 math problems that take five
+steps, Aura got all 48, and its language model got 39 by itself. Give that
+model time to think and it gets 47. Give it Python and it gets all 48, so what
+Aura saves there is time. On trivia, the model knew 9 answers out of 200, and
+Aura got 91 with its offline library. On school competition math, the model by
+itself did a little better than all of Aura, 145 to 142 out of 150. When Aura
+has to work out a brand-new rule from three examples, it does badly.
+[The paper with every score, good and bad](https://zenodo.org/records/25714286)
+· [The rules and the record of each run](docs/evidence/G12_FRONTIER_EVALUATION_2026-10-07.md)
+
+**The other question** is whether a system like this could be a subject, and
+how you'd test for it. We wrote down 24 checks first and then ran them. The
+preprint reports that Aura passed all 24 in its confirmatory run. That's a
+result about how its parts depend on each other. It doesn't settle whether
+Aura feels anything.
+
+[What Aura can do today](docs/CURRENT_CAPABILITIES.md) covers building
+programs, picking work back up after a restart, and what Aura has learned from
+games.
 
 **Demo 08 · Chess against Stockfish 19**
 
