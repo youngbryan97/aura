@@ -8,7 +8,6 @@ read to the end leaves the whole question alone, and so does a value that cannot
 from __future__ import annotations
 
 import functools
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -121,6 +120,11 @@ def _asked(clause: _Clause, story: _Story) -> tuple[sp.Expr, str]:
         raise _NotReadError("what it will be by then")
     if lows[0] in ("what", "find") and story.verb in ("be", "find"):
         said = [one for one in words[1:] if one != clause.verb and one.pos_ not in ("DET", "AUX", "PART")]
+        from core.cognition.words_of_numbers import kind_named
+
+        if len(said) == 1 or len(said) == 3 and kind_named(said[0].lemma_) == "value" and said[1].lower_ == "of":
+            if (named := story.read_formal_amount(said[-1])) is not None:
+                return named, ""
         holders = [one for one in said if one.dep_ == "poss"]
         if holders and said[-1] not in holders:
             return story.of(_name([one for one in said if one.i <= holders[-1].i]), said[-1].lemma_.lower()), said[-1].lemma_.lower()
@@ -294,15 +298,25 @@ def _put(value: sp.Expr, of: str, story: _Story, unit: str) -> str:
 def asked_of_amounts(text: str) -> Told | None:
     """What a story's question of amounts comes to; None where a clause that tells of one was not read, or where it is left open."""
     from core.cognition.who_is_spoken_of import sentences_by_their_marks
+    from core.cognition.formal_quantities import in_numeric_prose
     from core.language.english_grammar import parse
 
-    # In a text of mathematics "$5$" is the number, and "$5" is money.
-    if "?" not in text or len(text) > 2_000 or (document := parse(re.sub(r"\$(\d[\d.,:/]*)\$", r" \1 ", text))) is None:
+    if "?" not in text or len(text) > 2_000:
+        return None
+    projection = in_numeric_prose(text)
+    if projection is None or (document := parse(projection.text)) is None:
         return None
     story, answers = _Story(), []
+    names = {symbol for _, term in projection.expressions for symbol in term.free_symbols}
+    coordinates = {symbol: sp.Dummy(symbol.name) for symbol in names}
+    for position, term in projection.expressions:
+        story.formal_amounts[position] = term.xreplace(coordinates)
     try:
         sentences = list(sentences_by_their_marks(document))
         for index, sentence in enumerate(sentences):
+            span = projection.source_span(sentence.start_char, sentence.end_char)
+            if span is None:
+                return None
             if not any(one.is_alpha for one in sentence):
                 continue
             if story.measures and sentence.text.rstrip().endswith("?"):
@@ -310,11 +324,11 @@ def asked_of_amounts(text: str) -> Told | None:
 
                 measured = expression_asked(sentence, sentences[:index], story)
                 if measured is not None:
-                    if answers or index + 1 != len(sentences):
+                    if answers or index + 1 != len(sentences) or story.read_formal_amounts != story.formal_amounts.keys():
                         return None
                     value, unit = measured
                     answer = _put(value, "", story, unit)
-                    return Told((((sentence.start_char, sentence.end_char), answer),),
+                    return Told(((span, answer),),
                                 "Each operand was bound to its stated measure. The equations establish the result in SI units.")
             for clause in _clauses(sentence):
                 if not clause.asks:
@@ -325,10 +339,10 @@ def asked_of_amounts(text: str) -> Told | None:
                 if result is None:
                     return None
                 value, unit = result
-                answers.append(((sentence.start_char, sentence.end_char), _put(value, of, story, unit)))
+                answers.append((span, _put(value, of, story, unit)))
     except _NotReadError:
         return None
-    if not answers:
+    if not answers or story.read_formal_amounts != story.formal_amounts.keys():
         return None
     return Told(tuple(answers), f"Every amount told was written as an equation, {len(story.rules)} in all, and they leave this one value.")
 
@@ -337,10 +351,21 @@ def _worth(wanted: sp.Expr, story: _Story) -> tuple[sp.Expr, str] | None:
     """The one value the equations leave an amount; None where they leave it open, contradict each other or make a count that cannot be."""
     letters = list(story.amounts.values())
     target, rules, unit = story.in_common_units(wanted)
+    if story.formal_amounts:
+        mentioned = set().union(target.free_symbols, *(rule.free_symbols for rule in rules))
+        coordinates = set().union(*(term.free_symbols for term in story.formal_amounts.values()))
+        letters.extend(sorted(coordinates & mentioned, key=sp.default_sort_key))
     found = sp.linsolve(rules, letters) if rules else sp.FiniteSet(tuple(letters))
     if not found or len(found) != 1:
         return None
     values = dict(zip(letters, next(iter(found)), strict=True))
+    if story.formal_amounts:
+        # Check the solution against every equation. Free coordinates may
+        # otherwise hide impossible counts, e.g. two half-integral objects.
+        if any(assigned.free_symbols for assigned in values.values()):
+            return None
+        if any(rule.lhs.xreplace(values) != rule.rhs.xreplace(values) for rule in rules):
+            return None
     value = sp.simplify((sp.Integer(0) + target).subs(values))
     begun = {story.amounts[key] for key in story.unsaid if key in story.amounts}
     if value.free_symbols and value.free_symbols <= begun:

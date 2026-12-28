@@ -12,9 +12,10 @@ from collections.abc import Iterable, Sequence
 from email.parser import HeaderParser
 from fractions import Fraction
 
-from core.cognition.what_each_input_is import Held, _written_in, held_in
+from core.cognition.formal_quantities import FormalQuantity, quantities
+from core.cognition.what_each_input_is import Held, _written_in, held_in, literals_under_denial
 from core.engineering.units import UnitMagnitude
-from core.language.english_grammar import parse
+from core.language.english_grammar import held as grammar_is_loaded, parse
 from core.runtime.named_referents import named_referents
 from core.voice.duplex.spoken_form import two_digit_cardinal
 
@@ -36,16 +37,54 @@ def exact_in(said: str, held: Sequence[Held]) -> tuple[Held, ...]:
     measured = [one for one in held if one.at is not None and (one.measure is not None or one.role_label)]
     exact = list(_data_in(said))
     data = [one.at for one in exact]
+    formal = tuple(quantities(said))
     for sort, value, start, end in _written_in(said):
         if not all(apart((start, end), at) for at in data):
+            continue
+        if sort == "number" and any(not apart((start, end), item.source) for item in formal):
             continue
         one = next((many for many in measured if many.sort == sort and many.at[0] == start
                     and (many.measure is not None or many.at[1] == end)), None) if sort == "number" else None
         exact.append(one or Held(value, sort, sort, "what was said", (start, end)))
+    if formal and grammar_is_loaded() and not any(one.outside for one in held):
+        for item in _formal_arguments(said, formal):
+            if all(apart(item.at, one.at) for one in exact):
+                exact.append(item)
     for run in _WITH_ITS_UNIT.finditer(said):
-        if all(apart(run.span(), one.at) for one in exact) and (measure := _in_its_unit(run[1], run[2])) is not None:
+        if (all(apart(run.span(), one.at) for one in exact) and all(apart(run.span(), item.source) for item in formal)
+                and (measure := _in_its_unit(run[1], run[2])) is not None):
             exact.append(Held(run[1], "number", "number", "what was said", run.span(), measure=measure))
     return tuple(sorted(exact, key=lambda one: one.at))
+
+
+def _formal_arguments(said: str, formal: Sequence[FormalQuantity]) -> Iterable[Held]:
+    """Read roles and units once, with every operand occupying one numeral slot.
+
+    Right alignment preserves every unit's original offsets. Only the checked
+    expression can supply a magnitude. A numeral surrogate never supplies one.
+    """
+    chars = list(said)
+    for item in formal:
+        start, end = item.source
+        chars[start:end] = "1".rjust(end - start)
+    plain = "".join(chars)
+    if "1" in literals_under_denial(plain):
+        return
+    by_position = {one.at[0]: one for one in held_in(plain) if one.sort == "number" and one.at}
+    for item in formal:
+        start, end = item.source
+        if item.value is None or (start and (said[start - 1].isalnum() or said[start - 1] == "_")):
+            continue
+        if joined := _WITH_ITS_UNIT.match(plain, end - 1):
+            if (measure := _in_its_unit(str(item.value), joined[2])) is not None:
+                yield Held(item.value, "number", "number", "what was said", (start, joined.end()), measure=measure)
+            continue
+        role = by_position.get(end - 1)
+        if role is None or role.value != "1" or said[end:end + 1].isalnum() or said[end:end + 1] == "_":
+            continue
+        measure = UnitMagnitude(item.value, role.measure.unit) if role.measure else None
+        yield Held(item.value, "number", role.part, "what was said", (start, role.at[1]),
+                   measure=measure, role_label=role.role_label)
 
 
 def says_more_than_one_thing(said: str) -> bool:

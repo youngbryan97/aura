@@ -120,6 +120,8 @@ class State:
     spoken: tuple[tuple[str, tuple[Any, ...]], ...] = ()
     asked: tuple[Any, ...] | None = None
     form: tuple[str, Any] | None = None
+    #: A description of the result, kept separately from its presentation.
+    answer_domains: tuple[Things, ...] = ()
     #: The sequence spoken of: which kind it is, its first term, and what is added or multiplied by each time.
     row: tuple[str, Any, Any] | None = None
     #: The figures spoken of, the last named last, and the units their measures were told in.
@@ -174,7 +176,7 @@ class State:
         if len(self.earlier) >= 7:
             raise LeftError("too many requests in a single reading")
         return replace(self, earlier=(*self.earlier, replace(self, earlier=(), case_base=None, focus=())),
-                       asked=None, form=None, focus=())
+                       asked=None, form=None, answer_domains=(), focus=())
 
     def opening_case(self) -> State:
         """Begin a separate qualification while retaining the completed questions."""

@@ -173,15 +173,19 @@ def _amount(words: Sequence[Any], what: str, story: _Story, whose: str) -> _Said
         return _Said(sp.Rational(times) * _another(rest, what, story, whose), mine)
     money = "$" in lows
     words = [one for one in words if one.text != "$"]
-    number = _figure(words[0]) if words else None
+    named = story.read_formal_amount(words[0]) if words else None
+    number = _figure(words[0]) if words and named is None else named
     if number is None:
         raise _NotReadError(lows)
+    quantity = named if named is not None else sp.Rational(number)
     rest = [one for one in words[1:] if one.lower_ not in ("more", "another", "additional", "other", *_WAYS_OUT)]
     if [one.lower_ for one in rest] == ["of", "them"]:
-        return _Said(sp.Rational(number), _what_is_told(story))
+        return _Said(quantity, _what_is_told(story))
     if rest and rest[0].lower_ in ("dollar", "dollars", "cent", "cents"):
         money, rest = rest[0].lemma_.lower() == "dollar", rest[1:]
     if rest and rest[-1].tag_ in ("JJ", "RB") and len(rest) == 2 and rest[0].pos_ == "NOUN":  # "12 years old", "5 feet long"
+        if named is not None:
+            raise _NotReadError("units of a named measure")
         of = rest[1].lemma_.lower()
         return _Said(story.measured(whose, _verbed(story.verb, of, story), number, rest[0]), of)
     if len(rest) == 3 and rest[1].lower_ == "of" and rest[0].tag_ == "NNS" and rest[2].pos_ == "NOUN":
@@ -189,10 +193,12 @@ def _amount(words: Sequence[Any], what: str, story: _Story, whose: str) -> _Said
     if any(one.pos_ not in ("NOUN", "PROPN", "ADJ") for one in rest):
         raise _NotReadError(lows)
     if len(rest) == 1 and _is_a_unit(rest[0].lemma_.lower()):
+        if named is not None:
+            raise _NotReadError("units of a named measure")
         return _Said(story.measured(whose, _verbed(story.verb, what, story), number, rest[0]), what)
     if rest:
         story.counted.add(_name(rest))
-    return _Said(sp.Rational(number), _name(rest) or ("money" if money and not what else ""), "$" if money else "")
+    return _Said(quantity, _name(rest) or ("money" if money and not what else ""), "$" if money else "")
 
 
 @functools.lru_cache(maxsize=256)

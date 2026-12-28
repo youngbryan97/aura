@@ -49,7 +49,7 @@ from core.cognition.words_of_numbers import (
     words_of,
 )
 from core.reasoning.forms_of_an_expression import same_whatever_the_letters
-from core.reasoning.numbers_that_fit import NoOneValueError, Things
+from core.reasoning.numbers_that_fit import NoOneValueError, Things, _fits
 from core.reasoning.tex_and_its_words import functions_named_in
 from core.utils.english_cardinals import read_spoken_integer
 
@@ -398,7 +398,7 @@ class _Reader(InAnotherOrder, _Sayings):
         if self.said(at, "at", "what", "point"):
             yield from ((replace(now, asked=asked), then) for asked, then, now in self.where_it_is_met(at, state.next_question()))
             return
-        if word.low == "in":
+        if word.low in ("as", "in"):
             # A fronted complement still has to bind to a role in the
             # request. Reattach the entire constituent and check coverage.
             for cut in range(at + 2, len(self.words) - 1):
@@ -444,29 +444,60 @@ class _Reader(InAnotherOrder, _Sayings):
                 for letters, end, last in self.listed(then + 3, came):
                     if all(getattr(each, "is_Symbol", False) for each in letters):
                         yield replace(last, asked=("in terms of", asked[1], letters)), end
-            stop = then + 1 if self.said(then, ",") and self.word(then + 1).low in ("as", "in") else then
-            if self.word(stop).low in ("as", "in") and stop + 1 < len(self.words):
-                for form, end, last in self._a_form(stop + 1, came):
-                    yield replace(last, form=form), end
-            if asked[0] == "value" and getattr(asked[1], "is_Symbol", False) and (self.said(then, "such", "that") or self.said(then, "so", "that")):
-                for cond, end, last in self.clauses(then + 2, came):
-                    yield last.holding(cond), end
-            for _, end, last in self._its_form(then, came):
-                yield last, end
+            yield from self._form_after(then, came)
             if state.case_base is None:
-                yield from self._qualified_after(then, came, context)
-        if state.case_base is not None and any(word.low in _TRAILING_CASE_CONNECTIVES for word in self.words[at:]):
+                yield from self._with_trailing_case(then, came, context)
+        if state.case_base is not None and any(self._qualification(step) is not None for step in range(at, len(self.words))):
             base = state.opening_case()
             for asked, then, now in self._request(at, base):
-                yield from self._qualified_after(then, replace(now, asked=asked), base)
+                yield from self._with_trailing_case(then, replace(now, asked=asked), base)
+
+    def _form_after(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        stop = at + int(self.said(at, ","))
+        if self.word(stop).low in ("as", "in") and stop + 1 < len(self.words):
+            for form, end, now in self._a_form(stop + 1, state):
+                yield replace(now, form=form), end
+        for _, end, now in self._its_form(at, state):
+            yield now, end
+
+    def _qualification(self, at: int) -> int | None:
+        step = at + int(self.said(at, ","))
+        if self.word(step).low in _TRAILING_CASE_CONNECTIVES:
+            return step + 1 + int(self.said(step + 1, "that"))
+        if self.said(step, "such", "that") or self.said(step, "so", "that"):
+            return step + 2
+        return None
+
+    def _with_trailing_case(self, then: int, came: State, base: State) -> Iterator[tuple[State, int]]:
+        """A premise and an output instruction can follow the request in either order."""
+        yield from self._qualified_after(then, came, base)
+        if (self.word(then + int(self.said(then, ","))).low not in ("as", "in", "and", "when", "then")
+                and self.word(then).tag not in ("VB", "VBN", "VBD", "VBP", ",")):
+            return
+        for cut in range(then + 1, len(self.words)):
+            if self._qualification(cut) is None or self.said(cut - 1, ","):
+                continue
+            prefix = _Reader(self.words[:cut], self.functions)
+            for shaped, end in prefix._form_after(then, came):
+                if end == cut:
+                    yield from self._qualified_after(cut, shaped, base)
 
     def _qualified_after(self, then: int, came: State, base: State) -> Iterator[tuple[State, int]]:
         """Attach the complete trailing condition to the question it qualifies."""
-        step = then + 1 if self.said(then, ",") else then
-        if self.word(step).low in _TRAILING_CASE_CONNECTIVES:
-            step += 2 if self.said(step + 1, "that") else 1
-            for cond, end, last in self.clauses(step, came):
-                yield last.given(cond).under_case(base), end
+        if (step := self._qualification(then)) is None:
+            return
+        # A relative clause restricts the members of a requested collection
+        # before counting, selecting or ordering them. The noun grammar owns
+        # that binding. Only a scalar expression can take it as a premise here.
+        start = then + int(self.said(then, ","))
+        if self.word(start).low not in _TRAILING_CASE_CONNECTIVES and not (
+                came.asked and came.asked[0] == "value" and is_value(came.asked[1])):
+            return
+        for cond, end, last in self.clauses(step, came):
+            qualified = last.given(cond).under_case(base)
+            yield qualified, end
+            if end < len(self.words):
+                yield from self._form_after(end, qualified)
 
     def _for_how_many(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         """"For how many integers n is ...?", "For what value of x does ...?"."""
@@ -561,12 +592,13 @@ class _Reader(InAnotherOrder, _Sayings):
             return
         if change in ("express", "convert", "write", "rewrite"):
             yield from ((("value", one), then, now) for one, then, now in self.another_name_for_a_point(step, state))
-        if change in ("express", "convert", "round", "write", "rewrite"):
+        if change in ("express", "convert", "round", "write", "rewrite") or verb_is(word.lemma, "give"):
             for one, then, now in self.value(step, state):
                 if is_value(one) and self.word(then).low in ("as", "to", "in"):
                     for form, end, last in self._a_form(then + 1, now):
                         yield ("value", one), end, replace(last, form=form)
-            return
+            if change:
+                return
         if change is None and asks_for(word.lemma) or word.tag in ("VB", "VBP") and asks_for(word.lemma):
             for one, then, now in self._requested_values(step, state):
                 if not (isinstance(one, tuple) and one and self.cond_of(one[0])):
@@ -746,6 +778,19 @@ class _Reader(InAnotherOrder, _Sayings):
         if places is not None and at + 2 == len(self.words):
             yield ("rounded", places), at + 2, state
 
+    def _result_domain(self, at: int, state: State) -> Iterator[Way]:
+        """Read a scalar description with the same grammar as a premise.
+
+        The description applies to the answer after it has been computed.
+        It cannot add a relation to the problem or remove a possible solution.
+        """
+        for domain, end, now in self.noun_phrase(at, state):
+            if (end != len(self.words) or not isinstance(domain, Things)
+                    or domain.named_letter or domain.in_a_row or domain.many not in (None, 1)
+                    or replace(now, fresh=state.fresh) != state):
+                continue
+            yield state.form or ("plain", None), end, replace(now, answer_domains=(*state.answer_domains, domain))
+
     def _a_form(self, at: int, state: State) -> Iterator[Way]:
         if self.word(at).tag in ("DT", "PRP$"):
             at += 1
@@ -770,6 +815,12 @@ class _Reader(InAnotherOrder, _Sayings):
         if (of_base := self._a_base(words, state)) is not None:
             yield ("base", of_base), len(self.words), state
             return
+        # Prefer the exact bounded form when its endpoints were written.
+        if not (self.word(at).lemma == "integer" and self.word(at + 1).low in ("from", "between")):
+            domains = tuple(self._result_domain(at, state))
+            if domains:
+                yield from domains
+                return
         end = len(self.words)
         if not words or any(one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN") for one in words):
             return
@@ -883,12 +934,24 @@ def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "", *,
     return InNumbers(tuple(states), text) if states else None
 
 
+def _answer_with_its_domain(part: State, text: str) -> str:
+    answer = answer_of(part, text)
+    if part.answer_domains:
+        written = tex_of(answer, frozenset())
+        if (written is None or written.listed or len(written.statements) != 1
+                or not is_value(value := written.statements[0])
+                or value.is_number is not True or value.is_finite is not True
+                or not all(_fits(value, domain, {}) for domain in part.answer_domains)):
+            raise NoOneValueError("the answer does not meet the requested number description")
+    return answer
+
+
 def come_to(read: InNumbers) -> tuple[str, str] | None:
     """The answer every reading comes to and how it was found. None where they part, or where one of them comes to nothing."""
     answers: set[tuple[str, ...]] = set()
     for state in read.ways:
         try:
-            answer = tuple(answer_of(part, read.text) for part in (*state.earlier, state))
+            answer = tuple(_answer_with_its_domain(part, read.text) for part in (*state.earlier, state))
         except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError, ZeroDivisionError, KeyError, IndexError, OverflowError, RecursionError) as why:
             logger.debug("one way of reading it comes to nothing: %s", why)
             return None

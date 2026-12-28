@@ -82,6 +82,14 @@ class _Story:
     last: _Said | None = None
     #: The days and months something was told of.
     times: set[str] = field(default_factory=set)
+    #: Each formal name is tied to a token occurrence in this source.
+    formal_amounts: dict[int, sp.Expr] = field(default_factory=dict)
+    read_formal_amounts: set[int] = field(default_factory=set)
+
+    def read_formal_amount(self, word: Any) -> sp.Expr | None:
+        if (value := self.formal_amounts.get(word.idx)) is not None:
+            self.read_formal_amounts.add(word.idx)
+        return value
 
     def of(self, whose: str, what: str) -> sp.Expr:
         if (found := self._known(whose, what)) is not None:

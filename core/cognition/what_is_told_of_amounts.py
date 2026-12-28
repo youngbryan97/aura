@@ -165,7 +165,8 @@ def _tell(clause: _Clause, story: _Story) -> None:  # noqa: PLR0911, PLR0912
         story.counted.add(what)
         story.of(whose, what)
         return
-    if not any(_figure(one) is not None or one.lower_ in _TIMES or _part(one.lower_) or one.lower_ in ("as", "than") for one in after):
+    if not any(one.idx in story.formal_amounts or _figure(one) is not None or one.lower_ in _TIMES
+               or _part(one.lower_) or one.lower_ in ("as", "than") for one in after):
         raise _NotReadError(lows)
     if _goes_by_time(after, whose, story):
         return

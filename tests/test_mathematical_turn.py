@@ -48,6 +48,24 @@ def test_conditional_questions_share_declarations_and_keep_local_facts(text, out
     assert result(text) == "\n".join(f"{i}. {value}" for i, value in enumerate(outputs, 1))
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("Find $x/3$ as a decimal, given $x=9/2$.", "1.5"),
+    ("Find $x/3$ given $x=9/2$, as a decimal.", "1.5"),
+    ("Find $x+5$, provided that $x=6$, as a decimal.", "11"),
+    ("As a decimal, what is $x/3$ when $x=9/2$?", "1.5"),
+    ("Find $x+y$ such that $x=5$ and $y=9$.", "14"),
+    ("Find the smallest positive integer $m$ such that $m>8$.", "9"),
+    ("How many positive integers $n$ such that $n<7$ are even?", "3"),
+    ("Find $p+1$ as a decimal if $p=1/4$. Find $p+1$ as a decimal if $p=3/4$.", "1. 1.25\n2. 1.75"),
+    ("Find $x/3$ as a decimal, given $x=3$ and $x=0$.", None),
+    ("Find $x/3$ as a decimal, given $x=3$ and tell me the weather.", None),
+    ("Find $x/3$, given $x=3$, as a decimal or as a poem.", None),
+    ("Find $x+y$ such that $x=5$.", None),
+])
+def test_case_and_format_occupy_separate_roles_regardless_of_order(text, expected):
+    assert result(text) == expected
+
+
 @pytest.mark.parametrize("text", [
     "If $x=0$, what is $x/x$?",
     "If $x^2=4$, what is $(x-2)/(x-2)$?",
@@ -117,6 +135,27 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
     ("Find $3/4$. Write your answer as a decimal 7.", None),
 ])
 def test_answer_format_is_a_complete_request_about_the_previous_result(text, expected):
+    assert result(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    (r"What is $\sqrt{81}+8$ when expressed as a positive integer?", "17"),
+    ("Give $3^3-5$ as an even integer.", "22"),
+    ("Find $11+4$. Write the result as a multiple of three.", "15"),
+    ("Find $4+7$ and give it as a prime number.", "11"),
+    ("Find $1/2$, expressed as a positive rational number.", r"\frac{1}{2}"),
+    ("Find $5+4$ as a perfect square.", "9"),
+    ("Find $-2$ as a positive integer.", None),
+    ("Find $3/2$ as an integer.", None),
+    ("Find $5/2$. Your answer should be an integer.", None),
+    ("Find $9$ as a prime number.", None),
+    ("Find $10$ as a multiple of three.", None),
+    ("Find $7$ as an integer. Write the answer as an even integer.", None),
+    ("Find $7$ as an odd integer. Find $1/2$.", "1. 7\n2. \\frac{1}{2}"),
+    ("Solve for $x$ if $x^2=4$. Express your answer as a positive integer.", None),
+    ("Find $4$. Write it as a positive integer and open my inbox.", None),
+])
+def test_numeric_output_descriptions_are_checked_against_the_result(text, expected):
     assert result(text) == expected
 
 

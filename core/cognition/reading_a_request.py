@@ -32,6 +32,7 @@ from typing import Any, get_args, get_origin
 import numpy as np
 
 from core.cognition.explicit_role_addresses import adjacent_roles
+from core.cognition.formal_quantities import quantities
 from core.cognition.said_without_its_name import only_described, stands_for_what_was_named_before
 from core.cognition.units_asked_about import nominal_role, number_role, unit_asked_in, unit_role
 from core.cognition.values_in_words import (
@@ -311,6 +312,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     # A number may also take no input, for nothing: a column of its own for each thing, open to numbers and to parts of words.
     worth = np.full((len(ones), len(names) + len(ones)), _NEVER)
     values: dict[tuple[int, int], Any] = {}
+    incompatible: set[str] = set()
     for row, one in enumerate(ones):
         # Fix this edge before comparing span scores. Two claims on one
         # field cannot both fit, even if a longer text span covers one.
@@ -331,6 +333,12 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
                 if np.isfinite(score):
                     worth[row, column] = score
                     values[row, column] = value
+            elif declared and isinstance(one.value, Fraction):
+                # A uniquely named role still owns an incompatible expression.
+                # Reserve it for clarification, without supplying a value.
+                worth[row, column] = 0.0
+                values[row, column] = None
+                incompatible.add(name)
         if not declared and one.sort not in NEEDS_A_PLACE:
             worth[row, len(names) + row] = 0.0
         elif among := [sure for name in wordy if answers for sure, start, end in [answers[name].best()]
@@ -344,7 +352,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     if not answers:
         return _Placement(exact_by_name)
     ambiguous = _contested_fields(worth, assigned, values, names)
-    return _Placement(exact_by_name, ambiguous)
+    return _Placement(exact_by_name, ambiguous.union(incompatible))
 
 
 def _contested_fields(worth: np.ndarray, assigned: Mapping[int, int], values: Mapping[tuple[int, int], Any],
@@ -690,6 +698,7 @@ def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str
     unclear: list[str] = []
     waiting = answers.keys() - given.keys()
     options = getattr(way.form, "literal_option_inventory", {})
+    formal = tuple(quantities(said))
     while waiting:
         # Words another input has taken answer nothing else, so what is left is looked at again each time.
         (worth, start, end), name = max((answers[name].best(taken), name) for name in waiting)
@@ -701,6 +710,12 @@ def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str
         start = said.index(words, start)
         at = (start, start + len(words))
         kinds = _kinds(way.form.model_fields[name])
+        if {int, float} & kinds and any(not apart(at, item.source) for item in formal):
+            # The exact placement step owns whole formulas. A later pointer
+            # cannot salvage a digit or fraction from a rejected formula.
+            unclear.append(name)
+            taken.append(at)
+            continue
         amount = an_amount(words, at, held) if {int, float} & kinds else None
         meant = named_values(words) if dict in kinds else of_the_options(words, options.get(name, ()))
         evidence = amount or (None if meant is None else Held(meant, "words", "words", "what was said", at))

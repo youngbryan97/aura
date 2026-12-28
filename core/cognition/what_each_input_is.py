@@ -1385,7 +1385,7 @@ def _could_be(
                 observed = value.numerator
             elif float in kinds:
                 observed = float(value)
-                if observed == 0.0:
+                if observed == 0.0 or isinstance(one.value, Fraction) and Fraction.from_float(observed) != value:
                     return False, None
             else:
                 return False, None
@@ -1401,6 +1401,15 @@ def _could_be(
                 observed = float(number)
                 if observed == 0.0:
                     return False, None
+            else:
+                return False, None
+        if one.sort == "number" and isinstance(observed, Fraction):
+            if one.at is None:
+                return False, None
+            if observed.denominator == 1:
+                observed = observed.numerator
+            elif float in kinds and Fraction.from_float(float(observed)) == observed:
+                observed = float(observed)
             else:
                 return False, None
         if type(observed) is float and not math.isfinite(observed):
