@@ -5,6 +5,7 @@ import pytest
 import sympy as sp
 
 from core.cognition.mathematics_asked import binds_to_its_words, read_mathematics, work_out_mathematics
+from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
 from core.reasoning.bounded_integer_system import bounded_integer_points
 from core.reasoning.numbers_that_fit import FURTHEST, Things, Told, _span, solutions
 
@@ -43,8 +44,18 @@ def test_unknown_or_budgets_are_not_proof_of_absence():
     ("Three positive integers average 11 and have a product of 1320. What is their sum?", "33"),
     ("Let $x,y,z$ be positive integers with sum 8. Suppose $x<y<z$ and $xyz=12$. Find $z$.", "4"),
     ("Let $a,b,c$ be positive integers with sum 10. Suppose $ab=6$ and $a<b<c$. Find $c$.", "5"),
+    (r"Let $x,y$ be positive integers with sum 3. Find $\frac{x-y}{x-y}$.", "1"),
+    (r"Let $x,y$ be positive integers with sum 5 and product 6. What is their geometric mean?", r"\sqrt{6}"),
+    (r"Let $x\in\mathbb{Z}$ and $-1<x<2$. Find $\frac{x-2}{x-2}$.", "1"),
 ])
 def test_coupled_bounds_reach_the_native_math_reader(text, expected):
     packet = read_mathematics(text)
     assert packet and binds_to_its_words(packet)
     assert work_out_mathematics(packet)[1] == expected
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+def test_one_undefined_integer_assignment_prevents_cancellation():
+    text = r"Let $x,y$ be positive integers with sum 4. Find $\frac{x-y}{x-y}$."
+    reading = asked_in_numbers(words_of(text), text)
+    assert reading and come_to(reading) is None

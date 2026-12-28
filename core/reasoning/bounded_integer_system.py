@@ -70,12 +70,12 @@ def _restrict(bounds: dict[str, Bounds], rows: Sequence[LinConstraint]) -> None:
             return
 
 
-def bounded_integer_points(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]] | None:
+def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = ()) -> list[dict[Any, Any]] | None:
     """Return the complete bounded integer solution set, if it fits the work budget."""
     import sympy as sp
     from sympy.solvers.solveset import NonlinearError
 
-    if not 2 <= len(told.things) <= 8 or not 1 <= len(told.relations) <= 24 or told.functions:
+    if not 1 <= len(told.things) <= 8 or not 1 <= len(told.relations) <= 24 or told.functions:
         return None
     axes = tuple(sorted(told.things, key=sp.default_sort_key))
     labels = tuple(str(i) for i in range(len(axes)))
@@ -84,14 +84,14 @@ def bounded_integer_points(told: Told, letters: Sequence[Any]) -> list[dict[Any,
         return None
     linked = [domain.goes_into for domain in domains if domain.goes_into is not None and type(domain.goes_into) is not int]
     used = set(letters).union(*(row.free_symbols for row in told.relations), *(keys for keys, _ in told.tests),
-                             *(term.free_symbols for term in linked))
+                             *(term.free_symbols for term in (*linked, *targets)))
     if not used.issubset(axes):
         return None
 
     equalities = []
     restrictions = []
     try:
-        cost = sum(map(_bounded_substitution, (*told.relations, *linked)))
+        cost = sum(map(_bounded_substitution, (*told.relations, *linked, *targets)))
         limits = {}
         for label, domain in zip(labels, domains, strict=True):
             limits[label] = Bounds(math.ceil(_fraction(domain.low)) if domain.low is not None else None,

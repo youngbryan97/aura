@@ -29,7 +29,7 @@ from core.reasoning.numbers_described import (
     settled,
     settled_in,
 )
-from core.reasoning.numbers_that_fit import NoOneValueError, Things, finite_assignments, solutions
+from core.reasoning.numbers_that_fit import NoOneValueError, Things, replayable_assignments, solutions
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def _shared_operation_value(operation: PendingNumberOperation, state: State, sou
         return node.xreplace(values)
 
     told = state.told()
-    if (points := finite_assignments(told, tuple(letters), targets=leaves)) is not None:
+    if (points := replayable_assignments(told, tuple(letters), targets=leaves)) is not None:
         if not points:
             raise NoOneValueError("no assignment satisfies the listed domains")
         first = None
@@ -317,7 +317,7 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         from core.cognition.polynomial_domain import defined_on_every_solution
 
         variables = set().union(*(term.free_symbols for term in state.required_nonzero))
-        points = finite_assignments(told, tuple(variables), targets=state.required_nonzero)
+        points = replayable_assignments(told, tuple(variables), targets=state.required_nonzero)
         if points is not None:
             if not points or any(term.subs(point).is_zero is not False for point in points for term in state.required_nonzero):
                 raise NoOneValueError("a cancelled divisor is undefined on the stated set")

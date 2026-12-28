@@ -229,17 +229,24 @@ def finite_assignments(told: Told, letters: Sequence[Any], *, targets: Sequence[
     return points
 
 
+def replayable_assignments(told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = ()) -> list[dict[Any, Any]] | None:
+    """Use one verified finite solution set for both an answer and its domain obligations."""
+    if (points := finite_assignments(told, letters, targets=targets)) is not None:
+        return points
+    if 1 <= len(told.things) <= 8 and all(domain.whole for domain in told.things.values()):
+        from core.reasoning.bounded_integer_system import bounded_integer_points
+
+        return bounded_integer_points(told, letters, targets=targets)
+    return None
+
+
 def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     """Every way the letters can stand for numbers that everything stated holds of."""
     import sympy as sp
 
-    if (points := finite_assignments(told, letters)) is not None:
+    finite = replayable_assignments if len(told.things) >= 2 else finite_assignments
+    if (points := finite(told, letters)) is not None:
         return points
-    if 2 <= len(told.things) <= 8 and all(domain.whole for domain in told.things.values()):
-        from core.reasoning.bounded_integer_system import bounded_integer_points
-
-        if (points := bounded_integer_points(told, letters)) is not None:
-            return points
     told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
     if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
         return _solutions_of_boolean_region(told, letters)
