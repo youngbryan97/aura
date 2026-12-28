@@ -202,16 +202,30 @@ class Figures:
         word = self.word(at)
         return word.tag == "CD" or word.tag == "MATH" and word.tex.strip().isdigit()
 
-    def worked(self, at: int, state: State) -> Iterator[Way]:
+    def worked(self, at: int, state: State, *, direct: bool = False) -> Iterator[Way]:
         """"Multiply X by Y", "adding X and Y", "you subtract X from Y": what is done to numbers, said as something somebody does."""
         at += 1 if self.said(at, "you") else 0
         word = self.word(at)
-        if word.tag not in ("VB", "VBP", "VBG", "NN", "NNP") or not word.lemma:
+        tagged = word.tag in ("VB", "VBP", "VBG", "NN", "NNP")
+        if not word.lemma or not (tagged or direct and word.tag == "RB" and self.word(at + 1).tag == "MATH"):
             return
         alone: dict[str, Callable[[Any], Any]] = {"double": lambda a: 2 * a, "triple": lambda a: 3 * a, "halve": lambda a: a / 2, "square": lambda a: a ** 2, "cube": lambda a: a ** 3}
         done = next((name for name in ("add", "subtract", "multiply", "divide", *alone) if verb_is(word.lemma, name)), None)
         if done is None:
             return
+        literal = self.word(at + 1)
+        if done not in alone and literal.tag == "MATH":
+            from core.reasoning.mathematics_in_tex import NotReadError, read_tex
+
+            try:
+                written = read_tex(literal.tex.rstrip(" .,;?"), requested_operation=done,
+                                   functions=self.functions.union(state.functions, state.function_parities))
+            except NotReadError:
+                pass
+            else:
+                if (len(written.statements) == 1 and not written.listed and not written.units
+                        and not written.in_degrees and is_value(value := written.statements[0])):
+                    yield value, at + 2, state
         for one, then, now in self.one_number(at + 1, state):
             if done in alone:
                 yield alone[done](one), then, now

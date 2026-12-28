@@ -33,6 +33,16 @@ ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "
 PLACES = {"unit": 0, "one": 0, "ten": 1, "hundred": 2, "thousand": 3}
 
 
+def place_exponent(name: str) -> int | None:
+    """Resolve a decimal place to the exponent of its exact weight."""
+    singular = name.removesuffix("s")
+    if singular in PLACES:
+        return PLACES[singular]
+    if singular.endswith("th") and (place := PLACES.get(singular[:-2])):
+        return -place
+    return None
+
+
 #: How the letters begin that stand for things a text describes and gives no letter to.
 PLACE = "n__"
 

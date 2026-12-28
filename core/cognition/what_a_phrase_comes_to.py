@@ -27,7 +27,6 @@ from core.cognition.what_a_number_is_like import Likenesses
 from core.cognition.what_numbers_come_to import answer_of, as_relations_alone, the_pick
 from core.cognition.words_of_numbers import (
     PLACE,
-    PLACES,
     Condition,
     LeftError,
     NumberSolutionSet,
@@ -43,6 +42,7 @@ from core.cognition.words_of_numbers import (
     not_so,
     number_in,
     operation_named,
+    place_exponent,
     tex_of,
     verb_is,
     which_end,
@@ -636,7 +636,7 @@ class _Reader(InAnotherOrder, _Sayings):
                             yield ("value", one), end, last.holding(cond)  # "What value of x satisfies 2x = 6?"
                 yield from self._possessed_value(at + 1, state)
             return
-        for one, then, now in self.worked(at, state) if word.tag in ("VB", "NN", "NNP") else ():
+        for one, then, now in self.worked(at, state, direct=True) if word.tag in ("VB", "VBP", "NN", "NNP", "RB") else ():
             yield ("value", one), then, now  # "Add 81.76 to 34.587"
         change = next((one for one in ("simplify", "expand", "factor", "solve", "convert", "express", "round", "rationalize", "write", "rewrite") if verb_is(word.lemma, one)), None)
         step = at + 1
@@ -860,10 +860,8 @@ class _Reader(InAnotherOrder, _Sayings):
         noun, places = self.word(at + 1), None
         if kind_named(noun.lemma) in ("integer", "number") or noun.low == "whole" and kind_named(self.word(at + 2).lemma) == "number":
             places, at = 0, at + int(noun.low == "whole")
-        elif noun.lemma in PLACES:
-            places = -PLACES[noun.lemma]
-        elif noun.lemma.endswith("th") and (size := PLACES.get(noun.lemma[:-2])):
-            places = size
+        elif (size := place_exponent(noun.lemma)) is not None:
+            places = -size
         if places is not None and at + 2 == len(self.words):
             yield ("rounded", places), at + 2, state
 

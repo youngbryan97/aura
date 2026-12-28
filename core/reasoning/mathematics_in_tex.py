@@ -166,6 +166,7 @@ class _Reader:
         self.defined = defined
         self.arrays: Mapping[str, Any] = {}
         self.scalar_factors: Collection[str] = ()
+        self.surface_operations: dict[tuple[int, int], str] | None = None
         self.out = Written()
         #: The greatest digit written in each base that is only a letter.
         self.over: dict[Any, int] = {}
@@ -402,6 +403,8 @@ class _Reader:
         terms: list[Any] = []
         cut: list[tuple[int, int]] = []
         gaps: list[int] = []
+        start = self.at
+        operations: set[str] = set()
         sign = self.sign()
         while True:
             if self.peek() in _MANY:
@@ -419,7 +422,11 @@ class _Reader:
                 break
             if self.peek() == "\\pm":
                 raise NotReadError("two values at once")
+            if self.surface_operations is not None:
+                operations.add(self.peek())
             sign = self.sign(needed=True)
+        if self.surface_operations is not None and not gaps and len(operations) == 1:
+            self.surface_operations[start, self.at] = "add" if "+" in operations else "subtract"
         if not gaps:
             if any(isinstance(t, sp.MatrixBase) for t in terms):
                 if not all(isinstance(t, sp.MatrixBase) and t.shape == terms[0].shape for t in terms):
@@ -574,6 +581,8 @@ class _Reader:
         import sympy as sp
 
         begins = self.at
+        start = begins
+        operations: list[str] = []
         value = self.power()
         cut, factors, gap = [(begins, self.at)], [value], None
         while True:
@@ -589,6 +598,8 @@ class _Reader:
                     continue
             elif token in ("/", "\\div", ":"):
                 self.take()
+                if self.surface_operations is not None:
+                    operations.append("divide")
                 other = self.power()
                 self.out.require_nonzero(other)
                 value = value / other
@@ -618,9 +629,13 @@ class _Reader:
                 value = value.dot(other) if token == "\\cdot" else value.cross(other)
                 factors, cut = [value], [(begins, self.at)]
                 continue
+            if self.surface_operations is not None:
+                operations.append("multiply")
             value = value * other
             factors.append(other)
             cut.append((begins, self.at))
+        if self.surface_operations is not None and gap is None and operations and len(set(operations)) == 1:
+            self.surface_operations[start, self.at] = operations[0]
         return self.gone_on(factors, cut, [gap], sp.Mul) if gap is not None else value
 
     @staticmethod
@@ -1083,7 +1098,8 @@ def read_with_occurrences(text: str) -> tuple[Written, dict[Any, Any]]:
 
 
 def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None,
-             arrays: Mapping[str, Any] | None = None, scalar_factors: Collection[str] = ()) -> Written:
+             arrays: Mapping[str, Any] | None = None, scalar_factors: Collection[str] = (),
+             requested_operation: str = "") -> Written:
     """What ``text`` states. NotReadError where some of it is not read."""
     import sympy as sp
 
@@ -1097,7 +1113,13 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
         reader = _Reader(text.replace("\\rm ", " "), functions, defined or {})
         reader.arrays = arrays or {}
         reader.scalar_factors = scalar_factors
-        return reader.statements()
+        if requested_operation:
+            reader.surface_operations = {}
+        result = reader.statements()
+        if (reader.surface_operations is not None
+                and reader.surface_operations.get((0, len(reader.tokens))) != requested_operation):
+            raise NotReadError("the written operation disagrees with the request")
+        return result
     except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError,
             sp.matrices.exceptions.ShapeError) as why:
         raise NotReadError(f"it could not be built: {type(why).__name__}") from why

@@ -12,7 +12,7 @@ from dataclasses import replace
 from typing import Any
 
 from core.cognition.on_the_plane import CURVES, OnThePlane
-from core.cognition.words_of_numbers import ORDINALS, PLACES, TESTS, Condition, NumberProperty, NumberSolutionSet, State, Way, Word, is_a_collection, is_value, kind_named, verb_is
+from core.cognition.words_of_numbers import ORDINALS, TESTS, Condition, NumberProperty, NumberSolutionSet, State, Way, Word, is_a_collection, is_value, kind_named, place_exponent, verb_is
 from core.reasoning.forms_of_an_expression import digit_after_the_point, roots_together, same_whatever_the_letters, touching, turned_back
 from core.reasoning.numbers_that_fit import Things
 
@@ -225,20 +225,28 @@ class InAnotherForm(OnThePlane):
         """"the 50th digit to the right of the decimal point in the decimal representation of 2/7"."""
         import sympy as sp
 
-        if len(run) == 1 and self.said(at, "in", "the") and self.word(at + 2).lemma.rstrip("s") + "s" in PLACES or self.word(at + 2).lemma in PLACES and self.said(at, "in", "the"):
-            # "The digit in the tens place of N", "... when N is written out"
-            named = self.word(at + 2)
-            place = PLACES.get(named.lemma, PLACES.get(named.lemma.rstrip("s") + "s"))
+        if len(run) == 1 and self.said(at, "in", "the") and (place := place_exponent(self.word(at + 2).lemma)) is not None:
             step = at + 3 + int(self.word(at + 3).lemma in ("place", "position", "column"))
             if self.word(step).low in ("of", "when", "in"):
-                for whole, then, now in self.value(step + 1, state):
-                    if is_value(whole) and whole.is_Integer and whole >= 0:
-                        then += 2 if self.word(then).lemma == "be" and self._puts_in_a_form(self.word(then + 1)) else 0
-                        if self.word(then - 1).tag == "VBN" and self.word(then).low in ("in", "as") and self.word(then + 1).tag in ("JJ", "NN") and self.word(then + 2).lemma in ("notation", "form"):
-                            then += 3
-                        yield sp.Integer(int(sp.floor(whole / 10 ** place) % 10)), then, now
+                for value, then, now in self._decimal_operand(step + 1, state):
+                    if not is_value(value) or not value.is_Rational:
+                        continue
+                    then += 2 if self.word(then).lemma == "be" and self._puts_in_a_form(self.word(then + 1)) else 0
+                    if (self.word(then - 1).tag == "VBN" and self.word(then).low in ("in", "as")
+                            and self.word(then + 1).lemma == "decimal" and self.word(then + 2).lemma in ("notation", "form")):
+                        then += 3
+                    if self.word(then).low in ("in", "as"):
+                        # The complement could change the base of the
+                        # number whose digit is being selected.
+                        continue
+                    if place < 0:
+                        digit = digit_after_the_point(value, -place)
+                    else:
+                        digit = int(sp.floor(abs(value) / 10 ** place) % 10)
+                    if digit is not None:
+                        yield sp.Integer(digit), then, now
             return
-        place = next((ORDINALS.index(one.low) if one.low in ORDINALS else int(match[1]) for one in run[:-1]
+        place = next((ORDINALS.index(one.low) + 1 if one.low in ORDINALS else int(match[1]) for one in run[:-1]
                       if one.low in ORDINALS or (match := re.fullmatch(r"(\d+)(?:st|nd|rd|th)", one.low))), None)
         if place is None or len([one for one in run if one.tag != "DT"]) != 2:
             return
@@ -251,13 +259,22 @@ class InAnotherForm(OnThePlane):
         at += int(self.said(at, ","))
         if self.word(at).low not in ("in", "of"):
             return
-        at += 1 + int(self.word(at + 1).tag == "DT")
-        while self.word(at).lemma in ("decimal", "representation", "expansion", "form", "equivalent"):
-            at += 1
-        at += int(self.word(at).low in ("of", "for"))
-        for one, then, now in self.value(at, state):
-            if is_value(one) and (digit := digit_after_the_point(one, place)) is not None:
+        for one, then, now in self._decimal_operand(at + 1, state):
+            if (is_value(one) and self.word(then).low not in ("in", "as")
+                    and (digit := digit_after_the_point(one, place)) is not None):
                 yield sp.Integer(digit), then, now
+
+    def _decimal_operand(self, at: int, state: State) -> Iterator[Way]:
+        """The operand itself or the source of a named decimal representation."""
+        start = at + int(self.word(at).tag == "DT")
+        if self.word(start).lemma == "decimal":
+            end = start + 1
+            if self.word(end).lemma in ("representation", "expansion", "form", "equivalent"):
+                end += 1
+            if self.word(end).low in ("of", "for"):
+                yield from self.value(end + 1, state)
+        else:
+            yield from self.value(at, state)
 
     def number_in_letters(self, run: Sequence[Word], at: int, state: State) -> Iterator[Way]:
         """"the three-digit number 41n", "the number 2C4": each letter stands for a digit in its place."""
