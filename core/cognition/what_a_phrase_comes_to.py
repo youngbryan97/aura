@@ -235,8 +235,7 @@ class _Reader(_Sayings):
                 attached = _Reader((*self.words[cut + 1:], *self.words[at:cut]), self.functions)
                 for requested, end, now in attached._request(0, state.next_question()):
                     if end == len(attached.words):
-                        value = requested
-                        yield replace(state.next_question(), asked=value), len(self.words)
+                        yield replace(now, asked=requested), len(self.words)
             return
         if word.low in ("if", "when", "given", "suppose", "for", "let", "and") or word.low == "then":
             begins = at + 1 + (1 if self.said(at + 1, "that") else 0)
@@ -420,16 +419,22 @@ class _Reader(_Sayings):
     def _written_as(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         """"Express your answer as a common fraction."."""
         step = at + 1
-        while self.word(step).tag in ("PRP$", "DT", "JJ", "PDT") or self.word(step).low in ("final", "possible"):
+        if not any(verb_is(self.word(at).lemma, allowed) for allowed in ("write", "express", "give", "state", "report", "present", "enter")):
+            return
+        if self.word(step).tag == "PDT":
+            step += 1
+        if self.word(step).tag in ("PRP$", "DT"):
+            step += 1
+        while self.word(step).low in ("final", "numeric", "numerical", "exact"):
             step += 1
         noun = self.word(step)
         if noun.tag not in ("NN", "NNS") or not (kind_named(noun.lemma) in ("solution", "value") or noun.lemma in ("answer", "result")):
             return
         step += 1
-        while self.word(step).low in ("of", ",") or self.word(step).tag == "MATH" and step < len(self.words):
-            step += 1
+        step += int(self.said(step, ",", "separated"))
         if self.said(step, "separated", "by", "commas"):
-            yield replace(state, form=state.form or ("plain", None)), step + 3
+            if isinstance(state.asked[1], NumberSolutionSet) or state.asked[0] == "solve":
+                yield replace(state, form=state.form or ("plain", None)), step + 3
             return
         if self.word(step).low not in ("as", "in", "to", "using"):
             return
@@ -449,27 +454,29 @@ class _Reader(_Sayings):
         return size if size is not None and 2 <= size <= 36 else None
 
     def _a_form(self, at: int, state: State) -> Iterator[Way]:
-        words = [one for one in self.words[at:] if one.tag not in ("DT", "PRP$")]
+        if self.word(at).tag in ("DT", "PRP$"):
+            at += 1
+        words = self.words[at:]
         if (of_base := self._a_base(words, state)) is not None:
             yield ("base", of_base), len(self.words), state
             return
         end = len(self.words)
-        nouns = {one.lemma for one in words if one.tag in ("NN", "NNS", "NNP", "JJ", "JJS")}
-        others = {one.low for one in words if one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN", "CC", "IN", "MATH", "CD", "RB")}
-        if others:
+        if not words or any(one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN") for one in words):
             return
-        if words and all(is_a_unit(one.lemma) or one.low in ("square", "cubic", "simplest", "terms") for one in words if one.tag in ("NN", "NNS", "JJ")) and any(is_a_unit(one.lemma) for one in words):
-            yield ("plain", None), end, functools.reduce(in_these_units, (one.lemma for one in words if is_a_unit(one.lemma) and one.lemma != "degree"), state)
-        elif "mixed" in nouns:
+        nouns = {one.lemma for one in words}
+        if len(words) <= 2 and is_a_unit(words[-1].lemma) and all(one.low in ("square", "cubic") for one in words[:-1]):
+            unit = words[-1].lemma
+            yield ("plain", None), end, state if unit == "degree" else in_these_units(state, unit)
+        elif "mixed" in nouns and not nouns - {"mixed", "number", "fraction", "form"}:
             yield ("mixed", None), end, state
         elif "decimal" in nouns and not nouns - {"decimal", "number", "form", "expansion"}:
             yield ("decimal", None), end, state
-        elif "percent" in nouns or "percentage" in nouns:
+        elif nouns & {"percent", "percentage"} and not nouns - {"percent", "percentage", "form"}:
             yield ("percent", None), end, state
-        elif "interval" in nouns:
+        elif "interval" in nouns and not nouns - {"interval", "notation"}:
             yield ("interval", None), end, state
         elif nouns and not nouns - {"fraction", "common", "low", "term", "simple", "simplified", "form", "integer", "improper", "radical", "simplest", "number", "lowest", "reduced", "whole",
-                                    "pair", "ordered", "triple", "exact", "notation", "comma"} and not any(one.tag in ("MATH", "CD") for one in words):
+                                    "pair", "ordered", "triple", "exact", "notation", "comma"}:
             yield ("plain", None), end, state
 
 

@@ -82,6 +82,20 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
     assert any(w.text == "Xb" and w.tag != "MATH" for w in words)
 
 
+@pytest.mark.parametrize("text, expected", [
+    ("Find $3/4$. Write your answer as a decimal.", "0.75"),
+    ("Find $3/4$. Could you express your final result as a common fraction?", r"\frac{3}{4}"),
+    ("Find $3/4$. Delete your answer as a decimal.", None),
+    ("Find $3/4$. Express your answer of $2+3$ as a decimal.", None),
+    ("Find $3/4$. Express your answer as a percentage and print.", None),
+    ("Find $3/4$. Write your answer as a mixed fraction or any integer.", None),
+    ("Find $3/4$. Express your answer as a short poem with a percentage.", None),
+    ("Find $3/4$. Write your answer as a decimal 7.", None),
+])
+def test_answer_format_is_a_complete_request_about_the_previous_result(text, expected):
+    assert result(text) == expected
+
+
 @pytest.mark.parametrize("text, answer", [
     ("What is the maximum possible sum of two consecutive integers whose product is less than 90?", "17"),
     ("Determine the largest sum of two consecutive integers whose product is at most 90.", "19"),
