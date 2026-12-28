@@ -104,6 +104,62 @@ def test_money_is_said_as_money_and_feet_as_feet():
     assert asked_of_amounts("The red rope is 5 feet longer than the blue rope. The blue rope is 12 feet long. How long is the red rope?").answers[0][1] == "17 feet."
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_units_belong_to_each_holder_and_property(reverse):
+    facts = ["The copper rod is 3 meters long.", "The oak rod is 80 centimeters long."]
+    told = " ".join(reversed(facts) if reverse else facts)
+    reply = asked_of_amounts(told + " How long is the copper rod? What is the length of the oak rod?")
+    assert [answer for _, answer in reply.answers] == ["3 meters.", "80 centimeters."]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("reference", ["The blue rope is 2 meters long.", "The blue rope is 2 meters."])
+def test_a_comparison_converts_only_the_gap_and_keeps_both_units(reverse, reference):
+    facts = ["The red rope is 25 centimeters longer than the blue rope.", reference]
+    told = " ".join(reversed(facts) if reverse else facts)
+    reply = asked_of_amounts(told + " How long is the red rope? How long is the blue rope?")
+    assert [answer for _, answer in reply.answers] == ["225 centimeters.", "2 meters."]
+
+
+def test_a_word_in_common_does_not_link_independent_measurements():
+    told = "The copper rod is 3 meters long. The film is 2 hours long."
+    reply = asked_of_amounts(told + " How long is the copper rod? How long is the film?")
+    assert [answer for _, answer in reply.answers] == ["3 meters.", "2 hours."]
+
+
+def test_different_properties_of_the_same_holder_keep_their_own_units():
+    told = "The copper rod is 3 meters long and 80 centimeters wide."
+    reply = asked_of_amounts(told + " How long is the copper rod? How wide is the copper rod?")
+    assert [answer for _, answer in reply.answers] == ["3 meters.", "80 centimeters."]
+
+
+@pytest.mark.parametrize(("story", "expected"), [
+    ("The cat weighs 2 kilograms and 50 grams. How much does the cat weigh?", "2.05 kilograms."),
+    ("The copper rod is 3 meters long. The copper rod is 300 centimeters long. How long is the copper rod?", "3 meters."),
+    ("The blue rope is 2 feet long. The red rope is 3 inches shorter than the blue rope. How long is the red rope?", "21 inches."),
+    ("The blue rope is 1234567 centimeters long. The red rope is 2 meters longer than the blue rope. How long is the red rope?", "12347.67 meters."),
+    ("The blue rope is 1 inch long. The red rope is 2 meters longer than the blue rope. How long is the red rope?", "2.0254 meters."),
+    ("Ida weighs 2 kilograms. Otto weighs 125 grams more than Ida. How much do they weigh together?", "4.125 kilograms."),
+    ("The blue rope is 2 meters long. The red rope is 25 centimeters longer than the blue rope. "
+     "The green rope is 25 millimeters longer than the red rope. How long is the green rope?", "2275 millimeters."),
+])
+def test_measurements_combine_exactly(story, expected):
+    assert asked_of_amounts(story).answers[0][1] == expected
+
+
+@pytest.mark.parametrize("story", [
+    "The cat weighs 2 kilograms and 50 meters. How much does the cat weigh?",
+    "The cat weighs 2 kilograms and 0 meters. How much does the cat weigh?",
+    "The copper rod is 3 meters long. The copper rod is 3 centimeters long. How long is the copper rod?",
+    "The blue rope is 2 meters long. The red rope is 25 seconds longer than the blue rope. How long is the red rope?",
+    "The blue rope is 2 meters. The red rope is 25 seconds longer than the blue rope. How long is the red rope?",
+    "The blue rope is 2 meters long. The red rope is 25 square centimeters longer than the blue rope. How long is the red rope?",
+    "The blue rope is 2 meters long. The red rope is 25 cubits longer than the blue rope. How long is the red rope?",
+])
+def test_incompatible_or_contradictory_measures_are_left_open(story):
+    assert asked_of_amounts(story) is None
+
+
 def test_what_was_done_to_something_unknown_leaves_how_many_there_are_open():
     told = "Sam had 10 cups. He washed 3 cups. "
     assert asked_of_amounts(told + "How many cups did he wash?").answers[0][1] == "3."

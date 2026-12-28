@@ -26,6 +26,30 @@ class _NotReadError(Exception):
 Key = tuple[str, str]
 
 
+@dataclass(frozen=True, slots=True)
+class _Measure:
+    """A literal tied to its holder, property and unit until the equations show what goes with it."""
+
+    key: Key
+    many: Fraction
+    written: str
+    root: str
+
+    def in_units_of(self, other: _Measure) -> sp.Rational:
+        from core.engineering.units import rational_unit_scale
+
+        if self.root == other.root:
+            return sp.Rational(self.many)
+        try:
+            scale, dimension = rational_unit_scale(self.root)
+            basis, expected = rational_unit_scale(other.root)
+        except (ValueError, KeyError) as error:
+            raise _NotReadError(f"cannot convert {self.written} to {other.written}") from error
+        if dimension != expected:
+            raise _NotReadError(f"{self.written} and {other.written} measure different things")
+        return sp.Rational(self.many * scale / basis)
+
+
 @dataclass(slots=True)
 class _Story:
     """The amounts spoken of so far: whose and of what, what is said of them, and who was named last."""
@@ -45,6 +69,7 @@ class _Story:
     whole: Key | None = None
     parts: list[Key] = field(default_factory=list)
     units: dict[str, str] = field(default_factory=dict)
+    measures: dict[sp.Symbol, _Measure] = field(default_factory=dict)
     counted: set[str] = field(default_factory=set)
     #: Where and when the amounts were said to be.
     where: set[tuple[str, str]] = field(default_factory=set)
@@ -67,6 +92,37 @@ class _Story:
             return whose, what
         near = [key for key in self.amounts if key[0] == whose and (_one_quality(key[1], what) or not what or not key[1])]
         return near[0] if len(near) == 1 else None
+
+    def measured(self, whose: str, what: str, many: Fraction, word: Any) -> sp.Symbol:
+        """Keep each literal separate, including a zero or a difference between two amounts."""
+        key = self._known(whose, what) or (whose, what)
+        symbol = sp.Symbol(f"m{len(self.measures)}")
+        self.measures[symbol] = _Measure(key, many, word.text, word.lemma_)
+        return symbol
+
+    def in_common_units(self, wanted: sp.Expr) -> tuple[sp.Expr, list[sp.Eq], str]:
+        """Put connected measurements in the holder's unit, or the first one given for a sum.
+
+        A rope and a film can both be long. Only an equation or a question joining them
+        calls for a shared unit. A comparison can introduce its reference before its value.
+        """
+        if not self.measures:
+            return wanted, self.rules, ""
+        from sympy.utilities.iterables import connected_components
+
+        terms = [expression.free_symbols for expression in (*self.rules, wanted)]
+        edges = [pair for symbols in terms for pair in itertools.pairwise(symbols)]
+        values, unit = {}, ""
+        for group in connected_components((list(set().union(*terms)), edges)):
+            linked = [(symbol, measure) for symbol, measure in self.measures.items() if symbol in group]
+            if not linked:
+                continue
+            chosen = next((one for _, one in linked if self.amounts.get(one.key) == wanted), linked[0][1])
+            if wanted.free_symbols.intersection(group):
+                unit = chosen.written
+            values.update((symbol, one.in_units_of(chosen)) for symbol, one in linked)
+        rules = [sp.Eq(rule.lhs.xreplace(values), rule.rhs.xreplace(values), evaluate=False) for rule in self.rules]
+        return wanted.xreplace(values), rules, unit
 
     def has(self, whose: str, what: str) -> sp.Expr:
         """What somebody has of something by now."""

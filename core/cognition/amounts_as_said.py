@@ -146,7 +146,7 @@ def _amount(words: Sequence[Any], what: str, story: _Story, whose: str) -> _Said
         far = [number for one in before if (number := _figure(one)) is not None]
         if more is None or len(far) != 1:
             raise _NotReadError(lows)
-        by, unit = before[more], " ".join(one.text for one in before[:more] if _figure(one) is None and one.text != "$")
+        by, units = before[more], [one for one in before[:more] if _figure(one) is None and one.text != "$"]
         named = _name(before[more + 1:])
         less = by.lower_ in ("fewer", "less") or by.lower_ != "more" and _is_the_lower(by.lemma_.lower())
         if by.lower_ in ("more", "fewer") and named:
@@ -156,7 +156,15 @@ def _amount(words: Sequence[Any], what: str, story: _Story, whose: str) -> _Said
             named = _name([following])  # "5 more than twice as many cards as Lee"
         of = named or (what if by.lower_ in ("more", "fewer", "less") else by.lemma_.lower())
         other = _another(words[than + 1:], of, story, whose)
-        return _Said(other - sp.Rational(far[0]) if less else other + sp.Rational(far[0]), of, "$" if "$" in lows else unit)
+        if len(units) > 1 and any(_is_a_unit(one.lemma_.lower()) for one in units):
+            raise _NotReadError("unclear unit of comparison")
+        if len(units) == 1 and "$" not in lows:
+            gap = story.measured(whose, _verbed(story.verb, of, story), far[0], units[0])
+            unit = ""
+        else:
+            gap = sp.Rational(far[0])
+            unit = "$" if "$" in lows else " ".join(one.text for one in units)
+        return _Said(other - gap if less else other + gap, of, unit)
     if after:
         rest = [one for one in words[after:] if one.lower_ not in ("of", "the")]
         if rest and rest[0].lower_ == "that" and story.last is not None:
@@ -174,13 +182,14 @@ def _amount(words: Sequence[Any], what: str, story: _Story, whose: str) -> _Said
     if rest and rest[0].lower_ in ("dollar", "dollars", "cent", "cents"):
         money, rest = rest[0].lemma_.lower() == "dollar", rest[1:]
     if rest and rest[-1].tag_ in ("JJ", "RB") and len(rest) == 2 and rest[0].pos_ == "NOUN":  # "12 years old", "5 feet long"
-        return _Said(sp.Rational(number), rest[1].lemma_.lower(), rest[0].text)
+        of = rest[1].lemma_.lower()
+        return _Said(story.measured(whose, _verbed(story.verb, of, story), number, rest[0]), of)
     if len(rest) == 3 and rest[1].lower_ == "of" and rest[0].tag_ == "NNS" and rest[2].pos_ == "NOUN":
         rest = rest[:1]  # "4 rows of tomatoes" are four rows
     if any(one.pos_ not in ("NOUN", "PROPN", "ADJ") for one in rest):
         raise _NotReadError(lows)
     if len(rest) == 1 and _is_a_unit(rest[0].lemma_.lower()):
-        return _Said(sp.Rational(number), what, rest[0].text)
+        return _Said(story.measured(whose, _verbed(story.verb, what, story), number, rest[0]), what)
     if rest:
         story.counted.add(_name(rest))
     return _Said(sp.Rational(number), _name(rest) or ("money" if money and not what else ""), "$" if money else "")

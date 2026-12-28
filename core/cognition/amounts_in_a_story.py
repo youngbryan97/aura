@@ -277,10 +277,14 @@ def _known_of(name: str, what: str, story: _Story) -> sp.Expr:
     return story.has(name, what)
 
 
-def _put(value: sp.Expr, of: str, story: _Story) -> str:
+def _put(value: sp.Expr, of: str, story: _Story, unit: str) -> str:
     of = of.split("|")[0]
-    unit = next((unit for what, unit in story.units.items() if what.split("|")[0] == of or _one_quality(what, of) or unit == "$" and {what.split("|")[0], of} <= {"money", "cost"}), "")
-    number = f"{value}" if value.is_Integer else f"{float(value):g}" if (value * 10**4).is_Integer else str(value)
+    if not unit:
+        unit = next((unit for what, unit in story.units.items() if what.split("|")[0] == of or _one_quality(what, of) or unit == "$" and {what.split("|")[0], of} <= {"money", "cost"}), "")
+    number = str(value)
+    if not value.is_Integer and (scaled := value * 10**4).is_Integer:
+        whole, decimals = divmod(int(scaled), 10**4)
+        number = f"{whole}.{decimals:04d}".rstrip("0")
     if unit == "$":
         return f"${number}." if value.is_Integer else f"${float(value):.2f}."
     return f"{number} {unit}.".replace(" .", ".")
@@ -305,10 +309,11 @@ def asked_of_amounts(text: str) -> Told | None:
                     _tell(clause, story)
                     continue
                 wanted, of = _asked(clause, story)
-                value = _worth(wanted, story)
-                if value is None:
+                result = _worth(wanted, story)
+                if result is None:
                     return None
-                answers.append(((sentence.start_char, sentence.end_char), _put(value, of, story)))
+                value, unit = result
+                answers.append(((sentence.start_char, sentence.end_char), _put(value, of, story, unit)))
     except _NotReadError:
         return None
     if not answers:
@@ -316,14 +321,15 @@ def asked_of_amounts(text: str) -> Told | None:
     return Told(tuple(answers), f"Every amount told was written as an equation, {len(story.rules)} in all, and they leave this one value.")
 
 
-def _worth(wanted: sp.Expr, story: _Story) -> sp.Expr | None:
+def _worth(wanted: sp.Expr, story: _Story) -> tuple[sp.Expr, str] | None:
     """The one value the equations leave an amount; None where they leave it open, contradict each other or make a count that cannot be."""
     letters = list(story.amounts.values())
-    found = sp.linsolve(story.rules, letters) if story.rules else sp.FiniteSet(tuple(letters))
+    target, rules, unit = story.in_common_units(wanted)
+    found = sp.linsolve(rules, letters) if rules else sp.FiniteSet(tuple(letters))
     if not found or len(found) != 1:
         return None
     values = dict(zip(letters, next(iter(found)), strict=True))
-    value = sp.simplify((sp.Integer(0) + wanted).subs(values))
+    value = sp.simplify((sp.Integer(0) + target).subs(values))
     begun = {story.amounts[key] for key in story.unsaid if key in story.amounts}
     if value.free_symbols and value.free_symbols <= begun:
         # Nobody said there was any before the first came.
@@ -334,4 +340,4 @@ def _worth(wanted: sp.Expr, story: _Story) -> sp.Expr | None:
         worth = values[letter]
         if not worth.free_symbols and (worth.is_negative or what.split("|")[0] in story.counted and not worth.is_Integer):
             return None
-    return value
+    return value, unit
