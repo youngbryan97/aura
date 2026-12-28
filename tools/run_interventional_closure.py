@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import copy
 import dataclasses
 import json
 import math
@@ -63,9 +64,16 @@ def aligned(donor: Any, receiver: Any, key: str = "") -> Any:
     from core.subject.snapshot import _EPOCH_FLOOR
 
     if isinstance(donor, dict) and isinstance(receiver, dict):
-        return {k: aligned(v, receiver.get(k), str(k)) if k in receiver else v for k, v in donor.items()}
+        # A copy keeps the donor's own kind: an ordered or a counting dict handed over as a plain one breaks its owner.
+        kept = copy.copy(donor)
+        for k, v in donor.items():
+            if k in receiver:
+                kept[k] = aligned(v, receiver[k], str(k))
+        return kept
     if isinstance(donor, tuple) and isinstance(receiver, tuple) and len(donor) == len(receiver) == 2:
-        return (donor[0], aligned(donor[1], receiver[1], key))
+        pair = (donor[0], aligned(donor[1], receiver[1], key))
+        make = getattr(type(donor), "_make", None)
+        return make(pair) if callable(make) else pair
     is_instant = isinstance(donor, MonotonicInstant) or (
         isinstance(donor, (int, float)) and not isinstance(donor, bool) and donor > _EPOCH_FLOOR
     )

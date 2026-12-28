@@ -1,6 +1,8 @@
 """The interventional closure tool's own rules: what a swap carries, and what the verdict says."""
 from __future__ import annotations
 
+from collections import Counter, OrderedDict, defaultdict, namedtuple
+
 import pytest
 
 from tools.run_interventional_closure import aligned, donor_offsets, in_shard, periods_in_phase, verdict_of
@@ -16,6 +18,34 @@ def test_a_swap_carries_state_and_leaves_the_receivers_instants():
     assert swapped["last_update"] == 1_790_000_000.0
     assert swapped["inner"][1]["n"] == 4
     assert swapped["inner"][1]["seen_at"] == 1_790_000_050.0
+
+
+def test_a_swap_hands_each_owner_the_kind_of_container_it_gave():
+    """An owner that reorders or counts in its own dict stopped the run when the swap returned a plain one."""
+    Pair = namedtuple("Pair", "holder held")
+    donor = {
+        "ordered": OrderedDict([(3, {"seen_at": 1_790_000_200.0, "n": 4}), (5, {"n": 1})]),
+        "grouped": defaultdict(list, {"a": [1]}),
+        "counted": Counter("aab"),
+        "pair": Pair("x", {"n": 2}),
+    }
+    receiver = {
+        "ordered": OrderedDict([(3, {"seen_at": 1_790_000_050.0, "n": 2})]),
+        "grouped": defaultdict(list, {"a": [9]}),
+        "counted": Counter("b"),
+        "pair": Pair("y", {"n": 7}),
+    }
+    swapped = aligned(donor, receiver)
+    assert {name: type(held) for name, held in swapped.items()} == {name: type(held) for name, held in donor.items()}
+    assert swapped["ordered"] == OrderedDict([(3, {"seen_at": 1_790_000_050.0, "n": 4}), (5, {"n": 1})])
+    swapped["ordered"].move_to_end(3)
+    assert list(swapped["ordered"]) == [5, 3]
+    swapped["grouped"]["new"].append(1)
+    assert swapped["pair"].held == {"n": 2}
+    # The saved moments are used again for every other swap, so neither may change.
+    assert list(donor["ordered"]) == [3, 5]
+    assert donor["ordered"][3]["seen_at"] == 1_790_000_200.0
+    assert "new" not in donor["grouped"] and list(receiver["ordered"]) == [3]
 
 
 def test_a_monotonic_reading_is_the_receivers_too():
