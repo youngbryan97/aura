@@ -20,6 +20,15 @@ On 21 December her 14 readers that call no language model were given 410 public 
 - In each set 15 to 18 of the answers were worked out by her programs and left for her language model to put into a sentence. They count.
 - Until 27 December the count gave the grader of mathematics her answer with the sentence behind it that says how it was found, and took a right one for wrong. It gives the answer alone now. That changes no count of 26 December.
 
+## A fourth set, named before it is opened
+
+Written at 19:17 on 27 December 2026, before the set is opened. The readers have been worked on all day by two AI agents since the sealed set was asked, so there is a fourth set of 410: drawn at 13:46 with seed 2026122713, the same make-up, and no question of the other three. Its fingerprint is in `fourth_draw.sha256`.
+
+- It is given to the newest code on main, `3d3f0d15a5`, and to the readers of the morning, `d53541e0a`. The first three sets are given to `3d3f0d15a5` as well, and those are not new to anybody.
+- It is graded as the others were, with no language model, and whatever comes out is what goes here.
+- Until 13:47 its questions were among those open for practice, and the practice of this evening went over whole collections. How many of the 410 anyone who builds may have read is counted from the records and given beside the score, and so is the score without them.
+- If newer code comes tonight, the set may be given to it too, and every version's score is given. Nobody builds from it.
+
 ## Everyday questions in fresh wording
 
 Benchmarks fill in patterns, so four batches of everyday questions were written, each before any of it was tried, and each asked once. What a batch showed was mended before the next one was written. The last was written after the readers were finished.
