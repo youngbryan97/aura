@@ -251,7 +251,9 @@ class _Reader(InAnotherOrder, _Sayings):
     def _as_it_stands(self, state: State) -> Iterator[State]:
         last = self._ends()
         mine = _Reader(self.words[:last], self.functions)
-        for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state)):
+        follow_up = bool(state.asked and self.words[-1].text == "?")
+        statements = () if follow_up else mine._stated(0, state)
+        for came, at in itertools.chain(mine._asked(0, state), statements):
             if at == last:
                 yield mine._keep_definedness(came, 0, last)
         # Conjunctions may be inside an operand. Only split when both
@@ -268,11 +270,10 @@ class _Reader(InAnotherOrder, _Sayings):
                     for second, final in mine._asked(i+1, first):
                         if final == last:
                             yield mine._keep_definedness(second, i + 1, final)
-        if (state.asked and state.asked[0] == "value" and self.words[-1].text == "?"
-                and mine.said(0, "and")):
-            for value, stop, after in mine.value(1, state.next_question()):
-                if stop == last and is_value(value):
-                    yield mine._keep_definedness(replace(after, asked=("value", value)), 1, stop)
+        if follow_up:
+            from core.cognition.continued_quantities import continued_questions
+
+            yield from continued_questions(mine, state)
 
     def _keep_definedness(self, state: State, start: int, end: int) -> State:
         lost = tuple(divisor for word in self.words[start:end]
@@ -491,7 +492,7 @@ class _Reader(InAnotherOrder, _Sayings):
         if word.low in ("what", "which"):
             if self.word(at + 1).lemma == "be":
                 for one, then, now in self.value(at + 2, state):
-                    yield ("value", one), then, now
+                    yield ("value", one), then, replace(now, focus=tuple(self.words[at+2:then]))
             elif self.word(at + 1).tag in ("NN", "NNS", "JJ", "JJS", "CD", "JJR"):
                 for one, then, now in self.noun_phrase(at + 1, state):
                     if isinstance(one, Things):
@@ -534,7 +535,7 @@ class _Reader(InAnotherOrder, _Sayings):
         if change is None and asks_for(word.lemma) or word.tag in ("VB", "VBP") and asks_for(word.lemma):
             for one, then, now in self.value(step, state):
                 if not (isinstance(one, tuple) and one and self.cond_of(one[0])):
-                    yield ("value", one), then, now
+                    yield ("value", one), then, replace(now, focus=tuple(self.words[step:then]))
 
     def _possessed_value(self, at: int, state: State) -> Iterator[Way]:
         """In 'what degree does P have', P supplies the head's missing operand."""

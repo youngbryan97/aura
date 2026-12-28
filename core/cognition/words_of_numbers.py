@@ -129,6 +129,9 @@ class State:
     counterpart: Any | None = None
     #: The roots or the solutions are asked for by that name, so the ones that are not real are among them.
     every_root: bool = False
+    #: The expression before reduction. An omitted question can be rebound in
+    #: a new case even when simplification erased one of its arguments.
+    focus: tuple[Word, ...] = ()
 
     def requiring_nonzero(self, *divisors: Any) -> State:
         """Keep divisors at the point of application, before cancellation."""
@@ -153,7 +156,8 @@ class State:
             return self
         if len(self.earlier) >= 7:
             raise LeftError("too many requests in a single reading")
-        return replace(self, earlier=(*self.earlier, replace(self, earlier=(), case_base=None)), asked=None, form=None)
+        return replace(self, earlier=(*self.earlier, replace(self, earlier=(), case_base=None, focus=())),
+                       asked=None, form=None, focus=())
 
     def opening_case(self) -> State:
         """Begin a separate qualification while retaining the completed questions."""
