@@ -791,3 +791,21 @@ is, and what has not been asked again by 07:00 keeps its first answer.
 **The version from here on: `06c653a85b44f36571039ed597f5c717c4126216`,** named at 21:59 on 27 December, with 104 questions asked and none marked. Her
 programs alone answer 6 of the 430 questions compared differently than at `cba0463c18`: 5 of MATH-500 they left open before, and one more of
 MATH-500 has other results laid before her model. Those 6 are asked of the whole of her at this version. No other question is asked again for it.
+
+**The version from here on: `5c5ed4d32b07011e48d80ab62678808538b6bfa9`,** named at 22:26 on 27 December, with 239 questions asked. Her programs alone give the same answers
+to the 430 questions compared as at `06c653a85b`, so none is asked again for that. The one that broke, of BBEH Mini, is asked again. What is mended:
+
+* **A table with numbered blanks was taken for a list of questions.** One blank was asked for, and the other eleven were counted as questions too. Her
+  whole answer was held to have left five of them out, and she wrote on until the asker had gone. Only what is said outside a table is asked now.
+* **A rewrite went on after the wait she was given.** Where she has a draft, the rewrite now ends with the wait, and the draft is sent.
+* **"Or fewer" and "or more" were read as an exact number.** A good reply of two sentences was sent back for "three sentences or fewer", and one of
+  15 words for "10 words or more". "Five words or fewer" was not read as a length at all.
+* **A length at the end of a request was given to its last part alone.** "Compare the two and pick one, in exactly two sentences" set no length for
+  the reply. This fault came in with the sixth repair above, on the same afternoon.
+
+The last two were found by the project's own tests and tried on requests made up for the purpose. No question of IFBench had been asked in this
+asking when they were mended. They were chosen without looking at one.
+
+**Seen early.** The counts were to be read after the end. At 22:09 on 27 December, while the script that marks the answers was being tried, it printed the
+counts for the 105 new puzzles and for the BBEH Mini and MATH-500 questions asked again. They were counts by benchmark, with no question among them. The first
+two repairs were finished by then, and the last two are about lengths, which those puzzles do not set. The order and the rules stay as they are.
