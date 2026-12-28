@@ -823,3 +823,14 @@ to the 430 questions compared as at `5c5ed4d32b`, so none is asked again for tha
   come from the other agent's commits since `5c5ed4d32b`.
 
 The clean-up was mended on practice replies alone. No question of IFBench has been asked in this asking so far, and none was looked at.
+
+**The version from here on: `0c5c55298e16bddee9717bbab8978571f1f29b1c`,** named at 23:47 on 27 December, with 373 questions asked. Her programs alone give the same answers
+to the 430 questions compared as at `d8d4ab2033`, so none is asked again. What is new:
+
+* **Four checks on what she says of herself no longer read the inside of a piece somebody asked for.** "Let's try it again" in a dialogue was taken
+  for a reply that had broken down, and a phone's display in a description for a claim to have read the screen. Of 541 published replies to IFEval,
+  46 were sent back before and 42 are now. The grader takes the four. It was mended on those replies alone.
+* **The other agent's newest reading of number questions:** units in spoken arithmetic, conditions that share a verb, and named sets.
+
+At 23:39 the asking stopped by itself for a minute and a half. The version named above had changed the code that serves her model, so she read some of her
+own examples again at the start, and the script that asks did not wait for it. It waits now. No question was lost.
