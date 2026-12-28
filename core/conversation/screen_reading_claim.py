@@ -307,6 +307,11 @@ def quotes_screen_content(reply_text: Any, *, display_binding_required: bool = F
     return bool(_QUOTED_TEXT_RE.search(body) and _SCREEN_SUBJECT_RE.search(body))
 
 
+def speaks_of_a_screen(request: Any) -> bool:
+    """Whether the request names a screen or anything shown on one. A piece of writing asked for in any other words claims no reading."""
+    return bool(_SCREEN_SUBJECT_RE.search(as_read(request)) or _DISPLAY_REFERENT_RE.search(as_read(request)))
+
+
 def what_reads_as_a_screen_reading(reply_text: Any, *, display_binding_required: bool = False) -> str:
     """The words of the reply that ``quotes_screen_content`` took for a reading of the screen, for her log; empty
     when it took none. LIVE 11 November 2026 the same typed follow-up failed this check twice, and her log said only

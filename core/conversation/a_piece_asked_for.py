@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable
 
-__all__ = ["BLOCK", "ThePiece", "said_beside_the_piece", "the_piece_asked_for", "without_a_question_of_her_own_at_the_end"]
+__all__ = ["BLOCK", "ThePiece", "outside_the_piece", "said_beside_the_piece", "the_piece_asked_for", "without_a_question_of_her_own_at_the_end"]
 
 #: A line of marks that ends one part of a page.
 _RULE = re.compile(r"^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$", re.MULTILINE)
@@ -65,6 +65,11 @@ class ThePiece:
         return (self._ruled is not None and at > 0 and self._ruled <= low) or _points_at_it(sentence, draft[low:start], self._called)
 
 
+    def without_its_inside(self) -> str:
+        """The first and the last block, which may be hers. All that stands between them is the piece."""
+        return "\n\n".join(self._draft[low:high] for low, high in dict.fromkeys((*self._blocks[:1], *self._blocks[-1:])))
+
+
 def the_piece_asked_for(draft: str, request: str) -> ThePiece | None:
     """The draft as a piece of writing asked for in ``request``. None where none was, where it cannot be read, and where the
     piece is a block of code: what is written around that is hers."""
@@ -101,6 +106,17 @@ def said_beside_the_piece(draft: str, request: str, sentences: Iterable[str]) ->
     said = list(sentences)
     piece = the_piece_asked_for(draft, request) if said else None
     return said if piece is None else [one for one in said if (at := draft.find(one)) < 0 or piece.is_beside(at, one)]
+
+
+def outside_the_piece(draft: str, request: str) -> str:
+    """What of the draft can be hers, for a check on what she says of herself: all of it where no piece of writing was asked for.
+
+    "Let's try it again" in a dialogue somebody wanted was taken for a reply that had broken down, and "the display also shows
+    you messages" in the description of a phone for a claim to have read the screen. Both were sent back. A reply that did
+    break down is often a single block, so the first and the last block are always looked at, whatever they seem to be.
+    """
+    piece = the_piece_asked_for(draft, request)
+    return draft if piece is None else piece.without_its_inside()
 
 
 def without_a_question_of_her_own_at_the_end(text: str, request: str) -> str:

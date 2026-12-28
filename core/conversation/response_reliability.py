@@ -49,7 +49,7 @@ from typing import Any
 from core.brain.llm.latent_cortex.output_quality import (
     evaluate_facet_coverage,  # noqa: F401  (read at call time by the lifted module)
 )
-from core.conversation.a_piece_asked_for import said_beside_the_piece
+from core.conversation.a_piece_asked_for import outside_the_piece, said_beside_the_piece
 from core.conversation.adds_no_answer import ends_where_it_was_told_to, gives_no_answer_of_its_own
 from core.conversation.arithmetic_check import (
     ARITHMETIC_NUMBER_RE,
@@ -3375,7 +3375,7 @@ def _has_punctuation_join_artifact(reply_text: Any) -> bool:
 
 def _has_unprovoked_rebuke(user_message: Any, reply_text: Any) -> bool:
     raw = str(reply_text or "").strip()
-    if not raw or not _UNPROVOKED_REBUKE_RE.search(raw):
+    if not _UNPROVOKED_REBUKE_RE.search(raw) or not _UNPROVOKED_REBUKE_RE.search(outside_the_piece(raw, visible_user_request(user_message))):
         return False
     prompt = _normalize(user_message)
     if any(
@@ -4549,7 +4549,7 @@ def _has_low_signal_acknowledgement_placeholder(user_message: Any, reply_text: A
     if not _requires_substantive_reply(user_message):
         return False
     reply = str(reply_text or "").strip()
-    if not reply or not _ACKNOWLEDGEMENT_PLACEHOLDER_RE.search(reply):
+    if not _ACKNOWLEDGEMENT_PLACEHOLDER_RE.search(reply) or not _ACKNOWLEDGEMENT_PLACEHOLDER_RE.search(outside_the_piece(reply, visible_user_request(user_message))):
         return False
     prompt_terms = _substantive_prompt_terms(user_message)
     if not prompt_terms:
@@ -6301,24 +6301,23 @@ def _quotes_a_screen_it_did_not_read(prompt: Any, reply_text: Any) -> bool:
     try:
         from core.conversation.screen_reading_claim import (
             ScreenReadingEvidence,
+            asks_to_read_the_screen,
             screen_reading_claim_is_unsupported,
+            speaks_of_a_screen,
+            what_reads_as_a_screen_reading,
         )
     except ImportError as exc:  # pragma: no cover - import wiring failure
         record_degradation("response_reliability.screen_claim", exc, severity="warning")
         return False
 
-    if not screen_reading_claim_is_unsupported(prompt, reply_text, None):
+    if not screen_reading_claim_is_unsupported(prompt, reply_text, None) or not speaks_of_a_screen(prompt) and (
+            not screen_reading_claim_is_unsupported(prompt, outside_the_piece(str(reply_text or ""), visible_user_request(prompt)), None)):
         return False
     try:
-        from core.conversation.screen_reading_claim import (
-            asks_to_read_the_screen,
-            what_reads_as_a_screen_reading,
-        )
-
         unasked = not asks_to_read_the_screen(prompt)
         matched = what_reads_as_a_screen_reading(reply_text, display_binding_required=unasked)
         logger.info("a reply read as a claim to have read the screen: %r", matched)
-    except (ImportError, TypeError, ValueError, AttributeError) as exc:
+    except (TypeError, ValueError, AttributeError) as exc:
         logger.debug("the screen claim's words could not be said: %s", exc)
 
     # A quotation was made. The only thing that can license it is the exact
@@ -6589,7 +6588,7 @@ def _model_text_integrity_reasons(
         reasons.append("escaped_control_artifact")
     if contains_prompt_artifact(raw) and not _matches_exact_reply_request(prompt, raw):
         reasons.append("prompt_artifact")
-    if _BROKEN_LANE_BOILERPLATE_RE.search(raw) or _MODEL_RUNTIME_ARTIFACT_RE.search(raw):
+    if _MODEL_RUNTIME_ARTIFACT_RE.search(raw) or _BROKEN_LANE_BOILERPLATE_RE.search(raw) and _BROKEN_LANE_BOILERPLATE_RE.search(outside_the_piece(raw, visible_user_request(prompt))):
         reasons.append("runtime_boilerplate")
     if user_facing and _RAW_TOOL_RESULT_FRAGMENT_RE.match(raw):
         reasons.append("raw_tool_result_fragment")
