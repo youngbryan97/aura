@@ -48,6 +48,8 @@ class Word:
     tag: str
     tex: str = ""
     begins: bool = False
+    #: A number that the word itself stands for, where no mathematics is written for it.
+    stands: Any = None
 
     @property
     def low(self) -> str:
@@ -214,8 +216,8 @@ class NumberSolutionSet:
 # ---- words
 
 # Algebra typed as it comes, with no marks round it: "3x - 7 = 11".
-_TERM = r"\(*\s*(?:\d+(?:\.\d+)?\s?[a-z]?|[a-z]\([^()\s]{1,12}\)|[a-z])(?:\^\d+)?\s*\)*"
-_TYPED = re.compile(rf"(?<![\w$.,'-]){_TERM}(?:\s*(?:[-+*/=^]|[<>]=?)\s*{_TERM})+(?![\w$'])")
+_TERM = r"\(*\s*(?:\d+!|\d+(?:\.\d+)?\s?[a-z]?|[a-z]\([^()\s]{1,12}\)|[a-z])(?:\^\d+)?\s*\)*"
+_TYPED = re.compile(rf"(?<![\w$.,'-]){_TERM}(?:\s*(?:[-+*/=^]|[<>]=?)\s*{_TERM})+(?![\w$'!])")
 _REFERENCE = re.compile(r"(?<![\w'$.-])\d*([a-z])(?:\([^()\s]{1,12}\))?(?![\w'$-])")
 _Span = tuple[int, int, str]
 
@@ -238,6 +240,23 @@ def _whole_formula(text: str, low: int, high: int) -> bool:
                 or re.match(r"[.,]\d", text[high:]))
 
 
+#: A letter that is told to be a matrix, and the matrix.
+_IS_A_MATRIX = re.compile(r"(?<![\\A-Za-z}])(?P<name>\\(?:mathbf|bold|boldsymbol|vec|overrightarrow)\s*\{\s*[A-Za-z]\s*\}|[A-Z])\s*=\s*(?P<matrix>\\begin\{(?P<kind>[pb]matrix)\}.*?\\end\{(?P=kind)\})", re.S)
+
+
+def _with_their_columns(formulas: list[_Span]) -> list[_Span]:
+    """"Let A = (1 2; 0 3)": wherever A is written, that matrix is meant. A letter told twice is left as it is, for what is said of it to settle."""
+    told: dict[str, str] = {}
+    for one in (each for _, _, tex in formulas for each in _IS_A_MATRIX.finditer(tex)):
+        name = re.sub(r"\s", "", one["name"])
+        told[name] = "" if name in told else one["matrix"]
+    for name, matrix in told.items():
+        if matrix:
+            written = re.compile(r"(?<![\\A-Za-z{])" + r"\s*".join(map(re.escape, name)) + r"(?![A-Za-z}])")
+            formulas = [(low, high, written.sub(lambda _, held=matrix: f"\\left( {held} \\right)", tex)) for low, high, tex in formulas]
+    return formulas
+
+
 def _tex_spans(text: str) -> Iterator[_Span]:
     marked = [(one.start(), one.end(), next(group for group in one.groups() if group is not None))
               for one in _MATH.finditer(text)]
@@ -247,12 +266,12 @@ def _tex_spans(text: str) -> Iterator[_Span]:
         raw = one[0].strip()
         low = one.end() - len(one[0].lstrip())
         high = low + len(raw)
-        if not re.search(r"[a-z]", raw) or re.search(r"[a-z]{2}", raw) or not _whole_formula(text, low, high):
+        if not re.search(r"[a-z]|\d!", raw) or re.search(r"[a-z]{2}", raw) or not _whole_formula(text, low, high):
             continue
         tex = raw.replace("*", " \\cdot ")
         if tex_of(tex, functions) is not None:
             typed.append((low, high, tex))
-    formulas = sorted(marked + typed)
+    formulas = _with_their_columns(sorted(marked + typed))
     references = []
     letters: set[str] | None = None
     for one in _between(text, _REFERENCE, formulas):
@@ -280,6 +299,11 @@ def words_of(text: str) -> list[list[Word]]:
     from core.language.english_grammar import parse
 
     text = re.sub(r"\\\$\s*(\d)", r"\1", re.sub(r"\$\s*\\\$\s*([\d.,]+)\s*\$", r"\1 dollars", text))
+    text = re.sub(r"\$\s*\\%\s*\$", "%", text)
+    if re.search(r"(?<![A-Za-z\\])[a-z]\s*\\Delta\s*[a-z]\s*=", text):
+        text = text.replace("\\Delta", "\\bowtie ")  # the text says what the mark does to two numbers, so it is no letter
+    # "Solve for $x:\\ 3x + 5 = 20$" names the letter first and the equation after it.
+    text = re.sub(r"\$\s*([A-Za-z])\s*:(?:\s|\\[ ,;:!]|~)*([^$]+)\$", r"$\1$: $\2$", text)
     stands: dict[str, str] = {}
     occupied = set(re.findall(r"X[a-j]+\b", text))
     out, last = [], 0
@@ -290,11 +314,13 @@ def words_of(text: str) -> list[list[Word]]:
         if re.fullmatch(r"\d+", plain):
             out.append(plain)
         else:
-            tail = plain[-1] if plain[-1:] in (".", ",", ";", "?") else ""
+            # The mark a display ends with stands inside it: "\\begin{align*} ... = 5, \\end{align*} what is ...".
+            shown = re.search(r"([.,;?])\s*\\end\{[a-z]+\*?\}$", plain)
+            tail = plain[-1] if plain[-1:] in (".", ",", ";", "?") else shown[1] if shown else ""
             name = "X" + "".join(chr(97 + int(one)) for one in f"{len(stands) + 1}")
             while name in occupied or name in stands:
                 name += "a"
-            stands[name] = plain
+            stands[name] = plain[:-1] if tail == "?" else plain
             out.append(f" {name} {tail} " if low == last and last or after.isalpha() or tail else name)
         last = high
     out.append(text[last:])
@@ -315,10 +341,12 @@ def words_of(text: str) -> list[list[Word]]:
         else:
             sentences[-1].append(Word(one.text, one.lemma_.lower(), one.tag_, "", begins))
         begins = False
-        if one.text in (".", "?", "!"):
+        if one.text in (".", "?", "!") or one.text == ";" and one.i + 1 < len(read) and read[one.i + 1].tag_ in ("VB", "WP", "WRB", "WDT"):
             sentences.append([])
             begins = True
-    return [one for one in sentences if any(word.tag not in (".", ":", ",") for word in one)]
+    # A sentence said in brackets is a sentence: "(Give your answer in interval notation.)"
+    out_of_brackets = [one[1:] if one and one[0].tag == "-LRB-" and all(word.tag != "-RRB-" for word in one) else one for one in sentences]
+    return [one for one in out_of_brackets if any(word.tag not in (".", ":", ",", "-LRB-", "-RRB-") for word in one)]
 
 
 # ---- what a word means in mathematics
@@ -568,6 +596,9 @@ def tex_of(tex: str, functions: frozenset[str]) -> Written | None:
         found = read_tex(tex.rstrip(" .,;?"), functions=functions)
     except NotReadError:
         return None
+    if not found.units and any(one is ... for one in found.statements) and (whole := gone_on(found.statements)) is not None and len(whole) <= 1000:
+        # "3, 6, 9, ..., 60": the ones the dots stand for are put in.
+        found = replace(found, statements=list(whole))
     if found.units or any(isinstance(one, Named) or one is ... for one in found.statements):
         return None
     return found

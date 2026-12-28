@@ -485,6 +485,34 @@ def polynomials_divided(by: Any, number: Any) -> list[Any] | None:
     return [sp.Eq(one, 0, evaluate=False) for one in left.all_coeffs() if one != 0]
 
 
+def _of_a_quadratic(expression: Any, others: Sequence[Any], told: Told, *, greatest: bool) -> Any | None:
+    """The one end of an expression of the second degree in several real numbers, of which at most equations of the first degree are told.
+    It has a greatest value where every way out from one point goes down, and that is where every slope is nought."""
+    import sympy as sp
+
+    letters = sorted(expression.free_symbols | set().union(*(one.free_symbols for one in others)), key=str)
+    if len(letters) > 6 or any(not isinstance(one, sp.Eq) for one in told.relations) or any(
+            held.whole or held.low is not None or held.high is not None or held.listed is not None for one, held in told.things.items() if one in letters):
+        return None
+    rows = [one.lhs - one.rhs for one in others]
+    if not expression.is_polynomial(*letters) or sp.Poly(expression, *letters).total_degree() != 2 or any(
+            not row.is_polynomial(*letters) or sp.Poly(row, *letters).total_degree() != 1 for row in rows):
+        return None
+    if rows:
+        came = sp.solve(rows, letters, dict=True)
+        if len(came) != 1:
+            return None
+        expression = sp.expand(expression.subs(came[0]))
+        letters = [one for one in letters if one not in came[0]]
+    if not letters:
+        return None
+    bends = sp.hessian(expression, letters)
+    if not (bends.is_negative_definite if greatest else bends.is_positive_definite):
+        return None
+    flat = sp.solve([sp.diff(expression, one) for one in letters], letters, dict=True)
+    return sp.simplify(expression.subs(flat[0])) if len(flat) == 1 else None
+
+
 def least_or_greatest(expression: Any, told: Told, *, greatest: bool) -> Any:
     """The least or the greatest value of an expression of one letter over all the real numbers it may stand for."""
     import sympy as sp
@@ -509,6 +537,8 @@ def least_or_greatest(expression: Any, told: Told, *, greatest: bool) -> Any:
             kept += [sp.Gt(came[0], things.low) if things.tests else sp.Ge(came[0], things.low)] if things.low is not None else []
             kept += [sp.Lt(came[0], things.high) if things.tests else sp.Le(came[0], things.high)] if things.high is not None else []
         return least_or_greatest(expression.subs(gone, came[0]), Told(kept, {one: each for one, each in told.things.items() if one != gone}), greatest=greatest)
+    if len(letters) > 1 and not told.tests and (value := _of_a_quadratic(expression, others, told, greatest=greatest)) is not None:
+        return _plain(value)
     if len(letters) != 1 or others or told.tests:
         raise NoOneValueError("more than one letter")
     letter, = letters

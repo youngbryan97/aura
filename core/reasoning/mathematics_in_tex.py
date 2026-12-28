@@ -26,13 +26,14 @@ from core.reasoning.tex_and_its_words import (
     _related,
     _split,
 )
+from core.reasoning.turned_and_projected import onto
 
 __all__ = ["Named", "NotReadError", "Written", "read_tex", "read_with_occurrences"]
 
 
 _RELATIONS = {"=": "==", "<": "<", ">": ">", "\\le": "<=", "\\leq": "<=", "\\ge": ">=", "\\geq": ">=", "\\leqslant": "<=", "\\geqslant": ">=", "\\ne": "!=", "\\neq": "!=",
               "\\lt": "<", "\\gt": ">", "\\equiv": "mod", "\\in": "in"}
-_MANY = {"\\cdots", "\\dots", "\\ldots", "\\dotsb", "\\dotsc", "…"}
+_MANY = {"\\cdots", "\\dots", "\\ldots", "\\dotsb", "\\dotsc", "\\dotsm", "\\dotso", "…"}
 _LETTERS = {f"\\{one}" for one in ("alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu", "nu", "xi", "rho", "sigma", "tau",
                                     "phi", "varphi", "chi", "psi", "omega", "ell", "Delta", "Gamma", "Omega", "Theta", "Lambda", "Phi", "Psi", "Sigma")}
 _OF_ONE = {"sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot", "sec": "sec", "csc": "csc", "arcsin": "asin", "arccos": "acos", "arctan": "atan", "sinh": "sinh",
@@ -142,6 +143,13 @@ class Written:
         return tuple(d for d in self.denominators if any(not stands(f) for f in sp.Mul.make_args(d) if f.free_symbols))
 
 
+def _goes_on(token: str, bars: Any) -> bool:
+    # A bar opens where none is open yet: "3|x|". Inside a bar it shuts.
+    return token == "|" and not bars or bool(token) and (token in ("(", "[", "\\frac", "\\sqrt", "\\binom", "\\lfloor", "\\lceil", "\\pi", "|", "\\lvert", "\\sum", "\\prod", "\\log", "\\begin", "\\{") and token not in ("|", "\\{")
+                            or token in _LETTERS or re.fullmatch(r"[A-Za-z]|\d[\d.,{}\\!]*", token) is not None or token.lstrip("\\") in _OF_ONE or token.lstrip("\\") in _OF_MANY
+                            or token.startswith(("\\mathbf", "\\bold", "\\mathcal")))
+
+
 class _Reader:
     def __init__(self, text: str, functions: Collection[str], defined: dict[str, Callable[..., Any]]) -> None:
         text = re.sub(r"\\(?:hspace|vspace|label|phantom)\*?\{[^{}]*\}", " ", text)
@@ -151,6 +159,10 @@ class _Reader:
         self.functions = functions
         self.defined = defined
         self.out = Written()
+        #: The greatest digit written in each base that is only a letter.
+        self.over: dict[Any, int] = {}
+        #: How many bars stand open.
+        self.bars = 0
 
     # ---- marks
 
@@ -171,6 +183,11 @@ class _Reader:
         if self.peek() == "{":
             self.take()
             value = self.sum()
+            if self.peek() == "\\choose":
+                import sympy as sp
+
+                self.take()
+                value = sp.binomial(value, self.sum())
             self.need("}")
             return value
         token = self.peek()
@@ -275,6 +292,9 @@ class _Reader:
                     raise NotReadError("another comparison after set membership")
                 break
             sides.append(self.side())
+        if not ties and self.peek() in ("\\pmod", "\\bmod", "\\mod"):
+            self.take()
+            return "residue", sides[0], self.group()  # "congruent to 15 (mod 22)"
         if not ties:
             return sides[0]
         if "mod" in ties:
@@ -289,6 +309,13 @@ class _Reader:
             return tuple(("mod", one, other, by) for one, other in zip(sides, sides[1:], strict=False)) if len(sides) > 2 else ("mod", sides[0], sides[1], by)
         if "in" in ties:
             return "in", sides[0], sides[1]
+        if self.over:
+            # A digit is always less than the base it is written in.
+            made = [_related({"==": sp.Eq, "<": sp.Lt, ">": sp.Gt, "<=": sp.Le, ">=": sp.Ge, "!=": sp.Ne}[tie], one, other)
+                    for tie, one, other in zip(ties, sides, sides[1:], strict=False)]
+            made += [sp.Gt(letter, digit) for letter, digit in self.over.items()]
+            self.over = {}
+            return tuple(made)
         relation = {"==": sp.Eq, "<": sp.Lt, ">": sp.Gt, "<=": sp.Le, ">=": sp.Ge, "!=": sp.Ne}
         made = [_related(relation[tie], one, other) for tie, one, other in zip(ties, sides, sides[1:], strict=False)]
         return made[0] if len(made) == 1 else tuple(made)
@@ -340,12 +367,14 @@ class _Reader:
 
         terms: list[Any] = []
         cut: list[tuple[int, int]] = []
-        gap = None
+        gaps: list[int] = []
         sign = self.sign()
         while True:
             if self.peek() in _MANY:
                 self.take()
-                gap = len(terms)
+                gaps.append(len(terms))
+                if self.peek() in ("", ",", ".", ";", ")", "]", "}", "\\\\") or self.peek() in _RELATIONS:
+                    return self.for_ever(terms, cut, gaps)
                 sign = self.sign(needed=True)
                 continue
             begins = self.at
@@ -357,9 +386,9 @@ class _Reader:
             if self.peek() == "\\pm":
                 raise NotReadError("two values at once")
             sign = self.sign(needed=True)
-        if gap is None:
+        if not gaps:
             return sp.Add(*terms) if len(terms) > 1 else terms[0]
-        return self.gone_on(terms, cut, gap, sp.Add)
+        return self.gone_on(terms, cut, gaps, sp.Add)
 
     def sign(self, *, needed: bool = False) -> int:
         sign, found = 1, False
@@ -370,12 +399,15 @@ class _Reader:
             raise NotReadError("a sign is missing")
         return sign
 
-    def gone_on(self, terms: Sequence[Any], cut: Sequence[tuple[int, int]], gap: int, put: Any) -> Any:
-        """All of "a + b + ... + z", where ``gap`` terms stand before the dots."""
+    def gone_on(self, terms: Sequence[Any], cut: Sequence[tuple[int, int]], gaps: Sequence[int], put: Any) -> Any:
+        """All of "a + b + ... + z", where the dots stand after so many terms as ``gaps`` says."""
         import sympy as sp
 
-        if gap < 2 or len(terms) != gap + 1:
+        gap = gaps[0]
+        if gap < 2 or len(terms) <= gaps[-1]:
             raise NotReadError("too little is written to go on from")
+        if len(gaps) > 1 or len(terms) > gap + 1:
+            return put(*self.every_term(terms, cut, gaps))
         by_shape = self.by_shape(cut, gap)
         if by_shape is not None:
             if [sp.simplify(abs(one) - abs(other)) for one, other in zip(by_shape[:gap], terms, strict=False)].count(0) != gap:
@@ -407,18 +439,78 @@ class _Reader:
             raise NotReadError("the last does not follow from the first")
         return first * (ratio ** count - 1) / (ratio - 1)
 
+    def every_term(self, terms: Sequence[Any], cut: Sequence[tuple[int, int]], gaps: Sequence[int]) -> list[Any]:
+        """Each term of "1 - 2 + 3 - 4 + ... - 98 + 99", and that every term written stands in its place among them."""
+        import sympy as sp
+
+        gap = gaps[0]
+        turns = all(sp.simplify(one / other).is_negative for one, other in zip(terms[:gap], terms[1:gap], strict=False))
+        plain = self.by_shape([*cut[:gap], cut[-1]], gap)
+        if plain is None:
+            first = terms[0]
+            step = sp.simplify((-terms[1] if turns else terms[1]) - first)
+            last = max((terms[-1], -terms[-1]), key=lambda one: bool(sp.simplify((one - first) / step).is_nonnegative)) if step != 0 else first
+            many = sp.simplify((last - first) / step + 1) if step != 0 else sp.S.Zero
+            if not many.is_Integer or not gap < many <= _TERMS:
+                raise NotReadError("the terms do not go on evenly")
+            plain = [first + step * at for at in range(int(many))]
+        elif sp.simplify(plain[0] + terms[0]) == 0:
+            plain = [-one for one in plain]
+        every = [-one if turns and at % 2 else one for at, one in enumerate(plain)]
+        at = 0
+        for low, high in zip((0, *gaps), (*gaps, len(terms)), strict=True):
+            part = terms[low:high]
+            starts = [len(every) - len(part)] if high == len(terms) else range(at, len(every) - len(part) + 1)
+            at = next((begins + len(part) for begins in starts if begins >= at
+                       and all(sp.simplify(one - other) == 0 for one, other in zip(part, every[begins:], strict=False))), -1)
+            if at < 0 or low == 0 and at != len(part):
+                raise NotReadError("a term that is not among the others")
+        return every
+
+    def for_ever(self, terms: Sequence[Any], cut: Sequence[tuple[int, int]], gaps: Sequence[int]) -> Any:
+        """What "a + b + c + ..." comes to, where nothing stands after the dots: three terms and more that all follow one rule."""
+        from core.reasoning.sums_without_end import sum_without_end
+
+        if len(gaps) != 1 or len(terms) < 3 or any(one.free_symbols for one in terms):
+            raise NotReadError("too little is written to go on from")
+        came = sum_without_end(terms, self.by_number(cut))
+        if came is None:
+            raise NotReadError("what the terms come to is not settled")
+        return came
+
+    def by_number(self, cut: Sequence[tuple[int, int]]) -> Any | None:
+        """The term in place k as an expression in k, counted from nought, where the marks differ only in numbers that change evenly."""
+        import sympy as sp
+
+        shapes = [_with_whole_numbers(self.tokens[low:high]) for low, high in cut]
+        if len({len(one) for one in shapes}) != 1:
+            return None
+        place, marks = sp.Symbol("k", integer=True, nonnegative=True), []
+        for column in zip(*shapes, strict=True):
+            if len(set(column)) == 1:
+                marks += _as_marks(column[0])
+                continue
+            steps = {b - a for a, b in zip(column, column[1:], strict=False)} if all(isinstance(one, int) for one in column) else set()
+            if len(steps) != 1:
+                return None
+            marks += ["(", *_as_marks(column[0]), "+", *_as_marks(steps.pop()), "k", ")"]
+        inner = _Reader("", self.functions, self.defined)
+        inner.tokens = marks
+        term = inner.product()
+        return None if inner.peek() else term.subs(sp.Symbol("k"), place)
+
     def by_shape(self, cut: Sequence[tuple[int, int]], gap: int) -> list[Any] | None:
         """Every term, where the marks of the terms are the same but for numbers that change evenly. None where they are not."""
-        shapes = [self.tokens[low:high] for low, high in cut]
+        shapes = [_with_whole_numbers(self.tokens[low:high]) for low, high in cut]
         if len({len(one) for one in shapes}) != 1:
             return None
         places = [at for at in range(len(shapes[0])) if len({one[at] for one in shapes}) > 1]
-        if not places or any(not re.fullmatch(r"\d+", one[at]) for one in shapes for at in places):
+        if not places or any(not isinstance(one[at], int) for one in shapes for at in places):
             return None
         many = None
         steps: dict[int, tuple[int, int]] = {}
         for at in places:
-            numbers = [int(one[at]) for one in shapes]
+            numbers = [one[at] for one in shapes]
             step = numbers[1] - numbers[0]
             if step == 0 or any(numbers[k + 1] - numbers[k] != step for k in range(gap - 1)) or (numbers[-1] - numbers[0]) % step:
                 return None
@@ -431,7 +523,7 @@ class _Reader:
             return None
         out = []
         for number in range(many):
-            marks = [str(steps[at][0] + steps[at][1] * number) if at in steps else mark for at, mark in enumerate(shapes[0])]
+            marks = [each for at, mark in enumerate(shapes[0]) for each in _as_marks(steps[at][0] + steps[at][1] * number if at in steps else mark)]
             inner = _Reader("", self.functions, self.defined)
             inner.tokens = marks
             out.append(inner.product())
@@ -473,28 +565,28 @@ class _Reader:
                 value = sp.Function(f"op {token}")(value, other)
                 factors, cut = [value], [(begins, self.at)]
                 continue
-            elif not self.goes_on(token):
+            elif not _goes_on(token, self.bars):
                 break
             begins = self.at
             other = self.power()
             if isinstance(value, tuple) or isinstance(other, tuple):
                 raise NotReadError("a point in a product")
+            if token in ("\\cdot", "\\times") and all(getattr(one, "is_Matrix", False) and one.shape[1] == 1 for one in (value, other)):
+                if value.shape != other.shape or token == "\\times" and value.shape[0] != 3:
+                    raise NotReadError("columns that are not alike")
+                value = value.dot(other) if token == "\\cdot" else value.cross(other)
+                factors, cut = [value], [(begins, self.at)]
+                continue
             value = value * other
             factors.append(other)
             cut.append((begins, self.at))
-        return self.gone_on(factors, cut, gap, sp.Mul) if gap is not None else value
+        return self.gone_on(factors, cut, [gap], sp.Mul) if gap is not None else value
 
     @staticmethod
     def is_made_up(token: str) -> bool:
         """Whether a mark is none of arithmetic's own, so that only the text can say what it does."""
         return token in ("@", "#", "\\#", "\\&", "\\star", "\\oslash", "\\otimes", "\\oplus", "\\ominus", "\\odot", "\\diamond", "\\diamondsuit", "\\heartsuit", "\\spadesuit",
                          "\\clubsuit", "\\circ", "\\bullet", "\\triangle", "\\Box", "\\square", "\\nabla", "\\bowtie", "\\dagger", "\\ast", "\\wedge", "\\vee", "\\bigstar", "\\clubsuit")
-
-    @staticmethod
-    def goes_on(token: str) -> bool:
-        return bool(token) and (token in ("(", "[", "\\frac", "\\sqrt", "\\binom", "\\lfloor", "\\lceil", "\\pi", "|", "\\lvert", "\\sum", "\\prod", "\\log", "\\begin", "\\{") and token not in ("|", "\\{")
-                                or token in _LETTERS or re.fullmatch(r"[A-Za-z]|\d[\d.,{}\\!]*", token) is not None or token.lstrip("\\") in _OF_ONE or token.lstrip("\\") in _OF_MANY
-                                or token.startswith(("\\mathbf", "\\bold", "\\mathcal")))
 
     # ---- powers and what they are of
 
@@ -545,12 +637,29 @@ class _Reader:
             return self.number(token)
         if token in ("(", "[", "{"):
             value = self.sum()
+            if self.peek() == "\\choose" and token == "{":
+                self.take()
+                value = sp.binomial(value, self.sum())
             if self.peek() in _RELATIONS or self.peek() == ",":
                 raise NotReadError("more than a value in brackets")
             self.need({"(": ")", "[": "]", "{": "}"}[token])
             return value
+        if token == "\\det":
+            of = self.atom()
+            if getattr(of, "is_Matrix", False) and of.is_square:
+                return of.det()
+            # The determinant of a power is the power of the determinant.
+            return sp.Function("det")(of.base) ** of.exp if of.is_Pow and of.base.is_Symbol and of.exp.is_Integer else sp.Function("det")(of)
+        if re.fullmatch(r"\\(?:operatorname|text|mathrm)\*?\s*\{\s*proj\s*\}", token) and self.peek() == "_":
+            self.take()
+            line, of = self.group(), self.power()
+            if not all(getattr(one, "is_Matrix", False) for one in (line, of)) or line.shape != of.shape or (made := onto(line)) is None:
+                raise NotReadError("a projection of what is no column")
+            return made * of
         if token in ("|", "\\lvert", "\\vert", "\\|"):
+            self.bars += token == "|"
             value = self.sum()
+            self.bars -= token == "|"
             self.need({"\\lvert": "\\rvert"}.get(token, token))
             return value.norm() if getattr(value, "is_Matrix", False) else sp.Abs(value) if token != "\\|" else _no_length()
         if token in ("\\lfloor", "\\lceil"):
@@ -610,6 +719,13 @@ class _Reader:
         import sympy as sp
 
         plain = re.sub(r"[,{}\\!]", "", token)
+        # "2A_{16}", "73B_a": the letters before the base are digits too.
+        on = self.at
+        while on < len(self.tokens) and re.fullmatch(r"[A-Z]|\d+", self.tokens[on]):
+            on += 1
+        if on > self.at and on < len(self.tokens) and self.tokens[on] == "_" and plain.isdigit():
+            plain += "".join(self.tokens[self.at:on])
+            self.at = on
         if self.peek() == "\\overline" and "." in plain:
             self.take()
             again = self.raw_group()
@@ -622,6 +738,11 @@ class _Reader:
             self.take()
             written = self.raw_group()
             base = _base_of(written)
+            if base is None and re.fullmatch(r"[a-z]", written) and plain.isalnum():
+                # In a base that is not known, a number is a sum of the powers of it.
+                letter = sp.Symbol(written)
+                self.over[letter] = max(self.over.get(letter, 1), *(int(one, 36) for one in plain))
+                return sp.Add(*(int(one, 36) * letter ** at for at, one in enumerate(reversed(plain))))
             if base is None or any(int(one, 36) >= base for one in plain):
                 raise NotReadError("a number in a base that is not read")
             self.out.base = base
@@ -683,9 +804,13 @@ class _Reader:
         import sympy as sp
 
         if self.peek() in ("(", "[", "{"):
-            return self.atom()
+            value = self.atom()
+            while self.peek() == "!":  # the logarithm of (n − 1)!, and not the factorial of a logarithm
+                self.take()
+                value = sp.factorial(value)
+            return value
         value = self.power()
-        while self.goes_on(self.peek()) and self.peek() not in ("(", "[") and self.peek().lstrip("\\") not in _OF_ONE and self.peek() != "\\log":
+        while _goes_on(self.peek(), self.bars) and self.peek() not in ("(", "[") and self.peek().lstrip("\\") not in _OF_ONE and self.peek() != "\\log":
             value = sp.Mul(value, self.power())
         return value
 
@@ -792,6 +917,8 @@ class _Reader:
                 if not isinstance(value, sp.Expr):
                     raise NotReadError("a case must give one number")
                 branches.append((value, condition))
+                if self.peek() in (",", ";", ".") and self.peek(1) in (r"\\", r"\end"):
+                    self.take()  # a line of cases may end in a comma, and the last in a full stop
                 if self.peek() == r"\\":
                     self.take()
                 elif self.peek() != r"\end":
@@ -806,6 +933,25 @@ class _Reader:
         finally:
             self.out = outer
         return sp.Piecewise(*branches, evaluate=False)
+
+
+def _with_whole_numbers(tokens: Sequence[str]) -> list[str | int]:
+    """The marks of a term with every whole number as one, whether it stands in braces or not: i^2 is written as i^{-2} is."""
+    out: list[str | int] = []
+    at = 0
+    while at < len(tokens):
+        braced = re.match(r"\{ (-)? ?(\d+) \}", " ".join(tokens[at:at + 4]))
+        if braced:
+            out.append(int((braced[1] or "") + braced[2]))
+            at += 4 if braced[1] else 3
+        else:
+            out.append(int(tokens[at]) if tokens[at].isdigit() else tokens[at])
+            at += 1
+    return out
+
+
+def _as_marks(one: str | int) -> list[str]:
+    return [one] if isinstance(one, str) else ["{", *(["-"] if one < 0 else []), str(abs(one)), "}"]
 
 
 def _no_length() -> Any:

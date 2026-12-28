@@ -783,3 +783,7 @@ through the night, and some of its work may change what her own programs answer.
   them at the version of 18:27, 73 and 16 of those right, so what the whole of her makes of them is no surprise to us. For the rest of the 115
   and the 150 the first reply stands until there is time to ask again. A score put together that way is given as such: so many asked
   again, so many from the first asking. Her programs answered none of the questions of GPQA, MMLU-Pro or MuSR.
+
+**The end moves from 05:30 to 07:00 on 28 December.** Changed at 20:14 on 27 December, with 86 questions asked and none marked. The paper is posted
+three hours later than planned, so there is time to ask more of the same questions again. Nothing else in the rules changes: the order stays as it
+is, and what has not been asked again by 07:00 keeps its first answer.

@@ -27,10 +27,15 @@ class Named:
     letters: str
 
 
+_GREEK = frozenset(("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "lambda", "mu", "nu", "xi", "rho", "sigma", "tau", "phi", "varphi", "chi", "psi", "omega"))
+
+
 def functions_named_in(text: str) -> frozenset[str]:
     """The letters a text uses for functions: one it defines by "f(x) =", one with a mark for its inverse, and f, g and h before a bracket."""
     found = {one[1] for one in re.finditer(r"(?<![A-Za-z\\])([A-Za-z])\s*(?:\^\{-1\})?\s*\(\s*[a-z](?:\s*,\s*[a-z])*\s*\)\s*=", text)}
     found |= {one[1] for one in re.finditer(r"(?<![A-Za-z\\])([fghFGH])\s*(?:\^\{?-?1?\}?)?\s*\(", text)}
+    # A letter of the Greek alphabet is one only where the text defines it: "\\delta(x) = 3x + 8".
+    found |= {one[1] for one in re.finditer(r"\\([a-z]+)\s*\(\s*[a-z]\s*\)\s*=", text) if one[1] in _GREEK}
     return frozenset(found)
 
 

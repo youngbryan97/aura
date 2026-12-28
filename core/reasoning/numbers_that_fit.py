@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from core.reasoning.forms_of_an_expression import either_side_of_each_bar
+
 #: How far a search with one open end goes, and the most numbers one with two ends goes through.
 FURTHEST = 200_000
 
@@ -260,6 +262,10 @@ def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     equations = [one for one in told.relations if isinstance(one, sp.Eq)]
     if any(one in (False, sp.false) for one in told.relations):
         return []
+    if equations and any(one.has(sp.Abs) for one in equations) and len(set().union(*(one.free_symbols for one in equations))) == 1:
+        letter, = set().union(*(one.free_symbols for one in equations))
+        if set(letters) <= {letter} and (found := either_side_of_each_bar(equations, letter)) is not None:
+            return _kept(told, [{letter: one} for one in found], settled_by=True)
     if len(equations) == 1 and len(equations[0].free_symbols) == 1 and (apart := _odd_roots_apart(equations[0])) is not None:
         letter, = equations[0].free_symbols
         return [{letter: one} for one in apart if _holds(replace(told, relations=[each for each in told.relations if each is not equations[0]]), {letter: one}) is not False]
