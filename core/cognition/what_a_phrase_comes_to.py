@@ -75,8 +75,16 @@ class _Sayings(Likenesses):
                 step = then + (2 if self.said(then, ",") else 1)
                 # In "divisible by 2, 3 and 5" the last number belongs to the others.
                 listed = self._is_figure(then - 1) and self._is_figure(step + int(self.said(step, "not")))
-                for other, end, last in itertools.chain(self.predicate(one, step, now), self.complement(one, step, now) if self.word(at).lemma == "be" and not listed else ()):
+                for other, end, last in self.predicate(one, step, now):
                     yield cond + other, end, last
+                if self.word(at).lemma == "be" and not listed:
+                    for other, end, last in self.complement(one, step, now):
+                        # Two bare right sides could instead be the start of
+                        # a new, unfinished clause. Require a stated verb.
+                        if all(any(getattr(row, "is_Equality", False) and row.lhs == one
+                                   for row in part.relations) for part in (cond, other)):
+                            continue
+                        yield cond + other, end, last
 
     def _one_predicate(self, one: Any, at: int, state: State, *, modal: bool = False) -> Iterator[Way]:
         word = self.word(at)
@@ -181,6 +189,7 @@ class _Sayings(Likenesses):
 
     def clause(self, at: int, state: State) -> Iterator[Way]:
         from core.cognition.number_membership import bind_memberships, has_membership
+        from core.cognition.parallel_quantities import shared_predicate
 
         written = self.math(at, state)
         if has_membership(written):
@@ -223,7 +232,9 @@ class _Sayings(Likenesses):
                 one = one[1]
             if isinstance(one, tuple) and any(isinstance(each, str) for each in one):
                 continue
-            yield from self.predicate(one, then, now)
+            for condition, end, after in self.predicate(one, then, now):
+                yield condition, end, after
+                yield from shared_predicate(self, one, then, condition, end, after)
 
 
 class _Reader(InAnotherOrder, _Sayings):
@@ -313,6 +324,7 @@ class _Reader(InAnotherOrder, _Sayings):
         import sympy as sp
 
         from core.cognition.number_membership import has_membership
+        from core.cognition.parallel_quantities import declarations
 
         cond = self._whole_cond(at, state)
         if cond is not None or has_membership(self.math(at, state)):
@@ -332,6 +344,7 @@ class _Reader(InAnotherOrder, _Sayings):
             if not all(getattr(each, "is_Symbol", False) for each in letters) or self.word(then).low != "be" and not verb_is(self.word(then).lemma, "denote"):
                 continue
             step = then + 1
+            yield from declarations(self, letters, then, now)
             if self.word(step).low in ("a", "an") and self.word(step + 1).low == "complex":
                 # A complex number may be any there is, so no root is left out.
                 plain = _Reader([*self.words[:step + 1], *self.words[step + 2:]], self.functions)

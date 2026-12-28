@@ -1,0 +1,103 @@
+"""Recover an omitted predicate from a parallel clause.
+
+Only a complete, affirmative, literal binding licenses a gap. Its subject,
+verb position, right side and end come from the successful parse. In
+particular, a relation involving a multiplier, negation or comparison
+cannot be shortened into an equality. Every later constituent supplies its
+own subject and complement. Keep the group in order for later pronouns.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
+
+from core.cognition.number_projections import group_referent
+from core.cognition.words_of_numbers import Condition, State, Way, is_value, verb_is
+from core.reasoning.numbers_that_fit import Things
+
+if TYPE_CHECKING:
+    from core.cognition.what_a_phrase_comes_to import _Reader
+
+
+def _join(reader: _Reader, end: int) -> int:
+    at = end + int(reader.word(end).low in (",", ";"))
+    return at + int(reader.said(at, "and"))
+
+
+def _binding(reader: _Reader, subject: Any, at: int, state: State, *, domain: bool) -> Iterator[Way]:
+    """Never copy a complement, including its modifiers, into the next binding."""
+    import sympy as sp
+
+    if domain:
+        if subject.is_Symbol:
+            for description, end, now in reader.value(at, state):
+                if isinstance(description, Things):
+                    yield from reader._declared_domain((subject,), description, end, now)
+        return
+    number, end = reader.number(at)
+    if number is not None:
+        yield Condition((sp.Eq(subject, number, evaluate=False),)), end, state
+    elif reader.word(at).tag == "MATH":
+        for value in reader.math(at, state):
+            if is_value(value):
+                yield Condition((sp.Eq(subject, value, evaluate=False),)), at + 1, state
+
+
+def _series(reader: _Reader, end: int, predicate: int, state: State, subjects: tuple[Any, ...],
+            previous: Condition, *, domain: bool = False, declaration: bool = False) -> Iterator[Way]:
+    step = _join(reader, end)
+    if step == end or len(subjects) >= 8:
+        return
+    for subject, stop, now in reader.value(step, state):
+        if not is_value(subject) or not subject.free_symbols or subject in subjects or stop <= step:
+            continue
+        if declaration and not subject.is_Symbol:
+            continue
+        # Fully stated clauses already have their own conjunction grammar.
+        # Declarations also permit repeating the same verb without 'let'.
+        repeated = reader.word(stop).lemma == reader.word(predicate).lemma
+        if repeated and not declaration:
+            continue
+        for cond, final, last in _binding(reader, subject, stop + int(repeated), now, domain=domain):
+            members = (*subjects, subject)
+            combined = previous + cond
+            yield combined, final, group_referent(last, members)
+            yield from _series(reader, final, predicate, last, members, combined,
+                               domain=domain, declaration=declaration)
+
+
+def shared_predicate(reader: _Reader, subject: Any, verb: int, condition: Condition,
+                     end: int, state: State) -> Iterator[Way]:
+    if _join(reader, end) == end or not is_value(subject) or not subject.free_symbols:
+        return
+    head = reader.word(verb)
+    if head.lemma != "be" and not verb_is(head.lemma, "equal"):
+        return
+    # Reconstruct the literal assertion from exactly the complement span.
+    # A number inside a larger relation cannot license an omitted verb.
+    for direct, stop, _ in _binding(reader, subject, verb + 1, state, domain=False):
+        if stop == end and direct == condition:
+            yield from _series(reader, end, verb, state, (subject,), condition)
+            return
+
+
+def declarations(reader: _Reader, names: tuple[Any, ...], verb: int, state: State) -> Iterator[tuple[State, int]]:
+    """Align parallel lists explicitly or bind each variable in its own clause."""
+    import sympy as sp
+
+    if not names or len(set(names)) != len(names):
+        return
+    if len(names) > 1:
+        for values, end, after in reader.listed(verb + 1, state):
+            final = end + int(reader.said(end, ","))
+            if len(values) != len(names) or not all(map(is_value, values)) or not reader.said(final, "respectively"):
+                continue
+            equations = tuple(sp.Eq(name, value, evaluate=False) for name, value in zip(names, values, strict=True))
+            yield group_referent(after, names).holding(Condition(equations)), final + 1
+        return
+    if not any(word.low in (",", ";", "and") for word in reader.words[verb + 1:]):
+        return
+    for domain in (False, True):
+        for cond, end, after in _binding(reader, names[0], verb + 1, state, domain=domain):
+            for terms, final, last in _series(reader, end, verb, after, names, cond, domain=domain, declaration=True):
+                yield last.holding(terms), final
