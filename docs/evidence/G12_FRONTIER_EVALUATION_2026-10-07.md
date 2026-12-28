@@ -714,8 +714,8 @@ stay misses, by the rule that was set before the run and holds for arm A too.
 
 ### A second asking of three benchmarks, on the night of 27 December
 
-*Written on 27 December 2026 between 16:20 and 16:35 PST, after the scores above were worked out and before any question of this section is
-asked.* The scores showed where she lost, and five causes were faults of ours. A second asking shows what they cost.
+*Written on 27 December 2026 between 16:20 and 18:45 PST, after the scores above were worked out and before any question of this section is
+asked.* The scores showed where she lost, and seven causes were faults of ours. A second asking shows what they cost.
 
 1. **She answered some requests without thinking first, and in too little room.** The app decides how much room a reply gets by counting the
    clauses of a request with a pattern of words. A short request got the room of a yes-or-no question, and a reply with that room is written
@@ -731,23 +731,35 @@ asked.* The scores showed where she lost, and five causes were faults of ours. A
    two of the nine came out right. A rule against ending on a question could take the last line as well. The checks now ask whose words they
    are reading.
 
-The faults were found by counting over her records: how many replies were thought about first, which of her programs took a question, how
-many library pages have a sentence with a number missing. The wording of a benchmark question was used for none of the repairs, and their tests
+6. **Her app took the length of a part for the length of the whole reply.** "Every paragraph must be exactly two sentences" was read as a reply
+   of two sentences, and a story of 300 words was cut to its first paragraph. This turned up in ten requests made up to try the new version.
+   So did a notice she was asked to write that the app took for a pop-up on the screen.
+7. **She handed answers she had worked out to her language model to be said again.** The benchmark puts a few lines under every puzzle on how the
+   answer is to be given. Her programs took those lines for something still unanswered, so the model wrote the reply. Four kinds of puzzle her
+   programs did not read at all with the lines there. The lines are now known for what they are, and a part of her that has the answer gives it.
+
+The first five were found by counting over her records: how many replies were thought about first, which of her programs took a question, how
+many library pages have a sentence with a number missing. The seventh was found in the same way. Each question of BBEH Mini was put to her programs
+alone, and a count by kind showed one kind where they answered all five and none was marked right. What was wrong was then looked for, and
+mended, on puzzles of BBEH that are not in Mini. The wording of a benchmark question was used for none of the repairs, and their tests
 use examples made up for the purpose. The questions themselves have been asked before, though, and these repairs were chosen because of how she
 did on them. So a gain here shows what the faults cost. It is no measure of how she would do on questions she has not met.
 
 So 105 puzzles she was never asked come first. They are the next five of each kind of BBEH Mini in the order of the rules, for the 21 kinds the whole
 of her had not met before the scored run, without the ones `outside_bar/` holds. The file with their ids has the SHA-256
 `1db5e3e70ff742eb4b7f56dfc93ae70b890e0f7be4174c33eeec8f380e679d46`. Her puzzle readers were built on questions of these kinds outside Mini. They were
-finished before any score of BBEH Mini had been worked out, except for what the other development agent has added since. That work is on
-mathematics and on how a question's words are read. This is the figure to read as her score at the new version.
+finished before any score of BBEH Mini had been worked out, except for the seventh repair above and what the other development agent has added
+since. That work is on mathematics and on how a question's words are read. This is the figure to read as her score at the new version.
 
 The rules:
 
-* The 105 new puzzles first. Then the same questions as in the first asking, all of them and not only the misses: the 115 of BBEH Mini, the 300 of
-  SimpleQA, and IFBench in the order of the first asking until 05:30 PST on 28 December.
+* The 105 new puzzles first. Then the same questions as in the first asking, all of them and not only the misses: the 300 of SimpleQA, then IFBench
+  in the order of the first asking until 05:30 PST on 28 December. The 115 of BBEH Mini come last, if there is time before then. They stood second
+  until her programs were put to them alone, which took a minute and had no language model in it. They answered 75, and 73 of those are right. That
+  count is given as what it is, and not as a score of the whole of her. The hours go to the two benchmarks where only a full run can tell.
 * One version from the first question to the last, named below before it starts, and one library, built before SimpleQA begins. If BBEH
-  Mini has to begin before the library is ready, it is asked with the old one, and this page says so.
+  Mini has to begin before the library is ready, it is asked with the old one, and this page says so. (It was ready at 17:57, before any
+  question, and is used for all of them. On 600 practice questions of fact asked of both, the old library had 210 right and the new one 225.)
 * The same graders, and no internet, as before. A new copy of her for every 25 questions, which has been asked nothing.
 * A reply that breaks is a miss. It is not asked again.
 * The new puzzles have a score of their own. It is never added to that of the 115.
@@ -755,4 +767,4 @@ The rules:
   on the requests that both askings reached.
 * If the clock ends SimpleQA before its last question, the comparison is made on those it reached, and the page says how many.
 
-The version: to be named here.
+The version: `cba0463c188e77755d01193eaf9e847722c2bb4f`, named at 18:45 PST.
