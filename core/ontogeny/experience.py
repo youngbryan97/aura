@@ -579,6 +579,20 @@ class ExperienceSpine:
                     "ontogeny_experience", exc, action="experience flush failed; retrying next cycle"
                 )
 
+    def stop_the_timer(self) -> bool:
+        """Leave the writing to whoever calls :meth:`flush`. True when a timer was running and has ended.
+
+        A flush also forgets decisions older than the folding window, so when it lands decides whether the next one like
+        them is folded or gets a row of its own. A run on the experiment's clock flushes by its own frames
+        (`core/subject/steppable.py:write_decisions_at`).
+        """
+        flusher, self._flusher = self._flusher, None
+        if flusher is None or not flusher.is_alive():
+            return False
+        self._stopped.set()
+        flusher.join(timeout=_FLUSH_INTERVAL_S + 1.0)
+        return not flusher.is_alive()
+
     def flush(self) -> int:
         """Write queued episodes and resolutions. Returns rows written."""
         with self._lock:

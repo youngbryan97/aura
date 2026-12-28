@@ -60,7 +60,7 @@ from core.subject.state import (
 )
 from core.subject.monotonic_instants import rebased, tag_snapshot
 from core.subject.parking import note_turn, offer_to_park, park_if_asked
-from core.subject.steppable import Steps, step_once
+from core.subject.steppable import Steps, step_once, write_decisions_at
 
 __all__ = [
     "CONDITIONS",
@@ -830,6 +830,8 @@ class SubjectRuntime(_HeldHost):
             self.layer_steps = await step_once(
                 self.organism, self.frame_index, self.layer_steps
             )
+            if self.clock is not None:
+                write_decisions_at(self.frame_index)
             await self._integrate_substrate(self.frame_index)
             # And what the layers started, before the reading.
             await settle_what_was_started()

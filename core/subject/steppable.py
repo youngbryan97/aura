@@ -53,7 +53,7 @@ from core.world_model.learned_world_model import TRAIN_INTERVAL_S
 
 logger = logging.getLogger("Aura.Subject.Steppable")
 
-__all__ = ["Steps", "frame_seconds", "layers_of", "missing_entry_points", "step_once"]
+__all__ = ["Steps", "frame_seconds", "layers_of", "missing_entry_points", "step_once", "write_decisions_at"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +258,27 @@ async def step_once(
                     )
             record.counts[layer.name] = record.counts.get(layer.name, 0) + 1
     return record
+
+
+def write_decisions_at(frame: int, *, seconds: float | None = None) -> int:
+    """Write the decisions Aura has queued, at the rate its own thread does and counted in frames. Returns the rows written.
+
+    The thread that writes them wakes every two seconds of the machine's clock. Each write also forgets decisions past the
+    folding window, so whether the next one like them was folded or counted as new went by how long a replay took. Two
+    copies of one moment on seed 71 parted there in 2 of 8 replays, and in 8 of 8 with the thread made to write often
+    (28 December). The first call takes the store off that thread for the rest of the run.
+    """
+    from core.ontogeny import experience
+
+    spine = experience._spine
+    if spine is None:
+        return 0
+    if spine.stop_the_timer():
+        logger.info("decisions are written by the run's own frames from here on")
+    span = frame_seconds() if seconds is None else max(1e-6, float(seconds))
+    every = Layer("decisions", "", "", 1.0 / experience._FLUSH_INTERVAL_S, (Call("flush"),))
+    _, due = iterations_at(every, frame, span)
+    return int(spine.flush()) if due else 0
 
 
 def _missing(target: Any, layer: Layer) -> tuple[str, ...]:
