@@ -834,3 +834,13 @@ to the 430 questions compared as at `d8d4ab2033`, so none is asked again. What i
 
 At 23:39 the asking stopped by itself, and it went on at 23:45. The version named above had changed the code that serves her model, so she read some of her
 own examples again at the start, and the script that asks did not wait for it. It waits now. No question was lost.
+
+**The version from here on: `8a9e453e829ca2ff29dc2c38b2392b75089adcd8`,** named at 23:56 on 27 December, with 403 questions asked. Her programs alone were compared with
+`0c5c55298e` on the 430 questions, and none of their answers changed, so none is asked again. What is new:
+
+* **A reply's length is read in more shapes and beside other demands:** "300+ words", "5 or 6 sentences", "at least 30 sentences and exactly 2 lists".
+  Of the 96 word and sentence limits in the public IFEval prompts, 75 were read before and 89 are now. "Fewer than 10 words in your title" no longer
+  holds the whole reply to nine words.
+* **The other agent's reading of functions given in words,** with the values they are not defined at.
+
+It was settled on IFEval, which is open for practice. No question of IFBench has been asked in this asking so far, and none was looked at.
