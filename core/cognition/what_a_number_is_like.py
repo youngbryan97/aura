@@ -4,10 +4,10 @@ from __future__ import annotations
 import functools
 import itertools
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from typing import Any
 
 from core.cognition.naming_numbers import Descriptions
+from core.cognition.number_projections import introduce
 from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     BOUNDS,
@@ -26,7 +26,6 @@ from core.cognition.words_of_numbers import (
     is_value,
     kind_named,
     member_of,
-    moved_to,
     names_what_is_written,
     not_so,
     operation_named,
@@ -258,13 +257,23 @@ class Likenesses(Descriptions):
             if isinstance(other, Things) and other.goes_into is not None and one.free_symbols and not one.is_Symbol:
                 yield divides(one, other.goes_into), then, now
             elif isinstance(other, Things) and one.is_Symbol and not one.name.startswith(PLACE) and other.listed is None and one not in now.things and other.many in (None, 1):
-                yield Condition(), then, replace(now, things={**now.things, one: replace(other, letter=one, many=None, tests=tuple(moved_to(test, other.letter, one) for test in other.tests))})
+                yield from self._declared_domain((one,), other, then, now)
             elif isinstance(other, Things):
                 yield member_of(one, other), then, now
             elif isinstance(other, tuple) and other[:1] == ("pick",):
                 yield Condition((sp.Eq(one, the_pick(other, now), evaluate=False),)), then, now
             elif is_value(other):
                 yield Condition((sp.Eq(one, other, evaluate=False),)), then, now
+
+    def _declared_domain(self, letters: tuple[Any, ...], domain: Things, at: int, state: State) -> Iterator[Way]:
+        now = introduce(state, letters, domain)
+        if now is None:
+            return
+        owner = letters if len(letters) > 1 else letters[0]
+        yield Condition(), at, now
+        yield from self.said_after(owner, at, now)
+        for end, last in self._possessed_constraint(owner, at, now):
+            yield Condition(), end, last
 
     def _each_is(self, letters: tuple[Any, ...], at: int, state: State) -> Iterator[Way]:
         """"a and b are positive integers whose sum is 9": what each of several letters is."""
@@ -274,13 +283,8 @@ class Likenesses(Descriptions):
                                    ((values, then, now) for values, then, now in self.listed(at, state)
                                     if len(values) == len(letters) and all(map(is_value, values))))
         for other, then, now in readings:
-            if isinstance(other, Things) and all(one.is_Symbol for one in letters) and other.many in (None, len(letters)):
-                if other.in_a_row:
-                    now = replace(now, relations=(*now.relations, *(sp.Eq(b, a + other.stride, evaluate=False) for a, b in itertools.pairwise(letters))))
-                mine = {one: replace(other, letter=one, many=None, in_a_row=False, tests=tuple(moved_to(test, other.letter, one) for test in other.tests)) for one in letters}
-                now = replace(now, things={**now.things, **mine}, spoken=(*now.spoken, ("number", letters), ("integer", letters)))
-                yield Condition(), then, now
-                yield from self.said_after(letters, then, now)
+            if isinstance(other, Things):
+                yield from self._declared_domain(letters, other, then, now)
             elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
                 end = then + int(self.said(then, ",", "respectively"))
                 end += int(self.said(end, "respectively"))
@@ -316,9 +320,10 @@ class Likenesses(Descriptions):
                 sign, step = each, at + len(said.split())
         # A property with its value: "a units digit of 3".
         name = self.word(step)
-        if name.low in ("a", "an", "the") and sign == "==":
-            for high in range(step + 2, min(step + 5, len(self.words)) + 1):
-                for value, stop, owned in self._headed(self.words[step + 1:high], high, state, owners, True, None):
+        if sign == "==" and (name.low in ("a", "an", "the") or name.tag in ("NN", "NNS", "JJ")):
+            start = step + int(name.low in ("a", "an", "the"))
+            for high in range(start + 1, min(start + 4, len(self.words)) + 1):
+                for value, stop, owned in self._headed(self.words[start:high], high, state, owners, True, None):
                     if stop != high or not is_value(value):
                         continue
                     after = high + 1 if self.said(high, "of") else high
@@ -328,7 +333,7 @@ class Likenesses(Descriptions):
                         relation = Condition((sp.Eq(value, other, evaluate=False),))
                         yield relation, then, now
                         nxt = then + int(self.said(then, ","))
-                        if self.said(nxt, "and") and self.word(nxt + 1).tag == "DT":
+                        if self.said(nxt, "and"):
                             for more, end, last in self._having(one, nxt + 1, now):
                                 yield relation + more, end, last
         if not is_value(one):

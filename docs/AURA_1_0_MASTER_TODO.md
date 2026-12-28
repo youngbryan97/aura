@@ -38,6 +38,19 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 declarations and shared properties
+
+The grammar gives each declared quantity its own copy of the bounds,
+tests and relations that apply to every member. The group keeps its
+order, joint conditions and references across clauses. A second property
+can reuse the same owner when the speaker leaves out the possessive.
+The [declaration checks](../tests/test_number_declarations.py) cover
+different phrasings, omitted references, inconsistent domains and
+questions whose answer would depend on an unstated order.
+
+These examples were written during development. Independent wording
+transfer and the next sealed measurement remain open.
+
 ### December 27 measurements in algebra and prose
 
 Measured operands and named properties now reach the same arithmetic

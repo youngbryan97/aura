@@ -41,6 +41,8 @@ class Things:
     in_a_row: bool = False
     #: The way from one of those that follow one another to the next: 2 for even numbers.
     stride: int = 1
+    #: Pairwise inequality applies to the collection, before distributing its predicates.
+    distinct: bool = False
 
     def also(self, *tests: Test, low: Any = None, high: Any = None, **other: Any) -> Things:
         """The same things with more said of them."""

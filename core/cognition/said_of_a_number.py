@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from core.cognition.figures_and_sums import Figures
 from core.cognition.figures_told import FiguresTold
+from core.cognition.number_projections import introduce
 from core.cognition.numbers_in_a_row import InARow
 from core.cognition.words_of_numbers import (
     BOUNDS,
@@ -27,7 +28,6 @@ from core.cognition.words_of_numbers import (
     is_value,
     kind_named,
     member_of,
-    moved_to,
     number_in,
     remainder_holds,
     verb_is,
@@ -84,6 +84,8 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         if len(symbols) == 1 and (many is None or many == 1):
             letter = symbols[0]
         things: Things | None = Things(letter, named_letter=bool(symbols), whole=kind not in ("number",), many=int(many) if many is not None else None)
+        if run[-1].lemma == "real":
+            things = with_this(things, holds_where(letter, TESTS["real"]))
         pick: tuple[int, int] | None = None
         step = len(run) - 2
         words = [one for one in run[:-1]]
@@ -116,6 +118,8 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
                 pick = -1, 0
             elif word.low in ("consecutive", "successive"):
                 things = replace(things, in_a_row=True)
+            elif word.low in ("distinct", "different"):
+                things = replace(things, distinct=True)
             elif word.low == "perfect" and (square or words[at_word + 1:] and words[at_word + 1].lemma in ("square", "cube")):
                 pass
             elif word.lemma in ("square", "cube") and at_word + 1 <= len(words):
@@ -130,7 +134,7 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
                 if kind_too == "prime":
                     things = with_this(things, holds_where(letter, is_prime)).also(low=2)
                 things = replace(things, whole=things.whole or kind_too != "number")
-            elif not self._says_nothing(word):
+            elif word.low in TESTS or not self._says_nothing(word):
                 things = self._adjective(things, word.low)
             at_word += 1
         _ = step
@@ -315,12 +319,9 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
             return
         if symbols and (len(symbols) == 1 or many in (0, len(symbols))) or many >= 2 and things.listed is None and run[-1].tag == "NNS":
             letters = symbols or tuple(sp.Symbol(f"{PLACE}{state.fresh + step}") for step in range(many))
-            told = {**state.things}
-            for letter in letters:
-                mine = replace(things, many=None, letter=letter, tests=tuple(moved_to(test, things.letter, letter) for test in things.tests))
-                told[letter] = mine
-            now = replace(state, things=told, fresh=state.fresh + many, spoken=(*state.spoken, (head, letters)))
-            yield (letters[0] if len(letters) == 1 else letters), at, now
+            now = introduce(state, letters, things, head=head)
+            if now is not None:
+                yield (letters[0] if len(letters) == 1 else letters), at, replace(now, fresh=now.fresh + many)
             if len(symbols) == 1:
                 yield things, at, state
             return

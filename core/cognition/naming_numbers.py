@@ -63,6 +63,8 @@ class Descriptions(SaidOfNumbers):
             yield from named
             return
         whose, then, state = self._whose(at, state)
+        if whose is not None:
+            yield from self._shared_subject(whose, then, state)
         word = self.word(then)
         if whose is None and word.low in ("it", "they", "them", "this", "that", "these", "those") and state.spoken:
             _, values = state.spoken[-1]
@@ -85,15 +87,24 @@ class Descriptions(SaidOfNumbers):
             for next_end, retained in self._possessed_constraint(value, end, now):
                 yield value, next_end, retained
 
-    def _possessed_constraint(self, value: Any, at: int, state: State) -> Iterator[tuple[int, State]]:
+    def _shared_subject(self, owners: tuple[Any, ...], at: int, state: State) -> Iterator[Way]:
+        for heads, stop in coordinated_heads(self.words, at, possessed=True):
+            yield from self._projections(heads, owners, stop, state)
+
+    def _possessed_constraint(self, value: Any, at: int, state: State, *, continuing: bool = False) -> Iterator[tuple[int, State]]:
         """Bind a relative clause to the value or collection it modifies."""
-        at += int(self.said(at, "and", "whose"))
-        if not self.said(at, "whose"):
+        at += int(self.said(at, ","))
+        joined = self.said(at, "and")
+        at += int(joined)
+        if not self.said(at, "whose") and not (continuing and joined):
             return
         owners = value if isinstance(value, tuple) else (value,)
         if not owners or not all(map(is_value, owners)):
             return
-        start = at + 1
+        start = at + int(self.said(at, "whose"))
+        for projections, cut, now in self._shared_subject(owners, start, state):
+            for condition, after, last in self.predicate(projections, cut, now):
+                yield after, last.holding(condition)
         for cut in range(start + 1, min(start + 9, len(self.words))):
             if self.word(cut).tag not in ("VB", "VBP", "VBZ", "MD", "VBD"):
                 continue
@@ -102,7 +113,7 @@ class Descriptions(SaidOfNumbers):
                     for condition, after, last in self.predicate(property_value, cut, now):
                         retained = last.holding(condition)
                         yield after, retained
-                        yield from self._possessed_constraint(value, after, retained)
+                        yield from self._possessed_constraint(value, after, retained, continuing=True)
 
     def _an_end_of_them(self, end: int, at: int, state: State) -> Iterator[Way]:
         """"The smallest of them", "the largest of the three numbers", "the smaller": one of those already spoken of."""
@@ -110,6 +121,11 @@ class Descriptions(SaidOfNumbers):
 
         pick = sp.Max if end > 0 else sp.Min
         if self.said(at, "of"):
+            if self.said(at + 1, "the"):
+                many, stop = self.number(at + 2)
+                values = state.spoken[-1][1]
+                if len(values) > 1 and many == len(values) and all(map(is_value, values)):
+                    yield pick(*values), stop, state
             for values, then, now in self.noun_phrase(at + 1, state):
                 if isinstance(values, tuple) and len(values) > 1 and all(map(is_value, values)):
                     yield pick(*values), then, now
@@ -173,6 +189,8 @@ class Descriptions(SaidOfNumbers):
                 break
         head = run[-1].lemma
         kind = kind_named(head)
+        if head == "real" and run[-1].tag in ("NN", "NNS"):
+            kind = "number"
         an_operation = operation_named(head) is not None
         if kind == "digit" and len(run) > 1 and run[-2].lemma in PLACES or kind == "digit" and run[0].low == "last":
             yield from self._a_digit(run, at, state, whose, many)
@@ -326,14 +344,18 @@ class Descriptions(SaidOfNumbers):
         """Read the object once. Re-reading it per head would allocate distinct variables."""
         for heads, start in coordinated_heads(self.words, at):
             for values, then, now in self.listed(start, state):
-                if not values or not all(map(is_value, values)) or any(str(v) in now.functions for v in values):
-                    continue
-                with contextlib.suppress(NoOneValueError, TypeError, ValueError):
-                    projected = tuple(worked_by_name(head, values) for head in heads)
-                    if all(map(is_value, projected)):
-                        for head in heads:
-                            now = operation_domain(now, head, values)
-                        yield projected, then, group_referent(now, values)
+                yield from self._projections(heads, values, then, now)
+
+    @staticmethod
+    def _projections(heads: tuple[str, ...], values: tuple[Any, ...], then: int, now: State) -> Iterator[Way]:
+        if not values or not all(map(is_value, values)) or any(str(v) in now.functions for v in values):
+            return
+        with contextlib.suppress(NoOneValueError, TypeError, ValueError):
+            projected = tuple(worked_by_name(head, values) for head in heads)
+            if all(map(is_value, projected)):
+                for head in heads:
+                    now = operation_domain(now, head, values)
+                yield projected, then, group_referent(now, values)
 
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:

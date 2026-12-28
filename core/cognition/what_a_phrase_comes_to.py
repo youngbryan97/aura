@@ -32,7 +32,6 @@ from core.cognition.words_of_numbers import (
     definitions,
     is_value,
     kind_named,
-    moved_to,
     not_so,
     number_in,
     tex_of,
@@ -224,9 +223,9 @@ class _Reader(_Sayings):
                 conds = Condition()
                 after = last
                 if isinstance(other, Things):
-                    for letter in letters:
-                        after = replace(after, things={**after.things, letter: replace(other, letter=letter, many=None, tests=tuple(moved_to(test, other.letter, letter) for test in other.tests))})
-                    after = replace(after, spoken=(*after.spoken, ("number", tuple(letters))))
+                    for condition, final, declared in self._declared_domain(letters, other, end, last):
+                        yield declared.holding(condition), final
+                    continue
                 elif isinstance(other, tuple) and other[:1] == ("pick",):
                     conds = Condition((sp.Eq(letters[0], the_pick(other, after), evaluate=False),))
                 elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
