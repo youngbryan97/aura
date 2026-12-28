@@ -35,6 +35,7 @@ import types
 from typing import Any
 
 from core.runtime.lockdep import checked_lock
+from core.subject.in_flight import InFlight
 
 __all__ = ["ExperimentClock", "installed_clock", "real_time"]
 
@@ -119,6 +120,9 @@ class ExperimentClock:
         #: age and the stack. A diagnostic: her time did not move.
         self.slow_frames = 0
         self.slow_events: list[dict[str, Any]] = []
+        #: What a run waits for before it moves this clock (core/subject/in_flight.py).
+        #: It comes off when the clock does.
+        self.work: InFlight | None = None
         self._said_slow = False
         self._frame_began = real_monotonic()
         self._open = False
@@ -335,6 +339,8 @@ class ExperimentClock:
             _time.time = self._real_time  # type: ignore[assignment]
             self._real_time = None
         self._take_back()
+        if self.work is not None:
+            self.work.uninstall()
         if _INSTALLED is self:
             _INSTALLED = None
 

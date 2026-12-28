@@ -50,6 +50,7 @@ import numpy as np
 
 from core.soma.effort import note_effort
 from core.subject.choosing import choose
+from core.subject.in_flight import InFlight
 from core.subject.state import (
     FAST_DOMAINS,
     CoreState,
@@ -788,8 +789,23 @@ class SubjectRuntime(_HeldHost):
 
         frames: list[CoreState] = []
 
+        async def settle_what_was_started() -> None:
+            work = None if self.clock is None else self.clock.work
+            if work is None:
+                return
+            known = len(work.overstayed)
+            await work.settle()
+            if len(work.overstayed) > known:
+                logger.warning(
+                    "The run went on with work still going after %.0f s: %s",
+                    work.patience, ", ".join(sorted(work.overstayed)),
+                )
+
         async def capture(tag: str) -> None:
             since_fork = self.frame_index - self.fork_frame
+            # What the phase started lands in the phase's own step, before the
+            # clock moves (core/subject/in_flight.py).
+            await settle_what_was_started()
             if self.clock is not None:
                 slow = self.clock.slow_frames
                 self.clock.advance()
@@ -815,6 +831,8 @@ class SubjectRuntime(_HeldHost):
                 self.organism, self.frame_index, self.layer_steps
             )
             await self._integrate_substrate(self.frame_index)
+            # And what the layers started, before the reading.
+            await settle_what_was_started()
             self.frame_index += 1
             # And what each channel has been, not only what it just became.
             # Before the clamp below, so a held domain is still held: a trace
@@ -1816,6 +1834,8 @@ async def calibrate_clock(
     # Her monotonic follows the machine's only past the point where the harness
     # would abandon a phase anyway (core/subject/clock.py).
     clock.stall_after = _longest_phase_budget(runtime)
+    clock.work = InFlight(patience=PHASE_TIMEOUT)
+    clock.work.install()
     runtime.clock = clock
     # And a host of its own, for the same reason and in the same place: every
     # reader of the machine's load, in any thread and between turns, reads the
