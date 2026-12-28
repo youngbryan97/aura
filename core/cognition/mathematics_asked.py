@@ -53,7 +53,7 @@ def read_mathematics(text: str) -> dict[str, Any] | None:
     if not text.strip() or len(text) > LONGEST:
         return None
 
-    def parse(candidate: str):
+    def parse(candidate: str) -> Any | None:
         sentences = words_of(candidate)
         reading = asked_in_numbers(sentences, candidate)
         if reading is None:

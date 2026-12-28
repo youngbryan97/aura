@@ -14,7 +14,7 @@ import sympy as sp
 
 from core.cognition.numerical_units import checked_quantity
 from core.cognition.sentences_about_amounts import _NotReadError
-from core.cognition.what_a_phrase_comes_to import asked_in_numbers
+from core.cognition.what_a_phrase_comes_to import InNumbers, asked_in_numbers
 from core.cognition.words_of_numbers import LeftError, Word, _MATH, words_of
 from core.engineering.units import Dimension, DimensionError, rational_unit_scale
 from core.language.complete_readings import changes_in, complete_reading
@@ -127,7 +127,7 @@ def _answer(text: str) -> tuple[sp.Rational, str, str] | None:
     if not measured:
         return None
 
-    def parse(candidate: str):
+    def parse(candidate: str) -> tuple[InNumbers, tuple[str, ...]] | None:
         sentences = original
         if candidate != text:
             sentences = words_of(candidate)
