@@ -22,11 +22,11 @@ from core.cognition.when_it_is_free import (
     _standing,
     asked_when_free,
 )
+from core.language.complete_readings import names_run_together
 from core.language.days_in_text import WEEKDAYS
 from core.language.times_of_day import DAY, Clock, clock_words, times_in
 from core.language.told_and_asked import only_to_be_taken_in
 from core.language.what_a_word_names import degree_of
-from core.language.words_of_the_language import names_run_together
 from core.reasoning.time_windows import Stretch, available_in
 
 __all__ = ["asked_availability", "asked_when_all_can"]

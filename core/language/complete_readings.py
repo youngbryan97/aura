@@ -8,6 +8,7 @@ no interface for taking an action or supplying a tool argument.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
@@ -138,6 +139,19 @@ def _lexical(word: str) -> bool:
 
         return bool(degree_of(word))
     return False
+
+
+def names_run_together(text: str) -> dict[str, str]:
+    """Each name in ``text`` that was written with the next word on it, and the two apart: "Tomhas" is "Tom has" where "Tom" and "has" both
+    stand by themselves elsewhere in it. Not a word the language has, nor one that is said twice, nor one that comes apart in two ways."""
+    said = Counter(re.findall(r"[^\W\d_]+", text))
+    apart = {}
+    for word, times in said.items():
+        if times == 1 and word[:1].isupper() and not _lexical(word.lower()):
+            cuts = [at for at in range(2, len(word) - 1) if word[:at] in said and word[at:] in said]
+            if len(cuts) == 1:
+                apart[word] = f"{word[:cuts[0]]} {word[cuts[0]:]}"
+    return apart
 
 
 @lru_cache(maxsize=512)

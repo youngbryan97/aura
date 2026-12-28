@@ -368,6 +368,26 @@ def _after_an_exclamation(text: str) -> str:
     return text[called.end():]
 
 
+#: An operator between two values, where a sum begins with it. A sign stands on its number, and an operator stands clear of it.
+_GOES_ON = r"(?=[*/%]|[-+]\s)"
+
+
+def _taken_up_again(text: str) -> str:
+    """A sum with a pause in it as one sum: "14 * 6, - 9" is "14 * 6 - 9".
+
+    What comes behind a pause is done to all that stands before it. Where that would come to something else than the same sum
+    without the pause ("4 + 5, * 3"), two people could mean two things by it, and it is left as it was."""
+    first, *steps = re.split(r",\s+(?:(?:and\s+)?then\s+)?" + _GOES_ON, _arithmetic_notation(text).strip().rstrip("?. "))
+    if not steps or (begun := _ArithmeticPattern().search(first, entire_request=True)) is None:
+        return text
+    in_turn = begun[0].strip()
+    for step in steps:
+        in_turn = f"({in_turn}) {step}"
+    together = " ".join((begun[0].strip(), *steps))
+    value = _exact_arithmetic(in_turn)
+    return first[:begun.start()] + together if value is not None and value == _exact_arithmetic(together) else text
+
+
 def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
     """Read the full requested term together with its exact rational value."""
     if len(question) > 4096:
@@ -383,7 +403,7 @@ def complete_arithmetic_term(question: str) -> tuple[str, Fraction] | None:
             value = _exact_arithmetic(expression)
             if value is not None:
                 return expression, value
-    match = _ArithmeticPattern().search(text, entire_request=True)
+    match = _ArithmeticPattern().search(_taken_up_again(text), entire_request=True)
     if match is None:
         return None
     value = _exact_arithmetic(match[0])
@@ -418,7 +438,9 @@ def complete_arithmetic_terms(question: str) -> tuple[tuple[str, Fraction], ...]
     terms = []
     for piece in pieces:
         term = complete_arithmetic_term(f"What is {piece}?")
-        if term is None or not contains_arithmetic_notation(piece):
+        # "- 9" goes on with the sum before it, and "-9" leaves nothing to work out.
+        if (term is None or not contains_arithmetic_notation(piece) or _SIGNED_LITERAL.fullmatch(piece)
+                or re.match(_GOES_ON, _arithmetic_notation(piece).strip())):
             return ()
         terms.append(term)
     return tuple(terms)

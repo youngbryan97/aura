@@ -50,6 +50,11 @@ def test_ordinary_arithmetic_is_answered_exactly(question, expected):
     ("My teacher says, what are 73 times 29 and 135 divided by 24?", ()),
     ("What are 73 times 29 and 135 divided by 24 plus the rent?", ()),
     ("What are 73 times 29 or 135 divided by 24?", ()),
+    ("What are 8 times 3, -7 + 2 and 5 squared + 1?", ()),
+    ("What are 8 times 3 and -7 + 2?", ("24", "-5")),
+    ("What is 8 times 3, minus 7?", ()),
+    ("What is 8 times 3, -7?", ()),
+    ("What is 8 plus 3, times 7?", ()),
 ])
 def test_shared_arithmetic_operator_applies_to_every_complete_coordinated_term(question, expected):
     from core.conversation.computable_math import complete_arithmetic_terms
@@ -58,6 +63,11 @@ def test_shared_arithmetic_operator_applies_to_every_complete_coordinated_term(q
 
 
 @pytest.mark.parametrize("question,expected", [
+    ("What is 8 times 3, minus 7?", ("8 * 3 - 7", "17")),
+    ("What's 8 times 3, plus 5, minus 7?", ("8 * 3 + 5 - 7", "22")),
+    ("What is 60 divided by 4, then times 3?", ("60 / 4 * 3", "45")),
+    ("What is 8 plus 3, times 7?", None),
+    ("What is 8 times 3, minus the rent?", None),
     ("What is the sum of 1,024, -2, and 5.5?", ("1,024 + -2 + 5.5", "2055/2")),
     ("Compute the product of 2.5 and -3 and 4.", ("2.5 * -3 * 4", "-30")),
     ("Add 2 and 3", ("2 + 3", "5")),

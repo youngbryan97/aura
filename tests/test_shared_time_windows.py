@@ -134,9 +134,14 @@ def test_a_name_written_with_the_next_word_on_it_is_still_that_person():
     assert asked_when_all_can(text.format("Junhaz")) is None
 
 
-def test_only_a_name_and_a_word_that_are_both_there_come_apart():
-    from core.language.words_of_the_language import names_run_together
+@pytest.mark.parametrize("word_list", (True, False))
+def test_only_a_name_and_a_word_that_are_both_there_come_apart(word_list, monkeypatch):
+    from core.language import complete_readings, words_of_the_language
+    from core.language.complete_readings import names_run_together
 
+    if not word_list:  # as on a host that has none
+        monkeypatch.setattr(complete_readings, "has_system_word_list", lambda: False)
+        monkeypatch.setattr(words_of_the_language, "_known", frozenset)
     assert names_run_together("Jun has a cold. Junhas gone.") == {"Junhas": "Jun has"}
     assert names_run_together("Jun is here. Junhas gone.") == {}
     assert names_run_together("Will is here. Willis has gone, and Willis was tired.") == {}

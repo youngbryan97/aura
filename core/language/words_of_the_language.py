@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import Counter
 from functools import cache
 from pathlib import Path
 
 from core.runtime.lockdep import checked_lock
 
-__all__ = ["as_said_inside", "is_a_word", "is_elided", "names_run_together", "the_word", "words_of"]
+__all__ = ["as_said_inside", "is_a_word", "is_elided", "the_word", "words_of"]
 
 #: Where a system keeps its word list.
 _LISTS = (Path("/usr/share/dict/words"), Path("/usr/share/dict/web2"))
@@ -34,19 +33,6 @@ _ELIDED_WORDS = frozenset({"d", "l", "c", "j", "n", "s", "t", "m", "qu"})
 def is_a_word(written: str) -> bool:
     """Whether what is written is a word of the language, as the system's word list has it. With no list, nothing is."""
     return _is_known(str(written or "").strip().lower(), _known())
-
-
-def names_run_together(text: str) -> dict[str, str]:
-    """Each name in ``text`` that was written with the next word on it, and the two apart: "Tomhas" is "Tom has" where "Tom" and "has" both
-    stand by themselves elsewhere in it. Not a word the language has, nor one that is said twice, nor one that comes apart in two ways."""
-    said = Counter(re.findall(r"[^\W\d_]+", text))
-    apart = {}
-    for word, times in said.items():
-        if times == 1 and word[:1].isupper() and has_system_word_list() and not is_a_word(word):
-            cuts = [at for at in range(2, len(word) - 1) if word[:at] in said and word[at:] in said]
-            if len(cuts) == 1:
-                apart[word] = f"{word[:cuts[0]]} {word[cuts[0]:]}"
-    return apart
 
 
 def has_system_word_list() -> bool:
