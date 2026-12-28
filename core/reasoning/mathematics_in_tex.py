@@ -27,7 +27,7 @@ from core.reasoning.tex_and_its_words import (
     _split,
 )
 
-__all__ = ["Named", "NotReadError", "Written", "read_tex"]
+__all__ = ["Named", "NotReadError", "Written", "read_tex", "read_with_occurrences"]
 
 
 _RELATIONS = {"=": "==", "<": "<", ">": ">", "\\le": "<=", "\\leq": "<=", "\\ge": ">=", "\\geq": ">=", "\\leqslant": "<=", "\\geqslant": ">=", "\\ne": "!=", "\\neq": "!=",
@@ -712,6 +712,30 @@ class _Reader:
 
 def _no_length() -> Any:
     raise NotReadError("the length of something that is not given by its parts")
+
+
+def read_with_occurrences(text: str) -> tuple[Written, dict[Any, Any]]:
+    """Preserve the source operands through simplification for a separate type check.
+
+    Each occurrence of a scalar gets a different identity so e.g. adding a
+    time to a mass and then subtracting that time is still visible. Callers
+    use the original grammar for values and this reading for types only.
+    """
+    import sympy as sp
+
+    bindings: dict[Any, Any] = {}
+
+    class Occurrences(_Reader):
+        def letter(self, name: str) -> Any:
+            result = super().letter(name)
+            if isinstance(result, sp.Symbol):
+                alias = sp.Dummy()
+                bindings[alias] = result
+                return alias
+            return result
+
+    found = Occurrences(text, (), {}).statements()
+    return found, bindings
 
 
 def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None) -> Written:

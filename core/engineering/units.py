@@ -327,6 +327,7 @@ UNITS: dict[str, tuple[float, Dimension, float]] = {
     "deg": (math.pi / 180.0, DIMENSIONLESS, 0.0),
     "turn": (2.0 * math.pi, DIMENSIONLESS, 0.0),
     "%": (0.01, DIMENSIONLESS, 0.0),
+    "percent": (0.01, DIMENSIONLESS, 0.0),
     "ppm": (1e-6, DIMENSIONLESS, 0.0),
     "": (1.0, DIMENSIONLESS, 0.0),
     "count": (1.0, DIMENSIONLESS, 0.0),

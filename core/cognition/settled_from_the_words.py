@@ -340,8 +340,9 @@ def _of_words(request: str) -> ReadThrough | None:
 
 def _of_amounts(request: str) -> ReadThrough | None:
     from core.cognition.amounts_in_a_story import asked_of_amounts
+    from core.cognition.measured_equations import asked_in_units
 
-    return asked_of_amounts(request)
+    return asked_in_units(request) or asked_of_amounts(request)
 
 
 def _told_in_a_table(request: str) -> ReadThrough | None:
