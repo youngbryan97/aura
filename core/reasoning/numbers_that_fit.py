@@ -100,6 +100,8 @@ class Told:
 
 
 def _fits(value: Any, things: Things, known: dict[Any, Any]) -> bool:
+    if things.listed is not None and value not in things.listed:
+        return False
     if value.is_real is False and not things.whole and things.low is None and things.high is None and not things.tests:
         # Of a letter nothing is said but that it is asked for, so it may stand for any number there is.
         return True
@@ -153,10 +155,61 @@ def _so(relation: Any) -> bool | None:
     return bool(came) if came in (sp.true, sp.false) else None
 
 
+def _bounded_substitution(term: Any) -> int:
+    """Bound degree growth before replacing any coordinate by a listed value."""
+    import sympy as sp
+
+    if isinstance(term, sp.Symbol):
+        return 1
+    if isinstance(term, sp.Rational) and max(int(term.p).bit_length(), int(term.q).bit_length()) <= 256:
+        return 1
+    if isinstance(term, sp.Pow) and isinstance(term.exp, sp.Integer) and abs(term.exp) <= 32:
+        cost = abs(int(term.exp)) * _bounded_substitution(term.base)
+    elif isinstance(term, (sp.Add, sp.Mul, sp.Rel, sp.And, sp.Or, sp.Not, sp.Abs, sp.Max, sp.Min, sp.Mod)):
+        cost = sum(map(_bounded_substitution, term.args))
+    else:
+        raise NoOneValueError("outside the exact finite expression grammar")
+    if cost > 256:
+        raise NoOneValueError("expression exceeds the finite substitution budget")
+    return cost
+
+
+def finite_assignments(told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = ()) -> list[dict[Any, Any]] | None:
+    """Enumerate complete finite domains jointly, including unrequested coordinates.
+
+    None means this is not a fully enumerated system. An empty list means
+    the original predicates ruled out every assignment.
+    """
+    if not told.things or any(domain.listed is None for domain in told.things.values()):
+        return None
+    names = tuple(told.things)
+    used = set(letters).union(*(row.free_symbols for row in told.relations), *(keys for keys, _ in told.tests))
+    if not used.issubset(names):
+        return None
+    domains = tuple(told.things[name].listed or () for name in names)
+    size = math.prod(map(len, domains))
+    if len(names) > 12 or size > 4096:
+        raise NoOneValueError("joint finite domain too large")
+    cost = sum(map(_bounded_substitution, (*told.relations, *targets)))
+    if cost * size > 65536:
+        raise NoOneValueError("too many finite substitutions")
+    points = []
+    for values in itertools.product(*domains):
+        point = dict(zip(names, values, strict=True))
+        result = _holds(told, point)
+        if result is None:
+            raise NoOneValueError("unresolved predicate at a finite point")
+        if result:
+            points.append(point)
+    return points
+
+
 def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     """Every way the letters can stand for numbers that everything stated holds of."""
     import sympy as sp
 
+    if (points := finite_assignments(told, letters)) is not None:
+        return points
     told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
     if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
         return _solutions_of_boolean_region(told, letters)

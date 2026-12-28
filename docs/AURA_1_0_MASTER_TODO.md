@@ -38,6 +38,23 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 checking the domain of a proof
+
+A proof that an expression has a fixed value over the equations can
+apply to a narrower domain when at least one assignment also satisfies
+the restrictions. The [witness checks](../tests/test_admissible_polynomial_point.py)
+exercise integer branching, strict bounds and irrational coordinates.
+The solver can also look for a rational point by projecting affine
+constraints. Exhausting its search leaves the question open.
+
+Written membership and prose declarations share the same number
+domains. The [membership tests](../tests/test_number_membership.py)
+check integer, rational and real declarations, interval endpoints and
+finite sets of rational values. The finite search checks each joint
+assignment against the original predicates before projecting an answer.
+It declines products over 4,096 assignments and expressions outside
+its substitution budget. Transfer to new problem distributions is open.
+
 ### December 27 declarations and shared properties
 
 The grammar gives each declared quantity its own copy of the bounds,

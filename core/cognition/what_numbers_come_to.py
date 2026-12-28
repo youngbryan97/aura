@@ -29,7 +29,7 @@ from core.reasoning.numbers_described import (
     settled,
     settled_in,
 )
-from core.reasoning.numbers_that_fit import NoOneValueError, Things, solutions
+from core.reasoning.numbers_that_fit import NoOneValueError, Things, finite_assignments, solutions
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +83,7 @@ def _bind_number_operation(operation: PendingNumberOperation, state: State, *, c
 def resolve_number_operation(
     operation: PendingNumberOperation, state: State, *, closed: bool = False, source: str = "",
 ) -> Any:
-    if not closed and state.relations:
+    if not closed and (state.relations or state.things):
         answer = _shared_operation_value(operation, state, source)
         if answer is not None:
             return answer
@@ -113,7 +113,26 @@ def _shared_operation_value(operation: PendingNumberOperation, state: State, sou
     if not collect(operation):
         return None
     letters = set().union(*(node.free_symbols for node in leaves))
-    if len(letters) != 1 or state.things.keys() - letters:
+    if not letters:
+        return None
+
+    def bind(node: Any, values: dict[Any, Any]) -> Any:
+        if isinstance(node, PendingNumberOperation):
+            return PendingNumberOperation(node.name, tuple(bind(child, values) for child in node.operands))
+        return node.xreplace(values)
+
+    told = state.told()
+    if (points := finite_assignments(told, tuple(letters), targets=leaves)) is not None:
+        if not points:
+            raise NoOneValueError("no assignment satisfies the listed domains")
+        first = None
+        for values in points:
+            value = sp.simplify(_replay_operation(bind(operation, values), source, require_real=True))
+            if value.is_finite is not True or first is not None and sp.simplify(value - first) != 0:
+                raise NoOneValueError("operation has no shared finite result")
+            first = value
+        return first
+    if len(letters) != 1 or state.things.keys() - letters or not state.relations:
         return None
     letter, = letters
     domain = state.things.get(letter)
@@ -132,12 +151,6 @@ def _shared_operation_value(operation: PendingNumberOperation, state: State, sou
     except ValueError:
         return None
 
-    def bind(node: Any, point: Any) -> Any:
-        if isinstance(node, PendingNumberOperation):
-            return PendingNumberOperation(node.name, tuple(bind(child, point) for child in node.operands))
-        return node.xreplace({letter: point})
-
-    told = state.told()
     shared = None
     for point in region:
         if domain and domain.every != 1:
@@ -150,7 +163,7 @@ def _shared_operation_value(operation: PendingNumberOperation, state: State, sou
         if allowed is None:
             raise NoOneValueError("an unresolved condition on a solution")
         if allowed:
-            value = sp.simplify(_replay_operation(bind(operation, point), source, require_real=True))
+            value = sp.simplify(_replay_operation(bind(operation, {letter: point}), source, require_real=True))
             if shared is not None and sp.simplify(value - shared) != 0:
                 raise NoOneValueError("the operation gives different answers")
             shared = value
@@ -283,7 +296,12 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if state.required_nonzero:
         from core.cognition.polynomial_domain import defined_on_every_solution
 
-        if not defined_on_every_solution(state.required_nonzero, state.relations):
+        variables = set().union(*(term.free_symbols for term in state.required_nonzero))
+        points = finite_assignments(told, tuple(variables), targets=state.required_nonzero)
+        if points is not None:
+            if not points or any(term.subs(point).is_zero is not False for point in points for term in state.required_nonzero):
+                raise NoOneValueError("a cancelled divisor is undefined on the stated set")
+        elif not defined_on_every_solution(state.required_nonzero, state.relations):
             raise NoOneValueError("a simplified divisor may have been zero")
     if len(state.units) > 1:
         raise NoOneValueError("more units than one")
@@ -316,7 +334,7 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if isinstance(what, NumberSolutionSet):
         return answer_of(replace(what.in_state(state), asked=(kind, ("values", what.letter, what.direction))), text)
     if isinstance(what, tuple) and what[:1] == ("values",):
-        if not what[2] and what[1].is_Symbol and (what[1] not in told.things or not told.things[what[1]].whole) and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations) \
+        if not what[2] and what[1].is_Symbol and what[1] not in told.things and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations) \
                 and not any(isinstance(one, sp.Eq) for one in told.relations):
             return _solved((what[1],), state)
         if what[2] and what[1].is_Symbol and (things := told.things.get(what[1])) is not None and things.whole and not {*told.things} - {what[1]}:
@@ -425,7 +443,7 @@ def every_one(what: Any, state: State) -> list[Any]:
     if not letter.is_Symbol:
         return sorted({sp.simplify(letter.subs(one)) for one in solutions(told, sorted(letter.free_symbols, key=str))}, key=sp.default_sort_key)
     things = told.things.get(letter)
-    if things is not None and things.whole and not told.tests:
+    if things is not None and things.whole and things.listed is None and not told.tests:
         bounded = things
         for one in told.relations:
             if one.free_symbols == {letter}:
@@ -463,7 +481,7 @@ def _solved(letters: Sequence[Any], state: State) -> str:
         if not isinstance(region, sp.FiniteSet):
             return _region(region)
     # Intersecting intervals cannot enforce the remaining tests of an alternative.
-    if len(letters) == 1 and not told.tests and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations):
+    if len(letters) == 1 and not (told.tests or told.things) and any(isinstance(one, (sp.Lt, sp.Le, sp.Gt, sp.Ge)) for one in told.relations):
         letter = letters[0]
         if any(one.free_symbols != {letter} for one in told.relations):
             raise NoOneValueError("more letters than one")

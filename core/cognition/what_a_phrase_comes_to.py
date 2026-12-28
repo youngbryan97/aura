@@ -118,6 +118,19 @@ class _Sayings(Likenesses):
     # ---- clauses
 
     def clause(self, at: int, state: State) -> Iterator[Way]:
+        from core.cognition.number_membership import bind_memberships, has_membership
+
+        written = self.math(at, state)
+        if has_membership(written):
+            bound = bind_memberships(written, state, self.cond_of)
+            if bound is not None:
+                yield Condition(), at + 1, bound
+                members = bound.spoken[-1][1]
+                owner = members if len(members) > 1 else members[0]
+                yield from self.said_after(owner, at + 1, bound)
+                for end, last in self._possessed_constraint(owner, at + 1, bound):
+                    yield Condition(), end, last
+            return
         cond = self._whole_cond(at, state)
         if cond is not None:
             functions, rest = definitions(cond, state.functions)
@@ -211,8 +224,10 @@ class _Reader(_Sayings):
     def _let(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         import sympy as sp
 
+        from core.cognition.number_membership import has_membership
+
         cond = self._whole_cond(at, state)
-        if cond is not None:
+        if cond is not None or has_membership(self.math(at, state)):
             for each, then, now in self.clauses(at, state):
                 yield now.holding(each), then
         for letters, then, now in self.listed(at, state):

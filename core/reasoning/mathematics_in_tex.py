@@ -148,6 +148,11 @@ class _Reader:
                 self.take()
                 continue
             if self.peek() in (",", ";", "\\\\", ".") or connector is not None:
+                if self.peek() != "," and self.out.statements and isinstance(self.out.statements[-1], sp.Symbol):
+                    # An explicit statement boundary cannot extend a list
+                    # of variables into a later domain declaration.
+                    if "\\in" in self.tokens[self.at + 1:]:
+                        raise NotReadError("unqualified symbol before a domain declaration")
                 self.out.listed = self.out.listed or self.peek() != "."
                 self.take()
                 continue
@@ -176,6 +181,25 @@ class _Reader:
         sides, ties = [self.side()], []
         while self.peek() in _RELATIONS:
             ties.append(_RELATIONS[self.take()])
+            if ties[-1] == "in":
+                if len(ties) != 1:
+                    raise NotReadError("membership in a comparison chain")
+                if self.peek() == "\\mathbb":
+                    self.take()
+                    field = {"R": sp.S.Reals, "Z": sp.S.Integers, "Q": sp.S.Rationals}.get(self.raw_group())
+                    if field is None:
+                        raise NotReadError("unknown or ambiguous number domain")
+                    sides.append(field)
+                else:
+                    region = self.side()
+                    if isinstance(region, tuple) and len(region) == 2 and all(
+                        isinstance(bound, sp.Expr) and bound.is_extended_real for bound in region
+                    ):
+                        region = sp.Interval.open(*region)
+                    sides.append(region)
+                if self.peek() in _RELATIONS:
+                    raise NotReadError("another comparison after set membership")
+                break
             sides.append(self.side())
         if not ties:
             return sides[0]

@@ -22,6 +22,7 @@ from core.reasoning.numbers_that_fit import (
     Told,
     _holds,
     _tidied,
+    finite_assignments,
     in_fractions,
     solutions,
 )
@@ -245,6 +246,11 @@ def settled(expression: Any, told: Told) -> Any:
     import sympy as sp
 
     expression = told.with_functions_worked(expression)
+    if (points := finite_assignments(told, tuple(expression.free_symbols), targets=(expression,))) is not None:
+        results = {sp.simplify(expression.subs(point)) for point in points}
+        if len(results) != 1 or (value := results.pop()).is_finite is not True:
+            raise NoOneValueError("no common finite value")
+        return _plain(value)
     if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
         # Do not apply an equality shortcut that discards a disjunction.
         letters = expression.free_symbols | set().union(*(row.free_symbols for row in told.relations))
