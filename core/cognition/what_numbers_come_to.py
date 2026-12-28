@@ -391,12 +391,16 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     kind, what = state.asked[0], state.asked[1]
     if isinstance(what, tuple) and what[:1] == ("how many",):
         kind, what = "how many", what[1]
+    told = state.told()
+    if state.function_guards:
+        known = known_outright(told)
+        for call in state.source_function_calls:
+            told.with_functions_worked(call.xreplace(known))
     if kind == "how many":
         from core.cognition.number_counts import count_real_inputs
 
         if (count := count_real_inputs(what, state)) is not None:
             return _written(sp.Integer(count), state)
-    told = state.told()
     if (told.relations or told.tests) and len(told.relations) <= 24:
         from core.reasoning.numbers_that_fit import _holds
 

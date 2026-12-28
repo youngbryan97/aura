@@ -113,6 +113,7 @@ class Written:
     units: list[str] = field(default_factory=list)
     listed: bool = False
     denominators: list[Any] = field(default_factory=list)
+    function_calls: list[Any] = field(default_factory=list)
 
     def require_nonzero(self, divisor: Any) -> None:
         if divisor == 0:
@@ -769,9 +770,11 @@ class _Reader:
             if back:
                 self.at += 5
             inside = self.arguments()
-            if back:
-                return sp.Function(f"{name}^-1")(*inside)
-            return self.defined[name](*inside) if name in self.defined else sp.Function(name)(*inside)
+            if not back and name in self.defined:
+                return self.defined[name](*inside)
+            called = sp.Function(f"{name}^-1" if back else name)(*inside)
+            self.out.function_calls.append(called)
+            return called
         # A capital beside a capital is a segment or a shape by its corners.
         if not low and re.fullmatch(r"[A-Z]", name) and re.fullmatch(r"[A-Z]", self.peek() or "-"):
             letters = name

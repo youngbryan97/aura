@@ -288,12 +288,15 @@ class _Reader(InAnotherOrder, _Sayings):
             yield from continued_questions(mine, state)
 
     def _keep_definedness(self, state: State, start: int, end: int) -> State:
-        lost = tuple(divisor for word in self.words[start:end]
-                     if word.tag == "MATH" and (part := tex_of(word.tex, self.functions))
-                     for divisor in part.cancelled_divisors())
-        if not lost:
+        functions = self.functions.union(state.functions)
+        parts = [part for word in self.words[start:end] if word.tag == "MATH"
+                 and word not in state.function_guard_words and (part := tex_of(word.tex, functions))]
+        lost = tuple(divisor for part in parts for divisor in part.cancelled_divisors())
+        calls = tuple(call for part in parts for call in part.function_calls)
+        if not lost and not calls:
             return state
-        return replace(state, required_nonzero=tuple(dict.fromkeys((*state.required_nonzero, *lost))))
+        return replace(state, required_nonzero=tuple(dict.fromkeys((*state.required_nonzero, *lost))),
+                       source_function_calls=tuple(dict.fromkeys((*state.source_function_calls, *calls))))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         word = self.word(at)
@@ -324,11 +327,13 @@ class _Reader(InAnotherOrder, _Sayings):
     def _let(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         import sympy as sp
 
+        from core.cognition.number_functions import function_declarations
         from core.cognition.number_membership import has_membership
         from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.parallel_quantities import declarations
 
         yield from collection_declarations(self, at, state)
+        yield from function_declarations(self, at, state)
         label = self.word(at).tex.strip()
         if self.word(at + 1).low == "be" and re.fullmatch(r"[A-Z]{1,8}", label):
             yield from ((now, end) for _, end, now in self.the_figure(at + 2, state, declared_as=label))

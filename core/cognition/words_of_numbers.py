@@ -135,6 +135,9 @@ class State:
     collections: Mapping[Any, NumberCollection] = field(default_factory=dict)
     #: Only a typed reader asks for the operands of dimension-preserving operations.
     dimension_pairs: tuple[tuple[Any, Any], ...] | None = None
+    function_guards: Mapping[str, tuple[Any, ...]] = field(default_factory=dict)
+    function_guard_words: frozenset[Word] = frozenset()
+    source_function_calls: tuple[Any, ...] = ()
 
     def equal_dimensions(self, left: Any, right: Any) -> State:
         """Retain a type obligation even if algebra later erases both operands."""
@@ -191,7 +194,8 @@ class State:
                 # Substitution alone cannot discharge the constraints
                 # on a candidate (e.g. a root must be a positive integer).
                 tests.extend(member_of(letter, domain).tests)
-        return Told(relations, dict(self.things), tests, dict(self.functions), self.every_root)
+        return Told(relations, dict(self.things), tests, dict(self.functions), self.every_root,
+                    dict(self.function_guards))
 
     def holding(self, cond: Condition) -> State:
         return replace(self, relations=self.relations + tuple(one for one in cond.relations if one not in self.relations), tests=self.tests + cond.tests)

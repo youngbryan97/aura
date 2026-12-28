@@ -67,12 +67,14 @@ class Told:
     functions: dict[str, tuple[tuple[Any, ...], Any]] = field(default_factory=dict)
     #: The roots themselves are asked for, all of them, and not what a letter is.
     every_root: bool = False
+    #: Divisors in a function definition, verified after binding the arguments.
+    function_guards: dict[str, tuple[Any, ...]] = field(default_factory=dict)
 
     def with_functions_worked(self, expression: Any) -> Any:
         """``expression`` with every function the text defines put in by its definition."""
         import sympy as sp
 
-        if self.functions and not getattr(expression, "free_symbols", None):
+        if self.functions and not self.function_guards and not getattr(expression, "free_symbols", None):
             from core.reasoning.exact_ground_rules import UnfinishedRule, evaluate_closed_rule
 
             try:
@@ -94,17 +96,31 @@ class Told:
         import sympy as sp
 
         name = call.func.__name__
-        letters, body = self.functions[name.removesuffix("^-1")]
+        key = name.removesuffix("^-1")
+        letters, body = self.functions[key]
         if name.endswith("^-1"):
             letter, = letters
             free = sp.Dummy("t")
             found = sp.solve(sp.Eq(body.xreplace({letter: free}), call.args[0]), free)
             if len(found) != 1:
                 raise NoOneValueError("an inverse that is not one value")
+            self._check_function_domain(key, {letter: found[0]})
             return found[0]
         if len(letters) != len(call.args):
             raise NoOneValueError("a function of another number of things")
-        return body.subs(dict(zip(letters, call.args, strict=True)), simultaneous=True)
+        inputs = dict(zip(letters, call.args, strict=True))
+        self._check_function_domain(key, inputs)
+        return body.subs(inputs, simultaneous=True)
+
+    def _check_function_domain(self, name: str, inputs: dict[Any, Any]) -> None:
+        if name not in self.function_guards:
+            return
+        from core.reasoning.numbers_described import known_outright
+
+        known = known_outright(self)
+        for divisor in self.function_guards.get(name, ()):
+            if divisor.subs(inputs, simultaneous=True).xreplace(known).is_zero is not False:
+                raise NoOneValueError("a function argument may make its definition undefined")
 
 
 def _fits(value: Any, things: Things, known: dict[Any, Any]) -> bool:

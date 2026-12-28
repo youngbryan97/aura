@@ -63,7 +63,7 @@ class Figures:
                 return [named[tex]]
             if any(token in named for token in _split(tex)):
                 raise LeftError("a collection cannot fill a scalar operand")
-        found = tex_of(word.tex, self.functions)
+        found = tex_of(word.tex, self.functions.union(state.functions))
         if found is None:
             return named_corner(word.tex, state) if state.figures else []
         return [bound_segments(statement, state) for statement in found.statements] if state.figures else found.statements
