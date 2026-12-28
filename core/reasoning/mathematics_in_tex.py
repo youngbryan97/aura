@@ -122,15 +122,24 @@ class Written:
             self.denominators.append(divisor)
 
     def cancelled_divisors(self) -> tuple[Any, ...]:
-        """Return domain restrictions that simplification may have erased."""
+        """Return domain restrictions that simplification may have erased.
+
+        x⁴ is nothing where x is, and √(x − 1) where x − 1 is. So a divisor that still stands under a line in some other power has not
+        been erased: "x⁴ + 1/x⁴ = 23" says by itself that x is not nothing.
+        """
         if not self.denominators:
             return ()
         import sympy as sp
 
         visible = {term.base for statement in self.statements for term in sp.preorder_traversal(statement)
                    if isinstance(term, sp.Pow) and term.exp.is_negative}
-        return tuple(d for d in self.denominators if any(f not in visible for f in sp.Mul.make_args(d)
-                                                        if f.free_symbols))
+
+        def stands(factor: Any) -> bool:
+            while isinstance(factor, sp.Pow) and factor.exp.is_positive:
+                factor = factor.base
+            return factor in visible or -factor in visible
+
+        return tuple(d for d in self.denominators if any(not stands(f) for f in sp.Mul.make_args(d) if f.free_symbols))
 
 
 class _Reader:

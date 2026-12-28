@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 import itertools
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
 
 from core.cognition.naming_numbers import Descriptions
@@ -45,7 +46,8 @@ class Likenesses(Descriptions):
                      operands: bool = False, prefix: str = "") -> Iterator[Way]:
         """Coordinate like constituents. A paired marker needs its matching connective.
 
-        Neither branch may introduce declarations or change what a later phrase refers to.
+        Neither branch may introduce declarations or change what a later phrase refers to. "A perfect square" uses up a name for the
+        number it is the square of, which does neither.
         A bare numeric continuation belongs to the governing operation, e.g. "by 2 or 3".
         """
         marker = prefix or self.word(at).low
@@ -65,7 +67,7 @@ class Likenesses(Descriptions):
             ):
                 return
             for other, end, last in read(step, state):
-                if last != state or not (other.relations or other.tests):
+                if replace(last, fresh=state.fresh) != state or not (other.relations or other.tests):
                     continue
                 combined = first + other if join == "and" else first | other
                 if connected:
@@ -76,7 +78,7 @@ class Likenesses(Descriptions):
         for first, then, now in read(start, state):
             if not paired:
                 yield first, then, now
-            if now == state and (first.relations or first.tests):
+            if replace(now, fresh=state.fresh) == state and (first.relations or first.tests):
                 yield from rest(first, then)
 
     def _divisibility(self, one: Any, at: int, state: State, *, reverse: bool = False, prefix: str = "") -> Iterator[Way]:
@@ -176,7 +178,7 @@ class Likenesses(Descriptions):
             if self.word(step).low in ("not", "n't"):
                 read = self.complement if self.word(step + 1).low in _PAIRS else self._one_complement
                 for cond, then, now in read(one, step + 1, before, after_noun=after_noun):
-                    if now == before and (cond.relations or cond.tests):
+                    if replace(now, fresh=before.fresh) == before and (cond.relations or cond.tests):
                         yield not_so(cond), then, now
             else:
                 yield from self._one_complement(one, step, before, after_noun=after_noun)

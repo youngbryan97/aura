@@ -9,6 +9,7 @@ asked for. An equation is solved exactly, and each solution is put back into eve
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -357,6 +358,36 @@ def settled_in(expression: Any, told: Told, letters: Sequence[Any]) -> Any:
     return value
 
 
+#: What the letters nothing settles are tried as, no two of them alike, while one set of numbers that fits is looked for.
+_TRIED_AS = (2, 5, 11, 3, 23, 7)
+
+
+def _some_numbers_fit(told: Told) -> bool:
+    """Whether there are numbers at all that are as the text says. "Two positive integers with product 27": 3 and 9 are. Where the letters
+    are left open, as many as there are equations are worked out from the rest."""
+    import sympy as sp
+
+    from core.reasoning.number_witness import admits
+
+    letters = sorted(set().union(*(one.free_symbols for one in told.relations)) | set(told.things), key=str)
+    try:
+        return any(all(value.is_number for value in one.values()) for one in solutions(told, letters))
+    except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError):
+        pass
+    equations = [one for one in told.relations if isinstance(one, sp.Eq)]
+    if len(letters) > len(_TRIED_AS):
+        return False
+    for worked_out in itertools.islice(itertools.combinations(letters, len(equations)), 6):
+        given = dict(zip((one for one in letters if one not in worked_out), map(sp.Integer, _TRIED_AS), strict=False))
+        try:
+            for found in sp.solve([one.subs(given) for one in equations], worked_out, dict=True):
+                if admits(told, {**given, **found}):
+                    return True
+        except (NoOneValueError, NotImplementedError, TypeError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def _eliminated(expression: Any, told: Told) -> Any:
     """The value of an expression the equations settle though they do not settle its letters."""
     import sympy as sp
@@ -368,7 +399,7 @@ def _eliminated(expression: Any, told: Told) -> Any:
     if told.things:
         from core.reasoning.number_witness import affine_point
 
-        if affine_point(told) is None:
+        if affine_point(told) is None and not _some_numbers_fit(told):
             raise NoOneValueError("no admissible witness for elimination")
 
     whole = sp.Dummy("w")

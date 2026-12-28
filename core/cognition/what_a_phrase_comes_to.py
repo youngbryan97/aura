@@ -455,6 +455,9 @@ class _Reader(_Sayings):
         for one, then, now in self.noun_phrase(at, state):
             if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] in (("values",), ("digits",)):
                 yield ("how many", one), then, now
+                if isinstance(one, tuple) and one[0] == "values" and one[1].is_Symbol:
+                    for cond, end, last in self.predicate(one[1], then, now):
+                        yield ("how many", one), end, last.holding(cond)  # "how many values of n satisfy n² < 50"
                 continue
             things = one
             if getattr(one, "is_Symbol", False) and one in now.things:
@@ -525,7 +528,7 @@ class _Reader(_Sayings):
         step += 1
         step += int(self.said(step, ",", "separated"))
         if self.said(step, "separated", "by", "commas"):
-            if isinstance(state.asked[1], NumberSolutionSet) or state.asked[0] == "solve":
+            if isinstance(what := state.asked[1], NumberSolutionSet) or state.asked[0] == "solve" or isinstance(what, tuple) and what[:1] == ("values",):
                 every = state.every_root or noun.tag == "NNS" and kind_named(noun.lemma) == "solution"
                 yield replace(state, form=state.form or ("plain", None), every_root=every), step + 3
             return

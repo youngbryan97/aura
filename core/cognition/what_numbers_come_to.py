@@ -493,7 +493,11 @@ def every_one(what: Any, state: State) -> list[Any]:
         what = ("values", what.letter, 0)
     letter = what[1]
     if not letter.is_Symbol:
-        return sorted({sp.simplify(letter.subs(one)) for one in solutions(told, sorted(letter.free_symbols, key=str))}, key=sp.default_sort_key)
+        try:
+            came = solutions(told, sorted(letter.free_symbols, key=str))
+        except NoOneValueError:
+            return [settled(letter, told)]  # what is stated can settle a − c with neither a nor c settled
+        return sorted({sp.simplify(letter.subs(one)) for one in came}, key=sp.default_sort_key)
     things = told.things.get(letter)
     if things is not None and things.whole and things.listed is None and not told.tests:
         bounded = things

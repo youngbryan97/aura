@@ -248,7 +248,8 @@ class Descriptions(SaidOfNumbers):
                 if (said == head or head == "one" or kind == "number" and kind_named(said) == "integer") and (many is None or many == len(values)):
                     if len(run) == 1:
                         yield (values[0] if len(values) == 1 else values), at, state
-                        if at == len(self.words):
+                        # Nothing more is said of which ones: "the product of the two integers is 27" is of the two spoken of.
+                        if at == len(self.words) or self.word(at).tag in ("VBZ", "VBP", "VBD", "MD"):
                             return
                     elif len(run) == 2 and len(values) > 1 and (end := end_of_two(run[0].low) if len(values) == 2 else which_end(run[0].low)):
                         import sympy as sp
@@ -475,8 +476,10 @@ class Descriptions(SaidOfNumbers):
             if one.is_Symbol or end:
                 # "all values of x that satisfy ...", "the least value of n for which ..."
                 yield from self._letter_said_of(one, plural or bool(end) and one.is_Symbol, end, then, now)
-            if not end and not plural:
+            if not end and (not plural or one.is_number):
                 yield one, then, now
+            elif not end and not one.is_Symbol:
+                yield ("values", one, 0), then, now  # "all possible values of x² + 1"
 
     def _letter_said_of(self, one: Any, several: bool, end: int, at: int, state: State) -> Iterator[Way]:
         for cond, then, now in itertools.chain([(None, at, state)], self.said_after(one, at, state)):
