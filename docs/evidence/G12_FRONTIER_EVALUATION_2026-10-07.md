@@ -809,3 +809,17 @@ asking when they were mended. They were chosen without looking at one.
 **Seen early.** The counts were to be read after the end. At 22:09 on 27 December, while the script that marks the answers was being tried, it printed the
 counts for the 105 new puzzles and for the BBEH Mini and MATH-500 questions asked again. They were counts by benchmark, with no question among them. The first
 two repairs were finished by then, and the last two are about lengths, which those puzzles do not set. The order and the rules stay as they are.
+
+**The version from here on: `d8d4ab20338dbfc00a1f39772568d2df122e2028`,** named at 23:35 on 27 December, with 361 questions asked. Her programs alone give the same answers
+to the 430 questions compared as at `5c5ed4d32b`, so none is asked again for that. The one that broke, of SimpleQA, is asked again. What is mended:
+
+* **A year right after a unit was read as a power of it.** "412 km 2023" became kilometers to the power 2,023, a number too large to hold, and the
+  whole reply failed with it. A scale that no number can hold is refused now. When one of the parts that look at a question first breaks, the
+  question goes to the others.
+* **The last clean-up of a reply took out words that belonged to it.** It is there to take out labels and prompt text that her model repeats. It also
+  took out lines that only looked like them. On 540 replies to IFEval, which is open for practice, it changed 82 and made 39 right ones
+  wrong. Now it changes 4 and makes none wrong.
+* **The newest reading of number questions is in.** It reads spoken arithmetic, named figures, and questions about the order of a draw. These
+  come from the other agent's commits since `5c5ed4d32b`.
+
+The clean-up was mended on practice replies alone. No question of IFBench has been asked in this asking so far, and none was looked at.
