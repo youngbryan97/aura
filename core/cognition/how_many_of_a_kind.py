@@ -65,6 +65,10 @@ class Asked:
             return f"{said}. The difference is {abs(counts[0] - counts[1])}."
         return f"{said}." if len(each) == 1 else f"{said}. That is {sum(counts)} together."
 
+    def in_short(self, came: Counted) -> str:
+        """The one number asked for, or "" where something is still to be placed."""
+        return "" if came.left else str(abs(came.counts[0] - came.counts[1]) if self.how == "apart" else sum(came.counts))
+
 
 def _told_back(who: str) -> str:
     """Whoever it is, as said to the one who asked: "I" is "You have", "my aunt" is "Your aunt has"."""

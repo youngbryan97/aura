@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-__all__ = ["Offered", "Option", "names_an_option", "options_offered"]
+__all__ = ["Offered", "Option", "names_an_option", "option_written_out", "options_offered"]
 
 _ON_ITS_OWN_LINE = re.compile(r"^[ \t]*[-*\u2022][ \t]+(\S.*?)[ \t]*$")
 _ONE = re.compile(r"^[ \t]*(?:\(([A-Za-z]|\d{1,2})\)|([A-Za-z]|\d{1,2})[.):])[ \t]+(\S.*?)[ \t]*$")
@@ -59,6 +59,18 @@ def options_offered(text: str) -> Offered | None:
         return None
     run, = lists
     return Offered(tuple(option for option, _, _ in run), (run[0][1], run[-1][2]))
+
+
+def option_written_out(text: str, given: str) -> Option | None:
+    """The option ``given`` is, label and words, as a line of ``text`` has it: "(E) only 1". It is found beside other lists as well, where
+    a text numbers what its options speak of."""
+    wanted = _ONE.match(given.strip())
+    if wanted is None:
+        return None
+    for hit in filter(None, map(_ONE.match, text.splitlines())):
+        if (hit[1] or hit[2]) == (wanted[1] or wanted[2]) and _plain(hit[3]) == _plain(wanted[3]):
+            return Option(hit[1] or hit[2], hit[3])
+    return None
 
 
 def names_an_option(text: str, given: str) -> bool:

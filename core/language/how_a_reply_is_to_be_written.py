@@ -21,7 +21,7 @@ from core.language.what_a_word_names import (
     noun_senses_of_kind,
 )
 
-__all__ = ["is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it", "without_its_length"]
+__all__ = ["PARTS_OF_WRITING", "is_writing_for_the_reply", "is_writing_no_tool_was_told_of", "only_says_how_to_write_it", "without_its_length"]
 
 _OBJECT = frozenset({"dobj", "obj"})
 _OF_WHAT = ("about", "of", "on", "for", "regarding", "concerning")
@@ -184,11 +184,11 @@ def _is_in_her_reply(place: Any) -> bool:
     """"Your response", "the end of your answer", "the end": where in her own reply, and no other thing."""
     whole = [word for word in place.subtree if word.dep_ == "pobj" and word != place]
     return bool(whole) and all(map(_is_in_her_reply, whole)) or _can_be_writing(place) and any(
-        child.dep_ == "poss" and child.morph.get("Person") == ["2"] for child in place.children) or not whole and place.lemma_ in _PARTS
+        child.dep_ == "poss" and child.morph.get("Person") == ["2"] for child in place.children) or not whole and place.lemma_ in PARTS_OF_WRITING
 
 
 #: The parts any writing has. With nothing said of whose they are, they are the reply's.
-_PARTS = frozenset({"end", "beginning", "start", "top", "bottom"})
+PARTS_OF_WRITING = frozenset({"end", "beginning", "start", "top", "bottom"})
 
 
 def without_its_length(clause: str) -> str:

@@ -26,22 +26,23 @@ _SOURCE_READING_KIND = "source_reading_for_question"
 _PUBLIC_SEARCH_KIND = "public_search_disposition"
 _NATIVE_VISUAL_FORMATS = ("aura-plot", "aura-policy")
 #: The parts of a finding that are words for the reply. The rest are hashes, places and marks.
-_SAID = ("observation", "scope", "refuted_remainder_guarantee")
+_SAID = ("observation", "scope", "refuted_remainder_guarantee", "short_answer")
 
 
 def record_supporting_reply_evidence(
     request: str, *, producer: str, source: str, observed: str, scope: str,
     evidence_roots: tuple[str, ...] = (), consumes_input: bool = False, completes_clause: bool = False,
     premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
-    refuted_remainder: tuple[str, str, str] | None = None,
+    refuted_remainder: tuple[str, str, str] | None = None, short: str = "", one_of: int = 0,
 ) -> bool:
-    """Bind a native observation and its scope to the request's exact turn."""
+    """Bind a native observation and its scope to the request's exact turn. ``short`` is the answer alone, where ``observed`` is a sentence.
+    ``one_of`` is how many findings, this one with them, answer all that the request asks; 0 where they leave something open."""
     if not scope:
         return False
     return _record_scoped_support(
         _RECEIPT_KIND, request, producer, source, observed, scope, evidence_roots, consumes_input,
         completes_clause=completes_clause, premises=premises, source_span=source_span,
-        refuted_remainder=refuted_remainder,
+        refuted_remainder=refuted_remainder, short=short, one_of=one_of,
     )
 
 
@@ -64,7 +65,7 @@ def _record_scoped_support(
     kind: str, request: str, producer: str, source: str, observed: str, scope: str, evidence_roots: tuple[str, ...],
     consumes_input: bool, *, gap: str | None = None, completes_clause: bool = False,
     premises: tuple[str, ...] = (), source_span: tuple[int, int] | None = None,
-    refuted_remainder: tuple[str, str, str] | None = None,
+    refuted_remainder: tuple[str, str, str] | None = None, short: str = "", one_of: int = 0,
 ) -> bool:
     turn, custody = current_turn(), current_turn_evidence_custody()
     if (turn is None or custody is None or turn.turn_id != custody.turn_id
@@ -90,6 +91,10 @@ def _record_scoped_support(
             payload["premises_sha256"] = tuple(sha256(premise.encode()).hexdigest() for premise in premises)
         if refuted_remainder is not None:
             payload["refuted_remainder_guarantee"] = refuted_remainder
+        if short:
+            payload["short_answer"] = short
+        if one_of:
+            payload["answers_all_with"] = one_of
     if gap and evidence_roots:
         payload["gap"] = gap
     digest = canonical_request_hash(payload)
@@ -269,9 +274,28 @@ def _literal_reply_parts(request: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def _that_answer_all(findings: tuple[dict, ...], digest: str) -> list[tuple[str, str, str]]:
+    """The findings that were worked out together and answer all this request asks, in its order. None of them where one is missing, or
+    where another part of her answers one of the same questions differently."""
+    mine = [item for item in findings if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True]
+    together = sorted((item for item in mine if item.get("answers_all_with") and item.get("source_span")), key=lambda item: item["source_span"])
+    if not together or any(item["answers_all_with"] != len(together) for item in together):
+        return []
+    said = {item["source_sha256"]: item["observation"] for item in together}
+    if any(item["observation"] != said.get(item["source_sha256"], item["observation"]) for item in mine):
+        return []
+    return [(item["observation"], item["scope"], item.get("short_answer", "")) for item in together]
+
+
 def complete_supported_reply(request: str) -> str:
-    """Render a whole response only when checked findings answer every written clause."""
-    from core.language.the_place_for_the_answer import in_its_place
+    """Render a whole response only when checked findings answer every written clause.
+
+    A sentence that says only how the answer is to be given asks for nothing more. The answer is given that way, or not from here."""
+    from core.language.how_an_answer_is_to_be_given import (
+        fits_what_is_wanted,
+        how_it_is_to_be_given,
+    )
+    from core.language.an_answer_in_its_place import answer_alone, in_its_place
     from core.runtime.structured_input import literal_question_segments, literal_sentence_segments
 
     findings = checked_specialist_observations()
@@ -281,18 +305,21 @@ def complete_supported_reply(request: str) -> str:
     if any(item["request_sha256"] == digest for item in _supporting_observations(_DISPOSITION_KIND)):
         return ""
 
-    answered: dict[str, set[tuple[str, str]]] = {}
+    answered: dict[str, set[tuple[str, str, str]]] = {}
     premises_by_answer: dict[str, set[str]] = {}
     for item in findings:
         if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True:
             source = item["source_sha256"]
-            answered.setdefault(source, set()).add((item["observation"], item["scope"]))
+            answered.setdefault(source, set()).add((item["observation"], item["scope"], item.get("short_answer", "")))
             premises_by_answer.setdefault(source, set()).update(item.get("premises_sha256", ()))
     if not answered:
         return ""
+    ways = how_it_is_to_be_given(request)
+    says_how = {sha256(request[slice(*way.span)].rstrip(" .!?").encode()).hexdigest() for way in ways}
     prose = ((request.strip(),), literal_question_segments(request), literal_sentence_segments(request))
     partitions = (_literal_reply_parts(request), *(tuple(part.rstrip(" .!?") for part in parts) for parts in prose))
-    for segments in partitions:
+    ordered = _that_answer_all(findings, digest)
+    for segments in partitions if not ordered else ():
         if not segments:
             continue
         identities = [sha256(segment.encode()).hexdigest() for segment in segments]
@@ -300,21 +327,23 @@ def complete_supported_reply(request: str) -> str:
         if not matched or any(len(answered[identity]) != 1 for identity in matched):
             continue
         premises = set().union(*(premises_by_answer[identity] for identity in matched))
-        if set(identities) <= matched | premises:
+        if set(identities) <= matched | premises | says_how:
             ordered = list(dict.fromkeys(next(iter(answered[identity])) for identity in identities if identity in matched))
             break
-    else:
+    if not ordered:
         return ""
     # An answer that cannot go where the request wants it is no whole reply. Her own words can still take the finding there.
-    placed = in_its_place(request, ordered[0][0] if len(ordered) == 1 else "")
-    if placed is None:
+    alone = ", ".join(short or answer for answer, _, short in ordered) if len(ordered) == 1 or all(short for _, _, short in ordered) else ""
+    placed = in_its_place(request, alone, short=alone if all(short for _, _, short in ordered) else "")
+    if placed is None or ways and not fits_what_is_wanted(request, answer_alone(request, alone) or alone):
         return ""
     ends = [placed] if placed else []
-    scopes = {scope for _, scope in ordered}
+    begins = [alone] if not placed and any(way.kinds or way.one_of for way in ways) and any(short for _, _, short in ordered) else []
+    scopes = {scope for _, scope, _ in ordered}
     if len(scopes) == 1:
         scope, = scopes
-        return "\n\n".join([*(answer for answer, _ in ordered), scope, *ends])
-    return "\n\n".join([*(f"{answer}\n\n{scope}" for answer, scope in ordered), *ends])
+        return "\n\n".join([*begins, *(answer for answer, _, _ in ordered), scope, *ends])
+    return "\n\n".join([*begins, *(f"{answer}\n\n{scope}" for answer, scope, _ in ordered), *ends])
 
 
 def restore_checked_reply_visuals(request: str, reply: str) -> str:

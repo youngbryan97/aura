@@ -152,7 +152,7 @@ def asked_which_shapes(text: str) -> ShapesThere | None:
     if chosen is None:
         return None
     start = len(text) - len(text.lstrip())
-    return ShapesThere((((start, len(text.rstrip())), chosen),), f"There are {len(every)} of the {len(listed)} kinds in the drawing.")
+    return ShapesThere((((start, len(text.rstrip())), chosen),), f"There {'is' if len(every) == 1 else 'are'} {len(every)} of the {len(listed)} kinds in the drawing.")
 
 
 def _said(found: frozenset[str], listed: list[tuple[str, str]]) -> str:

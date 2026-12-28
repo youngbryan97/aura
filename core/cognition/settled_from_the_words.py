@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import re
 import time
 from collections.abc import Callable, Collection, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -56,7 +57,8 @@ class SettledPart:
 
     Where ``lacks`` names words nothing of hers knew the meaning of, ``answer`` is as far as it came without them, and ``told`` gives
     the part again from what they mean. ``beside`` are some that stood with them. ``on_trust`` says an answer rests on a meaning that was told and not checked.
-    ``sets_out`` are sentences that were read and only lead up to what is asked: nothing rests on them, and nothing in them is asked."""
+    ``sets_out`` are sentences that were read and only lead up to what is asked: nothing rests on them, and nothing in them is asked.
+    ``short`` is the answer in as few words as the question takes, where ``answer`` is a sentence: "no", "6"."""
 
     producer: str
     asked: str
@@ -70,6 +72,7 @@ class SettledPart:
     told: Callable[[Mapping[str, str]], SettledPart] | None = None
     on_trust: bool = False
     sets_out: tuple[str, ...] = ()
+    short: str = ""
 
 
 class ReadsWords(Protocol):
@@ -134,7 +137,8 @@ class _PutTogether:
             scope = ("Everything that was said was put together, and nothing else is possible." if NOT_SETTLED not in came_to else
                      "Everything that was said was put together. Where it is not settled, both ways fit all of it.")
             start = question.span[0]
-            found.append(SettledPart(self.producer, asked["words"], (start, start + len(asked["words"])), premises, answer, scope))
+            short = ", ".join("unknown" if one == NOT_SETTLED else one for one in came_to)
+            found.append(SettledPart(self.producer, asked["words"], (start, start + len(asked["words"])), premises, answer, scope, short=short))
         return tuple(found)
 
 
@@ -464,9 +468,21 @@ def _settled(reader: Reader, request: str, spans: list[tuple[int, int]], at: int
 
 def settled_parts(request: str, readers: Collection[ReadsWords] | None = None, *, unfinished: bool = False) -> tuple[SettledPart, ...]:
     """The questions of ``request`` that ways of hers settle, in the order they are asked; with ``unfinished``, those too that lack only
-    what a word means. Not on her event loop."""
+    what a word means. Not on her event loop.
+
+    A request nothing of hers reads is read again without the sentences that say only how its answer is to be given. It is read as it
+    stands first, for a way that knows such a sentence may need it."""
+    from core.language.how_an_answer_is_to_be_given import without_how_it_is_given
+
     if not request.strip():
         return ()
+    found = _settled_as_it_stands(request, readers, unfinished=unfinished)
+    if not found and (plain := without_how_it_is_given(request)) != request and plain.strip():
+        found = _settled_as_it_stands(plain, readers, unfinished=unfinished)
+    return found
+
+
+def _settled_as_it_stands(request: str, readers: Collection[ReadsWords] | None, *, unfinished: bool) -> tuple[SettledPart, ...]:
     if readers is None:
         from core.cognition.her_ways_of_thinking import ways_that_read_words
 
@@ -486,17 +502,25 @@ def settled_parts(request: str, readers: Collection[ReadsWords] | None = None, *
     return tuple(kept)
 
 
+_A_LABEL = re.compile(r"\W*[^\W\d_]+\s*:\W*")
+
+
 class _Placed(Protocol):
     @property
     def span(self) -> tuple[int, int]: ...
 
 
-def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
+def asks_nothing_else(request: str, parts: Collection[_Placed], *, but_how_it_is_given: bool = False) -> bool:
     """Whether ``parts`` answer everything ``request`` asks. A question joined to one of them is another, and "let f(x) = 2x" is
-    none where a part was worked out from it. Where nothing was worked out, nothing it asks is answered."""
+    none where a part was worked out from it. Where nothing was worked out, nothing it asks is answered. ``but_how_it_is_given``
+    passes over what says only how the answer is to be given, for a caller that gives it so."""
+    from core.language.how_an_answer_is_to_be_given import how_it_is_to_be_given
+
     if not parts:
         return False
     read = [part.span for part in parts]
+    if but_how_it_is_given:
+        read += [way.span for way in how_it_is_to_be_given(request)]
     for given in {given for part in parts for given in (*getattr(part, "premises", ()), *getattr(part, "sets_out", ()))}:
         at = request.find(given)
         while given and at >= 0:
@@ -505,9 +529,23 @@ def asks_nothing_else(request: str, parts: Collection[_Placed]) -> bool:
     for start, end in _sentences(request):
         # A line of a quotation and the question after it can come as one sentence, and are read by two.
         left = "".join(one for at, one in enumerate(request[start:end], start) if not any(first <= at < last for first, last in read))
-        if any(map(str.isalnum, left)) and _asks(request[start:end]) is not False:
+        if any(map(str.isalnum, left)) and not _announces(left) and _asks(request[start:end]) is not False:
             return False
     return True
+
+
+def _announces(left: str) -> bool:
+    """Whether what is left of a sentence only leads into what was read: "Question:", or "Consider the following rules:"."""
+    from core.language.english_grammar import parse
+    from core.language.what_a_word_names import an_act_of
+
+    if _A_LABEL.fullmatch(left) is not None:
+        return True
+    said = left.strip(" \t\n.")
+    if not said.endswith(":") or "\n" in said or (document := parse(said)) is None:
+        return False
+    acts = [word for word in document if word.pos_ == "VERB" and word.dep_ not in ("amod", "acl", "relcl", "pobj")]
+    return bool(acts) and all(an_act_of(act.lemma_.lower(), most=0, consider=0, think=0, suppose=0, assume=0, imagine=0) for act in acts)
 
 
 def seating_worked_out(request: str) -> str:
@@ -597,7 +635,7 @@ class _ByDefinition:
         premises = tuple(one.rstrip(" .!?") for one in said.premises)
         return tuple(
             SettledPart(self.producer, request[start:stop].rstrip(" .!?"), (start, start + len(request[start:stop].rstrip(" .!?"))),
-                        premises, f"{written} = {value}.", "It is worked out exactly from the definitions given.")
+                        premises, f"{written} = {value}.", "It is worked out exactly from the definitions given.", short=str(value))
             for ((start, stop), written), value in zip(said.asked, values, strict=True)
         )
 
@@ -652,6 +690,7 @@ class _Counted:
             "The count is exact. What it takes a word to mean was told to it and not checked." if not lacks else
             "What has been counted is exact, and what is still to be placed is not in it.",
             lacks=lacks, beside=tuple(dict.fromkeys(one for one in others if one not in lacks))[:12] if lacks else (), told=functools.partial(self._part, request, told, at) if lacks else None, on_trust=bool(came.trusted),
+            short=asked.in_short(came),
         )
 
 

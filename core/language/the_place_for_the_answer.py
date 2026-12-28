@@ -5,6 +5,8 @@ read where the request wanted them. On 23 December 2026, of 7,500 practice quest
 were answered that way, and 5 of the answers were in the box.
 
 A command with nothing between its braces is a place left open. Where the whole request comes to one value, the place is for that value.
+
+A place may also be given by the words that go before the answer: "use the prefix \"The answer is:\"".
 """
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ import re
 
 from core.language.typography import quotation_spans
 
-__all__ = ["answer_in_its_place", "in_its_place", "place_for_the_answer", "what_stands_in_its_place"]
+__all__ = ["answer_in_its_place", "place_for_the_answer", "the_value", "what_stands_in_its_place", "words_before_the_answer"]
 
 _LEFT_OPEN = re.compile(r"\\[A-Za-z]+\s*\{\s*\}")
 _AN_EQUATION = re.compile(r"(?<![<>!=])=(?!=)")
@@ -24,14 +26,14 @@ def place_for_the_answer(request: str) -> str:
     return places.pop() if len(places) == 1 else ""
 
 
-def in_its_place(request: str, found: str) -> str | None:
-    """The value ``found`` tells of, in the place ``request`` leaves for it. "" where nothing has to be added: no place is left, or
-    ``found`` has it filled. None where it leaves one and ``found`` holds no single value to put there."""
-    place = place_for_the_answer(request)
-    if not place or place[:-1] in found.replace(place, ""):
-        return ""
-    value = _the_value(found)
-    return None if value is None else f"{place[:-1]}{value}}}"
+def words_before_the_answer(request: str) -> str:
+    """The words ``request`` quotes for her to put before the answer: "The answer is:". "" where it quotes none that end on a colon, or
+    several and shows none of them, or more than one, with an answer behind it ("The answer is: 42")."""
+    quoted = [request[start:end].strip("\"'“”‘’«» ") for start, end in quotation_spans(request)]
+    leads = {one for one in quoted if one.endswith(":") and "\n" not in one}
+    if len(leads) > 1:
+        leads = {one for one in leads if any(other.startswith(one) and other != one for other in quoted)}
+    return leads.pop() if len(leads) == 1 else ""
 
 
 #: A last line that gives its answer after the words for it: "The answer is (F).", "ANSWER: 3 - shed".
@@ -75,7 +77,7 @@ def what_stands_in_its_place(request: str, reply: str) -> str:
     return last["given"].strip().strip("*_`").rstrip(".").strip()
 
 
-def _the_value(found: str) -> str | None:
+def the_value(found: str) -> str | None:
     """"120" is a value, and so is what "f(11) = 149." says f(11) is. A sentence is none, nor is a list of several."""
     said = found.strip().removesuffix(".").strip()
     if len(sides := _AN_EQUATION.split(said)) == 2:

@@ -13,7 +13,8 @@ from core.conversation.supporting_evidence import (
     record_supporting_reply_evidence,
 )
 from core.conversation.turn_evidence_custody import bind_turn_evidence_custody
-from core.language.the_place_for_the_answer import in_its_place, place_for_the_answer
+from core.language.an_answer_in_its_place import in_its_place
+from core.language.the_place_for_the_answer import place_for_the_answer, words_before_the_answer
 from core.runtime.turn_outcome import TurnOutcome, bind_turn
 from interface.routes import chat_floor_analysis
 
@@ -98,3 +99,23 @@ async def test_the_reply_that_is_sent_has_the_answer_in_its_place(monkeypatch, a
     monkeypatch.setattr(chat_floor_analysis, "_deliver_source_computation", deliver)
     assert await chat_floor_analysis.run_explicit_native_problem(asked)
     assert sent[0].complete and said in sent[0].text and ("\\boxed" in sent[0].text) == ("\\boxed" in asked)
+
+
+LEAD = 'Which jar is full?\n(A) the red jar\n(B) the blue jar\n\nUse the prefix "The answer is:" and give only the letter. For example, "The answer is: (a)".'
+
+
+@pytest.mark.parametrize(("found", "placed"), [
+    ("(B) the blue jar.", "The answer is: (B)"), ("(B)", "The answer is: (B)"), ("42", "The answer is: 42"), ("150, 2", "The answer is: 150, 2"),
+    ("Omar.", "The answer is: Omar"), ("The blue jar is full.", None), ("(B) the red jar.", None), ("The answer is: (B)", ""), ("", None)])
+def test_an_answer_goes_behind_the_words_quoted_for_it(found, placed):
+    assert in_its_place(LEAD, found) == placed
+
+
+def test_the_words_for_it_are_the_ones_shown_with_an_answer():
+    assert words_before_the_answer(LEAD) == "The answer is:"
+    assert words_before_the_answer('Start your last line with "Total:".') == "Total:"
+    assert not words_before_the_answer('Is the caption "Before:" or "After:"?') and not words_before_the_answer('Who said "I am late"?')
+
+
+def test_a_settled_option_is_given_by_its_letter_where_that_is_asked_for():
+    assert _settled(LEAD, LEAD, "(B) the blue jar.") == "(B) the blue jar.\n\nWorked out exactly.\n\nThe answer is: (B)"

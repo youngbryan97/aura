@@ -12,7 +12,7 @@ from core.cognition.floor_execution import read_floor_input as read_floor_input
 from core.cognition.floor_execution import work_out_floor_problem as work_out_floor_problem
 from core.cognition.floor_source import FloorTurnInput
 from core.cognition.floor_source import floor_problem_from_message as floor_problem_from_message
-from core.language.the_place_for_the_answer import in_its_place
+from core.language.an_answer_in_its_place import in_its_place
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

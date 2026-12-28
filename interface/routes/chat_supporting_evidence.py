@@ -402,6 +402,7 @@ async def _keep_what_a_reader_of_the_field_works_out(request: str) -> None:
                 record_supporting_reply_evidence(
                     request, producer=result.backend, source=source, observed=f"{result.receipt['answer']}.",
                     scope=result.receipt["method"], evidence_roots=(result.receipt["receipt_sha256"],), completes_clause=True,
+                    short=str(result.receipt["answer"]),
                 )
                 concern = Concern(source, result.receipt["way"], task="conversation", private=True, has_s=6.0, no_more_than="pure_compute")
                 await record_closed_invocation(concern, result.receipt["way"], result.receipt, time.monotonic() - began, verified=True)
@@ -414,12 +415,14 @@ async def _keep_what_her_engines_settle(request: str) -> None:
     """Keep the answer to each question ways of hers settle from the request's own words, with what it rests on, and put each
     use of one in her record of what turning to it came to."""
     from core.cognition.invoking_herself import Concern, record_closed_invocation
-    from core.cognition.settled_from_the_words import settled_parts
+    from core.cognition.settled_from_the_words import asks_nothing_else, settled_parts
     from core.runtime.chat_delivery_journal import canonical_request_hash
 
     try:
         parts = await run_interactive_cpu(partial(settled_parts, unfinished=True), request, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
         parts = [await _with_its_words_known(part) if part.lacks else part for part in parts]
+        whole = bool(parts) and not any(part.lacks for part in parts) and await run_interactive_cpu(
+            partial(asks_nothing_else, but_how_it_is_given=True), request, parts, timeout_s=time_for_supporting_read(SETTLED_WITHIN_S))
     except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
         record_degradation(
             "chat.settled_from_the_words", exc, severity="info", enforce_failure_policy=False,
@@ -432,7 +435,7 @@ async def _keep_what_her_engines_settle(request: str) -> None:
         record_supporting_reply_evidence(
             request, producer=part.producer, source=part.asked, observed=part.answer, scope=part.scope,
             evidence_roots=(digest,), completes_clause=not part.lacks, source_span=part.span,
-            premises=(*part.premises, *(one.rstrip(" .!?") for one in part.sets_out)),
+            premises=(*part.premises, *(one.rstrip(" .!?") for one in part.sets_out)), short=part.short, one_of=len(parts) if whole else 0,
         )
         concern = Concern(part.asked, "a question put to her", task="conversation", private=True, has_s=SETTLED_WITHIN_S,
                           no_more_than="pure_compute")
