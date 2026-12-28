@@ -35,7 +35,8 @@ from core.cognition.words_of_numbers import (
     with_this,
 )
 from core.reasoning.numbers_described import digits_of, first_of
-from core.reasoning.numbers_that_fit import NoOneValueError, Things
+from core.reasoning.numbers_that_fit import NoOneValueError, Things, _fits
+from core.reasoning.radix_projection import Occurrences
 
 logger = logging.getLogger(__name__)
 
@@ -223,10 +224,16 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
                 if things.low is None and things.high is None:
                     # Divisors are the positive ones where nothing else is said.
                     yield replace(made.also(low=1), whole=True), then, now
-            elif kind == "digit" and len(values) == 1 and values[0].is_Integer:
-                yield replace(things, listed=tuple(sp.Integer(one) for one in digits_of(values[0]))), then, now
             elif kind == "digit" and len(values) == 1:
-                yield ("digits", values[0]), then, now
+                if things.in_a_row or things.many is not None:
+                    continue
+                allowed = frozenset(i for i in range(10) if _fits(sp.Integer(i), things, {}))
+                projection = Occurrences(allowed, things.distinct)
+                if values[0].is_Integer:
+                    symbols = projection.select(digits_of(values[0]))
+                    yield replace(things, listed=tuple(map(sp.Integer, symbols))), then, now
+                else:
+                    yield ("digits", values[0], projection), then, now
             elif kind == "power" and len(values) == 1 and values[0].is_Integer and values[0] > 1:
                 base = int(values[0])
                 yield with_this(things, holds_where(things.letter, lambda one, base=base: is_power_of(one, base))).also(low=1), then, now

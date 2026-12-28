@@ -32,8 +32,8 @@ from core.cognition.words_of_numbers import (
     remainder_holds,
     verb_is,
 )
-from core.reasoning.numbers_described import digits_of
 from core.reasoning.numbers_that_fit import Things
+from core.reasoning.radix_projection import RadixCount
 
 _PAIRS = {"both": "and", "either": "or", "neither": "nor"}
 
@@ -348,9 +348,19 @@ class Likenesses(Descriptions):
             head = self.words[high - 1]
             if head.tag not in ("NN", "NNS"):
                 continue
-            for things, _, now in self._headed(self.words[then:high], high, state, (one,), False, None):
+            for things, stop, now in self._headed(self.words[then:high], high, state, (one,), False, None):
+                if stop != high:
+                    continue
                 if isinstance(things, tuple) and things[:1] == ("digits",):
-                    count = holds_where(one, lambda each, many=many, sign=sign: compared(len(digits_of(each)), sign, many))
+                    if parity:
+                        test = RadixCount(one, things[2], parity=int(parity == "odd"))
+                    elif getattr(many, "is_Integer", False):
+                        low = int(many) + int(sign == ">") if sign in ("==", ">=", ">") else 0
+                        high_bound = int(many) - int(sign == "<") if sign in ("==", "<=", "<") else None
+                        test = RadixCount(one, things[2], low, high_bound)
+                    else:
+                        continue
+                    count = Condition(tests=((frozenset(one.free_symbols), test),))
                 elif isinstance(things, Things):
                     if parity:
                         count = counted(one, things, lambda size, parity=parity: size % 2 == (parity == "odd"))

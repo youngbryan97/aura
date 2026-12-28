@@ -229,7 +229,15 @@ class _Reader(_Sayings):
         cond = self._whole_cond(at, state)
         if cond is not None or has_membership(self.math(at, state)):
             for each, then, now in self.clauses(at, state):
-                yield now.holding(each), then
+                declared = now.holding(each)
+                if cond is not None and each.relations and not each.tests and all(
+                    isinstance(row, sp.Eq) and row.lhs.is_Symbol and row.lhs not in row.rhs.free_symbols
+                    for row in each.relations
+                ):
+                    names = tuple(row.lhs for row in each.relations)
+                    if len(set(names)) == len(names) and not (set(names) & set().union(*(row.rhs.free_symbols for row in each.relations))):
+                        declared = replace(declared, spoken=(*declared.spoken, ("number", names)))
+                yield declared, then
         for letters, then, now in self.listed(at, state):
             if not all(getattr(each, "is_Symbol", False) for each in letters) or self.word(then).low != "be":
                 continue
@@ -249,6 +257,7 @@ class _Reader(_Sayings):
                     conds = Condition((sp.Eq(letters[0], other, evaluate=False),))
                 else:
                     continue
+                after = replace(after, spoken=(*after.spoken, ("number", tuple(letters))))
                 yield after.holding(conds), end
                 for more, final, then_state in self.said_after(letters[0] if len(letters) == 1 else letters, end, after):
                     yield then_state.holding(conds + more), final
@@ -402,7 +411,7 @@ class _Reader(_Sayings):
 
     def _how_many(self, at: int, state: State) -> Iterator[Way]:
         for one, then, now in self.noun_phrase(at, state):
-            if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] == ("values",):
+            if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] in (("values",), ("digits",)):
                 yield ("how many", one), then, now
                 continue
             things = one
@@ -424,8 +433,8 @@ class _Reader(_Sayings):
                     # "How many divisors does 60 have?"
                     for whose, end, last in self.value(then + 1, now):
                         if is_value(whose) and self.word(end).lemma == "have":
-                            for again, _, final in self._headed(self.words[at:then], then, last, (whose,), False, None):
-                                if isinstance(again, Things):
+                            for again, stop, final in self._headed(self.words[at:then], then, last, (whose,), False, None):
+                                if stop == then and (isinstance(again, Things) or isinstance(again, tuple) and again[:1] == ("digits",)):
                                     yield ("how many", again), end + 1, final
 
     def _to_solve(self, at: int, state: State) -> Iterator[Way]:

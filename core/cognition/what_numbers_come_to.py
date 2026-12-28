@@ -221,6 +221,7 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
         integers_in_region,
         restrict_progression,
     )
+    from core.reasoning.radix_projection import RadixCount, projected_totals
     from core.reasoning.real_condition import real_region
 
     if name not in ("sum", "count", "mean", "median", "range"):
@@ -250,7 +251,11 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
         premises.append(sp.Le(letter, domain.high))
     constraints = (*domain.tests, *(test for _, test in scope.tests))
     progression = (0, domain.every)
+    counts = []
     for test in constraints:
+        if isinstance(test, RadixCount) and test.expression == letter:
+            counts.append(test)
+            continue
         if isinstance(test, StatedNumberRelation):
             premises.append(test.relation)
             continue
@@ -267,15 +272,23 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
     integers = IntegerRegion(()) if progression is None else integers_in_region(region, residue=progression[0], step=progression[1])
     if integers is None:
         return None
-    count = integers.count
+    if counts:
+        if name not in ("sum", "mean", "count"):
+            return None
+        filtered = projected_totals(integers, counts)
+        if filtered is None:
+            return None
+        count, total = filtered
+    else:
+        count, total = integers.count, integers.total
     if name == "count":
         return sp.Integer(count)
     if not count:
         raise NoOneValueError("no values in the region")
     if name == "sum":
-        return sp.Integer(integers.total)
+        return sp.Integer(total)
     if name == "mean":
-        return sp.Rational(integers.total, count)
+        return sp.Rational(total, count)
     if name == "median":
         return sp.Rational(integers.value_at((count - 1) // 2) + integers.value_at(count // 2), 2)
     return sp.Integer(integers.value_at(count - 1) - integers.value_at(0))
@@ -424,7 +437,10 @@ def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
         # "The sum of the possible values of x" is of all there are, be it one.
         return every_one(("values", inner, 0), state)
     if isinstance(inner, tuple) and inner[:1] == ("digits",):
-        return [sp.Integer(one) for one in digits_of(settled(inner[1], state.told()))]
+        value = settled(inner[1], state.told())
+        if not value.is_Integer:
+            raise NoOneValueError("digits require an integer")
+        return list(map(sp.Integer, inner[2].select(digits_of(value))))
     if is_value(inner):
         # "The sum of 2 + 5" is written out as a sum already.
         return [settled(inner, state.told())]
@@ -436,7 +452,7 @@ def every_one(what: Any, state: State) -> list[Any]:
     import sympy as sp
 
     told = state.told()
-    if isinstance(what, NumberSolutionSet):
+    if isinstance(what, NumberSolutionSet) or isinstance(what, tuple) and what[:1] == ("digits",):
         return values_of(what, state)
     if isinstance(what, Things):
         if what.listed is not None or what.whole and what.low is not None and what.high is not None:

@@ -15,6 +15,7 @@ from core.reasoning.integer_region import RemainderTest
 from core.reasoning.mathematics_in_tex import Written, read_tex
 from core.reasoning.numbers_described import OPERATIONS, all_of
 from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told
+from core.reasoning.radix_projection import RadixCount
 from core.reasoning.tex_and_its_words import Named, NotReadError, functions_named_in
 from core.utils.english_cardinals import read_spoken_integer
 
@@ -646,7 +647,7 @@ def not_so(cond: Condition) -> Condition:
 
 
 def moved_to(test: Test, old: Any, new: Any) -> Test:
-    if isinstance(test, (RemainderTest, NumberProperty)):
+    if isinstance(test, (RemainderTest, NumberProperty, RadixCount)):
         return replace(test, expression=test.expression.xreplace({old: new}))
     if isinstance(test, StatedNumberRelation):
         return replace(test, relation=test.relation.xreplace({old: new}))

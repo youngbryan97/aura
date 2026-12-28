@@ -38,6 +38,24 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 counting under restrictions
+
+The [real input counter](../core/reasoning/polynomial_fibers.py)
+composes polynomial definitions in local scopes. It intersects the
+equations by their common factors, removes repeated and excluded roots
+and counts the remaining real roots on the permitted intervals.
+[Tests](../tests/test_polynomial_fibers.py) exercise repeated composition,
+renaming, endpoint inclusion and rejection of unsupported restrictions.
+
+The [digit counter](../core/reasoning/radix_projection.py) tracks selected
+positions or distinct symbols as requested. It combines prefixes only
+when they agree on the remaining constraints. It preserves the number
+and sum of represented values, including over signed progressions.
+[Independent enumeration](../tests/test_radix_projection.py) checks
+five bases. The English digit descriptions use decimal notation.
+The two counting defects surfaced in open development data. These
+checks supply no new sealed score.
+
 ### December 27 checking the domain of a proof
 
 A proof that an expression has a fixed value over the equations can
