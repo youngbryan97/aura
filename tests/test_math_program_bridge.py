@@ -128,6 +128,24 @@ def test_integer_projection_across_complete_regions(asked, expected):
 
 
 @pytest.mark.parametrize("text, expected", [
+    ("How many positive integers less than 10000000 are divisible by both 6 and 15?", "333333"),
+    ("What is the sum of the positive multiples of 6 below 10000000 that are also multiples of 15?", "1666668333330"),
+    ("Find the sum of the positive integers less than 10000000 that leave a remainder of 4 when divided by 6.", "8333328333334"),
+    ("Let $n$ be an integer greater than 0 and less than 10000000. $n$ leaves a remainder of 4 when divided by 6. "
+     "How many possible values of $n$?", "1666666"),
+    ("How many positive integers less than 10000000 are divisible by 6 and leave a remainder of 4 when divided by 9?", "0"),
+    ("How many positive odd integers less than 10000000 are divisible by 5?", "1000000"),
+    ("How many positive even integers less than 10000000 are divisible by 5?", "999999"),
+    ("How many positive prime integers less than 10000000 are divisible by 5?", None),
+    ("What is the sum of the multiples of 30 below 10000000?", None),
+])
+def test_long_ranges_obey_each_predicate(text, expected):
+    readings = asked_in_numbers(words_of(text), text)
+    answer = readings and come_to(readings)
+    assert (answer and answer[0]) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
     (r"The matrices $\begin{pmatrix} a & 0 \\ 0 & 5 \end{pmatrix}$ and "
      r"$\begin{pmatrix} 1/3 & 0 \\ 0 & b \end{pmatrix}$ are inverses of each other. "
      r"Find the ordered pair $(a,b)$.", r"(3, \frac{1}{5})"),

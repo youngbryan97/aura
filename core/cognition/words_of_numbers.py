@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from core.reasoning.integer_region import RemainderTest
 from core.reasoning.mathematics_in_tex import Written, read_tex
 from core.reasoning.numbers_described import OPERATIONS, all_of
 from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told
@@ -323,6 +324,9 @@ def divides(by: Any, number: Any) -> Condition:
 
     if by.free_symbols and number.free_symbols and not by.is_Symbol and (left := polynomials_divided(by, number)) is not None:
         return Condition(tuple(left))
+    if by.is_Integer and by != 0:
+        test = RemainderTest(number, 0, int(abs(by)))
+        return Condition(tests=((frozenset(number.free_symbols), test),), whole=number.is_Symbol)
     def tried(known: dict[Any, Any]) -> bool:
         one, other = by.subs(known), number.subs(known)
         if one.free_symbols or other.free_symbols:
@@ -334,6 +338,14 @@ def divides(by: Any, number: Any) -> Condition:
 
         reach = sp.Ge(by, -abs(number)), sp.Le(by, abs(number))  # nothing larger goes into it
     return Condition(reach, ((frozenset(by.free_symbols | number.free_symbols), tried),), whole=bool(reach or number.is_Symbol and not by.free_symbols))
+
+
+def remainder_holds(expression: Any, divisor: Any, remainder: Any) -> Condition:
+    """Keep an exact remainder test as data when divisor and remainder are fixed."""
+    if divisor.is_Integer and remainder.is_Integer and 0 <= remainder < divisor:
+        test = RemainderTest(expression, int(remainder), int(divisor))
+        return Condition(tests=((frozenset(expression.free_symbols), test),), whole=expression.is_Symbol)
+    return holds_where(expression, lambda value: value.is_integer and OPERATIONS["remainder"](value, divisor) == remainder)
 
 
 def is_prime(value: Any) -> bool:
@@ -379,20 +391,24 @@ def with_this(things: Things, cond: Condition) -> Things:
                 high = region.sup if region.sup.is_finite else high
             except (NotImplementedError, AttributeError, TypeError, ValueError):
                 pass
-        tests.append(lambda known, relation=relation: _settled_so(relation.subs(known)))
+        tests.append(StatedNumberRelation(relation))
     kept = things.also(*tests, low=low, high=high, said=things.said + cond.relations)
     if cond.low is not None:
         kept = kept.also(low=cond.low)
     return replace(kept, whole=True) if cond.whole else kept
 
 
-def _settled_so(relation: Any) -> bool:
-    from core.reasoning.numbers_that_fit import _so
+@dataclass(frozen=True, slots=True)
+class StatedNumberRelation:
+    relation: Any
 
-    came = _so(relation)
-    if came is None:
-        raise NoOneValueError("a letter that is left open")
-    return came
+    def __call__(self, known: dict[Any, Any]) -> bool:
+        from core.reasoning.numbers_that_fit import _so
+
+        came = _so(self.relation.subs(known))
+        if came is None:
+            raise NoOneValueError("a letter that is left open")
+        return came
 
 
 def member_of(value: Any, things: Things) -> Condition:
@@ -400,6 +416,17 @@ def member_of(value: Any, things: Things) -> Condition:
     if things.listed is not None:
         return holds_where(value, lambda one: one in things.listed)
     letters = frozenset(value.free_symbols)
+    if (value.is_Symbol and things.whole and things.goes_into is None and things.many is None
+            and not things.in_a_row and all(isinstance(test, (RemainderTest, StatedNumberRelation)) for test in things.tests)):
+        import sympy as sp
+
+        bounds = tuple(check(value, limit) for check, limit in ((sp.Ge, things.low), (sp.Le, things.high)) if limit is not None)
+        tests: list[tuple[frozenset[Any], Test]] = [(letters, RemainderTest(value, 0, things.every))]
+        for test in things.tests:
+            transferred = moved_to(test, things.letter, value)
+            evidence = transferred.relation if isinstance(transferred, StatedNumberRelation) else transferred.expression
+            tests.append((frozenset(evidence.free_symbols), transferred))
+        return Condition(bounds, tuple(tests), whole=True, low=things.low)
 
     def tried(known: dict[Any, Any]) -> bool:
         one = value.subs(known)
@@ -518,6 +545,10 @@ def not_so(cond: Condition) -> Condition:
 
 
 def moved_to(test: Test, old: Any, new: Any) -> Test:
+    if isinstance(test, RemainderTest):
+        return replace(test, expression=test.expression.xreplace({old: new}))
+    if isinstance(test, StatedNumberRelation):
+        return replace(test, relation=test.relation.xreplace({old: new}))
     return lambda known: test({**known, old: known[new]})
 
 

@@ -29,9 +29,10 @@ from core.cognition.words_of_numbers import (
     moved_to,
     names_what_is_written,
     operation_named,
+    remainder_holds,
     verb_is,
 )
-from core.reasoning.numbers_described import OPERATIONS, digits_of
+from core.reasoning.numbers_described import digits_of
 from core.reasoning.numbers_that_fit import Things
 
 
@@ -78,7 +79,7 @@ class Likenesses(Descriptions):
             if is_value(left) and self.said(then, "when") and verb_is(self.word(then + 1).lemma, "divide") and self.said(then + 2, "by"):
                 for by, end, last in self.listed(then + 3, now):
                     if all(map(is_value, by)):
-                        conds = [holds_where(one, lambda number, each=each, left=left: number.is_integer and OPERATIONS["remainder"](number, each) == left) for each in by]
+                        conds = [remainder_holds(one, each, left) for each in by]
                         yield functools.reduce(lambda a, b: a + b, conds), end, last
 
     def satisfied(self, at: int, state: State) -> Iterator[Way]:
@@ -213,6 +214,8 @@ class Likenesses(Descriptions):
             return Condition((sign(one, 0, evaluate=False),))
         if word == "natural":
             return holds_where(one, lambda each: bool(each.is_Integer and each > 0))
+        if word in ("even", "odd"):
+            return remainder_holds(one, sp.Integer(2), sp.Integer(word == "odd"))
         return holds_where(one, TESTS[word])
 
     def _having(self, one: Any, at: int, state: State) -> Iterator[Way]:

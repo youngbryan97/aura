@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from math import ceil, floor, gcd, lcm
+from math import ceil, floor, lcm
 
+from core.reasoning.integer_region import restrict_progression
 from core.reasoning.linear_arithmetic import FarkasCertificate, LinConstraint, check_farkas
 
 
@@ -64,20 +65,12 @@ def _whole_parameter(rows: Sequence[list[Fraction]], column: int, size: int) -> 
         elif constant < 0:
             return None
 
-        # Substitute t = residue + period*k into x = constant - coefficient*t.
-        # Integrality of x gives one exact congruence in k.
+        # Integrality of x = constant - coefficient*t restricts t's residue.
         scale = lcm(constant.denominator, coefficient.denominator)
-        step = int(coefficient * scale)
-        offset = int(constant * scale) - step * residue
-        stride = step * period
-        common = gcd(stride, scale)
-        if offset % common:
+        progression = restrict_progression(residue, period, int(coefficient * scale), int(constant * scale), scale)
+        if progression is None:
             return None
-        modulus = scale // common
-        if modulus > 1:
-            first = (offset // common * pow(stride // common, -1, modulus)) % modulus
-            residue += period * first
-            period *= modulus
+        residue, period = progression
 
     first = lower + (residue - lower) % period
     return first if upper is None or first <= upper else None

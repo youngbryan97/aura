@@ -58,6 +58,12 @@ Opaque restrictions still require a separate check. The
 [tests](../tests/test_integer_region.py) compare with direct enumeration
 and exercise a bound of 10^30.
 
+The same progression calculation now enforces integrality in linear count
+problems and combines divisibility, parity and affine remainder conditions
+in prose. Every remaining predicate must have a known interpretation
+before the reader uses a range summary. Tests compare both orders of each
+intersection against direct enumeration across positive and negative values.
+
 ### December 27 operations across alternative solutions
 
 Scalar operations can use the same assignment for every operand and

@@ -29,6 +29,7 @@ from core.cognition.words_of_numbers import (
     member_of,
     moved_to,
     number_in,
+    remainder_holds,
     verb_is,
     which_end,
     with_this,
@@ -49,6 +50,7 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         def _having(self, one: Any, at: int, state: State) -> Iterator[Way]: ...
         def clauses(self, at: int, state: State) -> Iterator[Way]: ...
         def noun_phrase(self, at: int, state: State) -> Iterator[Way]: ...
+        @staticmethod
         def _says_nothing(word: Word) -> bool: ...
 
     def _only_adjectives(self, run: Sequence[Word]) -> Callable[[Things], Things] | None:
@@ -162,9 +164,12 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
             return things.also(low=low, high=high, whole=things.whole or word == "natural")
         if word in TESTS:
             whole = things.whole or word not in ("real", "rational")
-            made = with_this(things, holds_where(things.letter, TESTS[word]))
             if word in ("even", "odd"):
-                made = replace(made, stride=2)
+                import sympy as sp
+
+                condition = remainder_holds(things.letter, sp.Integer(2), sp.Integer(word == "odd"))
+                return with_this(replace(things, stride=2), condition).also(whole=True)
+            made = with_this(things, holds_where(things.letter, TESTS[word]))
             low = 2 if word == "prime" else 0 if word == "whole" else None
             return made.also(whole=whole, low=low)
         return None

@@ -14,6 +14,7 @@ from core.cognition.words_of_numbers import (
     OrderedNumbers,
     PendingNumberOperation,
     State,
+    StatedNumberRelation,
     is_value,
     with_this,
 )
@@ -201,7 +202,12 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
     """Use a range summary only where all restrictions are accounted for."""
     import sympy as sp
 
-    from core.reasoning.integer_region import integers_in_region
+    from core.reasoning.integer_region import (
+        IntegerRegion,
+        RemainderTest,
+        integers_in_region,
+        restrict_progression,
+    )
     from core.reasoning.real_condition import real_region
 
     if name not in ("sum", "count", "mean", "median", "range"):
@@ -220,7 +226,7 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
             return None
     else:
         return None
-    if (not domain.whole or domain.tests or scope.tests or domain.listed is not None
+    if (not domain.whole or domain.listed is not None or domain.in_a_row or domain.many is not None
             or domain.goes_into is not None or {*scope.things} - {domain.letter}):
         return None
     letter = domain.letter
@@ -229,8 +235,24 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
         premises.append(sp.Ge(letter, domain.low))
     if domain.high is not None:
         premises.append(sp.Le(letter, domain.high))
-    region = real_region(premises, letter)
-    if region is None or (integers := integers_in_region(region, step=domain.every)) is None:
+    constraints = (*domain.tests, *(test for _, test in scope.tests))
+    progression = (0, domain.every)
+    for test in constraints:
+        if isinstance(test, StatedNumberRelation):
+            premises.append(test.relation)
+            continue
+        if not isinstance(test, RemainderTest) or (affine := test.affine_in(letter)) is None:
+            return None
+        if progression is not None:
+            coefficient, offset = affine
+            if test.modulus.bit_length() > 256 or progression[1].bit_length() > 256:
+                return None
+            progression = restrict_progression(*progression, coefficient, test.remainder - offset, test.modulus)
+    region = real_region(tuple(dict.fromkeys(premises)), letter)
+    if region is None:
+        return None
+    integers = IntegerRegion(()) if progression is None else integers_in_region(region, residue=progression[0], step=progression[1])
+    if integers is None:
         return None
     count = integers.count
     if name == "count":
