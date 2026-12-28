@@ -143,8 +143,9 @@ def _dot(left: Sequence[Fraction], right: Sequence[Fraction]) -> Fraction:
     return sum((a * b for a, b in zip(left, right, strict=True)), Fraction(0))
 
 
-def _deduce(matrix: list[list[Fraction]], given: list[Fraction],
-            target: list[Fraction], constant: Fraction) -> tuple[str, str, bool]:
+def deduce_linear_value(matrix: list[list[Fraction]], given: list[Fraction],
+                        target: list[Fraction], constant: Fraction) -> tuple[str, str, bool]:
+    """Check a rational projection by a row witness and an independently replayed point."""
     from core.reasoning.artifact_synthesis import _solve_linear_system
 
     columns = [list(column) for column in zip(*matrix, strict=True)]
@@ -213,7 +214,7 @@ def asked_about_quantities(text: str) -> QuantityAnswer | None:
             return None
         ordered = sorted(labels)
         matrix = [[Fraction(row[name]) for name in ordered] for row in rows]
-        answer, how, resolved = _deduce(matrix, given, [Fraction(target[name]) for name in ordered], constant)
+        answer, how, resolved = deduce_linear_value(matrix, given, [Fraction(target[name]) for name in ordered], constant)
     except ValueError:
         return None
     start = text.rindex(question)

@@ -98,6 +98,7 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
         raise _NotReadError("disconnected measurement")
     values = {key: number for key, (number, _) in measured.items()}
     dimensions = {key: unit for key, (_, unit) in measured.items()}
+    projected = None
     while symbols - values.keys():
         for row in remaining:
             missing = row.free_symbols - values.keys()
@@ -110,7 +111,11 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
                 remaining.remove(row)
                 break
         else:
-            raise _NotReadError("underdetermined or coupled quantities")
+            from core.cognition.measurement_projection import measured_projection
+
+            if state.required_nonzero:
+                raise _NotReadError("the residual system also requires a domain proof")
+            projected, dimensions, values = measured_projection(remaining, wanted, values, dimensions)
     _check_operands(formulas, dimensions, values)
     for row in state.relations:
         if _dimension(row.lhs, dimensions) != _dimension(row.rhs, dimensions) or row.lhs.xreplace(values) != row.rhs.xreplace(values):
@@ -120,7 +125,7 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
     scale, requested = rational_unit_scale(target)
     if _dimension(wanted, dimensions) != requested:
         raise _NotReadError("result has a different physical dimension")
-    answer = wanted.xreplace(values) / scale
+    answer = (projected if projected is not None else wanted.xreplace(values)) / scale
     if not isinstance(answer, sp.Rational) or sp.Rational(answer * scale) != wanted.xreplace(values):
         raise _NotReadError("uncertified conversion")
     return answer

@@ -38,6 +38,24 @@ additions in the linked ledgers and apply the execution contract to each item.
 12. Finish Work and Making lifecycle, source scope, durable delivery, storage, cleanup, consent, and verified application interactions.
 13. Connect humor, irony, joy, and playfulness with situation, affiliation, exploration, persistence, and learning. Verify the effects in ordinary use.
 
+### December 27 measurements in algebra and prose
+
+Measured operands and named properties now reach the same arithmetic
+grammar. Each literal has its own exact SI scale. Coupled linear systems
+reuse the quantity reader's row proof for the requested expression. An
+undetermined pair can establish a total while leaving both parts open.
+The result must reproduce every premise under a common assignment.
+Each written operand also receives a separate identity during dimensional
+checking so that cancellation cannot hide an invalid addition.
+
+The [measurement tests](../tests/test_measured_equations.py) and
+[projection tests](../tests/test_measurement_projection.py) exercise
+mixed scales, reverse inference, reordered relations, ambiguous targets,
+division by zero, incompatible projections and certificate replay.
+The scope includes exact rational conversions with a shared origin,
+explicitly supplied relations and uniquely determined rational outputs.
+Science exam coverage and transfer to independent authors remain open.
+
 ### December 27 coordinate proofs with inferred dimension
 
 The coordinate solver infers dimension from the supplied coordinates.
