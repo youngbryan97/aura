@@ -816,6 +816,35 @@ def _region(region: Any) -> str:
     return r" \cup ".join(out)
 
 
+def _decimal_digits(scaled: int, places: int) -> str:
+    """Write an integer coefficient of a power of ten with all its places."""
+    if not 0 <= places <= 4000 or abs(scaled) >= 10**4000:
+        raise NoOneValueError("too many digits to write")
+    if not places:
+        return str(scaled)
+    digits = str(abs(scaled)).zfill(places + 1)
+    return ("-" if scaled < 0 else "") + digits[:-places] + "." + digits[-places:]
+
+
+def _terminating_decimal(value: Any) -> str:
+    if not value.is_Rational:
+        raise NoOneValueError("a decimal that does not end")
+    denominator = int(value.q)
+    twos = (denominator & -denominator).bit_length() - 1
+    remainder = denominator >> twos
+    fives = 0
+    while remainder % 5 == 0:
+        remainder //= 5
+        fives += 1
+    if remainder != 1:
+        raise NoOneValueError("a decimal that does not end")
+    places = max(twos, fives)
+    if places > 4000:
+        raise NoOneValueError("too many digits to write")
+    scaled = int(value.p) * 2 ** (places - twos) * 5 ** (places - fives)
+    return _decimal_digits(scaled, places)
+
+
 def _written(value: Any, state: State) -> str:
     import sympy as sp
 
@@ -827,16 +856,15 @@ def _written(value: Any, state: State) -> str:
             raise NoOneValueError("not a whole number")
         return ("-" if value < 0 else "") + "".join("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[one] for one in digits_of(value, by)) + f"_{by}"
     if how == "decimal":
-        if not value.is_Rational or set(sp.factorint(value.q)) - {2, 5}:
-            raise NoOneValueError("a decimal that does not end")
-        places = max(sp.factorint(value.q).values(), default=0)
-        return f"{int(value * 10 ** places) / 10 ** places:.{places}f}" if places < 15 else str(sp.N(value, places + 5))
+        return _terminating_decimal(value)
     if how == "rounded":
         if not value.is_real or not value.is_number:
             raise NoOneValueError("only a real number is rounded")
         whole = sp.floor(abs(value) * sp.Integer(10) ** by + sp.Rational(1, 2))
-        kept = sp.sign(value) * whole / sp.Integer(10) ** by
-        return f"{int(whole) * (1 if value >= 0 else -1) / 10 ** by:.{by}f}" if by > 0 and whole < 10 ** 15 else str(sp.Integer(kept)) if by <= 0 else str(sp.N(kept, 40))
+        if not whole.is_Integer or sp.sign(value) not in (-1, 0, 1):
+            raise NoOneValueError("the rounded value was not established")
+        scaled = int(sp.sign(value) * whole)
+        return _decimal_digits(scaled * 10 ** max(0, -by), max(0, by))
     if how == "rational denominator":
         value = sp.radsimp(value) if value.free_symbols else _with_a_rational_denominator(value)
     if how == "within":

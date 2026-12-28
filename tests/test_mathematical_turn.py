@@ -101,6 +101,13 @@ def test_a_literal_name_cannot_become_a_second_copy_of_a_formula():
 
 @pytest.mark.parametrize("text, expected", [
     ("Find $3/4$. Write your answer as a decimal.", "0.75"),
+    ("Find $9007199254740993$. Write your answer as a decimal.", "9007199254740993"),
+    ("Find $9007199254740993/2$ in decimal form.", "4503599627370496.5"),
+    ("Find $1/2^{40}$ in decimal form.", "0.0000000000009094947017729282379150390625"),
+    ("Find $-1/5^{20}$ in decimal form.", "-0.00000000000001048576"),
+    ("Find $9007199254740993/2$ and round it to the nearest hundredth.", "4503599627370496.50"),
+    ("Find $-5/2$ and round it to the nearest integer.", "-3"),
+    ("Find $1/3$ in decimal form.", None),
     ("Find $3/4$. Could you express your final result as a common fraction?", r"\frac{3}{4}"),
     ("Find $3/4$. Delete your answer as a decimal.", None),
     ("Find $3/4$. Express your answer of $2+3$ as a decimal.", None),
