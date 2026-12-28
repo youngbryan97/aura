@@ -14,7 +14,7 @@ from typing import Any
 from core.language.english_grammar import held, parse
 from core.language.typography import quotation_spans
 
-__all__ = ["what_is_put_to_her"]
+__all__ = ["only_to_be_taken_in", "what_is_put_to_her"]
 
 #: A sentence that is part of a story where the story goes on before and after it, and may be meant for her where it does not: "I asked about the
 #: news", "I could see the door".
@@ -56,6 +56,21 @@ def _is_an_order(verb: Any) -> bool:
         first = first.head
     return (verb.tag_ == "VB" and verb.dep_ in ("advcl", "ccomp", "parataxis", "dep", "conj") and not _of(verb, "nsubj", "nsubjpass", "mark")
             and not any(_of(one, "aux", "auxpass") for one in (verb, first)))
+
+
+def only_to_be_taken_in(sentence: Any) -> bool:
+    """Whether a sentence is put as an order and only states something: "Note that the hall is open". One that asks for a thing to be done or
+    found out does more: "Check that the hall is open", "Note who is coming", "Note that it is open and call them"."""
+    from core.language.what_a_word_names import takes_it_in
+
+    order = next((one for one in sentence if one.dep_ == "ROOT"), None)
+    if (order is None or order.tag_ != "VB" or _of(order, "nsubj", "nsubjpass", "neg", "dative", "conj") or not takes_it_in(order.lemma_.lower())
+            or any(one.dep_ == "conj" and _is_an_order(one) for one in sentence)):
+        return False
+    stated = _of(order, "ccomp")
+    return len(stated) == 1 and bool(_of(stated[0], "nsubj", "nsubjpass", "expl")) and (
+        stated[0].tag_ in _SAYS_SO or any(one.tag_ in ("MD", *_SAYS_SO) for one in _of(stated[0], "aux", "auxpass"))) and not any(
+        one.tag_.startswith("W") and one.head.dep_ != "relcl" or one.dep_ == "mark" and one.lower_ in ("if", "whether") for one in stated[0].subtree)
 
 
 @functools.lru_cache(maxsize=4096)

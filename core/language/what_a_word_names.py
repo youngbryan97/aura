@@ -49,7 +49,7 @@ from core.runtime.lockdep import checked_lock
 
 __all__ = ["can_be_in_a_sum", "can_be_reckoning", "can_name_a_thing", "comes_of_doing", "dates_beside", "degree_of", "gives_a_name", "is_a", "is_eaten_as_its", "is_thinking_so", "leaves_it_the_kind_it_was", "name_one_thing", "nearest_among",
            "noun_senses_of_kind", "one_of_them", "only_of_the_mind", "opposites", "polygons_by_sides", "said_to_be",
-           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "things_called", "whole_names_ending_in", "last_word_in_one", "words_that_share_a_sense"]
+           "says_it_goes_on", "says_it_is_ended", "senses_with_a_body", "straight_above", "takes_it_in", "things_called", "whole_names_ending_in", "last_word_in_one", "words_that_share_a_sense"]
 
 logger = logging.getLogger("Language.WhatAWordNames")
 
@@ -671,6 +671,12 @@ _SAID_OR_WRITTEN = b"10"
 
 
 @functools.lru_cache(maxsize=1024)
+def takes_it_in(verb: str) -> bool | None:
+    """Whether ``verb`` can be done by taking something as so, and nothing more: to note, remember, know or suppose it. To check, confirm or
+    say it is something to do. None where WordNet does not have it."""
+    return an_act_of(verb, notice=1, remember=0, know=0, expect=0)
+
+
 def told_by_the_verb(verb: str, noun: str) -> bool:
     """Whether what somebody does by ``verb`` is told by ``noun``: "weigh" by weight, "earn" by salary, "cost" by price. WordNet makes one
     from the other or from another word of the same sense, or says the verb by the noun ("have a certain weight")."""

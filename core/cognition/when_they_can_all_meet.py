@@ -8,7 +8,7 @@ there and of whom nothing is said.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
 from typing import Any
@@ -24,7 +24,9 @@ from core.cognition.when_it_is_free import (
 )
 from core.language.days_in_text import WEEKDAYS
 from core.language.times_of_day import DAY, Clock, clock_words, times_in
+from core.language.told_and_asked import only_to_be_taken_in
 from core.language.what_a_word_names import degree_of
+from core.language.words_of_the_language import names_run_together
 from core.reasoning.time_windows import Stretch, available_in
 
 __all__ = ["asked_availability", "asked_when_all_can"]
@@ -223,7 +225,8 @@ def _clock(minute: int, halves: bool) -> str:
 class _Reading:
     """What has been read so far of who is taken when."""
 
-    def __init__(self) -> None:
+    def __init__(self, apart: Mapping[str, str]) -> None:
+        self.apart = apart
         self.asked = _Asked()
         self.taken: list[tuple[frozenset[str], _When]] = []
         self.had: list[tuple[frozenset[str], _When]] = []
@@ -243,10 +246,12 @@ class _Reading:
             people, had = self.last
             (self.had if had else self.taken).extend((people, one) for one in told.whens)
             return
+        told.words = re.sub(r"[^\W\d_]+", lambda one: self.apart.get(one[0], one[0]), told.words)
         read = parse(told.words)
         if read is None:
             raise _NotFollowedError("a sentence her grammar does not take")
-        who = _people(read)
+        # Whoever was named once is the same person where the grammar takes the name for a thing.
+        who = _people(read) | {one.lower_ for one in read if one.pos_ == "NOUN" and one.text[:1].isupper() and one.lower_ in self.asked.people}
         standing = [state for one in read if (state := _standing(one.lower_)) is not None and one.pos_ == "ADJ"]
         wants_slot = _asks_for_slot(read)
         if "?" in sentence:
@@ -259,7 +264,7 @@ class _Reading:
             self._ask(span, told, who, _order_requested(read))
             return
         if not who and not told.whens and not standing:
-            if any(word.dep_ == "ROOT" and word.tag_ == "VB"
+            if not only_to_be_taken_in(read) and any(word.dep_ == "ROOT" and word.tag_ == "VB"
                    and not any(child.dep_ == "nsubj" for child in word.children) for word in read):
                 raise _NotFollowedError("an additional request is not a time constraint")
             if _wants_the_first(read) or not _speaks_of_meeting(read) or not _is_put_off(read):
@@ -320,7 +325,7 @@ def asked_when_all_can(text: str) -> FreeTime | None:
     times = times_in(text)
     if len(text) > 12_000 or len(times) < 2 or not _DAY.search(text):
         return None
-    reading = _Reading()
+    reading = _Reading(names_run_together(text))
     try:
         for start, stop in _sentences(text, times):
             sentence = text[start:stop]

@@ -107,6 +107,43 @@ def test_availability_does_not_take_ownership_of_unrelated_requests(extra):
 
 
 @pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("remark", ("Note that there is a time for all of them.", "Remember that the room is small.",
+                                    "Assume the building is open.", "Please note there is always a free slot."))
+def test_a_remark_put_as_an_order_asks_for_nothing_more(remark):
+    calendar = ("Find a one-hour meeting for Maya and Jun on Monday from 9:00 to 13:00. "
+                "Maya is free on Monday from 10:00 to 12:00. Jun is free on Monday from 10:00 to 13:00.")
+    answer = asked_when_all_can(f"{calendar} {remark}")
+    assert answer and answer.answers[0][1] == "Monday, 10:00 - 11:00."
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("extra", ("Check that the room is clean.", "Confirm that the room is booked.", "Note who is coming.",
+                                   "Note that the room is small and send an invitation.", "Explain that the room is small.",
+                                   "Remember to send an invitation."))
+def test_an_order_that_asks_for_more_leaves_it_open(extra):
+    calendar = ("Find a one-hour meeting for Maya and Jun on Monday from 9:00 to 13:00. "
+                "Maya is free on Monday from 10:00 to 12:00. Jun is free on Monday from 10:00 to 13:00.")
+    assert asked_when_all_can(f"{calendar} {extra}") is None
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+def test_a_name_written_with_the_next_word_on_it_is_still_that_person():
+    text = ("Find a one-hour meeting for Maya, Diane and Jun on Monday from 9:00 to 13:00. Maya has meetings on Monday from 9:00 to 10:00. "
+            "Diane has meetings on Monday from 10:00 to 11:00. {} no meetings the whole day.")
+    assert asked_when_all_can(text.format("Junhas")).answers[0][1] == "Monday, 11:00 - 12:00."
+    assert asked_when_all_can(text.format("Junhaz")) is None
+
+
+def test_only_a_name_and_a_word_that_are_both_there_come_apart():
+    from core.language.words_of_the_language import names_run_together
+
+    assert names_run_together("Jun has a cold. Junhas gone.") == {"Junhas": "Jun has"}
+    assert names_run_together("Jun is here. Junhas gone.") == {}
+    assert names_run_together("Will is here. Willis has gone, and Willis was tired.") == {}
+    assert names_run_together("In and to. Into the house.") == {}
+
+
+@pytest.mark.usefixtures("grammars_loaded")
 @pytest.mark.parametrize("question", ("Which time suits us all?", "What time works?", "What time is the meeting?",
                                        "When can they meet?", "When are they free?"))
 def test_slot_binds_across_grammatical_roles(question):
