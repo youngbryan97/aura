@@ -5,14 +5,15 @@ chance is counted exactly (core/reasoning/counting_samples.py). A number or a co
 from __future__ import annotations
 
 import functools
-import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
 from core.cognition.thrown_at_random import chance_of_a_throw
+from core.cognition.sample_events import by_position, uniformity
 from core.reasoning.counting_samples import probability_of_sample
+from core.reasoning.position_samples import position_probability
 
 __all__ = ["Chance", "asked_of_a_draw"]
 
@@ -63,7 +64,10 @@ def _sorts(words: Sequence[Any]) -> tuple[dict[str, int], str, set[int]]:
         if (many := _number(one)) is None or "-" in one.text or one.i + 1 < len(one.doc) and one.nbor().text == "-":
             continue  # "a 4-person committee" is no four of a sort
         stop = at + 1
-        while stop < len(words) and (words[stop].pos_ in ("ADJ", "NOUN", "PROPN") or words[stop].dep_ == "amod") and words[stop].lower_ != "random":
+        while (stop < len(words)
+               and words[stop].sent.start == one.sent.start
+               and (words[stop].pos_ in ("ADJ", "NOUN", "PROPN") or words[stop].dep_ == "amod")
+               and words[stop].lower_ != "random"):
             stop += 1
         if stop == at + 1:
             continue
@@ -131,10 +135,8 @@ def _hoped(words: Sequence[Any], held: dict[str, int], unit: str, drawn: int, un
     _nothing_over(words, held, unit, unlike)
     lows = [one.lower_ for one in words]
     anything = dict.fromkeys(held, (0, drawn))
-    if "same" in lows:
-        return [{**dict.fromkeys(held, (0, 0)), sort: (drawn, drawn)} for sort in held]
-    if "different" in lows and drawn == 2:
-        return [{**dict.fromkeys(held, (0, 0)), one: (1, 1), other: (1, 1)} for one, other in itertools.combinations(held, 2)]
+    if "same" in lows or "different" in lows:
+        raise _NotReadError("the scope of the group relation was not read")
     if "each" in lows and drawn == len(held) and ("one" in lows or "1" in lows):
         return [dict.fromkeys(held, (1, 1))]
     named = [(at, sort) for sort in held for parts in [sort.split()] for at in range(len(words) - len(parts) + 1)
@@ -230,16 +232,39 @@ def asked_of_a_draw(text: str) -> Chance | None:
             if told or sum(one in others for one in drawing) != 2:
                 raise _NotReadError("more than one drawing")
             drawn = 2
-        if any(one.lower_ in ("if", "until", "unless", "given", "then", "first", "second", "after") and not (one.lower_ == "if" and one.i < drawing[0].i or _is_put_back(one)) for one in others + hope):
+        conditional = {"if", "until", "unless", "given", "then", "after"}
+        if any(one.lower_ in conditional | {"first", "second"} and
+               not (one.lower_ == "if" and one.i < drawing[0].i or _is_put_back(one)) for one in others):
+            raise _NotReadError("a condition")
+        if any(one.lower_ in conditional for one in hope):
             raise _NotReadError("a condition")
         # What was drawn may go by a word of its own: two students, of the boys and girls.
         called = [each.head.lemma_.lower() for each in others if each.sent.start in drawn_in and _number(each) is not None and each.dep_ == "nummod"]
-        ways = _hoped(hope, held, unit, drawn, called)
         back = _put_back(others + hope)
-        whole = Fraction(0)
-        for limits in ways:
-            if all(low <= high for low, high in limits.values()):
-                whole += probability_of_sample(tuple(held.values()), tuple((max(0, low), max(0, high)) for low, high in limits.values()), drawn, replacement=back)[0]
+        nouns = frozenset({unit, "one", *called})
+        sizes = tuple(held.values())
+        sorts = tuple(held)
+        if event := by_position(hope, sorts, nouns, _called):
+            whole = position_probability(sizes, drawn, event, replacement=back)
+        elif same := uniformity(hope, nouns, sorts, drawn):
+            kind, negative = same
+            if kind == "different":
+                whole = probability_of_sample(sizes, ((0, 1),) * len(sizes), drawn, replacement=back)[0]
+            else:
+                whole = sum(probability_of_sample(sizes, tuple((drawn, drawn) if i == j else (0, 0)
+                            for j in range(len(sizes))), drawn, replacement=back)[0] for i in range(len(sizes)))
+            if negative:
+                whole = 1 - whole
+        else:
+            from core.utils.english_cardinals import read_spoken_ordinal
+
+            if any(read_spoken_ordinal(one.lower_) is not None for one in hope):
+                raise _NotReadError("an unread position")
+            ways = _hoped(hope, held, unit, drawn, called)
+            whole = Fraction(0)
+            for limits in ways:
+                if all(low <= high for low, high in limits.values()):
+                    whole += probability_of_sample(sizes, tuple((max(0, low), max(0, high)) for low, high in limits.values()), drawn, replacement=back)[0]
     except (_NotReadError, ValueError):
         return None
     return Chance((((asked.start_char, asked.end_char), f"{whole}{f' ({whole.numerator} to {whole.denominator - whole.numerator})' if words[asks].lower_ == 'odds' else ''}."),), f"Every way of drawing {drawn} of the {sum(held.values())} was counted, {'each put back before the next' if back else 'none of them put back'}.")
