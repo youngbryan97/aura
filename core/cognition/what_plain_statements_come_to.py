@@ -177,6 +177,10 @@ def what_is_put(text: str) -> Plain | None:
             if quoted.count('"') % 2 or quoted.count("“") > quoted.count("”"):
                 sets_out = [whole[one.start_char:one.end_char].strip(' "“\n') for one, _ in questions]
                 questions.clear()
+        if questions and _asks_her_to(words):
+            # "Please think it through first." after the question is said to her, and is no part of what was argued.
+            sets_out.append(said)
+            continue
         # "Hello!" and "One more:" state nothing.
         if any(can_say_what_is_done(one) for one in words):
             told.append((said, _stated(clauses, words)))
@@ -190,7 +194,12 @@ def what_is_put(text: str) -> Plain | None:
     for _, words in questions:
         start = words[0].start
         asks = _whether_it_follows(words)
-        if asks is not None and len(told) > 1 and last:
+        if asks is not None and (concluded := _its_own_conclusion(words)):
+            # "Does it follow that Tom is an animal?" says itself what is to follow, and every statement is a premise.
+            if len(questions) > 1 or not told or not (ways := clauses.claims(words[concluded:])):
+                return None
+            put.asked.append(Put((start, words[-1].stop), FOLLOWS, (tuple(ways),), asks))
+        elif asks is not None and len(told) > 1 and last:
             put.asked.append(Put((start, words[-1].stop), FOLLOWS, (tuple(last),), asks))
         elif asks is not None:
             return None
@@ -206,8 +215,9 @@ def what_is_put(text: str) -> Plain | None:
     if argued:
         if len(put.asked) > 1:
             return None
-        *told, (claimed, _) = told
-        put.sets_out.append(claimed)
+        if not _its_own_conclusion(questions[0][1]):
+            *told, (claimed, _) = told
+            put.sets_out.append(claimed)
     for said, ways in told:
         if ways:
             put.stated.append(tuple(ways))
@@ -321,6 +331,34 @@ def _still_so(told: Sequence[tuple[str, list[Any]]]) -> list[tuple[str, list[Any
     return kept[::-1]
 
 
+def _where_it_infers(words: Sequence[Word]) -> int | None:
+    """Where a question has the verb that asks what is drawn from something: "Does it follow", "Can we conclude". None in "five red,
+    followed by four white", where one thing stands behind another, and where the question asks why, or whether it does not."""
+    at = next((at for at, one in enumerate(words) if one.pos == "VERB" and _infers(one.root) and (at + 1 == len(words) or words[at + 1].low != "by")), None)
+    if at is None or any(one.tag.startswith("W") or one.low in ("not", "n't", "never") for one in words[:at]):
+        return None
+    return at
+
+
+def _its_own_conclusion(words: Sequence[Word]) -> int:
+    """Where the conclusion begins that the question itself puts, "Does it follow that Tom is an animal?"; nought where it puts none.
+
+    Before 28 December 2026 the last statement was taken for it, so "All cats are animals. Tom is a cat." and that question came to no.
+    """
+    at = _where_it_infers(words)
+    if at is None:
+        return 0
+    rest = next((place for place in range(at + 1, len(words)) if words[place].pos != "ADV" and words[place].low != ","), len(words))
+    if rest == len(words) or words[rest].low in ("?", ".") or words[rest].pos == "ADP":
+        return 0
+    return rest + 1 if words[rest].low == "that" and rest + 2 < len(words) else rest
+
+
+def _asks_her_to(words: Sequence[Word]) -> bool:
+    """Whether a sentence tells the reader to do something: "Please think it through first."."""
+    return next((one.tag == "VB" for one in words if one.pos != "INTJ" and one.low not in (",", "please")), False)
+
+
 def _whether_it_follows(words: Sequence[Word]) -> dict[str, str] | None:
     """The two answers to a question that asks whether an argument holds; None for any other."""
     from core.language.what_a_word_names import names_a_kind_of
@@ -329,7 +367,8 @@ def _whether_it_follows(words: Sequence[Word]) -> dict[str, str] | None:
     about = [one.root for one in words if one.pos == "NOUN" and any(names_a_kind_of(one.root, kind) for kind in ("argument", "reasoning", "decision"))]
     if about and "valid" in roots | {one.low for one in words}:
         return {"yes": f"The {about[0]} is valid.", "no": f"The {about[0]} is invalid."}
-    if "follow" in roots and (about or roots & {"it", "that", "this"}):
+    at = _where_it_infers(words)
+    if at is not None and (_its_own_conclusion(words) or words[at].root == "follow" and any(one.root in (*about, "it", "that", "this") for one in words[:at])):
         what = f"The {about[0]}" if about else "It"
         return {"yes": f"Yes. {what} follows.", "no": f"No. {what} does not follow."}
     return None
