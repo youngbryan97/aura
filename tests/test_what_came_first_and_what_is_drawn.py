@@ -115,6 +115,7 @@ def test_four_to_a_committee_is_how_many_are_drawn():
     ("Two dice are rolled. What is the probability that the sum is at least 5 and at most 7?", "5/12."),
     ("Two dice are rolled. What is the probability that the sum is not 5?", "8/9."),
     ("Two dice are rolled. What is the probability that their total exceeds 10?", "1/12."),
+    ("Two dice are rolled. What is the probability that the sum is 5 or 6?", "1/4."),
     ("Two dice are rolled. What is the probability that the sum is divisible by 3?", "1/3."),
     ("A jar holds 3 white beads and 5 black ones. Two are taken out without putting the first back. What is the probability that both are white?", "3/28."),
     ("A team of 2 is picked at random from 4 women and 3 men. What is the probability that it is made up only of women?", "2/7."),
@@ -127,5 +128,4 @@ def test_throws_and_other_wordings_of_a_draw(told, chance):
 
 def test_a_throw_with_a_condition_is_left_open():
     assert asked_of_a_draw("A coin is flipped twice. What is the probability that the second is heads given that the first is tails?") is None
-    assert asked_of_a_draw("Two dice are rolled. What is the probability that the sum is 5 or 6?") is None
     assert asked_of_a_draw("Two dice are rolled. What is the probability that the sum is 5 and doubles were rolled?") is None

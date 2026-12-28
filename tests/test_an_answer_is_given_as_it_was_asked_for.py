@@ -71,6 +71,14 @@ def test_what_is_hoped_of_two_coins_is_not_hoped_of_the_third(hoped, chance):
     assert [part.answer.rstrip(".") for part in parts] == ([chance] if chance else [])
 
 
+@pytest.mark.parametrize(("thrown", "hoped", "chance"), [
+    ("Three standard, six-faced dice are rolled.", "the sum is 9", "25/216"), ("A pair of fair dice is rolled.", "the sum is 7", "1/6"),
+    ("Two fair 8-sided dice are rolled.", "the total is 5", "1/16"), ("A fair die is rolled.", "the number is even", "1/2"),
+    ("Dice are rolled.", "the sum is 9", None), ("Several fair coins are flipped.", "they all come up the same", None)])
+def test_as_many_are_thrown_as_the_text_says(thrown, hoped, chance):
+    assert [part.answer.rstrip(".") for part in settled_parts(f"{thrown} What is the probability that {hoped}?")] == ([chance] if chance else [])
+
+
 def test_a_list_with_one_word_in_it_is_a_list():
     request = "On which days of the week could it be? Your answer should be an ordered list (for example, [answer1, answer2])."
     turn = TurnOutcome(origin="user_chat")

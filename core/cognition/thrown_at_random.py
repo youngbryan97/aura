@@ -49,10 +49,10 @@ def chance_of_a_throw(told: Sequence[Any], hope: Sequence[Any]) -> tuple[Fractio
     if thing is None or any(one.lower_ in ("biased", "unfair", "loaded", "weighted", "given", "if", "until", "unless", "then", "first", "second", "third", "last") and not (one.lower_ == "if" and one.i < thing.i) for one in everything):
         return None
     coin = thing.lemma_.lower() == "coin"
-    of_it = [one for one in thing.children if one.i < thing.i]
     faces = 2 if coin else next((many for one in everything for part in [one.lower_.split("-")[0]] if "side" in one.lower_ or one.i + 2 < len(one.doc) and one.doc[one.i + 2].lower_.startswith("side")
                                  if (many := _spoken(part)) is not None), 6)
-    many = next((number for one in of_it if one.dep_ == "nummod" and (number := _number(one)) is not None), 1)
+    if (many := _so_many_things(thing)) is None:
+        return None
     times = [number for one in everything if one.lower_ in _TIMES for number in [_TIMES[one.lower_]]]
     times += [number for one in told if one.lemma_.lower() == "time" and one.pos_ == "NOUN" for each in one.children if (number := _number(each)) is not None]
     throws = many * (times[0] if len(times) == 1 else 1)
@@ -84,6 +84,21 @@ def _is_told_of(name: Any, told: Sequence[Any]) -> bool:
     said = {one.lemma_.lower() for one in told}
     marks = [child.lemma_.lower() for child in name.children if child.dep_ in ("amod", "compound")] or [name.lemma_.lower()]
     return all(mark in said for mark in marks)
+
+
+def _so_many_things(thing: Any) -> int | None:
+    """How many are thrown at once: "three standard, six-faced dice", "a pair of dice", "a coin". None where the text does not say."""
+    doc = thing.doc
+    before = [one for one in thing.subtree if one.i < thing.i]
+    of_faces = {one.i for one in before if one.i + 2 < len(doc) and doc[one.i + 1].text == "-" and doc[one.i + 2].lower_.startswith(("side", "face"))}
+    told = {number for one in before if one.i not in of_faces and (number := _number(one)) is not None}
+    if told:
+        return told.pop() if len(told) == 1 else None
+    if thing.dep_ == "pobj":
+        held_in = thing.head.head
+        if thing.head.lower_ == "of" and held_in.pos_ == "NOUN":
+            return 2 if held_in.lower_ == "pair" else None
+    return 1 if thing.lower_ in ("coin", "die") or any(one.lower_ in ("a", "an") for one in before) else None
 
 
 def _spoken(said: str) -> int | None:
