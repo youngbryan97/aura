@@ -9,12 +9,39 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from core.cognition.words_of_numbers import State, Word, is_value, operation_named
+from core.cognition.words_of_numbers import State, Way, Word, is_value, operation_named
 
 if TYPE_CHECKING:
     from core.cognition.what_a_phrase_comes_to import _Reader
+
+
+def parallel_targets(reader: _Reader, start: int, end: int, state: State,
+                     values: tuple[Any, ...]) -> Iterator[Way]:
+    """One request can govern several independently complete noun phrases.
+
+    A conjunction inside an operand can still have a separate reading.
+    Leave both in the parse forest until agreement is checked. Demand a
+    determiner or possessor on each target, so a raw list of arguments
+    can never be split into a series of requests.
+    """
+    if reader.word(start).tag not in ("DT", "PRP$") or end <= start:
+        return
+    at = end + int(reader.said(end, ","))
+    joined = reader.said(at, "and")
+    at += int(joined)
+    if at == end or reader.word(at).tag not in ("DT", "PRP$"):
+        return
+    if len(values) >= 8:
+        return
+    for other, stop, after in reader.value(at, state):
+        if not is_value(other):
+            continue
+        result = (*values, other)
+        if joined:
+            yield result, stop, after
+        yield from parallel_targets(reader, at, stop, after, result)
 
 
 def _projection(words: Sequence[Word]) -> bool:
@@ -89,7 +116,7 @@ def continued_questions(reader: _Reader, state: State) -> Iterator[State]:
     for constraint, end, after in reader.clauses(start, base):
         if end != len(reader.words):
             continue
-        local = reader._keep_definedness(after.holding(constraint), start, end)
+        local = reader._keep_definedness(after.given(constraint), start, end)
         if _variables(base, local) != original:
             continue
         for asked in _values(reader, state.focus, local):

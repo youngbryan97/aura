@@ -187,6 +187,24 @@ class State:
     def holding(self, cond: Condition) -> State:
         return replace(self, relations=self.relations + tuple(one for one in cond.relations if one not in self.relations), tests=self.tests + cond.tests)
 
+    def given(self, cond: Condition) -> State:
+        """The named subjects of an assignment are available to a later pronoun.
+
+        An equation between expressions does not name its free variables
+        as a group. Keep the existing owner in that case.
+        """
+        after = self.holding(cond)
+        if cond.tests or not cond.relations or not all(
+            getattr(row, "is_Equality", False) and row.lhs.is_Symbol
+            and not row.lhs.name.startswith(PLACE) and row.rhs.is_number
+            for row in cond.relations
+        ):
+            return after
+        owners = tuple(row.lhs for row in cond.relations)
+        if len(set(owners)) != len(owners) or self.spoken and self.spoken[-1][1] == owners:
+            return after
+        return replace(after, spoken=(*self.spoken, ("number", owners)))
+
 
 @dataclass(frozen=True)
 class PendingNumberOperation:

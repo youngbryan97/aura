@@ -318,7 +318,7 @@ class _Reader(InAnotherOrder, _Sayings):
                     for inside, then, now in self.clauses(end + 1, new):
                         yield now.holding(inside), then
         for cond, then, now in self.clauses(at, state):
-            yield now.holding(cond), then
+            yield now.given(cond), then
 
     def _let(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         import sympy as sp
@@ -399,7 +399,7 @@ class _Reader(InAnotherOrder, _Sayings):
                     step = then + 1 if self.said(then, ",") else then
                     step = step + 1 if self.said(step, "then") else step
                     if step < len(self.words):
-                        for requested, end in self._asked(step, now.holding(cond)):
+                        for requested, end in self._asked(step, now.given(cond)):
                             yield (requested if word.low == "and" else requested.under_case(base)), end
                 if word.low == "for":
                     yield from self._for_how_many(at + 1, state)
@@ -444,7 +444,7 @@ class _Reader(InAnotherOrder, _Sayings):
         if self.word(step).low in _TRAILING_CASE_CONNECTIVES:
             step += 2 if self.said(step + 1, "that") else 1
             for cond, end, last in self.clauses(step, came):
-                yield last.holding(cond).under_case(base), end
+                yield last.given(cond).under_case(base), end
 
     def _for_how_many(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         """"For how many integers n is ...?", "For what value of x does ...?"."""
@@ -504,7 +504,7 @@ class _Reader(InAnotherOrder, _Sayings):
         yield from self._written_in_a_base(at + 2 if word.low == "what" and self.word(at + 1).lemma == "be" else at + 1, state)
         if word.low in ("what", "which"):
             if self.word(at + 1).lemma == "be":
-                for one, then, now in self.value(at + 2, state):
+                for one, then, now in self._requested_values(at + 2, state):
                     yield ("value", one), then, replace(now, focus=tuple(self.words[at+2:then]))
             elif self.word(at + 1).tag in ("NN", "NNS", "JJ", "JJS", "CD", "JJR"):
                 for one, then, now in self.noun_phrase(at + 1, state):
@@ -546,9 +546,17 @@ class _Reader(InAnotherOrder, _Sayings):
                         yield ("value", one), end, replace(last, form=form)
             return
         if change is None and asks_for(word.lemma) or word.tag in ("VB", "VBP") and asks_for(word.lemma):
-            for one, then, now in self.value(step, state):
+            for one, then, now in self._requested_values(step, state):
                 if not (isinstance(one, tuple) and one and self.cond_of(one[0])):
                     yield ("value", one), then, replace(now, focus=tuple(self.words[step:then]))
+
+    def _requested_values(self, start: int, state: State) -> Iterator[Way]:
+        from core.cognition.continued_quantities import parallel_targets
+
+        for value, end, after in self.value(start, state):
+            yield value, end, after
+            if is_value(value):
+                yield from parallel_targets(self, start, end, after, (value,))
 
     def _possessed_value(self, at: int, state: State) -> Iterator[Way]:
         """In 'what degree does P have', P supplies the head's missing operand."""

@@ -431,9 +431,12 @@ class Descriptions(LinesToldOf, SaidOfNumbers):
 
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
         def done(values: Sequence[Any], then: int, now: State) -> Iterator[Way]:
-            if len(values) == 1 and getattr(values[0], "is_number", False) and name in ("sum", "product") and self.word(at + 1).tag == "DT" and any(
-                    operation_named(" ".join([*(one.low for one in self.words[at + 2:at + size]), self.word(at + size).lemma])) for size in (2, 3, 4)):
-                return  # "the sum of the greatest common divisor of 12 and 18 ..." is a sum of that and of something more
+            # A bare scalar cannot close an aggregate. The solver accepts a
+            # one-element collection, but "the product of 3" has an open
+            # operand slot. Keep named sets unresolved until their members
+            # are known, even when that set ends up having one member.
+            if len(values) == 1 and is_value(values[0]) and not unary(name):
+                return
             # A declared function without arguments is not a scalar or
             # collection of numbers. Its image is handled by _reach_of.
             if any(getattr(value, "is_Symbol", False) and str(value) in now.functions for value in values):

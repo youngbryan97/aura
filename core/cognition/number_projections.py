@@ -79,14 +79,15 @@ def unary(name: str) -> bool:
 
 
 def group_referent(state: State, values: Sequence[Any]) -> State:
-    """A list of named quantities introduces a plural antecedent.
+    """A list of named quantities or exact constants introduces a plural antecedent.
 
     Never create a group by extracting the free symbols of an expression.
     That would lose both argument boundaries and the order of mention.
     """
-    if len(values) < 2 or not all(getattr(value, "is_Symbol", False) for value in values):
+    if len(values) < 2 or not all(getattr(value, "is_Symbol", False) or
+                                  getattr(value, "is_Rational", False) for value in values):
         return state
-    if len(set(values)) != len(values) or (state.spoken and state.spoken[-1][1] == tuple(values)):
+    if state.spoken and state.spoken[-1][1] == tuple(values):
         return state
     return replace(state, spoken=(*state.spoken, ("number", tuple(values))))
 
