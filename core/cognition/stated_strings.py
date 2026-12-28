@@ -123,10 +123,17 @@ def _parse(text: str) -> tuple[StringSpace, bool]:
 
 
 def asked_about_strings(text: str) -> StringReading | None:
-    if not 0 < len(text) <= 1200 or not text.strip().endswith("?") or text.count("?") != 1:
+    if not 0 < len(text) <= 1200:
         return None
     try:
-        space, probability = _parse(" ".join(text.strip()[:-1].split()))
+        from core.cognition.sequence_constraints_in_words import sequence_space
+
+        space = sequence_space(text)
+        probability = False
+        if space is None:
+            if not text.strip().endswith("?") or text.count("?") != 1:
+                return None
+            space, probability = _parse(" ".join(text.strip()[:-1].split()))
         proof = count_strings(space)
         reverse = count_strings(reverse_space(space))
         if (proof.accepted, proof.total) != (reverse.accepted, reverse.total) or not 0 <= proof.accepted <= proof.total:
