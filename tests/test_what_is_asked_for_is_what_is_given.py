@@ -3,7 +3,11 @@ import pytest
 
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
 from core.cognition.worked_out_in_time import answer_in_time
-from core.reasoning.worked_by_a_formula import _is_of_such, reviewed_relations
+from core.reasoning.worked_by_a_formula import (
+    _is_of_such,
+    reviewed_relations,
+    worked_by_a_formula,
+)
 
 pytestmark = pytest.mark.usefixtures("grammars_loaded")
 
@@ -37,3 +41,14 @@ def test_a_formula_for_one_figure_is_not_put_to_another(figures, holds):
 ])
 def test_an_inverse_function_is_the_inverse(asked, said):
     assert _said(asked) == said
+
+
+@pytest.mark.parametrize(("asked", "said"), [
+    ("One face of a pyramid has an area of 40 square meters. If its slant height is 20 meters, what is the length of its base?", None),
+    ("A rug has an area of 40 square meters and a height of 20 meters. What is the width of the rug?", 2.0),
+    ("Ann drove at 12 meters per second for two and a half hours. Bo drives for 3 hours. At what speed does Bo drive?", None),
+    ("Ann drove at 12 meters per second for 30 seconds. What speed is that?", None),
+])
+def test_a_formula_takes_in_every_quantity_and_gives_the_one_named(asked, said):
+    came = worked_by_a_formula(asked, lambda _asked, statements: [0.99] * len(statements))
+    assert (came and came.value) == said

@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.engineering.units import Dimension, dimension_of, named_dimension, parse_quantity
+from core.utils.english_cardinals import read_spoken_integer
 
 logger = logging.getLogger("Aura.Reasoning.WorkedByAFormula")
 
@@ -319,6 +320,11 @@ def named_in(question: str) -> str:
     return wanted.lemma_.lower() if wanted is not None and wanted.pos_ in {"NOUN", "PROPN"} else ""
 
 
+def _head_of(name: str) -> str:
+    """What a name is the name of: a "drag force" is a force, and the distance gone at an average speed is no speed."""
+    return next(iter(name.split(" of ")[0].split()[-1:]), "")
+
+
 def _figures_in(said: str) -> set[str]:
     """The figures and solids ``said`` names: "pyramid" in "one face of a right pyramid"."""
     from core.language.what_a_word_names import first_sense_is_a
@@ -387,9 +393,13 @@ def worked_by_a_formula(request: str, follows: Follows, *, relations: Sequence[R
     # Two quantities can be measured alike and be different things, as work and torque are. A question that names its quantity
     # is answered only by a formula for what bears that name.
     named = named_in(asked)
-    figures = _figures_in(said)
+    # "75 square meters" names no square, so the quantities are taken out before the figures are looked for.
+    beside = functools.reduce(lambda text, one: text[:one.span[0]] + " " * (one.span[1] - one.span[0]) + text[one.span[1]:], given, said)
+    if any(read_spoken_integer(word) not in (None, 1) for word in re.findall(r"[a-z]+", beside.lower())):
+        return None  # "for three and a half hours" is a quantity as well, and it was not taken in
+    figures = _figures_in(beside)
     came = [(relation, value, told) for relation in (reviewed_relations() if relations is None else relations)
-            if (not named or any(named in words.split() for words in relation.words[relation.target])) and _is_of_such(figures, relation)
+            if (not named or any(named == _head_of(words) for words in relation.words[relation.target])) and _is_of_such(figures, relation)
             for value, told in _worked(relation, given)]
     if not came:
         return None
