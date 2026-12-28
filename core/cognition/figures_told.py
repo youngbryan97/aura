@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.figure_labels import labelled, retain_anonymous_sides
+from core.cognition.figure_labels import bound_segments, labelled, retain_anonymous_sides
 from core.cognition.words_of_numbers import (
     ORDINALS,
     PLACE,
@@ -23,6 +23,8 @@ from core.cognition.words_of_numbers import (
     which_end,
 )
 from core.reasoning.figures_measured import CORNERS, KINDS, Figure, figure_of
+from core.reasoning.mathematics_in_tex import read_tex
+from core.reasoning.tex_and_its_words import Named, NotReadError
 
 __all__ = ["FiguresTold", "in_these_units", "is_a_unit", "measure_of_being"]
 
@@ -127,6 +129,19 @@ class FiguresTold:
 
     def the_figure(self, at: int, state: State) -> Iterator[tuple[Figure, int, State]]:
         """The figure a phrase names and what the phrase tells of it: "a square whose perimeter is 36"."""
+        if self.word(at).tag == "MATH":
+            written = self.word(at).tex.strip()
+            if not written.startswith(("\\triangle", "\\odot")):
+                return
+            try:
+                notation = read_tex(written).statements
+            except NotReadError:
+                return
+            if len(notation) == 1 and isinstance(figure := notation[0], Named):
+                kind = {"triangle": "triangle", "odot": "circle"}.get(figure.kind)
+                if kind:
+                    yield from self._figure_in_scope(kind, "", figure.letters, at + 1, state, definite=True)
+            return
         first = self.word(at).low
         begins = at + 1 if self.word(at).tag == "DT" or first == "one" else at
         for size in range(4, 0, -1):
@@ -146,23 +161,31 @@ class FiguresTold:
             if self.word(then).tag == "MATH" and re.fullmatch(r"(?:\\triangle\s*)?[A-Z]{1,8}", self.word(then).tex.strip()):
                 vertices = re.sub(r"[^A-Z]", "", self.word(then).tex)
                 then += 1
-            made = figure_of(kind, f"{PLACE}f{len(state.figures)}")
-            if made is None:
-                return
-            made = labelled(made, vertices) if vertices else replace(made, called=called)
-            called = made.called
-            held = next((one for one in reversed(state.figures) if (one.called == called or not called) and (one.kind == kind or one.kind.endswith(f" {kind}"))), None)
-            if held is not None and (called or first in ("the", "this", "that")):
-                yield held, then, state
-                return
-            now = replace(state, figures=(*state.figures, made), relations=(*state.relations, *made.relations))
-            yield made, then, now
-            step = then + 1 if self.said(then, ",") else then
-            if self.word(step).low in ("with", "having", "whose", "of") or self.word(step).low in ("that", "which") and self.word(step + 1).lemma == "have":
-                step += 2 if self.word(step).low in ("that", "which") else 1
-                for end, last in self.properties(step, made, now):
-                    yield made, end, last
+            yield from self._figure_in_scope(kind, called, vertices, then, state, definite=first in ("the", "this", "that"))
             return
+
+    def _figure_in_scope(
+        self, kind: str, called: str, vertices: str, then: int, state: State, *, definite: bool,
+    ) -> Iterator[tuple[Figure, int, State]]:
+        figure = figure_of(kind, f"{PLACE}f{len(state.figures)}")
+        if figure is None:
+            return
+        figure = labelled(figure, vertices) if vertices else replace(figure, called=called)
+        held = next((one for one in reversed(state.figures)
+                     if (one.called == figure.called or not figure.called)
+                     and (one.kind == kind or one.kind.endswith(f" {kind}"))), None)
+        if held is not None and (figure.called or definite):
+            yield held, then, state
+            return
+        now = replace(state, figures=(*state.figures, figure))
+        previous = tuple(bound_segments(row, now) for row in state.relations) if figure.boundary else state.relations
+        now = replace(now, relations=(*previous, *figure.relations))
+        yield figure, then, now
+        step = then + int(self.said(then, ","))
+        relative = self.word(step).low in ("that", "which") and self.word(step + 1).lemma == "have"
+        if self.word(step).low in ("with", "having", "whose", "of") or relative:
+            for end, last in self.properties(step + (2 if relative else 1), figure, now):
+                yield figure, end, last
 
     # ---- which of its measures
 

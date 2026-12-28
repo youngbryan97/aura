@@ -21,6 +21,9 @@ def test_cyclic_boundary_is_not_an_unordered_set():
      "What is the perimeter of triangle $BAD$?", "18"),
     ("In pentagon $ABCDE$, $AB=4$, $BC=4$, $CD=5$, $DE=6$, and $EA=7$. What is its perimeter?", "26"),
     ("Triangle $ABC$ has sides of length 3, 4 and 5. What is the perimeter of triangle $BAC$?", "12"),
+    (r"In $\triangle ABC$, $AB=3$, $BC=4$, and $CA=5$. What is the area of $\triangle CBA$?", "6"),
+    (r"$AB=3$, $BC=4$, and $AC=5$. What is the perimeter of $\triangle ABC$?", "12"),
+    (r"What is the area of $\odot O$ with radius 5?", r"25 \pi"),
 ])
 def test_boundary_values_through_normal_reader(text, expected):
     packet = read_mathematics(text)
@@ -33,6 +36,7 @@ def test_boundary_values_through_normal_reader(text, expected):
     "Quadrilateral $ABCD$ has sides of length 2, 3, 4 and 6. Find $AC$.",
     "In triangle $ABC$, $AB=3$, $BC=4$, $CA=5$, and $BA=7$. What is the area?",
     "In triangle $ABC$, $AB=3$, $BC=4$, and $CA=9$. What is its perimeter?",
+    r"What is the area of $\triangle AAA$ with sides of length 3, 4 and 5?",
 ])
 def test_no_certified_answer_for_ambiguous_or_inconsistent_segments(text):
     reading = asked_in_numbers(words_of(text), text)

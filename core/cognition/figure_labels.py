@@ -18,9 +18,15 @@ def labelled(figure: Figure, vertices: str) -> Figure:
     import sympy as sp
 
     kind = figure.kind.removeprefix("regular ")
-    corners = CORNERS.get(kind, 3 if kind in ("equilateral triangle", "right triangle") else 4 if kind == "square" else None)
-    if corners != len(vertices) or len(set(vertices)) != len(vertices):
+    corners = CORNERS.get(kind)
+    if kind in ("equilateral triangle", "right triangle"):
+        corners = 3
+    elif kind in ("square", "rectangle", "parallelogram", "rhombus", "trapezoid"):
+        corners = 4
+    if corners is None:
         return replace(figure, called=vertices)
+    if corners != len(vertices) or len(set(vertices)) != len(vertices):
+        raise LeftError("a labelled polygon needs one name for each distinct vertex")
     sides = figure.named("side")
     ring = boundary_key(vertices)
     if len(sides) not in (1, len(ring)):
