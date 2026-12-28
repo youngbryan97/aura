@@ -87,7 +87,10 @@ class Figures:
         if word.low == "divided" and self.said(at + 1, "by") or word.low == "multiplied" and self.said(at + 1, "by"):
             for other, then, now in self.one_number(at + 2, state):
                 if is_value(other) and other != 0:
-                    yield (one / other if word.low == "divided" else one * other), then, now
+                    if word.low == "divided":
+                        yield one / other, then, now.requiring_nonzero(other)
+                    else:
+                        yield one * other, then, now
         if word.low in ("squared", "cubed"):
             yield one ** (2 if word.low == "squared" else 3), at + 1, state
         # "5 more than x", "x less than 7"
@@ -218,7 +221,10 @@ class Figures:
             for other, end, last in self.one_number(then + 1, now):
                 if done == "divide" and other == 0:
                     continue
-                yield one + other if done == "add" else other - one if done == "subtract" else one * other if done == "multiply" else one / other, end, last
+                if done == "divide":
+                    yield one / other, end, last.requiring_nonzero(other)
+                else:
+                    yield one + other if done == "add" else other - one if done == "subtract" else one * other, end, last
 
     def _a_division(self, at: int, state: State) -> Iterator[Way]:
         """"X is divided by Y", "dividing X by Y", "X divided by Y"."""

@@ -123,6 +123,23 @@ class State:
     required_nonzero: tuple[Any, ...] = ()
     case_base: State | None = None
 
+    def requiring_nonzero(self, *divisors: Any) -> State:
+        """Keep divisors at the point of application, before cancellation."""
+        required = list(self.required_nonzero)
+        for divisor in divisors:
+            if getattr(divisor, "is_zero", None) is False:
+                continue
+            if getattr(divisor, "is_zero", None) is True:
+                raise NoOneValueError("division by zero")
+            if not is_value(divisor):
+                raise NoOneValueError("unbound divisor")
+            # An inner quotient already recorded its own denominator. Its
+            # numerator must also be nonzero before we can take its inverse.
+            numerator, _ = divisor.as_numer_denom()
+            if numerator not in required and numerator.is_zero is not False:
+                required.append(numerator)
+        return self if len(required) == len(self.required_nonzero) else replace(self, required_nonzero=tuple(required))
+
     def next_question(self) -> State:
         """Retain the earlier question with the facts and output form it had."""
         if self.asked is None:

@@ -59,3 +59,17 @@ def test_transport_preserves_ownership_order_and_arity(text, expected):
 def test_ill_scoped_ambiguous_or_inconsistent_claims_are_not_answers(text):
     reading = asked_in_numbers(words_of(text), text)
     assert not reading or come_to(reading) is None
+
+
+@pytest.mark.parametrize("expression", [
+    "the reciprocal of the reciprocal of $t$",
+    "the ratio of $t$ to $t$",
+    "the ratio of $t$ to the ratio of $t$ to $t$",
+    "$t$ divided by $t$",
+])
+def test_cancelled_divisor_must_be_defined_in_every_admissible_world(expression):
+    for condition, expected in [("$t=0$", None), ("$t=0$ or $t=1$", None), ("$t=1$", "1")]:
+        text = f"If {condition}, what is {expression}?"
+        read = asked_in_numbers(words_of(text), text)
+        result = read and come_to(read)
+        assert (result and result[0]) == expected

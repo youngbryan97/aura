@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.figures_and_sums import Figures
-from core.cognition.number_projections import coordinated_heads, group_referent, unary
+from core.cognition.number_projections import coordinated_heads, group_referent, operation_domain, unary
 from core.cognition.said_of_a_number import SaidOfNumbers
 from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
@@ -331,6 +331,8 @@ class Descriptions(SaidOfNumbers):
                 with contextlib.suppress(NoOneValueError, TypeError, ValueError):
                     projected = tuple(worked_by_name(head, values) for head in heads)
                     if all(map(is_value, projected)):
+                        for head in heads:
+                            now = operation_domain(now, head, values)
                         yield projected, then, group_referent(now, values)
 
     def _operated(self, name: str, at: int, state: State, whose: tuple[Any, ...] | None) -> Iterator[Way]:
@@ -346,6 +348,8 @@ class Descriptions(SaidOfNumbers):
                         came = resolve_number_operation(came, now, closed=True)
                     except (NoOneValueError, TypeError, ValueError, AttributeError):
                         logger.debug("what the operation is of is still open")
+                if is_value(came):
+                    now = operation_domain(now, name, values)
                 yield came, then, group_referent(now, values)
             except (NoOneValueError, TypeError, ValueError):
                 return
@@ -385,7 +389,8 @@ class Descriptions(SaidOfNumbers):
             if len(values) != most or most < 2 or any(isinstance(one, Things) or not is_value(one) for one in values):
                 continue
             with contextlib.suppress(NoOneValueError, TypeError, ValueError):
-                yield tuple(worked_by_name(name, [one]) for one in values), then, group_referent(now, values)
+                projected = tuple(worked_by_name(name, [one]) for one in values)
+                yield projected, then, group_referent(operation_domain(now, name, values), values)
 
     # ---- a digit, a value, a solution
 

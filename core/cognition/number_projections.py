@@ -7,7 +7,18 @@ from inspect import signature
 from typing import Any
 
 from core.cognition.words_of_numbers import State, Word, operation_named
-from core.reasoning.numbers_described import OPERATIONS
+from core.reasoning.numbers_described import OPERATIONS, polynomial_division
+
+
+def operation_domain(state: State, name: str, operands: Sequence[Any]) -> State:
+    """Record the partial operations before algebra simplifies them."""
+    if name == "reciprocal":
+        return state.requiring_nonzero(*operands)
+    if name in ("ratio", "quotient") and len(operands) == 2:
+        if name == "quotient" and polynomial_division(*operands):
+            return state
+        return state.requiring_nonzero(operands[1])
+    return state
 
 
 def unary(name: str) -> bool:

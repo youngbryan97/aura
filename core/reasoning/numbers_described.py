@@ -191,13 +191,18 @@ def _mode(*values: Any) -> Any:
     return found.pop()
 
 
+def polynomial_division(one: Any, other: Any) -> bool:
+    """A shared indeterminate gives a quotient in its polynomial ring."""
+    letters = other.free_symbols
+    return len(letters) == 1 and one.free_symbols == letters and one.is_polynomial(*letters) and other.is_polynomial(*letters)
+
+
 def quotient(one: Any, other: Any) -> Any:
     """What one comes to over the other. Of two polynomials in one letter it is the whole part, whatever remains."""
     import sympy as sp
 
-    letters = other.free_symbols
-    if len(letters) == 1 and one.free_symbols == letters and one.is_polynomial(*letters) and other.is_polynomial(*letters):
-        return sp.div(one, other, *letters)[0]
+    if polynomial_division(one, other):
+        return sp.div(one, other, *other.free_symbols)[0]
     return one / other
 
 

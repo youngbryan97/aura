@@ -7,7 +7,7 @@ from typing import Any
 
 import sympy as sp
 
-from core.cognition.polynomial_domain import proved_value_of_expression
+from core.cognition.polynomial_domain import defined_on_every_solution, proved_value_of_expression
 from core.cognition.sentences_about_amounts import (
     _figure,
     _name,
@@ -17,7 +17,7 @@ from core.cognition.sentences_about_amounts import (
     _Story,
 )
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers
-from core.cognition.words_of_numbers import Word, operation_named, verb_is
+from core.cognition.words_of_numbers import Word, operation_named
 from core.engineering.units import DIMENSIONLESS, LENGTH, MASS, TIME, Dimension, rational_unit_scale
 from core.learning.semantic_context_binding import BindingContext, BindingRole, ContextReferent
 
@@ -186,11 +186,6 @@ def expression_asked(sentence: Any, facts: Sequence[Any], story: _Story) -> tupl
     words, occurrences = _words(sentence, properties, context, dimensions, premises)
     if not occurrences or len(words) > 32 or len(premises) > 15:
         raise _NotReadError("measurement expression outside bounds")
-    # In a/(b/c) the reduced denominator no longer witnesses the requirement c != 0.
-    divisions = sum(operation_named(word.lemma) in {"ratio", "quotient", "reciprocal"} or verb_is(word.lemma, "divide")
-                    for word in words if word.tag != "MATH")
-    if divisions > 1:
-        raise _NotReadError("nested divisors need separate proofs")
     if any(word.tag == "CD" or word.tag in ("JJ", "JJR", "JJS") and not operation_named(word.lemma)
            and (i + 1 == len(words) or not operation_named(f"{word.low}_{words[i + 1].lemma}"))
            for i, word in enumerate(words)):
@@ -201,8 +196,10 @@ def expression_asked(sentence: Any, facts: Sequence[Any], story: _Story) -> tupl
     answers = set()
     for state in read.ways:
         if (state.asked is None or state.asked[0] != "value" or state.earlier or state.form or state.relations
-                or state.tests or state.required_nonzero or state.things or state.figures or state.units):
+                or state.tests or state.things or state.figures or state.units):
             raise _NotReadError("unsupported condition")
+        if state.required_nonzero and not defined_on_every_solution(state.required_nonzero, tuple(premises)):
+            raise _NotReadError("a divisor may be zero")
         expression = state.asked[1]
         if not isinstance(expression, sp.Expr) or expression.free_symbols != occurrences:
             raise _NotReadError("uncovered operand")
