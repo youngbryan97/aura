@@ -178,7 +178,6 @@ def test_a_move_landed_in_a_game_on_a_page_reaches_the_pages_pursuit():
     from core.skills import screen_pursuit_acting
     from core.skills.sovereign_browser_one_question import SAYING_IT_MOVES, it_moves
 
-    assert "it_moves(" in inspect.getsource(screen_pursuit_acting)
     with a_place_to_report_it() as outside:
         it_moves("one move in")
         assert outside.note == "one move in"
@@ -189,6 +188,7 @@ def test_a_move_landed_in_a_game_on_a_page_reaches_the_pages_pursuit():
         finally:
             SAYING_IT_MOVES.reset(held)
         assert heard == ["two moves in"] and outside.note == "one move in"
+    assert "it_moves(" in inspect.getsource(screen_pursuit_acting)
 
 
 # ── what it is allowed lasts as long as it is let go on ─────────────────────
