@@ -6,6 +6,7 @@ take from that module is imported at CALL time, for the same reason.
 """
 from __future__ import annotations
 
+import math
 import re
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
@@ -193,6 +194,8 @@ def _requested_word_count_range(user_message: Any) -> tuple[int, int] | None:
         _LIMIT_WORD_COUNT_REQUEST_RE,
     )
 
+    from core.cognition.how_much_is_allowed import what_a_count_allows
+
     text = str(user_message or "")
     candidates: list[tuple[int, int, int, int]] = []
     for pattern in (_ACTION_WORD_COUNT_REQUEST_RE, _LIMIT_WORD_COUNT_REQUEST_RE):
@@ -205,6 +208,10 @@ def _requested_word_count_range(user_message: Any) -> tuple[int, int] | None:
                 continue
             if maximum is None:
                 maximum = minimum
+                if (limit := what_a_count_allows(text, match.start(), match.end())) is not None:
+                    if limit[1] == math.inf:
+                        continue  # a floor cuts nothing off, and is checked with the other limits
+                    minimum, maximum = limit
             candidates.append(
                 (match.start(), match.end(), min(minimum, maximum), max(minimum, maximum))
             )
@@ -219,6 +226,7 @@ def _sentence_count_in(user_message: Any) -> int | None:
         _ACTION_SENTENCE_COUNT_REQUEST_RE,
         _LIMIT_SENTENCE_COUNT_REQUEST_RE,
     )
+    from core.cognition.how_much_is_allowed import what_a_count_allows
 
     text = str(user_message or "")
     candidates: list[tuple[int, int, int]] = []
@@ -230,7 +238,8 @@ def _sentence_count_in(user_message: Any) -> int | None:
             if not _constraint_match_is_actionable(text, match):
                 continue
             requested = _count_token_to_int(match.groupdict().get("count"))
-            if requested is not None:
+            # "Three sentences or fewer" is a limit, and is checked with the other limits. It is not three.
+            if requested is not None and what_a_count_allows(text, match.start(), match.end()) is None:
                 candidates.append((match.start(), match.end(), requested))
     if not candidates:
         return None

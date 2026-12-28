@@ -134,3 +134,28 @@ def test_words_are_counted_for_the_part_they_are_said_of():
 def test_where_a_text_stands_is_no_limit():
     assert _read("Sum up the story below in three sentences.") == {}
     assert _read("Tell me about kelp in under 40 words.") == {"word": (0, 39)}
+
+
+@pytest.mark.parametrize(("asked", "good", "bad"), [
+    ("Describe kelp in three sentences or fewer.", "Kelp is a large brown seaweed. It grows in cold, shallow water.",
+     "Kelp is brown. It is a seaweed. It is large. It grows in cold water. It floats."),
+    ("Describe kelp in 10 words or more.", "Kelp is a large brown seaweed that grows in cold, shallow water near rocky coasts.", "A brown seaweed."),
+    ("Describe kelp in ten words or fewer.", "Kelp is a large brown seaweed.",
+     "Kelp is a large brown seaweed that grows in cold, shallow water near rocky coasts."),
+])
+def test_or_fewer_and_or_more_are_limits_and_no_exact_count(asked, good, bad):
+    """LIVE 27 December 2026: two sentences were refused for "three sentences or fewer", and so was anything over ten words for
+    "10 words or more". "Ten words or fewer" was not read at all."""
+    from core.conversation.response_reliability import assess_user_facing_reply
+
+    missed = {"missing_requested_word_count", "missing_requested_sentence_count"}
+    assert not missed & set(assess_user_facing_reply(asked, good).reasons)
+    assert missed & set(assess_user_facing_reply(asked, bad).reasons)
+
+
+def test_a_floor_sets_no_ceiling_and_words_or_phrases_no_limit():
+    from core.conversation.response_reliability import requested_output_contract
+
+    assert requested_output_contract("Describe kelp in 50 words or more.").word_max is None
+    assert requested_output_contract("Describe kelp in exactly 20 words.").word_max == 20
+    assert _read("List ten words or phrases that sailors use.") == {}

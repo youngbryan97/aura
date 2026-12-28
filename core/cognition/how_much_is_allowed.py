@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-__all__ = ["Allowed", "how_long_a_reply_is_to_be", "how_many_times", "intervals_in", "number_said"]
+__all__ = ["Allowed", "how_long_a_reply_is_to_be", "how_many_times", "intervals_in", "is_said_of_a_part", "number_said", "what_a_count_allows"]
 
 #: Prepositions of place that say which side of a number is meant, and the verb for going past one. WordNet has no opposite
 #: for them. The second value says whether the number itself is allowed.
@@ -152,8 +152,8 @@ def _is_of_the_whole(noun: Any) -> bool:
     if noun.dep_ in {"nsubj", "nsubjpass"} and noun.head.pos_ in {"VERB", "AUX"} and noun.head.dep_ != "ROOT":
         # "Have more than 4 words be in capitals": something is asked of those words.
         return False
-    if any(child.dep_ == "conj" or child.dep_ == "amod" and _side(child.lower_) is None and child.lower_ != "total" for child in noun.children):
-        # "Capitalized words", "words or phrases": some of its words, and not all there are.
+    if any(child.dep_ in {"conj", "amod"} and _side(child.lower_) is None and child.lower_ != "total" for child in noun.children):
+        # "Capitalized words", "words or phrases": some of its words, and not all there are. "Words or fewer" is no second thing.
         return False
     if any(child.dep_ in {"relcl", "acl"} and not any(one.is_punct for one in noun.doc[noun.i:child.left_edge.i])
            or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i == noun.i + 1 for child in noun.children):
@@ -194,13 +194,34 @@ def is_said_of_a_part(request: str, start: int, end: int) -> bool:
     if document is None:
         return False
     # A reply is held to at least as many paragraphs as are asked for, so those of a part of it hold for the whole.
-    noun = next((token for token in reversed(document) if start <= token.idx < end and token.lemma_.lower() in {"word", "sentence"}), None)
+    noun = _counted_between(document, start, end)
     if noun is None:
         return False
     # "Five words that rhyme" may be some of its words. "Two short sentences that rhyme" are all there are.
     whole = _is_of_the_whole if noun.lemma_.lower() == "word" else _is_of_the_whole_text
     return (_is_shared_out(noun) or not whole(noun) or _is_one_count_among_several(noun)
             or _is_of_one_thing_among_several(document, noun))
+
+
+def _counted_between(document: Any, start: int, end: int) -> Any | None:
+    return next((token for token in reversed(document) if start <= token.idx < end and token.lemma_.lower() in {"word", "sentence"}), None)
+
+
+def what_a_count_allows(request: str, start: int, end: int) -> tuple[int, float] | None:
+    """The fewest and the most there may be, where the count written from ``start`` to ``end`` of ``request`` is a limit and not exact.
+
+    "In 50 words or more" was taken for exactly 50, and "in 5 words or less" for exactly 5 (27 December 2026)."""
+    from core.language import english_grammar
+
+    document = english_grammar.parse(request)
+    noun = None if document is None else _counted_between(document, start, end)
+    number = None if noun is None else next((token for token in document if start <= token.idx < end and number_said(token) is not None), None)
+    if number is None or any(first <= number.i <= last for _, _, first, last in intervals_in(document)):
+        return None
+    limit = _allowed(document, number.i, number.i, noun)
+    if limit is None or Fraction(limit[0]).denominator != 1:
+        return None
+    return int(limit[0]), limit[1] if limit[1] == math.inf else int(limit[1])
 
 
 def _is_shared_out(noun: Any) -> bool:
