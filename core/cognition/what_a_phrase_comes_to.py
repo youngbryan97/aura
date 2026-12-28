@@ -325,8 +325,10 @@ class _Reader(InAnotherOrder, _Sayings):
         import sympy as sp
 
         from core.cognition.number_membership import has_membership
+        from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.parallel_quantities import declarations
 
+        yield from collection_declarations(self, at, state)
         label = self.word(at).tex.strip()
         if self.word(at + 1).low == "be" and re.fullmatch(r"[A-Z]{1,8}", label):
             yield from ((now, end) for _, end, now in self.the_figure(at + 2, state, declared_as=label))
@@ -577,6 +579,9 @@ class _Reader(InAnotherOrder, _Sayings):
                         yield ("value", value), end + 1, last
 
     def _how_many(self, at: int, state: State) -> Iterator[Way]:
+        from core.cognition.number_collections import cardinalities
+
+        yield from cardinalities(self, at, state)
         yield from ((("value", one), then, now) for one, then, now in self.how_many_parts(at, state))
         for one, then, now in self.noun_phrase(at, state):
             if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] in (("values",), ("digits",)):

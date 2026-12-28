@@ -218,9 +218,9 @@ class Likenesses(WhatItHas):
         word = self.word(at)
         if word.low == "between" or word.low == "from":
             step = at + 1
-            joins = "and" if word.low == "between" else "to"
+            joins = ("and",) if word.low == "between" else ("to", "through")
             for low, then, now in self.term(step, state):
-                if self.said(then, joins) and is_value(low):
+                if self.word(then).low in joins and is_value(low):
                     for high, end, last in self.term(then + 1, now):
                         if is_value(high):
                             inside = self.said(end, ",", "inclusive") or self.said(end, "inclusive")

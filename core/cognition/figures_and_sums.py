@@ -12,6 +12,8 @@ from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     ORDINALS,
     Condition,
+    LeftError,
+    NumberCollection,
     NumberSolutionSet,
     OrderedNumbers,
     PendingNumberOperation,
@@ -52,6 +54,15 @@ class Figures:
             return []
         if word.stands is not None:
             return [word.stands]
+        if state.collections:
+            from core.reasoning.tex_and_its_words import _split
+
+            tex = word.tex.strip()
+            named = {label.name: collection for label, collection in state.collections.items()}
+            if tex in named:
+                return [named[tex]]
+            if any(token in named for token in _split(tex)):
+                raise LeftError("a collection cannot fill a scalar operand")
         found = tex_of(word.tex, self.functions)
         if found is None:
             return named_corner(word.tex, state) if state.figures else []
@@ -105,6 +116,9 @@ class Figures:
             return
         if word.tag == "MATH":
             found = self.math(at, state)
+            if len(found) == 1 and isinstance(found[0], NumberCollection):
+                yield found[0], at + 1, state
+                return
             if (len(found) == 1 and isinstance(found[0], tuple) and all(map(is_value, found[0]))
                     and any(each.free_symbols for each in found[0])):
                 yield OrderedNumbers(found[0]), at + 1, state
@@ -264,5 +278,5 @@ class Figures:
 
 
 def _can_be_a_list_item(value: Any) -> bool:
-    return (is_value(value) or isinstance(value, (PendingNumberOperation, NumberSolutionSet))
+    return (is_value(value) or isinstance(value, (PendingNumberOperation, NumberSolutionSet, NumberCollection))
             or isinstance(value, tuple) and value[:1] in (("pick",), ("values",), ("the value",), ("digits",)))

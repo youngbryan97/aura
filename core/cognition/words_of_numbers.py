@@ -132,6 +132,7 @@ class State:
     #: The expression before reduction. An omitted question can be rebound in
     #: a new case even when simplification erased one of its arguments.
     focus: tuple[Word, ...] = ()
+    collections: Mapping[Any, NumberCollection] = field(default_factory=dict)
     #: Only a typed reader asks for the operands of dimension-preserving operations.
     dimension_pairs: tuple[tuple[Any, Any], ...] | None = None
 
@@ -220,6 +221,14 @@ class PendingNumberOperation:
 
     name: str
     operands: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class NumberCollection:
+    """A numeric collection and whether repeated equal values count once."""
+
+    members: Any
+    distinct: bool
 
 
 @dataclass(frozen=True)

@@ -174,6 +174,12 @@ class Descriptions(LinesToldOf, SaidOfNumbers):
                 yield from self._headed(run, high, state, whose, definite, many if low == begins and many is not None else None)
 
     def _headed(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None, definite: bool, many: Any | None) -> Iterator[Way]:
+        if len(run) == 1 and whose is None and run[0].lemma in ("cardinality", "size"):
+            from core.cognition.number_collections import cardinalities
+
+            yield from cardinalities(self, at - 1, state)
+            if run[0].lemma == "cardinality":
+                return
         if run[-1].lemma in ("degree", "coefficient") or len(run) > 1 and run[-1].lemma == "term" and run[-2].lemma == "constant":
             if many is None:
                 yield from self._projection(run, at, state, whose)

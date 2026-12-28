@@ -12,6 +12,7 @@ from typing import Any
 from core.cognition.figure_labels import solved_triangles
 from core.cognition.words_of_numbers import (
     Condition,
+    NumberCollection,
     NumberSolutionSet,
     OrderedNumbers,
     PendingNumberOperation,
@@ -44,10 +45,15 @@ def worked_by_name(name: str, values: Sequence[Any]) -> Any:
     """An operation put to its values. One put to things that are described waits until they are found."""
     if len(values) == 1 and isinstance(values[0], tuple) and all(map(is_value, values[0])):
         values = values[0]
+    if any(isinstance(value, NumberCollection) for value in values):
+        from core.cognition.number_projections import unary
+
+        if len(values) != 1 or unary(name):
+            raise NoOneValueError("a collection is not a scalar operand")
     if len(values) > 1 and any(isinstance(one, PendingNumberOperation) for one in values):
         # A unary operation cannot take extra operands from a nested list.
         signature(OPERATIONS[name]).bind_partial(*values)
-    if any(isinstance(one, (Things, tuple, NumberSolutionSet, PendingNumberOperation)) for one in values):
+    if any(isinstance(one, (Things, tuple, NumberSolutionSet, NumberCollection, PendingNumberOperation)) for one in values):
         return PendingNumberOperation(name, tuple(values))
     if name in ("remainder", "quotient") and len(values) == 2 and values[1].free_symbols and values[0].free_symbols and (parts := divided_as_polynomials(*values)) is not None:
         return parts[name == "remainder"]
@@ -451,7 +457,11 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if kind == "how many":
         if (count := _project_integer_region("count", what, state)) is not None:
             return _written(count, state)
+        if isinstance(what, NumberCollection):
+            return _written(sp.Integer(len(values_of(what, state))), state)
         return _written(sp.Integer(len(every_one(what, state))), state)
+    if kind == "value" and isinstance(what, NumberCollection):
+        return _written(tuple(values_of(what, state)), state)
     if isinstance(what, tuple) and what[:1] in (("domain",), ("range",)):
         return _region(_reach(what[0], what[1]))
     if isinstance(what, tuple) and what[:1] == ("the value",):
@@ -518,6 +528,14 @@ def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
     """The numbers an operation is put to."""
     import sympy as sp
 
+    if isinstance(inner, NumberCollection):
+        if isinstance(inner.members, tuple):
+            if closed and not all(value.is_number for value in inner.members):
+                raise NoOneValueError("the collection is still open")
+            values = [value if value.is_number else settled(value, state.told()) for value in inner.members]
+        else:
+            values = values_of(inner.members, state, closed=closed)
+        return list(dict.fromkeys(values)) if inner.distinct else values
     if isinstance(inner, Things):
         if not closed and (inner.listed is None and (inner.low is None or inner.high is None)):
             return every_one(inner, state)
