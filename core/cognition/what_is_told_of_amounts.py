@@ -231,7 +231,13 @@ def _tell(clause: _Clause, story: _Story) -> None:  # noqa: PLR0911, PLR0912
         story.say(story.of(whose, what), comes_to)
         story.comes(whose, plain, deed * comes_to)
         if to and deed < 0 or from_ and deed > 0:
-            story.comes(to if deed < 0 else "" if from_ == "there" else from_, plain, -deed * comes_to)
+            participant = to if deed < 0 else "" if from_ == "there" else from_
+            heads = [word for word in clause.after if word.lemma_.lower() == participant]
+            if len(heads) == 1 and heads[0].pos_ == "NOUN" and any(w.dep_ == "poss" for w in heads[0].children):
+                story.described_participants.add(participant)
+            else:
+                story.described_participants.discard(participant)
+            story.comes(participant, plain, -deed * comes_to)
 
 
 def _goes_by_time(after: Sequence[Any], whose: str, story: _Story) -> bool:

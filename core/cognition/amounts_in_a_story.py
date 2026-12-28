@@ -311,6 +311,8 @@ def asked_of_amounts(text: str) -> Told | None:
     coordinates = {symbol: sp.Dummy(symbol.name) for symbol in names}
     for position, term in projection.expressions:
         story.formal_amounts[position] = term.xreplace(coordinates)
+    facts = []
+    local_equations = 0
     try:
         sentences = list(sentences_by_their_marks(document))
         for index, sentence in enumerate(sentences):
@@ -319,32 +321,42 @@ def asked_of_amounts(text: str) -> Told | None:
                 return None
             if not any(one.is_alpha for one in sentence):
                 continue
-            if story.measures and sentence.text.rstrip().endswith("?"):
+            question = sentence.text.rstrip().endswith("?")
+            current = story.for_question() if question else story
+            if story.measures and question:
                 from core.cognition.operations_on_measurements import expression_asked
 
-                measured = expression_asked(sentence, sentences[:index], story)
+                measured = expression_asked(sentence, facts, current)
                 if measured is not None:
                     if answers or index + 1 != len(sentences) or story.read_formal_amounts != story.formal_amounts.keys():
                         return None
                     value, unit = measured
-                    answer = _put(value, "", story, unit)
+                    answer = _put(value, "", current, unit)
                     return Told(((span, answer),),
                                 "Each operand was bound to its stated measure. The equations establish the result in SI units.")
             for clause in _clauses(sentence):
                 if not clause.asks:
-                    _tell(clause, story)
+                    _tell(clause, current)
                     continue
-                wanted, of = _asked(clause, story)
-                result = _worth(wanted, story)
+                wanted, of = _asked(clause, current)
+                result = _worth(wanted, current)
                 if result is None:
                     return None
                 value, unit = result
-                answers.append((span, _put(value, of, story, unit)))
+                answers.append((span, _put(value, of, current, unit)))
+            if question:
+                # Only source coverage survives. Even a solved hypothetical
+                # must never become evidence for a later answer.
+                story.read_formal_amounts.update(current.read_formal_amounts)
+                local_equations += len(current.rules) - len(story.rules)
+            else:
+                facts.append(sentence)
     except _NotReadError:
         return None
     if not answers or story.read_formal_amounts != story.formal_amounts.keys():
         return None
-    return Told(tuple(answers), f"Every amount told was written as an equation, {len(story.rules)} in all, and they leave this one value.")
+    equations = len(story.rules) + local_equations
+    return Told(tuple(answers), f"Every amount told was written as an equation, {equations} in all, and they leave this one value.")
 
 
 def _worth(wanted: sp.Expr, story: _Story) -> tuple[sp.Expr, str] | None:

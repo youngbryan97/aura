@@ -5,7 +5,7 @@ import functools
 import itertools
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from fractions import Fraction
 from typing import Any
 
@@ -67,6 +67,8 @@ class _Story:
     each: dict[Key, sp.Expr] = field(default_factory=dict)
     named: list[str] = field(default_factory=list)
     subjects: list[str] = field(default_factory=list)
+    subject_bindings: dict[int, str] = field(default_factory=dict)
+    described_participants: set[str] = field(default_factory=set)
     whole: Key | None = None
     parts: list[Key] = field(default_factory=list)
     units: dict[str, str] = field(default_factory=dict)
@@ -85,6 +87,17 @@ class _Story:
     #: Each formal name is tied to a token occurrence in this source.
     formal_amounts: dict[int, sp.Expr] = field(default_factory=dict)
     read_formal_amounts: set[int] = field(default_factory=set)
+
+    def for_question(self) -> _Story:
+        """Fork the facts for one question, preserving symbol and equation identity.
+
+        Bindings, referents and changes to an amount belong to this question.
+        The containers hold immutable keys, expressions and observations.
+        """
+        return replace(self, **{
+            item.name: value.copy() for item in fields(self)
+            if isinstance(value := getattr(self, item.name), (dict, list, set))
+        })
 
     def read_formal_amount(self, word: Any) -> sp.Expr | None:
         if (value := self.formal_amounts.get(word.idx)) is not None:
@@ -270,6 +283,12 @@ def _clauses(sentence: Any) -> list[_Clause]:
     if not heads:
         raise _NotReadError(sentence.text)
     asks, found, start = sentence.text.rstrip().endswith("?"), [], 0
+    # A marked subordinate clause in a declaration cannot be promoted
+    # to a fact by stripping its connective. Only a question supplies a
+    # local scope in which to apply a finite dependent premise.
+    if not asks and any(word.dep_ == "mark" and word.head in heads
+                        and "Fin" in word.head.morph.get("VerbForm") for word in words):
+        raise _NotReadError("a dependent premise without a local question")
     for head, following in zip(heads, [*heads[1:], None], strict=True):
         at = words.index(head)
         stop = len(words)
@@ -292,6 +311,8 @@ def _clauses(sentence: Any) -> list[_Clause]:
             if near is None:
                 raise _NotReadError(sentence.text)
             one.subject = near.subject
+    if asks and sum(one.asks for one in found) != 1:
+        raise _NotReadError("no unique question scope")
     return sorted(found, key=lambda one: one.asks)
 
 
@@ -362,10 +383,17 @@ def _group(words: Sequence[Any], story: _Story) -> list[str] | None:
     """Those a subject speaks of, where they are more than one: "Mia and Theo", "they", "the two of them", "their ages"."""
     lows = [one.lower_ for one in words]
     if lows and (lows in (["they"], ["both"], ["we"]) or "them" in lows and not any(_part(low) for low in lows) or lows[0] == "their"):
+        sizes = {_figure(word) for word in words if word.pos_ == "NUM"}
+        if "both" in lows:
+            sizes.add(Fraction(2))
+        if sizes and sizes != {len(story.named)}:
+            raise _NotReadError("no unique group of that size")
         return story.named[:] if len(story.named) > 1 else None
     if "and" in lows:
         at = lows.index("and")
         names = [_name(words[:at]), _name([one for one in words[at + 1:] if one.lower_ not in _WHOLE])]
+        if names[0] == names[1] or lows.count("and") > 1:
+            raise _NotReadError("no unique assignment of group members")
         for name in names:
             if name and name not in story.named:
                 story.named.append(name)
@@ -373,12 +401,48 @@ def _group(words: Sequence[Any], story: _Story) -> list[str] | None:
     return None
 
 
+@functools.lru_cache(maxsize=256)
+def _incompatible_description(noun: str, gender: str) -> bool:
+    """Check agreement only for an explicit common-noun description.
+
+    Names carry no gender evidence. Only the head of the definition
+    and its own modifiers describe the referent, never its relatives.
+    """
+    from core.language.english_grammar import parse
+    from core.language.what_a_word_names import _nouns
+
+    nouns = _nouns()
+    if not nouns or not (senses := nouns.senses(noun)):
+        return False
+    definition = parse(nouns.definition_at(senses[0]).split(";", 1)[0])
+    if not definition or len(tuple(definition.sents)) != 1:
+        return False
+    root = next(definition.sents).root
+    features = {root.lemma_, *(t.lemma_ for t in root.children if t.dep_ == "amod")}
+    if any(t.dep_ in ("conj", "neg", "cc") for t in definition):
+        return False
+    return (gender == "Fem" and "male" in features) or (gender == "Masc" and "female" in features)
+
+
 def _whose(words: Sequence[Any], story: _Story) -> str:
     lows = [one.lower_ for one in words]
     if lows in (["he"], ["she"], ["it"], ["i"], ["we"], ["you"], ["they"]):
         if lows in (["he"], ["she"], ["it"]) and story.named:
-            if len(set(story.subjects)) != 1:
+            pronoun = words[0]
+            # A subject shared by coordinated predicates is one occurrence.
+            if pronoun.idx in story.subject_bindings:
+                return story.subject_bindings[pronoun.idx]
+            # A recipient or a comparison target is a possible antecedent
+            # even if it was never the grammatical subject.
+            owners = set(story.named)
+            gender = pronoun.morph.get("Gender")
+            for who, _ in story.now:
+                if who and not (who in story.described_participants and len(gender) == 1
+                                and _incompatible_description(who, gender[0])):
+                    owners.add(who)
+            if len(owners) != 1 or owners != set(story.subjects):
                 raise _NotReadError(f"which of {story.named}")
+            story.subject_bindings[pronoun.idx] = story.subjects[-1]
             return story.subjects[-1]
         return "i" if lows in (["i"], ["you"]) else story.named[0] if len(story.named) == 1 else lows[0]
     name = _name(words)

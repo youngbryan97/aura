@@ -37,18 +37,31 @@ def read_in_any_words(said: str, catalog: Mapping[str, Any]) -> Readings | None:
 
 def all_in_any_words(said: str, catalog: Mapping[str, Any]) -> tuple[Asked, ...]:
     """Each part of ``said`` in the order it is said; nothing where it asks for nothing here. Not on the event loop."""
+    from core.cognition.declared_request import declared_parts
+    from core.cognition.inquiry_sources import registered_inquiry_sources
     from core.cognition.what_each_input_is import literals_under_denial
     from core.conversation.request_coverage import markdown_fences
     from core.runtime.structured_input import extract_supplied_material
-    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN
+    from core.skills.action_scope import declared_action_scopes, resolve_skill_target
+    from core.skills.catalog_policy import NOT_OFFERED_TO_A_TURN, effect_scope_of
 
     if markdown_fences(said) or extract_supplied_material(said).has_material or literals_under_denial(said):
         return ()
     offered = {name: one for name, one in catalog.items() if name not in NOT_OFFERED_TO_A_TURN and getattr(one, "enabled", True)}
     tools = tools_that_say(offered.items())
+
+    def eligible(name: str) -> bool:
+        if effect_scope_of(name, offered[name]) != "read_only":
+            return False
+        target = resolve_skill_target(offered[name])
+        return not declared_action_scopes(target) and not registered_inquiry_sources(target)
+
+    parts = declared_parts(said, tools, eligible)
+    if parts is None:
+        parts = parts_of(said, tools)
     return tuple(Asked(part.at, None if part.read is None
                        else _of_one(part.read, offered[part.read.tool], tools[part.read.tool], said, part.at))
-                 for part in parts_of(said, tools))
+                 for part in parts)
 
 
 def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int, int]) -> Readings | None:
