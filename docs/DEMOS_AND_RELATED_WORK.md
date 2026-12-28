@@ -24,10 +24,14 @@ bibliography for following those sources.
 
 ## Demo 08
 
-In this 21 December 2026 demo, Aura plays Stockfish 19. It starts a game in
-En Croissant, reads the board from the screen, moves pieces with the mouse,
-and announces its moves in chat. The game ends in a draw by threefold repetition after 63 moves.
-Both videos show the same game.
+In this demo from December 21, 2026, Aura plays Stockfish 19 to a draw. It
+opens a game in En Croissant, reads the board from the pixels on the screen,
+moves the pieces with the mouse, and says its moves in chat. The draw comes by
+threefold repetition after 63 moves. Both videos show the same game.
+
+Aura was never told how the pieces move. It worked that out by watching games
+get played, and the same learner works out checkers and a game we made up.
+Chess is where we've pushed it the furthest so far.
 
 - [3× speed](https://www.youtube.com/watch?v=v_tNYMzn63g) · [Draw at 26:46](https://www.youtube.com/watch?v=v_tNYMzn63g&t=1606s)
 - [Real time](https://www.youtube.com/watch?v=wOig0qHra8g) · [Draw at 1:20:20](https://www.youtube.com/watch?v=wOig0qHra8g&t=4820s)
@@ -36,16 +40,25 @@ The published settings give Stockfish 19 33 seconds per move, 16 threads,
 8 GiB of hash, and Syzygy tablebases through six pieces. Stockfish's strength
 limit was off. Both players ran on the same M5 Pro Mac with 64 GB of memory.
 
-Aura chose its moves through its own search and reused work on the first
-ten moves from unfinished games earlier that day. The published description
-reports about 110 million positions per typical Aura move and about
-274 million per typical Stockfish move. Before the game, Stockfish's
-scores helped train Aura's position evaluator.
+Aura picks its moves with its own search. The first ten moves reused work from
+unfinished games earlier that day. Half of its moves in this game took fewer
+than 60 million positions, and a few hard ones pulled the average up to about
+320 million. The video description says about 110 million for a typical move.
+The logs don't bear that out, so go by the numbers here.
+
+The search takes the game as data, so the same code plays checkers, and its
+move counts there match the published ones. The part that judges a position
+learned from Stockfish's scores before the game. That teacher can be swapped.
+Aura learns from whichever judge foretells its games better than it does, and
+its own longer search has done that job too.
+[How the search and the judgment work](BOARD_GAME_SEARCH.md) ·
 [How Aura learns a board game](LEARNING_FROM_GAMES.md#looking-ahead-and-practising)
 
-The video description reports three draws and two losses across the five
-finished games at these settings from the standard starting position. It
-also reports unfinished games. This recording documents one of the draws.
+Between December 17 and 21 Aura finished seven games against Stockfish 19. It
+drew four, lost three, and won none. Five of them had these settings and the
+usual starting position, and those came to three draws and two losses. In the
+other two, Stockfish had 15 seconds a move and won, and Aura drew from an
+opening that favored it. Four more games were broken off.
 The board guide also covers the separately logged December 19 Stockfish
 draw, stop and resume, changes to screen reading, and the checked endgame
 work. [December board-play results](LEARNING_FROM_GAMES.md#what-to-count-as-evidence)

@@ -90,9 +90,11 @@ position evaluation and can reuse checked endings within their rule scope.
 
 In Demo 08, Aura reads and plays through En Croissant, uses its own search,
 and draws Stockfish 19 by threefold repetition after 63 moves. The same
-match is available at real time and 3× speed. The published series reports
-three draws and two losses across five finished games at those settings.
+match is available at real time and 3× speed. Across the seven games it has
+finished against Stockfish 19, Aura drew four and lost three. The rules were
+worked out by watching, and the same search plays checkers.
 [Demo 08 and settings](DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[How the search and the judgment work](BOARD_GAME_SEARCH.md) ·
 [Board-game learning and practice](LEARNING_FROM_GAMES.md)
 
 ## Understand how it chooses its own work

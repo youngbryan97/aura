@@ -9,10 +9,15 @@
 > [All docs](DOCUMENTATION_INDEX.md) · [Glossary](GLOSSARY.md) · [Worked formulas](FORMULAS.md)
 <!-- reader-navigation:end -->
 
-Aura's board-game path tries to learn which moves the game allows from what
-appears on the screen and what happens when a player moves. The engine
-then uses those guesses to choose a move, and checks the board again.
-The game in Demo 08 shows this loop in En Croissant. [Watch the game](DEMOS_AND_RELATED_WORK.md#demo-08)
+Aura isn't told the rules of a board game. It reads the board off the screen,
+watches what happens when somebody moves, and works out what each piece can do.
+Then it uses that to pick a move, plays it with the mouse, and looks again.
+
+Most of what you'll read here is about chess, because that's where we've
+pushed it the furthest. The code isn't about chess. The same learner works out
+checkers and a game we made up, and the same search plays all three.
+[Watch a game](DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[How the search and the judgment work](BOARD_GAME_SEARCH.md)
 
 ## From seeing the board to making a move
 
@@ -60,11 +65,11 @@ under it. Across 42 piece sets on two boards, pieces under these four
 marks were read wrong 1,895 times in 3,712 by their looks alone, and no
 times with their drawings.
 
-When the board shows something her moves do not explain, the move she
-made and saw accepted is read first, and no explanation may take a piece
-the game keeps safe. On 9 December 2026 the glow under her attacked king
-was read as another piece. Her record then had her king taken, and every
-move she made after that was refused.
+When the board shows something Aura's moves don't explain, the move it made
+and saw accepted is read first, and no explanation may take a piece the game
+keeps safe. On December 9, 2026 the glow under Aura's attacked king was read
+as another piece. Its record then had its king taken, and every move it made
+after that was refused.
 [Piece reader](../core/perception/pieces_by_their_look.py) ·
 [Moves seen](../core/agency/how_the_pieces_move.py)
 
@@ -128,10 +133,13 @@ candidate and incumbent on matched openings.
 [Judge comparison](../core/cognition/who_judges_better.py) ·
 [Training and selection](../core/agency/learning_from_a_better_one_at_a_board.py)
 
-Stockfish supplied scores for millions of chess positions during training.
-The learned evaluator and Aura's search chose moves at play time. The
-teacher selection code works with situations, scores, and outcomes.
-Chess is the demonstrated use of this evaluator-training path.
+The teacher can be anything that gives a position a score. Aura picks its
+teachers by their record, and the code that does the picking only ever sees
+situations, scores, and how things ended. So far two teachers have been tried,
+both in chess: Stockfish, and Aura's own longer search. Both made it better.
+For the December games Stockfish scored about 21 million positions ahead of
+time. During a game nobody helps, and Aura's own search and judgment pick the
+moves. [The numbers](BOARD_GAME_SEARCH.md#who-teaches-it)
 [General learning code](../core/cognition/learning_from_a_better_one.py) ·
 [Demo 08 match notes](DEMOS_AND_RELATED_WORK.md#demo-08)
 
@@ -162,9 +170,9 @@ accepted, and a result displayed at the end are separate events. The
 [receipt reader](../tools/board_game_receipts.py) ties these back to
 recorded games, the opponent, and changes between matches.
 
-Controlled fixtures exercise the same movement-rule learner on chess,
-draughts, and a made-up game. Demo 08 documents a 63-move draw against
-Stockfish 19 at the recorded settings. The Pong and 2048 videos show
+The same rule learner is tested on chess, checkers, and a made-up game. Demo
+08 is a 63-move draw against Stockfish 19 at the recorded settings, one of
+four draws and three losses in the games that were finished. The Pong and 2048 videos show
 different game-control paths.
 [Rule-learning fixtures](../tests/test_she_learns_a_game_of_pieces.py) ·
 [Match settings and result](DEMOS_AND_RELATED_WORK.md#demo-08)

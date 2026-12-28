@@ -441,11 +441,12 @@ inputs to a single local owner confirmation.
 
 The program builder in [`core/making`](core/making/) maps requested
 features to tests, builds a draft, runs it, and compares candidate fixes.
-The board engine infers movement rules from observations, rates positions
-under those rules, and tests refinements in paired matches. It can learn
-position evaluations from outside judges during practice and reopen
-checked endings whose rules and state match. The recorded chess path
-reads and operates the En Croissant desktop board.
+The board engine reads the board off the screen and works out how the pieces
+move by watching. Its search takes those rules as data, so one compiled search
+plays chess, checkers, and a made-up game. It learns to judge a position from
+any judge that foretells its games better than it does, tests what it learned
+in paired matches, and reopens checked endings whose rules and state match.
+[How the search and the judgment work](docs/BOARD_GAME_SEARCH.md) ·
 [Program building](docs/BUILDING_AND_TESTING_PROGRAMS.md) ·
 [Game learning](docs/LEARNING_FROM_GAMES.md) ·
 [Demo 08](docs/DEMOS_AND_RELATED_WORK.md#demo-08)

@@ -38,9 +38,15 @@ games.
 
 **Demo 08 · Chess against Stockfish 19**
 
+Aura reads the board off the screen, moves the pieces with the mouse, and was
+never told how they move. It worked that out by watching. The same search takes
+other games as data, and it can learn from whichever judge does better than it
+does. This game was a draw.
+
 [Watch at 3× speed](https://www.youtube.com/watch?v=v_tNYMzn63g) ·
 [Watch in real time](https://www.youtube.com/watch?v=wOig0qHra8g) ·
-[Match settings and result](docs/DEMOS_AND_RELATED_WORK.md#demo-08)
+[Match settings and result](docs/DEMOS_AND_RELATED_WORK.md#demo-08) ·
+[How the search and the judgment work](docs/BOARD_GAME_SEARCH.md)
 
 [What to watch in each demo](docs/DEMOS_AND_RELATED_WORK.md#recorded-demos) · [AuraDemos channel](https://www.youtube.com/@AuraDemos) · [Desktop control demo](https://www.youtube.com/watch?v=iTyxeugcZtI)
 

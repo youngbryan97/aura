@@ -15,13 +15,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1033 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1034 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-180 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+181 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -52,6 +52,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Aura Test Commands](AURA_TEST_COMMANDS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Autonomous Architecture Governor](AUTONOMOUS_ARCHITECTURE_GOVERNOR.md) | [Goals and autonomous work](PLAIN_ENGLISH_GUIDE.md#agency) |
 | [Autonomous developmental agency](AUTONOMOUS_DEVELOPMENTAL_AGENCY.md) | [Goals and autonomous work](PLAIN_ENGLISH_GUIDE.md#agency) |
+| [How the board search works, and how it learned to judge a position](BOARD_GAME_SEARCH.md) | [Visual control and moving worlds](PLAIN_ENGLISH_GUIDE.md#vision) |
 | [The bridge: definition, evidence and interpretation](BRIDGE_PARITY.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Pursuing a goal in a browser](BROWSER_PURSUIT.md) | [Using a browser or screen](PLAIN_ENGLISH_GUIDE.md#browser) |
 | [How Aura builds and tests programs](BUILDING_AND_TESTING_PROGRAMS.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |

@@ -3,7 +3,7 @@
 Status: Guide · Reading explanations updated 2026-11-21
 
 Aura is an AI system that runs on one Mac. You can talk to it, ask it to look something up, or give it something to do in an app. There's a language model inside, and its job is to read and to talk. Aura's own programs keep track of the work, decide what to do, check what's allowed, and write down what happened.
-Start with a task you recognise. You can watch Aura work through a game or build a small document editor in the [recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos), including a [full chess game against Stockfish 19](DEMOS_AND_RELATED_WORK.md#demo-08). The topics below explain the software behind those examples. For measured outcomes, see each topic’s evidence and the [claim boundaries](../CLAIMS_NOT_SUPPORTED.md). The [ISC status page](ISC_STATUS.md) covers the separate subjecthood experiments.
+Start with a task you recognise. You can watch Aura work through a game or build a small document editor in the [recorded demos](DEMOS_AND_RELATED_WORK.md#recorded-demos), including a [full chess game against Stockfish 19](DEMOS_AND_RELATED_WORK.md#demo-08), read off the screen and played with the mouse. The topics below explain the software behind those examples. For measured outcomes, see each topic’s evidence and the [claim boundaries](../CLAIMS_NOT_SUPPORTED.md). The [ISC status page](ISC_STATUS.md) covers the separate subjecthood experiments.
 
 The [scientific source map](SCIENCE_AND_SOURCES.md) explains the research behind the ideas, what each source supports and where Aura's own evidence is required.
 
