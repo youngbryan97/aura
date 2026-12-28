@@ -174,6 +174,11 @@ class Descriptions(LinesToldOf, SaidOfNumbers):
                 yield from self._headed(run, high, state, whose, definite, many if low == begins and many is not None else None)
 
     def _headed(self, run: Sequence[Word], at: int, state: State, whose: tuple[Any, ...] | None, definite: bool, many: Any | None) -> Iterator[Way]:
+        if state.collections and whose is None and all(word.tag.startswith(("NN", "JJ")) for word in run):
+            from core.cognition.number_collections import collection_operation
+
+            head = " ".join([*(word.low for word in run[:-1]), run[-1].lemma])
+            yield from collection_operation(self, head, at, state)
         if len(run) == 1 and whose is None and run[0].lemma in ("cardinality", "size"):
             from core.cognition.number_collections import cardinalities
 

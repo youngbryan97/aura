@@ -12,7 +12,6 @@ from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     ORDINALS,
     Condition,
-    LeftError,
     NumberCollection,
     NumberSolutionSet,
     OrderedNumbers,
@@ -55,14 +54,10 @@ class Figures:
         if word.stands is not None:
             return [word.stands]
         if state.collections:
-            from core.reasoning.tex_and_its_words import _split
+            from core.cognition.number_collections import written_collection
 
-            tex = word.tex.strip()
-            named = {label.name: collection for label, collection in state.collections.items()}
-            if tex in named:
-                return [named[tex]]
-            if any(token in named for token in _split(tex)):
-                raise LeftError("a collection cannot fill a scalar operand")
+            if (value := written_collection(word.tex, state)) is not None:
+                return [value]
         found = tex_of(word.tex, self.functions.union(state.functions))
         if found is None:
             return named_corner(word.tex, state) if state.figures else []

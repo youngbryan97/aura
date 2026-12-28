@@ -133,6 +133,11 @@ def _bind_number_operation(operation: PendingNumberOperation, state: State, *, c
         else:
             arguments.extend(values_of(value, state, closed=closed))
     if not arguments:
+        if (len(operation.operands) == 1 and isinstance(operation.operands[0], NumberCollection)
+                and operation.name in ("sum", "product")):
+            import sympy as sp
+
+            return PendingNumberOperation(operation.name, (sp.Integer(operation.name == "product"),))
         raise NoOneValueError("no numbers to work with")
     return PendingNumberOperation(operation.name, tuple(arguments))
 
@@ -299,8 +304,8 @@ def _bare(said: str) -> str:
     return re.sub(r"[^\w+\-/^=<>]", "", said)
 
 
-def _project_integer_region(name: str, operand: Any, state: State) -> Any | None:
-    """Use a range summary only where all restrictions are accounted for."""
+def _integer_region(operand: Any, state: State) -> Any | None:
+    """Extract the exact finite integer region and any filters still to apply."""
     import sympy as sp
 
     from core.reasoning.integer_region import (
@@ -309,12 +314,12 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
         integers_in_region,
         restrict_progression,
     )
-    from core.reasoning.radix_projection import RadixCount, projected_totals
+    from core.reasoning.radix_projection import RadixCount
     from core.reasoning.real_condition import real_region
 
-    if name not in ("sum", "count", "mean", "median", "range"):
-        return None
     scope = state
+    if isinstance(operand, NumberCollection):
+        operand = operand.members
     if isinstance(operand, NumberSolutionSet):
         if operand.direction:
             return None
@@ -358,8 +363,42 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
     if region is None:
         return None
     integers = IntegerRegion(()) if progression is None else integers_in_region(region, residue=progression[0], step=progression[1])
-    if integers is None:
+    return (integers, counts) if integers is not None else None
+
+
+def _project_integer_region(name: str, operand: Any, state: State) -> Any | None:
+    """Use a range summary only where all restrictions are accounted for."""
+    import sympy as sp
+
+    from core.cognition.number_collections import SetExpression, set_totals
+    from core.reasoning.integer_region import IntegerRegion
+    from core.reasoning.radix_projection import projected_totals
+
+    if isinstance(operand, NumberCollection) and isinstance(operand.members, SetExpression):
+        if name not in ("sum", "count", "mean"):
+            return None
+
+        def resolve(leaf: NumberCollection) -> IntegerRegion | None:
+            if isinstance(leaf.members, tuple) and all(getattr(m, "is_Integer", False) for m in leaf.members):
+                return IntegerRegion(tuple((n, 1, 1) for n in sorted(set(map(int, leaf.members)))))
+            if (region := _integer_region(leaf, state)) is not None and not region[1]:
+                return region[0]
+            return None
+
+        totals = set_totals(operand, resolve)
+        if totals is None:
+            return None
+        count, total = totals
+        if name == "count":
+            return sp.Integer(count)
+        if name == "sum":
+            return sp.Integer(total)
+        if count:
+            return sp.Rational(total, count)
+        raise NoOneValueError("an empty set has no mean")
+    if name not in ("sum", "count", "mean", "median", "range") or (spec := _integer_region(operand, state)) is None:
         return None
+    integers, counts = spec
     if counts:
         if name not in ("sum", "mean", "count"):
             return None
@@ -372,6 +411,8 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
     if name == "count":
         return sp.Integer(count)
     if not count:
+        if name == "sum" and isinstance(operand, NumberCollection):
+            return sp.S.Zero
         raise NoOneValueError("no values in the region")
     if name == "sum":
         return sp.Integer(total)
@@ -533,6 +574,10 @@ def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
     import sympy as sp
 
     if isinstance(inner, NumberCollection):
+        from core.cognition.number_collections import SetExpression
+
+        if isinstance(inner.members, SetExpression):
+            return inner.members.members(state, closed=closed)
         if isinstance(inner.members, tuple):
             if closed and not all(value.is_number for value in inner.members):
                 raise NoOneValueError("the collection is still open")

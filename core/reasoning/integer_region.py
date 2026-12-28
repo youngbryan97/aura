@@ -26,6 +26,27 @@ class IntegerRegion:
             position -= count
         raise IndexError("position outside the integer region")
 
+    def intersection(self, other: IntegerRegion) -> IntegerRegion:
+        """Intersect disjoint progressions using their bounds and residues."""
+        left, right = iter(self.runs), iter(other.runs)
+        a, b = next(left, None), next(right, None)
+        runs = []
+        while a is not None and b is not None:
+            x, step_a, count_a = a
+            y, step_b, count_b = b
+            a_end, b_end = x + step_a*(count_a - 1), y + step_b*(count_b - 1)
+            low, high = max(x, y), min(a_end, b_end)
+            if low <= high and (common := restrict_progression(x, step_a, 1, y, step_b)) is not None:
+                residue, step = common
+                first = low + (residue - low) % step
+                if first <= high:
+                    runs.append((first, step, 1 + (high - first) // step))
+            if a_end <= b_end:
+                a = next(left, None)
+            if b_end <= a_end:
+                b = next(right, None)
+        return IntegerRegion(tuple(runs))
+
 
 def restrict_progression(
     first: int, step: int, coefficient: int, target: int, modulus: int,
