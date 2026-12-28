@@ -58,7 +58,7 @@ class Figures:
 
             if (value := written_collection(word.tex, state)) is not None:
                 return [value]
-        found = tex_of(word.tex, self.functions.union(state.functions))
+        found = tex_of(word.tex, self.functions.union(state.functions, state.function_parities))
         if found is None:
             return named_corner(word.tex, state) if state.figures else []
         return [bound_segments(statement, state) for statement in found.statements] if state.figures else found.statements

@@ -288,7 +288,7 @@ class _Reader(InAnotherOrder, _Sayings):
             yield from continued_questions(mine, state)
 
     def _keep_definedness(self, state: State, start: int, end: int) -> State:
-        functions = self.functions.union(state.functions)
+        functions = self.functions.union(state.functions, state.function_parities)
         parts = [part for word in self.words[start:end] if word.tag == "MATH"
                  and word not in state.function_guard_words and (part := tex_of(word.tex, functions))]
         lost = tuple(divisor for part in parts for divisor in part.cancelled_divisors())
@@ -299,6 +299,8 @@ class _Reader(InAnotherOrder, _Sayings):
                        source_function_calls=tuple(dict.fromkeys((*state.source_function_calls, *calls))))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        from core.cognition.parity_in_words import declarations as parity_declarations
+
         word = self.word(at)
         if word.low in ("suppose", "assume", "given", "if", "and", "also", "then"):
             at += 1
@@ -311,6 +313,7 @@ class _Reader(InAnotherOrder, _Sayings):
                 if self.said(step, "and", "let"):
                     yield from self._let(step + 2, told)
             return
+        yield from parity_declarations(self, at, state)
         yield from self.of_a_row(at, state)
         if self.said(at, "in"):
             for _, end, described in self.the_figure(at + 1, state):
@@ -329,11 +332,13 @@ class _Reader(InAnotherOrder, _Sayings):
 
         from core.cognition.number_functions import function_declarations
         from core.cognition.number_membership import has_membership
+        from core.cognition.parity_in_words import declarations as parity_declarations
         from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.parallel_quantities import declarations
 
         yield from collection_declarations(self, at, state)
         yield from function_declarations(self, at, state)
+        yield from parity_declarations(self, at, state)
         label = self.word(at).tex.strip()
         if self.word(at + 1).low == "be" and re.fullmatch(r"[A-Z]{1,8}", label):
             yield from ((now, end) for _, end, now in self.the_figure(at + 2, state, declared_as=label))
@@ -385,7 +390,11 @@ class _Reader(InAnotherOrder, _Sayings):
                     yield then_state.holding(conds + more), final
 
     def _asked(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        from core.cognition.parity_in_words import classification, response_choices
+
         word = self.word(at)
+        yield from classification(self, at, state)
+        yield from response_choices(self, at, state)
         if self.said(at, "at", "what", "point"):
             yield from ((replace(now, asked=asked), then) for asked, then, now in self.where_it_is_met(at, state.next_question()))
             return

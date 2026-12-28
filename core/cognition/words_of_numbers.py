@@ -138,6 +138,7 @@ class State:
     function_guards: Mapping[str, tuple[Any, ...]] = field(default_factory=dict)
     function_guard_words: frozenset[Word] = frozenset()
     source_function_calls: tuple[Any, ...] = ()
+    function_parities: Mapping[str, int] = field(default_factory=dict)
 
     def equal_dimensions(self, left: Any, right: Any) -> State:
         """Retain a type obligation even if algebra later erases both operands."""

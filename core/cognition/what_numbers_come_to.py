@@ -451,6 +451,10 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     assert state.asked is not None
     state = _by_what_holds_for_every(state)
     kind, what = state.asked[0], state.asked[1]
+    if kind == "functional parity" or isinstance(what, tuple) and what[:1] == ("functional parity",):
+        request = state.asked if kind == "functional parity" else what
+        kind, what = "functional parity", request[1]
+        choices = request[2]
     if isinstance(what, tuple) and what[:1] == ("how many",):
         kind, what = "how many", what[1]
     told = state.told()
@@ -478,6 +482,24 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
                 raise NoOneValueError("a cancelled divisor is undefined on the stated set")
         elif (open_ones := tuple(term for term in state.required_nonzero if _may_be_zero(term, state))) and not defined_on_every_solution(open_ones, state.relations):
             raise NoOneValueError("a simplified divisor may have been zero")
+    if kind == "functional parity":
+        from core.reasoning.function_parity import function_parity
+
+        # A concrete definition has to establish its own claimed property.
+        for name, sign in state.function_parities.items():
+            if name in state.functions:
+                _, body = state.functions[name]
+                proved = function_parity(body, {})
+                if proved not in ("both", "odd" if sign < 0 else "even"):
+                    raise NoOneValueError("the stated definition did not prove its reflection law")
+        result = function_parity(what, state.function_parities)
+        if result not in choices:
+            raise NoOneValueError("the reflection law is not determined")
+        if state.form and state.form[0] == "classification wording":
+            if result not in state.form[1]:
+                raise NoOneValueError("the proved classification is not among the permitted choices")
+            return state.form[1][result]
+        return result
     if len(state.units) > 1:
         raise NoOneValueError("more units than one")
     if kind == "value" and state.form and state.form[0] == "interval":
