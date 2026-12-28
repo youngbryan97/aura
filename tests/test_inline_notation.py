@@ -36,6 +36,9 @@ def _answer(text):
     ("If f(t) = t² + 3, what is f(4)?", "19"),
     ("What is 3×(2+5)?", "21"),
     ("Waht is 3×(2+5)?", "21"),
+    ("What is 3! + 4!?", "30"),
+    ("What is 7! / 5!?", "42"),
+    ("Find the greatest common divisor of 4! + 5! and 18.", "18"),
 ])
 def test_connected_expression_parses_as_one_source_span(question, expected):
     assert _answer(question) == expected
@@ -49,7 +52,9 @@ def test_exponent_tokens_are_not_split_into_a_power_and_a_factor():
             assert _answer(f"If {variable}={value}, what is {operand}?") == str(value**exponent)
 
 
-@pytest.mark.parametrize("formula", ["v^2^3", "v + 2 ×", "v² + (3", "v⁻", "v÷2(1+2)", "v/2v", "v**2", "v^-(2)"])
+@pytest.mark.parametrize("formula", [
+    "v^2^3", "v + 2 ×", "v² + (3", "v⁻", "v÷2(1+2)", "v/2v", "v**2", "v^-(2)", "v + 3!!", "v + 3 !",
+])
 def test_never_salvage_a_fragment_or_guess_at_division_scope(formula):
     source = f"Given $v=3$, what is {formula}?"
     assert [tex for _, _, tex in _tex_spans(source)] == ["v=3"]

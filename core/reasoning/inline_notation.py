@@ -21,7 +21,7 @@ type Span = tuple[int, int, str]
 _PIECES = re.compile(
     r"(?P<number>[0-9]*\.[0-9]+|[0-9]+)|(?P<raised>[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
     r"|(?P<name>[A-Za-z]+)|(?P<open>\()|(?P<close>\))"
-    r"|(?P<operator><=|>=|!=|[+*/^=<>:×·⋅∙÷−≤≥≠-])|(?P<other>\S)"
+    r"|(?P<operator><=|>=|!=|[+*/^=<>:×·⋅∙÷−≤≥≠-])|(?P<factorial>!)|(?P<other>\S)"
 )
 _SIGNS = {"×": "*", "·": "*", "⋅": "*", "∙": "*", "÷": "/", "−": "-",
           "≤": r"\le", "≥": r"\ge", "≠": r"\ne", "<=": r"\le", ">=": r"\ge", "!=": r"\ne"}
@@ -66,7 +66,7 @@ def _connected(source: str, marked: Sequence[Span]) -> Iterator[list[_Piece]]:
         if part.text == ":" and not run:
             continue  # punctuation introducing an expression
         if run and (part.kind == "other" or
-                    part.kind in ("name", "number") and run[-1].kind in ("name", "number", "raised", "close")
+                    part.kind in ("name", "number") and run[-1].kind in ("name", "number", "raised", "close", "factorial")
                     and not (run[-1].kind == "number" and part.kind == "name" and part.start == run[-1].stop)):
             yield run
             run = []
@@ -88,7 +88,7 @@ def _transcribed(parts: Sequence[_Piece]) -> str | None:
     """Preserve grouping and exponent width. Reject ambiguous adjacency."""
     if len(parts) > 192 or not any(p.kind in ("operator", "raised") for p in parts):
         return None
-    if not any(p.kind in ("name", "raised") or p.marked or p.text in ("+", "*", "^", "=") for p in parts):
+    if not any(p.kind in ("name", "raised", "factorial") or p.marked or p.text in ("+", "*", "^", "=") for p in parts):
         return None
     tokens = []
     depth = 0
@@ -98,7 +98,13 @@ def _transcribed(parts: Sequence[_Piece]) -> str | None:
     for i, part in enumerate(parts):
         token = part.text.strip()
         previous = parts[i-1] if i else None
-        if token == "^" or part.kind == "raised":
+        if part.kind == "factorial":
+            # A bare exclamation can end a sentence. Only read postfix
+            # notation attached to an operand in a connected calculation.
+            if (not previous or part.start != previous.stop or previous.kind not in ("number", "close")
+                    or depth in powers or exponent or not any(p.kind == "operator" for p in parts)):
+                return None
+        elif token == "^" or part.kind == "raised":
             if depth in powers or not previous or previous.kind not in ("name", "number", "close"):
                 return None
             powers.add(depth)
