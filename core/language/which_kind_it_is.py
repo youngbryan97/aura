@@ -82,6 +82,8 @@ def the_one_it_is(thing: str, kinds: tuple[tuple[str, ...], ...]) -> int:
             # A chardonnay grape is a vine to WordNet, and a grape to whoever has eleven of them.
             if " " in name and names_a_kind_of(name, "plant") and names_a_kind_of(name.split()[-1], "plant_part"):
                 return the_one_it_is(name.split()[-1], kinds)
+            if start and (at := _by_the_word_before(words[start - 1], name, names)) is not None:
+                return at
             raise CannotTellError(thing, unknown=True)
         return NEITHER
     # The sense most often met is the one meant: a drum is an instrument before it is a fish. An onion is a bulb, a plant and a
@@ -105,6 +107,14 @@ def the_one_beside(thing: str, kinds: tuple[tuple[str, ...], ...], beside: Seque
         raise CannotTellError(thing, doubtful=True)
     names = [[one for one_name in kind if (one := one_of_them(one_name))] for kind in kinds]
     return next((at for at, kind in enumerate(names) if any(is_a(sense, one) for one in kind)), NEITHER)
+
+
+def _by_the_word_before(before: str, name: str, kinds: Sequence[Sequence[str]]) -> int | None:
+    """Where in ``kinds`` a thing belongs whose own name leaves it open, when the word before it is of that kind: a keyboard may be an
+    instrument or not, a synthesizer is one, and so is a synthesizer keyboard."""
+    first = things_called(one_of_them(before) or before)[:1]
+    close = [at for at, kind in enumerate(kinds) if any(straight_above(name, things_called(name)[:1]) & straight_above(one, things_called(one)) for one in kind)]
+    return next((at for at in close if any(is_a(sense, one) for sense in first for one in kinds[at])), None)
 
 
 def _with_a_sense_in(name: str, kinds: Sequence[Sequence[str]]) -> bool:
