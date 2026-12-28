@@ -34,7 +34,10 @@ _OBJECT = frozenset({"dobj", "obj"})
 _SUBJECT = frozenset({"nsubj", "nsubjpass"})
 #: What an answer in a few words can be, as WordNet's nouns for it.
 _KINDS = ("number", "letter", "list", "word", "name")
-_NUMBER = re.compile(r"[-+−]?\$?\d[\d,]*(?:\.\d+)?(?:/\d+)?%?")
+_NUMBER = re.compile(r"[-+−]?\s?(?:\$?\d[\d,]*(?:\.\d+)?(?:/\d+)?%?|\\[dt]?frac\{\d+\}\{\d+\})")
+#: Kinds of number that are told by how they are written.
+_WRITTEN_AS = {"fraction": re.compile(r"[-−]?\s?(?:\d+/\d+|\\[dt]?frac\{\d+\}\{\d+\}|\d+)"), "decimal": re.compile(r"[-−]?\d+\.\d+"),
+               "integer": re.compile(r"[-−]?\s?\d+")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +85,7 @@ def _kinds_of(noun: Any) -> Iterator[str]:
         return
     called = [child for child in noun.children if child.dep_ in ("compound", "amod") and child.pos_ == "NOUN"]
     lemma = noun.lemma_.lower()
-    own = next((kind for kind in _KINDS if names_a_kind_of(lemma, kind)), "")
+    own = lemma if lemma in _WRITTEN_AS else next((kind for kind in _KINDS if names_a_kind_of(lemma, kind)), "")
     if lemma == "form" or lemma == "format":
         own = next((kind for child in called for kind in _KINDS if names_a_kind_of(child.lemma_.lower(), kind)), "")
     if not own:
@@ -135,8 +138,9 @@ def _wanted_by(act: Any, follows: bool) -> tuple[list[str], list[str]]:
         return [], []
     subject = next((child for child in act.children if child.dep_ in _SUBJECT and child.morph.get("Person") != ["2"]), None)
     objects = [child for child in act.children if child.dep_ in _OBJECT]
-    under = [below for child in act.children if child.dep_ in ("prep", "agent") and child.lemma_ != "without" for below in child.children
-             if below.dep_ == "pobj"]
+    # "Give the answer as a fraction": her grammar hangs "as" from either word.
+    under = [below for word in (act, *(one for one in objects if _is_the_answer(one))) for child in word.children
+             if child.dep_ in ("prep", "agent") and child.lemma_ != "without" for below in child.children if below.dep_ == "pobj"]
     if subject is not None:
         if not (_is_the_answer(subject) or follows and subject.pos_ == "PRON"):
             raise _NotOfTheAnswerError(subject.text)
@@ -157,7 +161,8 @@ def _wanted_by(act: Any, follows: bool) -> tuple[list[str], list[str]]:
 
 
 def _gives(act: Any) -> bool:
-    return bool(an_act_of(act.lemma_.lower(), most=0, give=0, provide=0, put=0, use=0, write=0, say=0, state=0, report=0, present=0))
+    return bool(an_act_of(act.lemma_.lower(), most=0, give=0, provide=0, put=0, use=0, write=0, say=0, state=0, report=0, present=0,
+                          express=0, enter=0))
 
 
 def _only(thing: Any, act: Any) -> bool:
@@ -217,6 +222,8 @@ def fits_what_is_wanted(request: str, short: str) -> bool:
     parts = [part.strip(" []<>") for part in short.split(",")]
 
     def is_a(kind: str) -> bool:
+        if kind in _WRITTEN_AS:
+            return all(_WRITTEN_AS[kind].fullmatch(part) for part in parts)
         if kind == "number":
             return bool(parts[0]) and all(_NUMBER.fullmatch(part) for part in parts)
         if kind == "letter":

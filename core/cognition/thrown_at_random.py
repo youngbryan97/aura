@@ -58,8 +58,32 @@ def chance_of_a_throw(told: Sequence[Any], hope: Sequence[Any]) -> tuple[Fractio
     throws = many * (times[0] if len(times) == 1 else 1)
     if len(times) > 1 or not 1 <= throws <= 60:
         return None
-    chance = _of_coins(hope, throws) if coin else _of_dice(hope, throws, faces)
+    few = _those_singled_out(hope) if coin else 0
+    if few:
+        # "The penny and the dime come up the same": the other coins may fall as they like.
+        if few > throws or not all(_is_told_of(name, told) for name in _singled_out(hope)):
+            return None
+        throws, hope = few, [one for one in hope if not any(one in name.subtree for name in _singled_out(hope))]
+    chance = _of_coins(hope, throws, named=bool(few)) if coin else _of_dice(hope, throws, faces)
     return None if chance is None else (chance, throws, faces)
+
+
+def _singled_out(hope: Sequence[Any]) -> list[Any]:
+    """The things a hope names one by one: "the penny and the dime", "the red coin". "The coins" and "the three coins" are all of them."""
+    subjects = [one for one in hope if one.dep_ in ("nsubj", "nsubjpass") and one.pos_ in ("NOUN", "PROPN") and one.tag_ not in ("NNS", "NNPS")]
+    names = [name for one in subjects for name in (one, *one.conjuncts)]
+    return names if len(names) > 1 or any(child.dep_ in ("amod", "compound") for name in names for child in name.children) else []
+
+
+def _those_singled_out(hope: Sequence[Any]) -> int:
+    return len(_singled_out(hope))
+
+
+def _is_told_of(name: Any, told: Sequence[Any]) -> bool:
+    """Whether the coin a hope names is one of those the text names: by its own word, or by the word that tells it from the others."""
+    said = {one.lemma_.lower() for one in told}
+    marks = [child.lemma_.lower() for child in name.children if child.dep_ in ("amod", "compound")] or [name.lemma_.lower()]
+    return all(mark in said for mark in marks)
 
 
 def _spoken(said: str) -> int | None:
@@ -68,15 +92,17 @@ def _spoken(said: str) -> int | None:
     return int(said) if said.isdigit() else read_spoken_integer(said)
 
 
-def _of_coins(hope: Sequence[Any], throws: int) -> Fraction | None:
+def _of_coins(hope: Sequence[Any], throws: int, *, named: bool = False) -> Fraction | None:
     lows = [one.lower_ for one in hope]
     sides = [one for one in lows if one.rstrip("s") in ("head", "tail")]
     if "same" in lows:
-        return Fraction(2, 2 ** throws)
+        return Fraction(2, 2 ** throws) if all(one.lower_ in ("coin", "coins", "side", "sides", "face", "faces", "way", "time", "times", "probability", "chance", "result")
+                                               for one in hope if one.pos_ in ("NOUN", "PROPN")) else None
     if len(sides) != 1 or any(one.pos_ in ("NOUN", "PROPN", "ADJ") and one.lower_ not in (*sides, "time", "times", "flip", "flips", "toss", "tosses", "coin", "coins", "least", "most", "more", "fewer", "less", "all", "both", "every", "exactly")
                               for one in hope):
         return None
-    if (bounds := _so_many(hope, throws)) is None:
+    # What is said of coins named one by one is said of each of them, where no number is given.
+    if (bounds := _so_many(hope, throws) or ((throws, throws) if named and not any(_number(one) for one in hope) else None)) is None:
         return None
     return Fraction(probability_of_sample((1, 1), (bounds, (0, throws)), throws, replacement=True)[0])
 

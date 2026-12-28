@@ -23,8 +23,8 @@ HOW = 'Reason step by step, and when you provide the final answer, use the prefi
 
 
 @pytest.mark.parametrize(("said", "kinds"), [
-    ("Your answer should be a list of two words, yes or no (for example, yes, no).", ("list",)), ("Answer with just the integer.", ("number",)),
-    ("Your final answer must be in number form.", ("number",)), ("Give only the letter.", ("letter",)), ("Reply with one word.", ("word",)),
+    ("Your answer should be a list of two words, yes or no (for example, yes, no).", ("list",)), ("Answer with just the integer.", ("integer",)),
+    ("Your final answer must be in number form.", ("number",)), ("Express your answer as a common fraction.", ("fraction",)), ("Give only the letter.", ("letter",)), ("Reply with one word.", ("word",)),
     ("Your final answer must be only the object name.", ("name",)), (HOW, ()), ("Please reason step by step, and put your final answer within \\boxed{}.", ())])
 def test_a_sentence_on_how_to_give_the_answer_is_known(said, kinds):
     way, = how_it_is_to_be_given(f"What is six times seven? {said}")
@@ -50,6 +50,21 @@ def test_every_other_word_stays_where_it_was():
 def test_an_answer_is_what_the_request_names(short, fits):
     request = "Do Ada and Ben lie? Your answer should be a list of two words separated by commas. Each of them must be either yes or no."
     assert fits_what_is_wanted(request, short) is fits
+
+
+@pytest.mark.parametrize(("asked", "short", "fits"), [
+    ("fraction", "\\frac{17}{6}", True), ("fraction", "- \\frac{1}{2}", True), ("fraction", "2.5", False), ("decimal", "5.5", True), ("decimal", "11/2", False),
+    ("integer", "-52", True), ("integer", "5.5", False), ("number", "\\frac{11}{2}", True), ("number", "unknown", False)])
+def test_a_number_is_written_the_way_asked_for(asked, short, fits):
+    assert fits_what_is_wanted(f"What is half of eleven? Give your answer as {'an' if asked == 'integer' else 'a'} {asked}.", short) is fits
+
+
+@pytest.mark.parametrize(("hoped", "chance"), [
+    ("the red coin and the green coin come up the same", "1/2"), ("they all come up the same", "1/4"), ("the red coin and the blue coin both come up heads", "1/4"),
+    ("the red coin and the euro come up the same", None)])
+def test_what_is_hoped_of_two_coins_is_not_hoped_of_the_third(hoped, chance):
+    parts = settled_parts(f"We flip three coins: a red coin, a blue coin and a green coin. What is the probability that {hoped}?")
+    assert [part.answer.rstrip(".") for part in parts] == ([chance] if chance else [])
 
 
 async def _reply_with_no_model(request):
