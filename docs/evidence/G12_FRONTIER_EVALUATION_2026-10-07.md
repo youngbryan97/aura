@@ -832,5 +832,5 @@ to the 430 questions compared as at `d8d4ab2033`, so none is asked again. What i
   46 were sent back before and 42 are now. The grader takes the four. It was mended on those replies alone.
 * **The other agent's newest reading of number questions:** units in spoken arithmetic, conditions that share a verb, and named sets.
 
-At 23:39 the asking stopped by itself for a minute and a half. The version named above had changed the code that serves her model, so she read some of her
+At 23:39 the asking stopped by itself, and it went on at 23:45. The version named above had changed the code that serves her model, so she read some of her
 own examples again at the start, and the script that asks did not wait for it. It waits now. No question was lost.
