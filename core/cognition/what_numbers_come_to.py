@@ -1,6 +1,7 @@
 """What a question of numbers comes to, once it has been read: the value asked for, worked out exactly and written as the question wants it."""
 from __future__ import annotations
 
+import inspect
 import logging
 import re
 from collections.abc import Sequence
@@ -8,6 +9,7 @@ from dataclasses import replace
 from inspect import signature
 from typing import Any
 
+from core.cognition.figure_labels import solved_triangles
 from core.cognition.words_of_numbers import (
     Condition,
     NumberSolutionSet,
@@ -19,6 +21,7 @@ from core.cognition.words_of_numbers import (
     with_this,
 )
 from core.reasoning.figures_measured import worked_through
+from core.reasoning.forms_of_an_expression import by_the_values_given, divided_as_polynomials, known_by_an_identity, over_every_name
 from core.reasoning.numbers_described import (
     OPERATIONS,
     all_of,
@@ -30,6 +33,7 @@ from core.reasoning.numbers_described import (
     settled_in,
 )
 from core.reasoning.numbers_that_fit import NoOneValueError, Things, replayable_assignments, solutions
+from core.reasoning.said_for_every_number import by_the_laws, factorials_undone, member_by_its_formula
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +49,57 @@ def worked_by_name(name: str, values: Sequence[Any]) -> Any:
         signature(OPERATIONS[name]).bind_partial(*values)
     if any(isinstance(one, (Things, tuple, NumberSolutionSet, PendingNumberOperation)) for one in values):
         return PendingNumberOperation(name, tuple(values))
+    if name in ("remainder", "quotient") and len(values) == 2 and values[1].free_symbols and values[0].free_symbols and (parts := divided_as_polynomials(*values)) is not None:
+        return parts[name == "remainder"]
     if name in ("geometric mean", "harmonic mean", "remainder", "greatest common divisor",
                 "least common multiple", "median", "mode", "range") and any(one.free_symbols for one in values):
         # Order, sign and integrality can depend on which solution holds.
         return PendingNumberOperation(name, tuple(values))
     if len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
                                      "greatest common divisor", "least common multiple", "difference"):
+        if name in ("greatest common divisor", "least common multiple", "difference") and values[0].is_number:
+            raise NoOneValueError("one number has none with itself alone")
         return PendingNumberOperation(name, tuple(values))
     return OPERATIONS[name](*values)
+
+
+def _by_what_holds_for_every(state: State) -> State:
+    """The state with each member of a sequence that was told of by a formula put in, and each factorial that is known undone."""
+    import sympy as sp
+
+    def symbols(one: Any) -> set[Any]:
+        if isinstance(one, PendingNumberOperation):
+            return set().union(*map(symbols, one.operands))
+        return set().union(*map(symbols, one)) if isinstance(one, tuple) else one.free_symbols if isinstance(one, sp.Basic) else set()
+
+    def put(one: Any) -> Any:
+        if isinstance(one, PendingNumberOperation):
+            return replace(one, operands=tuple(map(put, one.operands)))
+        return tuple(map(put, one)) if isinstance(one, tuple) else one.subs(members) if is_value(one) else one
+
+    members = member_by_its_formula(state.relations, dict.fromkeys(set().union(symbols(state.asked), *map(symbols, state.relations)))) if state.relations else {}
+    if members:
+        state = replace(state, asked=put(state.asked), relations=tuple(one.subs(members) for one in state.relations))
+        letters = {name for one in state.relations if isinstance(one, sp.Eq) and one.lhs.is_Symbol and "_" in str(one.lhs) for name in one.rhs.free_symbols}
+        if not symbols(state.asked) & letters:
+            state = replace(state, relations=tuple(one for one in state.relations if one not in (True, False) and not one.free_symbols & letters))
+    if any(isinstance(one, sp.Eq) and one.has(sp.factorial) for one in state.relations):
+        state = replace(state, relations=tuple(map(factorials_undone, state.relations)))
+    return state
+
+
+def _may_be_zero(term: Any, state: State) -> bool:
+    """Whether a divisor could be nothing: a number told of as a positive one could not."""
+    held = state.things.get(term)
+    return held is None or not (held.low is not None and held.low > 0)
+
+
+def _is_done_to_one(name: str) -> bool:
+    """Whether an operation is one done to a single number: a square is, a sum is not."""
+    from core.reasoning.numbers_described import OPERATIONS
+
+    takes = inspect.signature(OPERATIONS[name]).parameters.values()
+    return len(takes) == 1 and all(one.kind is not inspect.Parameter.VAR_POSITIONAL for one in takes)
 
 
 def _bind_number_operation(operation: PendingNumberOperation, state: State, *, closed: bool) -> PendingNumberOperation:
@@ -64,7 +111,11 @@ def _bind_number_operation(operation: PendingNumberOperation, state: State, *, c
     arguments = []
     for value in operation.operands:
         if isinstance(value, PendingNumberOperation):
-            arguments.append(_bind_number_operation(value, state, closed=closed))
+            inner = _bind_number_operation(value, state, closed=closed)
+            if len(inner.operands) > 1 and _is_done_to_one(inner.name):  # "the squares of the first 5 odd numbers" are five numbers
+                arguments += [PendingNumberOperation(inner.name, (one,)) for one in inner.operands]
+            else:
+                arguments.append(inner)
         elif isinstance(value, tuple) and value[:1] == ("the value",):
             if closed:
                 raise NoOneValueError("the number has not been settled")
@@ -330,6 +381,7 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     import sympy as sp
 
     assert state.asked is not None
+    state = _by_what_holds_for_every(state)
     kind, what = state.asked[0], state.asked[1]
     if isinstance(what, tuple) and what[:1] == ("how many",):
         kind, what = "how many", what[1]
@@ -352,10 +404,34 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         if points is not None:
             if not points or any(term.subs(point).is_zero is not False for point in points for term in state.required_nonzero):
                 raise NoOneValueError("a cancelled divisor is undefined on the stated set")
-        elif not defined_on_every_solution(state.required_nonzero, state.relations):
+        elif (open_ones := tuple(term for term in state.required_nonzero if _may_be_zero(term, state))) and not defined_on_every_solution(open_ones, state.relations):
             raise NoOneValueError("a simplified divisor may have been zero")
     if len(state.units) > 1:
         raise NoOneValueError("more units than one")
+    if kind == "value" and state.form and state.form[0] == "interval":
+        if isinstance(what, NumberSolutionSet) and not what.direction:
+            state = replace(what.in_state(state), every_root=False)
+            kind, what = "solve", (what.letter,)
+        elif isinstance(what, Things) and what.letter not in state.things and not what.whole and what.listed is None:
+            state = replace(state, things={**state.things, what.letter: what})
+            kind, what = "solve", (what.letter,)
+        elif isinstance(what, tuple) and what[:1] == ("values",) and getattr(what[1], "is_Symbol", False) and not what[2]:
+            kind, what = "solve", (what[1],)
+        elif getattr(what, "is_Symbol", False):
+            kind, what = "solve", (what,)
+        state = as_relations_alone(state) if kind == "solve" else state
+    if kind == "value" and is_value(what):
+        for said, names in state.spoken:
+            if said == "root" and (came := over_every_name(what, names, state.relations)) is not None:
+                return _written(came, state)
+        applied = getattr(what, "atoms", lambda *_: ())(sp.core.function.AppliedUndef)
+        if applied and not any(str(one.func).removesuffix("^-1") in state.functions for one in applied) and (came := by_the_values_given(what, state.relations)) is not None:
+            return _written(sp.simplify(came), state)
+        if applied and not state.functions and state.relations and (came := by_the_laws(what, state.relations)) is not None:
+            return _written(came, state)
+        if len(applied) == 1 and not (one := next(iter(applied))).free_symbols and len(one.args) == 1 and str(one.func) not in state.functions:
+            if (came := known_by_an_identity(state.relations, one.func, one.args[0])) is not None:
+                return _written(sp.simplify(what.subs(one, came)), state)
     if state.figures and kind == "value" and (came := _of_a_figure(what, state)) is not None:
         return _written(came, state)
     if kind in ("simplify", "expand", "factor"):
@@ -523,6 +599,23 @@ def _simplest(what: Any) -> Any:
     return min(ways, key=lambda one: (one.count_ops(), len(str(one))))
 
 
+def as_relations_alone(state: State, *, any_number: bool = False) -> State:
+    """What is said of letters that may be any real or complex number, as relations: that a letter is such a number needs no test."""
+    import sympy as sp
+
+    from core.cognition.words_of_numbers import TESTS, NumberProperty, StatedNumberRelation
+
+    relations = list(state.relations)
+    for things in state.things.values():
+        rows = [one.relation for one in things.tests if isinstance(one, StatedNumberRelation)]
+        others = [one for one in things.tests if not isinstance(one, StatedNumberRelation) and not (isinstance(one, NumberProperty) and one.test is TESTS["real"])]
+        if others or things.whole or things.listed is not None or things.every != 1 or things.goes_into is not None:
+            return state
+        ends = [] if any_number else [tie(things.letter, end) for tie, end in ((sp.Ge, things.low), (sp.Le, things.high)) if end is not None]
+        relations += [one for one in (*things.said, *rows, *ends) if one not in relations]
+    return replace(state, relations=tuple(relations), things={})
+
+
 def _solved(letters: Sequence[Any], state: State) -> str:
     import sympy as sp
 
@@ -562,7 +655,13 @@ def _of_a_figure(what: Any, state: State) -> Any | None:
         what = what[1]
     if not is_value(what) or not what.free_symbols:
         return None
-    came = worked_through(state.relations, what)
+    extra = solved_triangles(state)
+    if any("corner" in str(one) for one in what.free_symbols):
+        came = sp.simplify(what.subs({row.lhs: row.rhs for row in extra}))
+        if came.free_symbols:
+            raise NoOneValueError("the triangle is not settled")
+        return sp.simplify(came * 180 / sp.pi) if what.is_Symbol else came
+    came = worked_through((*state.relations, *extra), what)
     if came.free_symbols:
         came = settled(what, state.told())
     return sp.simplify(came * 180 / sp.pi) if all("angle" in str(one) for one in what.free_symbols) else came
@@ -619,6 +718,18 @@ def _written(value: Any, state: State) -> str:
             raise NoOneValueError("a decimal that does not end")
         places = max(sp.factorint(value.q).values(), default=0)
         return f"{int(value * 10 ** places) / 10 ** places:.{places}f}" if places < 15 else str(sp.N(value, places + 5))
+    if how == "rounded":
+        if not value.is_real or not value.is_number:
+            raise NoOneValueError("only a real number is rounded")
+        whole = sp.floor(abs(value) * sp.Integer(10) ** by + sp.Rational(1, 2))
+        kept = sp.sign(value) * whole / sp.Integer(10) ** by
+        return f"{int(whole) * (1 if value >= 0 else -1) / 10 ** by:.{by}f}" if by > 0 and whole < 10 ** 15 else str(sp.Integer(kept)) if by <= 0 else str(sp.N(kept, 40))
+    if how == "rational denominator":
+        value = sp.radsimp(value) if value.free_symbols else _with_a_rational_denominator(value)
+    if how == "within":
+        low, high = state.form[1]
+        if not getattr(value, "is_Integer", False) or not low <= value <= high:
+            raise NoOneValueError("not among the numbers the answer is to be from")
     if how == "percent":
         value = value * 100
     if how == "mixed" and value.is_Rational and abs(value) > 1 and value.q > 1:
@@ -634,6 +745,21 @@ def _written(value: Any, state: State) -> str:
         raise NoOneValueError("a sum that was not worked out")
     said = sp.latex(value, mul_symbol=None, fold_short_frac=False)
     return re.sub(r"\bn__\d+\b", "n", said) if "n__" not in str(value) else _no_letter()
+
+
+def _with_a_rational_denominator(value: Any) -> Any:
+    """``value`` over a whole number: its reciprocal's minimal polynomial says what to multiply by, whatever roots stand below."""
+    import sympy as sp
+
+    above, below = sp.fraction(sp.together(value))
+    if below.is_Rational:
+        return value
+    x = sp.Symbol("x")
+    found = sp.Poly(sp.minimal_polynomial(below, x), x)
+    last = found.TC()
+    # p(below) = 0 gives below * q(below) = -last.
+    other = sum(coefficient * below ** (degree - 1) for (degree,), coefficient in found.terms() if degree)
+    return sp.radsimp(sp.expand(above * sp.expand(other))) / -last
 
 
 def _no_letter() -> str:

@@ -7,19 +7,18 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Any
 
-from core.cognition.naming_numbers import Descriptions
 from core.cognition.number_projections import introduce
+from core.cognition.what_a_number_has import WhatItHas
 from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     BOUNDS,
     PLACE,
     TESTS,
     Condition,
+    NumberSolutionSet,
     State,
     Way,
     Word,
-    compared,
-    counted,
     divides,
     end_of_two,
     holds_where,
@@ -27,19 +26,21 @@ from core.cognition.words_of_numbers import (
     is_value,
     kind_named,
     member_of,
+    moved_to,
     names_what_is_written,
     not_so,
     operation_named,
     remainder_holds,
     verb_is,
+    which_end,
 )
+from core.reasoning.forms_of_an_expression import where_it_is_least
 from core.reasoning.numbers_that_fit import Things
-from core.reasoning.radix_projection import RadixCount
 
 _PAIRS = {"both": "and", "either": "or", "neither": "nor"}
 
 
-class Likenesses(Descriptions):
+class Likenesses(WhatItHas):
     """What follows "is" in a sentence about a number."""
 
     def _coordinated(self, at: int, state: State, read: Callable[[int, State], Iterator[Way]], *,
@@ -58,6 +59,18 @@ class Likenesses(Descriptions):
         def rest(first: Condition, then: int) -> Iterator[Way]:
             comma = self.said(then, ",")
             step = then + int(comma)
+            if operands and join == "or" and self.said(step, "and", "of"):
+                # "Multiples of 5 and of 7"
+                for other, end, last in read(step + 2, state):
+                    if replace(last, fresh=state.fresh) == state and (other.relations or other.tests):
+                        yield first + other, end, state
+                return
+            if operands and self.said(step, "but", "not"):
+                # "Multiples of 3 or 5 but not 6"
+                for other, end, last in read(step + 2 + int(self.said(step + 2, "of")), state):
+                    if replace(last, fresh=state.fresh) == state and (other.relations or other.tests):
+                        yield first + not_so(other), end, state
+                return
             connected = self.said(step, join)
             if not connected and not (comma and (paired or operands)):
                 return
@@ -72,7 +85,7 @@ class Likenesses(Descriptions):
                 combined = first + other if join == "and" else first | other
                 if connected:
                     yield not_so(combined) if join == "nor" else combined, end, state
-                if not connected or self.said(end, join):
+                if not connected or self.said(end, join) or operands and self.said(end, "but", "not"):
                     yield from rest(combined, end)
 
         for first, then, now in read(start, state):
@@ -127,23 +140,14 @@ class Likenesses(Descriptions):
                     if is_value(gap):
                         yield Condition((sp.Eq(one - other, gap, evaluate=False),)), end, last
 
-    def _leaving(self, one: Any, at: int, state: State) -> Iterator[Way]:
-        """"leaves a remainder of 3 when divided by 5"."""
-        at = at + 1 if self.word(at).tag == "DT" else at
-        if operation_named(self.word(at).lemma) != "remainder":
-            return
-        step = at + 2 if self.said(at + 1, "of") else at + 1
-        for left, then, now in self.term(step, state):
-            if is_value(left) and self.said(then, "when") and verb_is(self.word(then + 1).lemma, "divide") and self.said(then + 2, "by"):
-                for by, end, last in self.listed(then + 3, now):
-                    if all(map(is_value, by)):
-                        conds = [remainder_holds(one, each, left) for each in by]
-                        yield functools.reduce(lambda a, b: a + b, conds), end, last
-
     def satisfied(self, at: int, state: State) -> Iterator[Way]:
         """An equation, an inequality or several that hold."""
+        if self.word(at).low in ("this", "these") and state.relations and self.word(at + 1).tag in ("NN", "NNS") and (
+                names_what_is_written(self.word(at + 1).lemma) or self.word(at + 1).lemma in ("condition", "inequality")):
+            yield Condition(), at + 2, state  # what was said before, and is kept already
         while (word := self.word(at)).tag in ("DT", "CD", "PDT") or self.said(at, ":") or self.said(at, "of") or self._says_nothing(word) and word.tag == "JJ" \
-                or word.tag in ("NN", "NNS", "VBG") and (names_what_is_written(word.lemma) or word.low == "following" or self.word(at + 1).tag == "MATH") or is_a_collection(word.lemma) and word.tag == "NN":
+                or word.tag in ("NN", "NNS", "VBG") and (names_what_is_written(word.lemma) or word.low == "following" or self.word(at + 1).tag == "MATH") or is_a_collection(word.lemma) and word.tag == "NN" \
+                or word.tag == "NN" and self.said(at + 1, "of") and self.word(at + 2).tag == "NNS" and names_what_is_written(self.word(at + 2).lemma):
             if word.low in _PAIRS:
                 break
             at += 1
@@ -208,6 +212,8 @@ class Likenesses(Descriptions):
                 if (word.low in BOUNDS or word.low in TESTS) and self.word(at + 1).tag not in ("NN", "NNS"):
                     yield functools.reduce(lambda a, b: a + b, (self._adjective_of(each, word.low) for each in one)), at + 1, state
                 yield from self._each_is(one, at, state)
+                if len(one) == 2 and all(getattr(each, "is_Matrix", False) for each in one) and one[0].shape == one[1].shape and word.lemma in ("orthogonal", "perpendicular"):
+                    yield Condition((sp.Eq(one[0].dot(one[1]), 0, evaluate=False),)), at + 1, state
             return
         word = self.word(at)
         if word.low == "between" or word.low == "from":
@@ -241,22 +247,41 @@ class Likenesses(Descriptions):
                 if is_value(other):
                     yield Condition((relations[">" if end > 0 else "<"](one, other, evaluate=False),)), then, now
         if word.low == "congruent" and self.said(at + 1, "to"):
+            for left in self.math(at + 2, state):
+                if isinstance(left, tuple) and left[:1] == ("residue",):
+                    yield divides(left[2], one - left[1]), at + 3, state
             for left, then, now in self.term(at + 2, state):
                 step = then + 1 if self.said(then, "(") else then
                 if self.word(step).low in ("mod", "modulo") and is_value(left):
                     for by, end, last in self.term(step + 1, now):
                         if is_value(by) and (step == then or self.said(end, ")")):
                             yield divides(by, one - left), end + (step > then), last
+        if at + 1 == len(self.words) and (end := which_end(word.low)) and len(one.free_symbols) == 1:
+            # "For which positive n is E smallest?"
+            letter, = one.free_symbols
+            of = state.things.get(letter)
+            if of is None or of.listed is None and of.every == 1 and not of.tests:
+                where = where_it_is_least(one, letter, whole=of is not None and of.whole, low=of.low if of else None, high=of.high if of else None, greatest=end > 0)
+                if where is not None:
+                    yield Condition((sp.Eq(letter, where, evaluate=False),)), at + 1, state
         if word.low == "divisible" and self.said(at + 1, "by"):
             yield from self._divisibility(one, at + 2, state)
             return
         if after_noun:
             return
+        if word.lemma == "multiple" and self.said(at + 1, "of"):
+            yield from self._divisibility(one, at + 2, state)
         if word.low in BOUNDS or word.low in TESTS:
             if self.word(at + 1).tag not in ("NN", "NNS"):
                 yield self._adjective_of(one, word.low), at + 1, state
         for other, then, now in self.value(at, state):
-            if isinstance(other, Things) and other.goes_into is not None and one.free_symbols and not one.is_Symbol:
+            if isinstance(other, NumberSolutionSet):
+                # "x is a solution to ..." says of x what makes a solution.
+                put = {other.letter: one}
+                yield Condition(tuple(row.xreplace(put) for row in other.conditions.relations),
+                                tuple((frozenset(one if name == other.letter else name for name in names), moved_to(test, other.letter, one)) for names, test in other.conditions.tests)
+                                ) + member_of(one, replace(other.domain, letter=other.letter)), then, now
+            elif isinstance(other, Things) and other.goes_into is not None and one.free_symbols and not one.is_Symbol:
                 yield divides(one, other.goes_into), then, now
             elif isinstance(other, Things) and one.is_Symbol and not one.name.startswith(PLACE) and other.listed is None and one not in now.things and other.many in (None, 1):
                 yield from self._declared_domain((one,), other, then, now)
@@ -284,6 +309,12 @@ class Likenesses(Descriptions):
         readings = itertools.chain(self.value(at, state),
                                    ((values, then, now) for values, then, now in self.listed(at, state)
                                     if len(values) == len(letters) and all(map(is_value, values))))
+        said = at
+        while self.word(said).tag == "JJ" and self.word(said).low in TESTS:
+            said += 1
+        if self.word(said).lemma == "constant" and self.word(said).tag == "NNS":
+            held = functools.reduce(lambda a, b: a + b, (self._adjective_of(each, word.low) for word in self.words[at:said] for each in letters), Condition())
+            yield held, said + 1, state
         for other, then, now in readings:
             if isinstance(other, Things):
                 yield from self._declared_domain(letters, other, then, now)
@@ -308,69 +339,6 @@ class Likenesses(Descriptions):
         if word in ("even", "odd"):
             return remainder_holds(one, sp.Integer(2), sp.Integer(word == "odd"))
         return holds_where(one, TESTS[word])
-
-    def _having(self, one: Any, at: int, state: State) -> Iterator[Way]:
-        """"has exactly three positive divisors", "with a units digit of 3"."""
-        import sympy as sp
-
-        owners = one if isinstance(one, tuple) else (one,)
-        if not owners or not all(map(is_value, owners)):
-            return
-        sign, step = "==", at
-        for said, (each, _) in (("exactly", ("==", "")), ("at least", (">=", "")), ("at most", ("<=", "")), ("more than", (">", "")), ("fewer than", ("<", ""))):
-            if self.said(at, *said.split()):
-                sign, step = each, at + len(said.split())
-        # A property with its value: "a units digit of 3".
-        name = self.word(step)
-        if sign == "==" and (name.low in ("a", "an", "the") or name.tag in ("NN", "NNS", "JJ")):
-            start = step + int(name.low in ("a", "an", "the"))
-            for high in range(start + 1, min(start + 4, len(self.words)) + 1):
-                for value, stop, owned in self._headed(self.words[start:high], high, state, owners, True, None):
-                    if stop != high or not is_value(value):
-                        continue
-                    after = high + 1 if self.said(high, "of") else high
-                    for other, then, now in self.value(after, owned):
-                        if not is_value(other):
-                            continue
-                        relation = Condition((sp.Eq(value, other, evaluate=False),))
-                        yield relation, then, now
-                        nxt = then + int(self.said(then, ","))
-                        if self.said(nxt, "and"):
-                            for more, end, last in self._having(one, nxt + 1, now):
-                                yield relation + more, end, last
-        if not is_value(one):
-            return
-        many, then = self.number(step)
-        parity = None
-        if many is None and name.tag == "DT" and self.word(step + 1).low in ("even", "odd") and self.said(step + 2, "number", "of"):
-            parity, then = self.word(step + 1).low, step + 4
-        if many is None and parity is None:
-            return
-        for high in range(then + 1, min(then + 6, len(self.words)) + 1):
-            head = self.words[high - 1]
-            if head.tag not in ("NN", "NNS"):
-                continue
-            for things, stop, now in self._headed(self.words[then:high], high, state, (one,), False, None):
-                if stop != high:
-                    continue
-                if isinstance(things, tuple) and things[:1] == ("digits",):
-                    if parity:
-                        test = RadixCount(one, things[2], parity=int(parity == "odd"))
-                    elif getattr(many, "is_Integer", False):
-                        low = int(many) + int(sign == ">") if sign in ("==", ">=", ">") else 0
-                        high_bound = int(many) - int(sign == "<") if sign in ("==", "<=", "<") else None
-                        test = RadixCount(one, things[2], low, high_bound)
-                    else:
-                        continue
-                    count = Condition(tests=((frozenset(one.free_symbols), test),))
-                elif isinstance(things, Things):
-                    if parity:
-                        count = counted(one, things, lambda size, parity=parity: size % 2 == (parity == "odd"))
-                    else:
-                        count = counted(one, things, lambda size, many=many, sign=sign: compared(size, sign, many))
-                else:
-                    continue
-                yield count, high, now
 
     def clauses(self, at: int, state: State) -> Iterator[Way]:
         """One thing said to hold, and what is joined to it."""
