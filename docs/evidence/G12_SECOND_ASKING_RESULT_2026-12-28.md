@@ -69,3 +69,46 @@ learn the layout and is not counted. The same script got an answer to all eight 
 goal, and they do not read the rules. On four practice puzzles, other names were enough to stop them, and so was taking out the solved example. The 359 hold for
 those two puzzles in their usual wording. They do not show that she can plan under rules she is told, and the scores of systems that read the rules are for a
 harder job.
+
+## Other tests the same morning
+
+None of these is part of G12. They ran on 28 December with no language model, except for the last two. The rules for each were written before its first question,
+on this laptop, and were not published first.
+
+**Games from two 2025 studies of language models** (`6b8598761`).
+
+| Game | Language models in the study | Aura |
+|---|---|---|
+| Tic-tac-toe against a perfect player | Drew 90% (o1-preview), 80% (o4-mini), 70% (o1), 0% (GPT-4o) | Drew 100 of 100 |
+| Connect Four against a perfect player | Every model lost every game | Won 1 of 20, lost 19 |
+| Tetris, where random play scores about 10 | 42 with help (o3), 15 (GPT-4o) | 1,036 on average over ten games |
+
+The studies are lmgame-Bench (arXiv 2505.15146) and SPIN-Bench (arXiv 2503.12349). Aura has a search in it and a part for games where things fall. The models
+have neither. What Aura kept from one Tetris game did not help in the next: 1,610 points on average against 1,499 from nothing, better on eight boards, worse on
+eight, and the same on four.
+
+**1D-ARC: 136 right of 901 (15.1%, 95% interval 12.9 to 17.6).** Aura answered 153, and 17 of those were wrong. It got 130 of the 150 puzzles where a block moves
+by one, two or three cells, and 6 of the other 751. GPT-4 is reported at 374 of 900 and GPT-3.5 at 141 (arXiv 2305.18354, Table 5).
+
+The first run crashed the laptop. After Aura had a rule, it told that rule from the others that fit by trying every ordering of the row, and a row of 30 has more
+orderings than any machine can hold. That run stood at 129 right of 815 when it ended. The search was fixed at `4ba99a900`. The 28 puzzles that had been cut
+off were then asked again, the last 86 were asked for the first time, and the 787 that had ended by themselves stand.
+
+**SimpleQA, questions never asked before: 57 right of 108 (52.8%, 95% interval 43.4 to 61.9)**, with no internet and the whole of Aura (`6b8598761`). Five replies
+broke and are counted as misses. Twelve were answered without the language model, and ten of those are right.
+
+**The same model with a Python tool, on the 48 five-step requests of G05** (`6b8598761`). The model could write Python, run it, and read what came back.
+
+| Who answered | Right by G05's key | Either way of counting | Median seconds |
+|---|---|---|---|
+| The model alone, answering right away (October) | 29 | 39 | 43.0 |
+| The model alone, with room to think (October) | 42 | 47 | 50.6 |
+| Aura's reader (October) | 48 | 48 | 1.6 |
+| The model with Python, answering right away | 47 | 48 | 28.1 |
+| The model with Python, with room to think | 36 | 48 | 48.3 |
+
+**A fault in G05's questions, found from these rows.** Sixteen of the 48 requests name a position in a list, and none says that the generator counts from zero. The
+reader had learned that from the same generator. The model had not been told, and it often counted from one. The third column takes either answer, and it was made
+after the marks were seen. It also counts four replies that hold the right number in a form the marking rule misreads, such as "360716 remainder 1". Counted this
+way, the reader beats the model alone by nine requests and none lost (one-sided p = 0.002), and G05's main result still holds. It ties the model with Python, and it
+is about 17 times faster. In the 120 list questions, 60 name a position, and taking either answer moves the model from 108 to 110.
