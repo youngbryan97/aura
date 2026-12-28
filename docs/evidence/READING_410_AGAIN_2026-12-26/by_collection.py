@@ -1,9 +1,8 @@
 """Counts of one set by collection, with and without the questions a builder may have read. argv: SET NAME [seen_ids.json]. No question is shown."""
-import collections,glob,io,contextlib,json,os,re,sys
+import collections,contextlib,glob,io,json,os,re,runpy,sys
 E=os.path.dirname(os.path.abspath(__file__)); w,name=sys.argv[1:3]; seen=set(json.load(open(sys.argv[3]))) if len(sys.argv)>3 else set()
 files=sorted(glob.glob(f'{E}/{w}_{name}_[0-9].jsonl')); sys.argv=['count4.py',*files]
-src=open(f'{E}/count4.py').read(); ns={'__file__':f'{E}/count4.py','__name__':'c'}
-with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()): exec(compile(src,'count4.py','exec'),ns)
+with contextlib.redirect_stdout(io.StringIO()),contextlib.redirect_stderr(io.StringIO()): ns=runpy.run_path(f'{E}/count4.py',run_name='c')
 blocks=open(f'{E}/{w}_{name}_blocks.txt').read() if os.path.exists(f'{E}/{w}_{name}_blocks.txt') else ''
 out={False:collections.defaultdict(collections.Counter),True:collections.defaultdict(collections.Counter)}; slow=[]
 for r in sorted(ns['rows'],key=lambda r:r['n']):
