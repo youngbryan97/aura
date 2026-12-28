@@ -73,46 +73,11 @@ class Figures:
     # ---- values: "three times the sum of 4 and x"
 
     def value(self, at: int, state: State) -> Iterator[Way]:
-        """A number, an expression or a description of numbers, with what is put to it by words between."""
-        for one, then, now in self.term(at, state):
-            yield one, then, now
-            yield from self._joined(one, then, now)
+        """A value with the operations that follow it."""
+        from core.cognition.spoken_arithmetic import extend
 
-    def _joined(self, one: Any, at: int, state: State) -> Iterator[Way]:
-        if not is_value(one):
-            return
-        word = self.word(at)
-        joins: dict[str, Callable[[Any, Any], Any]] = {"plus": lambda a, b: a + b, "minus": lambda a, b: a - b, "times": lambda a, b: a * b}
-        if word.low in joins:
-            for other, then, now in self.one_number(at + 1, state):
-                if is_value(other):
-                    came = joins[word.low](one, other)
-                    yield came, then, now
-                    yield from self._joined(came, then, now)
-        if word.low == "divided" and self.said(at + 1, "by") or word.low == "multiplied" and self.said(at + 1, "by"):
-            for other, then, now in self.one_number(at + 2, state):
-                if is_value(other) and other != 0:
-                    if word.low == "divided":
-                        yield one / other, then, now.requiring_nonzero(other)
-                    else:
-                        yield one * other, then, now
-        if word.low in ("squared", "cubed"):
-            yield one ** (2 if word.low == "squared" else 3), at + 1, state
-        if word.low == "raised" and self.said(at + 1, "to"):
-            step = at + 4 if self.said(at + 2, "the", "power") and self.said(at + 4, "of") else at + 2
-            for other, then, now in self.one_number(step + int(self.said(step, "of")), state):
-                yield one ** other, then, now
-        # "5 more than x", "x less than 7"
-        if word.low in ("more", "less", "greater", "fewer") and self.said(at + 1, "than"):
-            for other, then, now in self.value(at + 2, state):
-                if is_value(other):
-                    yield (other + one if word.low in ("more", "greater") else other - one), then, now
-        if word.low in ("percent", "%") or word.tag == "MATH" and word.tex.strip() in ("\\%", "%"):
-            yield one / 100, at + 1, state
-            if self.said(at + 1, "of"):
-                for other, then, now in self.value(at + 2, state):
-                    if is_value(other):
-                        yield one * other / 100, then, now
+        for one, then, now in self.term(at, state):
+            yield from extend(self, one, then, now)
 
     def one_number(self, at: int, state: State) -> Iterator[Way]:
         """A term that is reckoned with: a thing only described is a number that is not known yet."""
@@ -130,7 +95,14 @@ class Figures:
     def term(self, at: int, state: State) -> Iterator[Way]:  # noqa: PLR0912
         import sympy as sp
 
+        from core.cognition.spoken_arithmetic import follows_value, operand
+
         word = self.word(at)
+        if word.low == "(":
+            for value, then, now in self.value(at + 1, state):
+                if is_value(value) and self.said(then, ")"):
+                    yield value, then + 1, now
+            return
         if word.tag == "MATH":
             found = self.math(at, state)
             if (len(found) == 1 and isinstance(found[0], tuple) and all(map(is_value, found[0]))
@@ -143,7 +115,7 @@ class Figures:
                 if scalar and found[0].is_number and (with_unit := self.unit_after(found[0], at + 1, state)) is not None:
                     yield with_unit
                 if self.said(at + 1, "of"):
-                    for other, then, now in self.value(at + 2, state):
+                    for other, then, now in operand(self, at + 2, state):
                         if is_value(other) and scalar and found[0].is_number:
                             yield found[0] * other, then, now
             elif found and (numbers := gone_on(found)) is not None:
@@ -154,22 +126,19 @@ class Figures:
             yield many, then, state
             if (with_unit := self.unit_after(many, then, state)) is not None:
                 yield with_unit
-            if self.said(then, "times"):
-                for other, after, now in self.one_number(then + 1, state):
-                    if is_value(other):
-                        yield many * other, after, now
-                return
+            if follows_value(self, then):
+                return  # A stated operator cannot turn into part of a noun phrase.
         part, then = self.part(at)
         if part is not None:
             yield part, then, state
             after = then + 1 if self.said(then, "of") else then
-            for other, end, now in self.one_number(after, state):
+            for other, end, now in operand(self, after, state):
                 if is_value(other):
                     yield part * other, end, now
         times = {"twice": sp.Integer(2), "double": sp.Integer(2), "triple": sp.Integer(3), "thrice": sp.Integer(3), "half": sp.Rational(1, 2)}.get(word.low)
         if times is not None:
             after = at + 2 if self.said(at + 1, "of") else at + 1
-            for other, end, now in self.one_number(after, state):
+            for other, end, now in operand(self, after, state):
                 if is_value(other):
                     yield times * other, end, now
         yield from self.noun_phrase(at, state)
