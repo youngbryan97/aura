@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from core.reasoning.inline_notation import inline_formulas, whole_formula
 from core.reasoning.integer_region import RemainderTest
 from core.reasoning.mathematics_in_tex import Written, read_tex
 from core.reasoning.numbers_described import OPERATIONS, all_of
@@ -259,9 +260,6 @@ class NumberSolutionSet:
 
 # ---- words
 
-# Algebra typed as it comes, with no marks round it: "3x - 7 = 11".
-_TERM = r"\(*\s*(?:\d+!|\d+(?:\.\d+)?\s?[a-z]?|[a-z]\([^()\s]{1,12}\)|[a-z])(?:\^\d+)?\s*\)*"
-_TYPED = re.compile(rf"(?<![\w$.,'-]){_TERM}(?:\s*(?:[-+*/=^]|[<>]=?)\s*{_TERM})+(?![\w$'!])")
 _REFERENCE = re.compile(r"(?<![\w'$.-])\d*([a-z])(?:\([^()\s]{1,12}\))?(?![\w'$-])")
 _Span = tuple[int, int, str]
 
@@ -273,15 +271,6 @@ def _between(text: str, pattern: re.Pattern[str], spans: Sequence[_Span]) -> Ite
         yield from pattern.finditer(text, start, low)
         start = high
     yield from pattern.finditer(text, start)
-
-
-def _whole_formula(text: str, low: int, high: int) -> bool:
-    # A match next to an unconsumed operator is only a fragment (e.g.
-    # «x+1» in «x+1 ** 3» or «x» in «$y$ + x»).
-    before, after = text[:low].rstrip(), text[high:].lstrip()
-    operators = "+-*/^=<>%|\\{}[]()!"
-    return not (before and before[-1] in operators or after and after[0] in operators
-                or re.match(r"[.,]\d", text[high:]))
 
 
 #: A letter that is told to be a matrix, and the matrix.
@@ -304,22 +293,12 @@ def _with_their_columns(formulas: list[_Span]) -> list[_Span]:
 def _tex_spans(text: str) -> Iterator[_Span]:
     marked = [(one.start(), one.end(), next(group for group in one.groups() if group is not None))
               for one in _MATH.finditer(text)]
-    typed = []
     functions = functions_named_in(text)
-    for one in _between(text, _TYPED, marked):
-        raw = one[0].strip()
-        low = one.end() - len(one[0].lstrip())
-        high = low + len(raw)
-        if not re.search(r"[a-z]|\d!", raw) or re.search(r"[a-z]{2}", raw) or not _whole_formula(text, low, high):
-            continue
-        tex = raw.replace("*", " \\cdot ")
-        if tex_of(tex, functions) is not None:
-            typed.append((low, high, tex))
-    formulas = _with_their_columns(sorted(marked + typed))
+    formulas = _with_their_columns(list(inline_formulas(text, marked, valid=lambda tex: tex_of(tex, functions) is not None)))
     references = []
     letters: set[str] | None = None
     for one in _between(text, _REFERENCE, formulas):
-        if not _whole_formula(text, one.start(), one.end()):
+        if not whole_formula(text, one.start(), one.end()):
             continue
         # A bare 'a' before another word may be an article, even if the
         # author also uses that letter as a variable in an equation.
