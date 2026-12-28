@@ -15,7 +15,7 @@ from core.reasoning.integer_region import RemainderTest
 from core.reasoning.mathematics_in_tex import Written, read_tex
 from core.reasoning.numbers_described import OPERATIONS, all_of
 from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told
-from core.reasoning.tex_and_its_words import Named, NotReadError
+from core.reasoning.tex_and_its_words import Named, NotReadError, functions_named_in
 from core.utils.english_cardinals import read_spoken_integer
 
 __all__ = ["BOUNDS", "ORDINALS", "PLACE", "PLACES", "SAME_THING", "TESTS", "Condition", "LeftError", "State", "Way", "Word", "asks_for", "compared", "counted", "definitions", "divides", "end_of_two", "gone_on", "holds_where", "is_a_collection", "is_a_power", "is_power_of", "is_prime", "is_value", "kind_named", "member_of", "moved_to", "names_what_is_written", "not_so", "number_in", "operation_named", "tex_of", "verb_is", "which_end", "with_this", "words_of"]
@@ -110,7 +110,18 @@ class State:
         return replace(self, case_base=replace(base, earlier=(), case_base=None))
 
     def told(self) -> Told:
-        return Told(list(self.relations), dict(self.things), list(self.tests), dict(self.functions))
+        relations, tests = list(self.relations), list(self.tests)
+        for letter, domain in self.things.items():
+            # A relative clause on a named number supplies equations as
+            # well as a membership test. Only lift its own coordinate,
+            # never a placeholder belonging to a different collection.
+            local = [row for row in domain.said if getattr(row, "free_symbols", ()) == {letter} and row not in relations]
+            if local and domain.letter == letter:
+                relations.extend(local)
+                # Substitution alone cannot discharge the constraints
+                # on a candidate (e.g. a root must be a positive integer).
+                tests.extend(member_of(letter, domain).tests)
+        return Told(relations, dict(self.things), tests, dict(self.functions))
 
     def holding(self, cond: Condition) -> State:
         return replace(self, relations=self.relations + tuple(one for one in cond.relations if one not in self.relations), tests=self.tests + cond.tests)
@@ -149,26 +160,62 @@ class NumberSolutionSet:
 # Algebra typed as it comes, with no marks round it: "3x - 7 = 11".
 _TERM = r"\(*\s*(?:\d+(?:\.\d+)?\s?[a-z]?|[a-z]\([^()\s]{1,12}\)|[a-z])(?:\^\d+)?\s*\)*"
 _TYPED = re.compile(rf"(?<![\w$.,'-]){_TERM}(?:\s*(?:[-+*/=^]|[<>]=?)\s*{_TERM})+(?![\w$'])")
+_REFERENCE = re.compile(r"(?<![\w'$.-])\d*([a-z])(?:\([^()\s]{1,12}\))?(?![\w'$-])")
+_Span = tuple[int, int, str]
 
 
-def _tex_spans(text: str) -> Iterator[tuple[int, int, str]]:
-    marked = False
-    for one in _MATH.finditer(text):
-        marked = True
-        yield one.start(), one.end(), next(group for group in one.groups() if group is not None)
-    if marked:
-        return
-    typed = [one for one in _TYPED.finditer(text) if re.search(r"[a-z]", one[0]) and one[0].count("(") == one[0].count(")") and not re.search(r"[a-z]{2}", one[0])]
-    letters = {letter for one in typed for letter in re.findall(r"[a-z]", one[0])} or set(re.findall(r"(?<!\d )(?<![\w'$.-])([xyznk])(?![\w'$-])", text))
-    if not letters:
-        return
-    # A letter standing alone is one of theirs when they are written in it.
-    alone = re.compile(rf"(?<![\w'$.-])\d*[{''.join(sorted(letters))}](?:\([^()\s]{{1,12}}\))?(?![\w'$-])")
-    spans = [(one.start(), one.end()) for one in typed]
-    spans += [(one.start(), one.end()) for one in alone.finditer(text) if not any(low <= one.start() < high for low, high in spans)]
-    for low, high in sorted(spans):
-        said = text[low:high]
-        yield low, low + len(said.rstrip()), said.strip().replace("*", " \\cdot ")
+def _between(text: str, pattern: re.Pattern[str], spans: Sequence[_Span]) -> Iterator[re.Match[str]]:
+    """Scan the gaps in source order. An explicit formula owns its entire interval."""
+    start = 0
+    for low, high, _ in spans:
+        yield from pattern.finditer(text, start, low)
+        start = high
+    yield from pattern.finditer(text, start)
+
+
+def _whole_formula(text: str, low: int, high: int) -> bool:
+    # A match next to an unconsumed operator is only a fragment (e.g.
+    # «x+1» in «x+1 ** 3» or «x» in «$y$ + x»).
+    before, after = text[:low].rstrip(), text[high:].lstrip()
+    operators = "+-*/^=<>%|\\{}[]()!"
+    return not (before and before[-1] in operators or after and after[0] in operators
+                or re.match(r"[.,]\d", text[high:]))
+
+
+def _tex_spans(text: str) -> Iterator[_Span]:
+    marked = [(one.start(), one.end(), next(group for group in one.groups() if group is not None))
+              for one in _MATH.finditer(text)]
+    typed = []
+    functions = functions_named_in(text)
+    for one in _between(text, _TYPED, marked):
+        raw = one[0].strip()
+        low = one.end() - len(one[0].lstrip())
+        high = low + len(raw)
+        if not re.search(r"[a-z]", raw) or re.search(r"[a-z]{2}", raw) or not _whole_formula(text, low, high):
+            continue
+        tex = raw.replace("*", " \\cdot ")
+        if tex_of(tex, functions) is not None:
+            typed.append((low, high, tex))
+    formulas = sorted(marked + typed)
+    references = []
+    letters: set[str] | None = None
+    for one in _between(text, _REFERENCE, formulas):
+        if not _whole_formula(text, one.start(), one.end()):
+            continue
+        # A bare 'a' before another word may be an article, even if the
+        # author also uses that letter as a variable in an equation.
+        if one[0] == "a" and text[one.end():].lstrip()[:1] not in (".", ",", "?", "!", ";", ""):
+            continue
+        if letters is None:
+            if formulas:
+                letters = {symbol.name for _, _, tex in formulas if (part := tex_of(tex, functions))
+                           for expr in (*part.statements, *part.denominators)
+                           for symbol in getattr(expr, "free_symbols", ()) if getattr(symbol, "is_Symbol", False)}
+            else:
+                letters = set(re.findall(r"(?<!\d )(?<![\w'$.-])([xyznk])(?![\w'$-])", text))
+        if one[1] in letters or (one[1] in functions and "(" in one[0]):
+            references.append((one.start(), one.end(), one[0].replace("*", " \\cdot ")))
+    yield from sorted(formulas + references)
 
 
 def words_of(text: str) -> list[list[Word]]:
