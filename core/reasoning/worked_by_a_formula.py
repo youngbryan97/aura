@@ -188,6 +188,7 @@ def reviewed_relations() -> tuple[Relation, ...]:
     import sympy as sp
 
     from core.reasoning.computational_models import MODEL_CELLS
+    from core.reasoning.read_as_mathematics import read_expression
 
     out: list[Relation] = []
     for cell in MODEL_CELLS.values():
@@ -196,7 +197,7 @@ def reviewed_relations() -> tuple[Relation, ...]:
         letters = {name: sp.Symbol(name) for name, _ in cell.inputs}
         said = _words_of(cell.identity)
         target = sp.Symbol("it")
-        expression = sp.sympify(cell.expression, locals=letters, rational=True)
+        expression = read_expression(cell.expression)
         units = {**dict(cell.inputs), "it": cell.output_unit}
         plain = {name: named_dimension(dimension_of(unit if unit != "count" else "")) for name, unit in units.items()}
         words = {name: tuple(dict.fromkeys([*([name] if len(name) > 2 and name.isalpha() else []), measured]))

@@ -255,8 +255,8 @@ def _solutions_of_boolean_region(told: Told, letters: Sequence[Any]) -> list[dic
     if isinstance(region, sp.FiniteSet):
         points = region
     elif (things := told.things.get(letter)) is not None and things.whole:
-        bottom = sp.sympify(max(x for x in (region.inf, things.low) if x is not None))
-        top = sp.sympify(min(x for x in (region.sup, things.high) if x is not None))
+        bottom = sp.S.Zero + max(x for x in (region.inf, things.low) if x is not None)
+        top = sp.S.Zero + min(x for x in (region.sup, things.high) if x is not None)
         if not bottom.is_finite or not top.is_finite or top - bottom > FURTHEST:
             raise NoOneValueError("the integral alternatives are unbounded")
         points = (point for n in range(int(sp.ceiling(bottom)), int(sp.floor(top)) + 1)
