@@ -377,6 +377,19 @@ def test_an_app_is_named_by_where_it_is_as_well_as_by_its_name():
     assert reading_of(said, tools, points=pointing({close: (said, 9.0), "What is to be opened or closed?": ("/tmp/notes.txt", 9.0)})) is None
 
 
+@pytest.mark.parametrize("target", ["it", "this", "them", "the same app as before"])
+def test_a_pointed_reference_alone_is_no_application_identity(target):
+    from core.skills.sovereign_terminal import TerminalInput
+
+    said = f"Close {target}, please."
+    operation = TerminalInput.wanted["close_app"].sentence
+    read = reading_of(said, {"terminal": TerminalInput}, points=pointing({
+        operation: (said, 9.0), "What is to be opened or closed?": (target, 9.0),
+    }))
+    assert read is not None and read.open == ("target",)
+    assert read.arguments == {"action": "close_app"}
+
+
 def test_two_things_asked_at_once_are_each_read_from_their_own_words():
     said = "Cut a green tile. Fire the blue bowls"
     points = pointing({CUT: ("Cut a green tile.", 6.0), FIRE: ("Fire the blue bowls", 8.0), Kiln.asked_for["pots"]: ("the blue bowls", 5.0),

@@ -12,10 +12,12 @@ __all__ = ["only_described", "stands_for_what_was_named_before"]
 def only_described(said: str, at: tuple[int, int]) -> bool:
     """Whether the words say which thing is meant without its name, as "the app I need for work" does and "Blender" does not."""
     document = parse(said)
-    inside = [word for word in document or () if word.idx < at[1] and word.idx + len(word) > at[0]]
+    inside = [word for word in document or () if not word.is_punct and word.idx < at[1] and word.idx + len(word) > at[0]]
     heads = [word for word in inside if word.head.i == word.i or word.head not in inside]
-    return bool(heads) and all(word.pos_ in ("NOUN", "PRON") for word in heads) and not any(word.pos_ == "PROPN" for word in inside) and any(
-        child.dep_ in ("det", "poss") for word in heads for child in word.children)
+    return (bool(heads) and all(word.pos_ in ("NOUN", "PRON") for word in heads)
+            and not any(word.pos_ == "PROPN" for word in inside)
+            and any(word.pos_ == "PRON" or any(child.dep_ in ("det", "poss") for child in word.children)
+                    for word in heads))
 
 
 def stands_for_what_was_named_before(words: str) -> bool:
