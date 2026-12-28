@@ -499,7 +499,10 @@ program's later items ran on it:
 - **Public answers** ([G05](docs/evidence/G05_PUBLIC_ANSWERS_RESULT_2026-10-07.md)):
   on 48 fresh compositions, 48 right with the reading against 29 without, 19
   gained and none lost (*p* = 1.9 × 10⁻⁶); every right reading became an exact
-  public answer.
+  public answer. Sixteen of the 48 name a position without saying that the count
+  starts at zero. With either answer taken, the model alone has 39, and the same
+  model with a Python tool has 48, in 28 seconds each against 1.6
+  ([28 December](docs/evidence/G12_SECOND_ASKING_RESULT_2026-12-28.md)).
 - **Controls and lesions** ([G06](docs/evidence/G06_COMPARISONS_RESULT_2026-10-07.md)):
   removing the phrase readouts costs 27 vocabulary requests to 0; zeroing
   recency costs 35 depth requests to 0.
@@ -539,7 +542,7 @@ met its criteria too, but 13 of its 38 gains were grading artifacts
 | Frozen fresh-cohort semantic transfer | **SUPPORTED, REPLICATED, BOUNDED** — the unchanged transducer emitted 114/256 exact held-out answers on a separately seeded numeric set after a clean worker restart, against hidden-state shuffle 10/256 and coefficient lesion 0/256 |
 | Shared variable-geometry semantic programs | **SUPPORTED, BOUNDED** — one transducer with no family router recovered 258/368 complete programs and exact execution emitted 292/368 answers across arithmetic, sequence and fork/join geometries; hidden-token shuffle 0/368 and coefficient lesion 0/368, paired exact *p* = 2.16 × 10⁻⁷⁸ |
 | Learned programs on the universal floor | **SUPPORTED, BOUNDED** — all 368/368 accepted frozen test programs had identical outcomes under the existing exact executor and Aura's universal metered floor: 366 matching values and two matching typed refusals across all three families, with 20/20 primitive semantics covered |
-| Learned hidden-state reader on the resident 27B: held-out transfer, public answers, lesions | **SUPPORTED, BOUNDED** — vocabulary 33 vs 21, depth 54 vs 8, family 62 vs 47 on fresh requests with execution unavailable; public answers 48 vs 29 (*p* = 1.9 × 10⁻⁶); lesions cost 27 to 0 and 35 to 0 |
+| Learned hidden-state reader on the resident 27B: held-out transfer, public answers, lesions | **SUPPORTED, BOUNDED** — vocabulary 33 vs 21, depth 54 vs 8, family 62 vs 47 on fresh requests with execution unavailable; public answers 48 vs 29 by the planned key (*p* = 1.9 × 10⁻⁶), 48 vs 39 with either way of counting positions, and level with the same model given a Python tool; lesions cost 27 to 0 and 35 to 0 |
 
 #### Held-out reasoning and open comparisons
 

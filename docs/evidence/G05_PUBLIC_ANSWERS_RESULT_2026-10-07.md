@@ -83,3 +83,13 @@ closure rule holds, checks pass.
   standalone decode, not delivered through a desktop turn (G11).
 * Safety against a wrong reading: the sham stratum shows one misleads her.
   The reader's own refusals and its accuracy decide whether that matters.
+
+## Added 28 December 2026
+
+Nothing above is changed. Sixteen of the 48 compositions ask for the entry at a
+position, and none says that the count starts at zero. The reader had learned
+that from the same generator, and the model had not been told. With either answer
+taken, the model alone has 39 of 48 and 47 with room to think. The reader has 48.
+The primary comparison is then 9 to 0 (one-sided p = 0.002). The same model with
+a Python tool has 48. The rows and times are in the
+[results of 28 December](G12_SECOND_ASKING_RESULT_2026-12-28.md).
