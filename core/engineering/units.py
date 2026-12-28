@@ -478,7 +478,13 @@ def _parse_unit_expression(text: str) -> tuple[float, Dimension, float]:
                     f"{symbol} is an offset scale and cannot be combined; use K"
                 )
             offset = unit_offset
-            factor *= unit_factor ** (float(power) * sign)
+            try:
+                factor *= unit_factor ** (float(power) * sign)
+            except OverflowError:
+                factor = math.inf
+            # "412 km 2023" has a year after its unit. No scale is that large or that small, so it is refused as a unit.
+            if not (math.isfinite(factor) and factor):
+                raise DimensionError(f"{symbol} to the power {power} is beyond any scale a number can hold")
             dimension = dimension * (unit_dim ** (power * sign))
     return (factor, dimension, offset)
 

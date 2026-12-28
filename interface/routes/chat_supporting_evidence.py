@@ -6,12 +6,12 @@ import asyncio
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import partial
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from core.conversation.computable_math import (
     complete_arithmetic_term,
@@ -465,15 +465,25 @@ async def _with_its_words_known(part: SettledPart) -> SettledPart:
 async def record_computational_support(request: str, *, allow_named: bool = True) -> None:
     """Carry what she can settle without her model into the reply: what she works out, and where she works nothing out, what her
     library says."""
-    await _record_what_she_works_out(request, allow_named=allow_named)
+    await _or_leave_it_to_the_rest(_record_what_she_works_out(request, allow_named=allow_named))
     if allow_named and not complete_supported_reply(request):
-        await _keep_what_a_reader_of_the_field_works_out(request)
+        await _or_leave_it_to_the_rest(_keep_what_a_reader_of_the_field_works_out(request))
     if allow_named and not complete_supported_reply(request):
-        await _keep_what_her_procedures_answer(request)
+        await _or_leave_it_to_the_rest(_keep_what_her_procedures_answer(request))
     if allow_named and not checked_specialist_observations():
-        await _keep_what_a_formula_works_out(request)
+        await _or_leave_it_to_the_rest(_keep_what_a_formula_works_out(request))
     if allow_named and not checked_specialist_observations():
-        await keep_what_her_library_says(request)
+        await _or_leave_it_to_the_rest(keep_what_her_library_says(request))
+
+
+async def _or_leave_it_to_the_rest(part: Coroutine[Any, Any, None]) -> None:
+    """Let one of her parts look at the question. One that fails has nothing to say about it, and the others still do: on
+    27 December 2026 an overflow in the formulas ended a turn her library could have answered."""
+    try:
+        await part
+    except Exception as exc:  # noqa: BLE001 - whatever it was, the person is still owed an answer
+        record_degradation(f"chat.supporting_part.{part.cr_code.co_name.strip('_')}", exc, severity="warning",
+                           enforce_failure_policy=False, action="left the question to the rest of the turn")
 
 
 async def _keep_what_a_formula_works_out(request: str) -> None:
