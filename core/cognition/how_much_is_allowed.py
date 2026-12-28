@@ -142,7 +142,7 @@ def _allowed(document: Any, first: int, last: int, noun: Any, number: Fraction |
         if way > 0:
             return (number if allowed else number + 1), math.inf
         return Fraction(0), number if allowed else number - 1
-    if any(word.lower_ == "up" for word in before) or any(one.lemma_.lower() == "limit" for one in noun.ancestors):
+    if any(word.lower_ == "up" and document[word.i + 1].lower_ == "to" for word in before) or any(one.lemma_.lower() == "limit" for one in noun.ancestors):
         return Fraction(0), number
     return None
 
@@ -253,6 +253,11 @@ def _is_of_one_thing_among_several(document: Any, noun: Any) -> bool:
     verb = next((one for one in noun.ancestors if one.i in asked), None)
     if verb is None or len(asked) < 2:
         return False
+    phrase = noun
+    while phrase.head != verb:
+        phrase = phrase.head
+    if document[max(phrase.left_edge.i - 1, 0)].is_punct and max(asked) < noun.i:
+        return False  # "Compare the two and pick one, in two sentences": set off at the end, it is said of all that was asked
     made = [child for child in verb.children if child.dep_ in {"dobj", "obj", "ccomp"} and child != noun]
     others = [one for index, one in asked.items() if index != verb.i
               and any(child.dep_ in {"dobj", "obj", "ccomp", "prep"} for child in one.children)]

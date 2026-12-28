@@ -159,3 +159,20 @@ def test_a_floor_sets_no_ceiling_and_words_or_phrases_no_limit():
     assert requested_output_contract("Describe kelp in 50 words or more.").word_max is None
     assert requested_output_contract("Describe kelp in exactly 20 words.").word_max == 20
     assert _read("List ten words or phrases that sailors use.") == {}
+
+
+@pytest.mark.parametrize(("asked", "sentences", "words"), [
+    # Set off at the end, a length is said of all that was asked. LIVE 27 December 2026: it was given to the last act alone.
+    ("Compare a kayak with a canoe and pick one for a beginner, in exactly two sentences.", 2, None),
+    ("Compare a kayak with a canoe, pick one, and tell me why, in exactly 40 words.", None, 40),
+    # "Sum it up" is not "up to".
+    ("List three tips for growing kelp and then sum it up in two sentences.", 2, None),
+    # Another act comes after it, so it is the first one's.
+    ("Give a summary of kelp in two sentences, then list three tips for growing it.", None, None),
+    ("Describe the ferry, in two sentences, and list its crew.", None, None),
+])
+def test_a_length_at_the_end_is_said_of_all_that_was_asked(asked, sentences, words):
+    from core.conversation.response_reliability import requested_output_contract
+
+    contract = requested_output_contract(asked)
+    assert (contract.sentence_count, contract.word_max) == (sentences, words)
