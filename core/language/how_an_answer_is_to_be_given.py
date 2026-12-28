@@ -87,6 +87,8 @@ def _kinds_of(noun: Any) -> Iterator[str]:
         return
     if _is_quoted(noun) or _is_the_answer(noun):
         return
+    if any(child.like_num and child.i > noun.i for child in noun.children):
+        raise _NotOfTheAnswerError(noun.text)  # "Base eight": a base is a number to WordNet.
     called = [child for child in noun.children if child.dep_ in ("compound", "amod") and child.pos_ == "NOUN"]
     lemma = noun.lemma_.lower()
     own = lemma if lemma in _WRITTEN_AS else next((kind for kind in _KINDS if names_a_kind_of(lemma, kind)), "")
@@ -184,7 +186,8 @@ def _read(sentence: str, follows: bool) -> tuple[tuple[str, ...], tuple[str, ...
     from core.language.english_grammar import parse
 
     said = _masked(sentence)
-    if sentence.rstrip().endswith("?") or (document := parse(said)) is None:
+    # "In base 2", "to 3 places": the answer has to be worked on again to be given so, and nothing here does that.
+    if sentence.rstrip().endswith("?") or re.search(r"[\d$]", said) or (document := parse(said)) is None:
         return None
     roots = [part.root for part in document.sents]
     if not any(word.pos_ in ("VERB", "AUX") for word in document) and follows and all(map(_stands_for_quoted, roots)):

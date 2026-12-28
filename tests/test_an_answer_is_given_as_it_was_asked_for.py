@@ -130,6 +130,16 @@ def test_an_answer_that_cannot_be_put_as_asked_does_not_stop_one_that_can():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("asked", "last"), [
+    ("If $x^2+x+4 = y - 4$ and $x = 3$, what is the value of $y$?", "\\boxed{20}"), ("If $a = 4$ and $b = a^2 - 1$, what is $b$?", "\\boxed{15}"),
+    ("Find the product of $1011_2$ and $11_2$. Express your answer in base $2$.", None),
+    ("Find the product of $1011_2$ and $11_2$. Express your answer in base two.", None)])
+async def test_two_parts_with_one_answer_agree_and_a_number_is_not_given_in_another_base(asked, last):
+    reply = await _reply_with_no_model(f"{asked}\n\nPlease put your final answer within \\boxed{{}}.")
+    assert (reply.splitlines() or [None])[-1] == last
+
+
+@pytest.mark.asyncio
 async def test_what_is_asked_besides_is_left_to_the_rest_of_her():
     asked = f"{LIARS} Do Ada, Ben, and Cleo tell the truth?"
     assert await _reply_with_no_model(asked)

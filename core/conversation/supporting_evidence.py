@@ -277,6 +277,23 @@ def _literal_reply_parts(request: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def _in_short(finding: dict) -> str:
+    """The answer alone, where the finding has it: said by the part of her that found it, or as a value before the first full stop,
+    "20. One solution is x = 3, y = 20." """
+    from core.language.the_place_for_the_answer import the_value
+
+    if short := finding.get("short_answer", ""):
+        return short
+    first, *more = re.split(r"\.(?=\s)|\n", finding["observation"].strip(), maxsplit=1)
+    return (the_value(first) or "") if more else ""
+
+
+def _say_the_same(one: dict, other: dict) -> bool:
+    """Whether two parts of her give one answer to a question, each in its own words."""
+    alone = [_in_short(item) or item["observation"].strip().removesuffix(".") for item in (one, other)]
+    return alone[0] == alone[1]
+
+
 def _that_answer_all(findings: tuple[dict, ...], digest: str) -> list[tuple[str, str, str]]:
     """The findings that were worked out together and answer all this request asks, in its order. None of them where one is missing, or
     where another part of her answers one of the same questions differently."""
@@ -284,10 +301,10 @@ def _that_answer_all(findings: tuple[dict, ...], digest: str) -> list[tuple[str,
     together = sorted((item for item in mine if item.get("answers_all_with") and item.get("source_span")), key=lambda item: item["source_span"])
     if not together or any(item["answers_all_with"] != len(together) for item in together):
         return []
-    said = {item["source_sha256"]: item["observation"] for item in together}
-    if any(item["observation"] != said.get(item["source_sha256"], item["observation"]) for item in mine):
+    said = {item["source_sha256"]: item for item in together}
+    if any(not _say_the_same(item, said.get(item["source_sha256"], item)) for item in mine):
         return []
-    return [(item["observation"], item["scope"], item.get("short_answer", "")) for item in together]
+    return [(item["observation"], item["scope"], _in_short(item)) for item in together]
 
 
 def complete_supported_reply(request: str) -> str:
@@ -306,10 +323,14 @@ def complete_supported_reply(request: str) -> str:
 
     answered: dict[str, set[tuple[str, str, str]]] = {}
     premises_by_answer: dict[str, set[str]] = {}
+    first: dict[str, dict] = {}
     for item in findings:
         if item["request_sha256"] == digest and item.get("clause_completed_by_specialist") is True:
             source = item["source_sha256"]
-            answered.setdefault(source, set()).add((item["observation"], item["scope"], item.get("short_answer", "")))
+            if source in first and _say_the_same(item, first[source]):
+                continue
+            first.setdefault(source, item)
+            answered.setdefault(source, set()).add((item["observation"], item["scope"], _in_short(item)))
             premises_by_answer.setdefault(source, set()).update(item.get("premises_sha256", ()))
     if not answered:
         return ""
