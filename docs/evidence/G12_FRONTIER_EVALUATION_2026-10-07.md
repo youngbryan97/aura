@@ -869,3 +869,19 @@ ended the asking before it. They are asked now, with the 14.
 
 **The end moves from 07:00 to 08:00 on 28 December.** Changed at 02:23, for one more hour of IFBench. The count of answers given early on 27 December is still
 the only one anybody has seen. What has not been asked again by 08:00 keeps its first answer.
+
+**The version from here on: `252b501956be761219ffbdd976054f3d68b6951e`,** named at 03:01 on 28 December, with 548 questions asked. Her programs alone were compared with `7f3f911db3` on the
+430 questions. They answer six more of BBEH's, and nothing else changed. By the rule above, those six are asked of the whole of her. A seventh came out
+unanswered while other work held the machine, and was answered as before in three further tries, so it is not asked again. What is new:
+
+* **Rules that give way to one another are followed by a program of hers:** a game and its house rules, a policy and its exceptions. It was written on 156
+  puzzles of BBEH outside the test. It has 108 of them right, 5 wrong and 43 left open, and had none before.
+* **The other agent's reading of numbers told in groups, and of requests in wording not met before.**
+* The ends of a set of numbers are no longer passed to a function that can run text as code.
+
+**Which score of the 105 new puzzles is the one to go by.** Said at 03:01, before any answer is marked at the end: the first whole answer to each. One of the 105
+broke and has its first whole answer from the second try. The answers given after a later version are counted too, and stand beside that score. A
+program written after a puzzle was asked did not have it as a new one, even where it was written on others.
+
+**One question's opening words were seen.** At 03:01 on 28 December, while a log was read to find out why some answers take 20 minutes, it showed the first few
+words of a question of IFBench. The time had gone into her model's thinking, and nothing was changed.
