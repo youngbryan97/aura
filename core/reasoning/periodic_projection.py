@@ -107,7 +107,18 @@ def common_remainder(expression: Any, modulus: int, told: Told) -> int | None:
         region = real_region(constraints[letter], letter) if constraints[letter] else sp.Interval(-sp.oo, sp.oo)
         if region is None or (values := _representatives(region, periods[letter])) is None:
             return None
-        axes.append(values)
+        # A unary constraint holds or fails throughout a represented
+        # class. Intersect it before taking a product of the domains.
+        local = tuple(test for test in filters if test.expression.free_symbols == {letter})
+        step = told.things[letter].every
+        try:
+            allowed = tuple(value for value in values if value % step == 0
+                            and all(test({letter: sp.Integer(value)}) for test in local))
+        except (ValueError, TypeError, ArithmeticError, NoOneValueError):
+            return None
+        if not allowed:
+            return None
+        axes.append(allowed)
     size = prod(map(len, axes))
     if size > 4096 or cost * size > 32768:
         return None

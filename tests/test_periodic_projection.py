@@ -29,6 +29,10 @@ from core.reasoning.periodic_projection import common_remainder
     ("Let $n$ be an odd integer. What is the remainder when $n^2$ is divided by 8?", "1"),
     ("Let $x$ and $y$ be integers. Is $x(x+1)+2y$ even or odd?", "even"),
     ("Let $n$ be an odd integer. Is $(n^2-1)/4$ even or odd?", "even"),
+    ("When three positive integers are divided by 17, the remainders are 8, 9, and 13 respectively. "
+     "What is the remainder when the sum of the three integers is divided by 17?", "13"),
+    ("If 3 integers are divided by 7, their remainders are 2, 4, and 3 respectively, what is the remainder "
+     "when the product of the three integers is divided by 7?", "3"),
 ])
 def test_typed_projection_replays_in_worker(question, expected):
     packet = read_mathematics(question)
@@ -45,6 +49,10 @@ def test_typed_projection_replays_in_worker(question, expected):
     "Let $x$ be a positive real number. Is $x^2$ even or odd?",
     "Let $x$ be an integer. Is $x/2$ even, odd, or neither?",
     "If $x=4$ and $x=3$, is $x$ even or odd?",
+    "When three integers are divided by 7, the remainders are 1 and 3 respectively. "
+    "What is the remainder when the sum of the three integers is divided by 7?",
+    "When three integers are divided by 7, the remainders are 1, 3, and 7 respectively. "
+    "What is the remainder when the sum of the three integers is divided by 7?",
 ])
 def test_an_open_or_empty_domain_cannot_change_the_question(question):
     read = asked_in_numbers(words_of(question), question)
@@ -67,6 +75,21 @@ def test_projecting_periods_agrees_with_exhaustion_of_original_signed_domains():
                   if (u+v) % step == residue}
         expected = values.pop() if len(values) == 1 else None
         assert common_remainder(a*x*x+b*x*y+c*y, modulus, told) == expected
+
+
+def test_pointwise_constraints_prune_before_the_cartesian_budget():
+    letters = sp.symbols("a b c d")
+    modulus = 17
+    domains = {letter: Things(letter, low=-300, high=300) for letter in letters}
+    residues = (9, 15, 2, 6)
+    tests = [(frozenset((letter,)), RemainderTest(letter, residue, modulus))
+             for letter, residue in zip(letters, residues, strict=True)]
+    expression = sum(x**2 for x in letters) + letters[0]*letters[-1]
+    told = Told([], domains, tests)
+    witness = dict(zip(letters, residues, strict=True))
+    assert common_remainder(expression, modulus, told) == int(expression.subs(witness)) % modulus
+    incompatible = Told([], domains, [*tests, (frozenset({letters[1]}), RemainderTest(letters[1], 2, modulus))])
+    assert common_remainder(expression, modulus, incompatible) is None
 
 
 def test_joint_constraint_one_sided_bounds_and_integer_valued_polynomial():

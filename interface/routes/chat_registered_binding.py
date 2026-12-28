@@ -788,13 +788,19 @@ async def _serve_parts(said: str, asked: tuple[Asked, ...], named: Readings) -> 
     return True, await _serve_members(said, False, tuple(members))
 
 
-async def run_registered_binding(said: str) -> JSONResponse | None:
+async def run_registered_binding(said: str, *, allow_conversation_arguments: bool = True) -> JSONResponse | None:
     from core.language.action_authority import action_source
+    from interface.routes.chat_conversation_arguments import read_conversation_arguments
 
     if not _active_owner(said) or not action_source(said).allows(0, len(said)):
         return None
     began = time.monotonic()
     try:
+        if allow_conversation_arguments and (referred := await read_conversation_arguments(said)) is not None:
+            if referred.readings is None:
+                return await _open_operation_group(said, "Which operation and value do you want me to use?")
+            referred_operations, _, _ = referred.readings
+            return await run_bound_operation(said, readings=referred_operations)
         with share_registered_argument_schemas(), share_inquiry_sources():
             direct = await asyncio.to_thread(_plan_text_source_comparison, said)
             if direct is None:

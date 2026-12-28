@@ -7990,7 +7990,9 @@ async def _api_chat_turn(body: ChatRequest, request: Request):
             if not body.attachments:
                 if (grounded_window := await run_window_grounding(_semantic_user_message)) is not None:
                     return grounded_window
-            if (registered_result := await run_registered_binding(_semantic_user_message)) is not None:
+            if (registered_result := await run_registered_binding(
+                _semantic_user_message, allow_conversation_arguments=not body.attachments,
+            )) is not None:
                 return registered_result
         try:
             work_read = await _chat_carrying_out.run_bound_work_read(_semantic_user_message)

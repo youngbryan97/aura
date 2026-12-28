@@ -325,6 +325,10 @@ async def run_bound_operation(said: str, *, readings: list[_OperationReading] | 
     if not custody.claim_capability_dispatch(name, f"{turn.turn_id}:bound-operation"):
         return await notice("This turn already has a request attempt.", "operation_attempt_exists")
     effects: dict[str, Any] = {"arguments": sorted(key for key, value in arguments.items() if value is not None)}
+    if reading.argument_sources:
+        from dataclasses import asdict
+
+        effects["argument_sources"] = [asdict(source) for source in reading.argument_sources]
     try:
         effects["argument_digest"] = canonical_request_hash(arguments)
     except (TypeError, ValueError, UnicodeError):

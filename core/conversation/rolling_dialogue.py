@@ -23,6 +23,8 @@ class DialogueWindow:
     nonclosing_replies: frozenset[int] = frozenset()
     partial_answers: frozenset[int] = frozenset()
     token: object = field(default_factory=object, repr=False, compare=False)
+    # The delivery id identifies the authenticated exchange, including its user text.
+    user_turn_ids: tuple[str, ...] = ()
 
     def history(self) -> list[dict]:
         session, person, surface = self.identity
@@ -97,19 +99,22 @@ def admitted_dialogue(exchanges: Any, session: str, turn: str) -> DialogueWindow
             break
         seen.add(exchange_id)
         turns.add(delivered)
-        groups.append((group, incomplete))
+        groups.append((group, incomplete, "" if item.get("attached_source_ids") else delivered))
         total += len(group)
         later = opened
     messages = []
+    user_turn_ids = []
     nonclosing = set()
     partial = set()
-    for group, incomplete in reversed(groups):
+    for group, incomplete, delivered in reversed(groups):
         start = len(messages)
         nonclosing.update(range(start + 2, start + len(group)))
         if incomplete:
             partial.add(start + 1)
         messages.extend(group)
-    return DialogueWindow(identity, tuple(messages), frozenset(nonclosing | partial), frozenset(partial))
+        user_turn_ids.extend((delivered, *("" for _ in group[1:])))
+    return DialogueWindow(identity, tuple(messages), frozenset(nonclosing | partial), frozenset(partial),
+                          user_turn_ids=tuple(user_turn_ids))
 
 
 def current_dialogue() -> DialogueWindow | None:

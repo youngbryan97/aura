@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.number_projections import group_referent
-from core.cognition.words_of_numbers import Condition, State, Way, is_value, verb_is
+from core.cognition.words_of_numbers import Condition, State, Way, is_value, operation_named, remainder_holds, verb_is
 from core.reasoning.numbers_that_fit import Things
 
 if TYPE_CHECKING:
@@ -77,6 +77,36 @@ def fronted_relation(reader: _Reader, at: int, state: State) -> Iterator[tuple[S
         for restrictions, stop, last in reader.domain_clause(end + 1, state):
             if keys == last.things.keys() - state.things.keys():
                 yield last.holding(claim + restrictions), stop
+
+
+def collective_remainders(reader: _Reader, at: int, state: State) -> Iterator[tuple[State, int]]:
+    """Attach one stated result to each member of a pointwise division."""
+    # Resolve the result role before attempting to read a dividend.
+    # Most conditional clauses have no plural result predicate.
+    results = {i for i in range(at + 1, len(reader.words) - 2)
+               if reader.word(i).tag == "NNS" and reader.word(i + 1).lemma == "be"
+               and operation_named(reader.word(i).lemma) == "remainder"}
+    if not results:
+        return
+    for (members, divisor), end, now in reader._a_division(at, state, per_member=True):
+        start = end + int(reader.said(end, ","))
+        determiner = reader.word(start)
+        if determiner.tag == "PRP$" and determiner.low != "their":
+            continue
+        noun = start + int(determiner.tag in ("DT", "PRP$"))
+        if (noun not in results or not getattr(divisor, "is_Integer", False)
+                or divisor <= 0 or len(set(members)) != len(members)
+                or not all(x in now.things and now.things[x].whole for x in members)):
+            continue
+        for values, stop, after in reader.listed(noun + 2, now):
+            final = stop + int(reader.said(stop, ","))
+            if (len(values) != len(members) or after != now or not reader.said(final, "respectively")
+                    or not all(x.is_Integer and 0 <= x < divisor for x in values)):
+                continue
+            bound = Condition()
+            for member, value in zip(members, values, strict=True):
+                bound += remainder_holds(member, divisor, value)
+            yield group_referent(after, members).given(bound), final + 1
 
 
 def _binding(reader: _Reader, subject: Any, at: int, state: State, *, domain: bool) -> Iterator[Way]:
