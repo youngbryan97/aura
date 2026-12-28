@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 from itertools import product
 from math import prod
 from string import ascii_lowercase
@@ -18,7 +18,7 @@ from string import ascii_lowercase
 from core.language.measured_speech import contains_number_repair, measured_speech
 from core.language.source_wordings import one_edit
 from core.language.typography import quotation_spans
-from core.language.words_of_the_language import is_a_word
+from core.language.words_of_the_language import _is_known, has_system_word_list, is_a_word
 from core.utils.english_cardinals import read_spoken_integer, read_spoken_ordinal
 
 _LETTERS = re.compile(r"(?<![\w\\'’])[A-Za-z]{4,24}(?![\w'’])")
@@ -78,8 +78,34 @@ def _numeric(word: str) -> bool:
     return read_spoken_integer(word) is not None or read_spoken_ordinal(word) is not None
 
 
+@cache
+def _portable_words() -> frozenset[str]:
+    """Reuse the grammar's English vocabulary on hosts without a word list."""
+    import zipfile
+
+    from spacy.lang.en.stop_words import STOP_WORDS
+
+    from core.language.what_a_word_names import _read
+
+    words = set(STOP_WORDS)
+    for part in ("noun", "verb", "adj", "adv"):
+        try:
+            source = _read((f"index.{part}", f"{part}.exc"))
+        except (OSError, zipfile.BadZipFile):
+            continue
+        if source is not None:
+            for content in source:
+                for line in content.splitlines():
+                    lemma = line.partition(b" ")[0]
+                    if lemma.isalpha():
+                        words.add(lemma.decode("ascii"))
+    return frozenset(words)
+
+
 def _lexical(word: str) -> bool:
     if is_a_word(word):
+        return True
+    if not has_system_word_list() and _is_known(word, _portable_words()):
         return True
     if word.endswith(("est", "er")):
         from core.language.what_a_word_names import degree_of

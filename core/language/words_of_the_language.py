@@ -35,6 +35,11 @@ def is_a_word(written: str) -> bool:
     return _is_known(str(written or "").strip().lower(), _known())
 
 
+def has_system_word_list() -> bool:
+    """Whether the host supplied the vocabulary used by the spelling reader."""
+    return bool(_known())
+
+
 def is_elided(before: str, after: str) -> bool:
     """Whether an apostrophe between the two stands for what French drops, as in d'etat and l'oeuvre: the end of a small word before
     a vowel or an h, and nowhere else."""

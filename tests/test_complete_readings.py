@@ -41,6 +41,27 @@ def test_the_same_edit_is_replayed_for_every_occurrence():
     assert work_out_mathematics(packet)[1] == "1. 28\n2. 18"
 
 
+def test_host_without_a_dictionary_replays_grammar_supported_repairs(monkeypatch):
+    from core.language import complete_readings as channel
+
+    monkeypatch.setattr(channel, "has_system_word_list", lambda: False)
+    monkeypatch.setattr(channel, "is_a_word", lambda _: False)
+    channel._alternatives.cache_clear()
+    try:
+        for question, wanted in [
+            ("What is the prodcut of 13 and 7?", "91"),
+            ("Find the diference between 31 and 12.", "19"),
+            ("What is the avreage of 5 and 9?", "7"),
+            ("Waht is $6+4$?", "10"),
+        ]:
+            packet = read_mathematics(question)
+            assert packet and binds_to_its_words(packet)
+            assert work_out_mathematics(packet)[1] == wanted
+        assert read_mathematics("What is the prodcut of fvie and 6?") is None
+    finally:
+        channel._alternatives.cache_clear()
+
+
 def test_distinct_complete_reconstructions_are_ambiguous_even_with_matching_results(monkeypatch):
     from core.language import complete_readings as channel
 
