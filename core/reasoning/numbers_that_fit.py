@@ -173,7 +173,10 @@ def _so(relation: Any) -> bool | None:
             return False
         # A difference too small to see that is not shown to be nothing leaves the matter open. It was taken for a refusal, and two of the
         # three roots of a cubic went missing from an answer given as exact.
-        return True if sp.simplify(gap) == 0 else gap.equals(0) if gap.is_algebraic else False
+        if sp.simplify(gap) == 0:
+            return True
+        gap = sp.expand_trig(gap)  # the sine of twice an arctangent is a fraction of what it is the arctangent of
+        return gap.equals(0) if gap.is_algebraic else False
     came = relation.doit()
     if came in (sp.true, sp.false):
         return bool(came)

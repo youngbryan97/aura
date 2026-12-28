@@ -698,8 +698,8 @@ class _Reader:
             raised = self.group()
         function = getattr(sp, _OF_ONE[name])
         value = self.argument()
-        if raised == -1 and name in ("sin", "cos", "tan"):
-            return getattr(sp, "a" + name)(value)
+        if raised == -1 and (back := getattr(sp, "a" + _OF_ONE[name], None)) is not None:
+            return back(value)  # cot⁻¹ 3 is the angle whose cotangent is 3
         return function(value) ** raised if raised is not None else function(value)
 
     def added_up(self, token: str) -> Any:

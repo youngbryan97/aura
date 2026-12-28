@@ -458,7 +458,7 @@ def _plain(value: Any) -> Any:
         return value.applyfunc(_plain)
     if value.has(sp.I):
         return sp.simplify(sp.expand_complex(value.doit()))
-    if value.has(sp.atan, sp.asin, sp.acos):
+    if value.has(sp.atan, sp.asin, sp.acos, sp.acot, sp.asec, sp.acsc):
         # The tangent of a sum of angles is a number of the tangents of each.
         value = sp.expand_trig(value)
     came = sp.radsimp(sp.sqrtdenest(sp.simplify(in_fractions(value.doit()))))

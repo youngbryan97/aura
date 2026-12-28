@@ -299,7 +299,7 @@ def _alike(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1e-300)
 
 
-def _named_in(question: str) -> str:
+def named_in(question: str) -> str:
     """The noun a question names what it wants by: "resistance" of "What is the resistance of the lamp?", "force" of "What net
     force acts on it?", "work" of "How much work is done?". "" where it names none ("How far does it go?")."""
     from core.language.english_grammar import parse
@@ -317,6 +317,21 @@ def _named_in(question: str) -> str:
     else:
         wanted = next((word for word in asks.head.children if word.dep_ == "nsubj" and word.i != asks.i), None)
     return wanted.lemma_.lower() if wanted is not None and wanted.pos_ in {"NOUN", "PROPN"} else ""
+
+
+def _figures_in(said: str) -> set[str]:
+    """The figures and solids ``said`` names: "pyramid" in "one face of a right pyramid"."""
+    from core.language.what_a_word_names import first_sense_is_a
+
+    return {word for word in re.findall(r"[a-z]+", said.lower()) if len(word) > 3 and first_sense_is_a(_singular(word), "plane_figure", "solid")}
+
+
+def _is_of_such(figures: Collection[str], relation: Relation) -> bool:
+    """Whether a formula that holds for one kind of figure is put to that kind. Width times height is not the area of a pyramid's face."""
+    from core.language.what_a_word_names import first_sense_is_a
+
+    holds_for = _figures_in(" ".join(relation.supposes))
+    return not (figures and holds_for) or any(first_sense_is_a(_singular(one), *holds_for) or _singular(one) in holds_for for one in figures)
 
 
 def _the_question(said: str, given: Sequence[Given]) -> tuple[str, tuple[int, int]] | None:
@@ -371,9 +386,10 @@ def worked_by_a_formula(request: str, follows: Follows, *, relations: Sequence[R
     asked, span = question
     # Two quantities can be measured alike and be different things, as work and torque are. A question that names its quantity
     # is answered only by a formula for what bears that name.
-    named = _named_in(asked)
+    named = named_in(asked)
+    figures = _figures_in(said)
     came = [(relation, value, told) for relation in (reviewed_relations() if relations is None else relations)
-            if not named or any(named in words.split() for words in relation.words[relation.target])
+            if (not named or any(named in words.split() for words in relation.words[relation.target])) and _is_of_such(figures, relation)
             for value, told in _worked(relation, given)]
     if not came:
         return None

@@ -24,6 +24,7 @@ from core.reasoning.moved_in_time import (
     next_time,
     shown_as_clock,
 )
+from core.utils.english_cardinals import read_spoken_integer
 
 __all__ = ["NO_ANSWER", "InTime", "Question", "answer_in_time", "asked_in_time"]
 
@@ -282,9 +283,15 @@ def _spelled(seconds: int | Fraction) -> str | None:
 
 
 def _wants_a_time(question: Question) -> bool:
-    """Whether what is asked for is a time: "how long" and "how many minutes" do, "how many miles" and "how fast" do not."""
+    """Whether what is asked for is a time: "how long" and "how many minutes" do, "how many miles" and "how fast" do not, nor does
+    "at what speed"."""
     from core.cognition.which_of_the_kinds_it_is import one_of
     from core.language.what_a_word_names import first_sense_is_a
+    from core.reasoning.worked_by_a_formula import named_in
+
+    for sentence in re.split(r"(?<=[.?!])\s+", question.text):
+        if sentence.endswith("?") and (what := named_in(sentence)) and first_sense_is_a(what, "rate", "distance"):
+            return False
 
     for much, what in re.findall(r"\bhow (\w+)(?: (\w+))?", question.said):
         if much in ("many", "much"):
@@ -302,6 +309,8 @@ def _taken_together(question: Question) -> str | None:
         return None
     if len(held) > 1:
         return _spelled(Fraction(sum(one for _, one in held), len(held))) if re.search(r"\b(?:average|mean)\b", question.said) else None
+    if any(read_spoken_integer(word) not in (None, 1) for word in re.findall(r"(?<![<\w])[a-z]+(?![\w>])", question.said)):
+        return None  # "three workers", "two and a half": a number is told that is not counted below
     (which, long), = held
     clauses = re.split(r"[,.?]\s+|\bif\b", re.sub(r"\b(?:location|part|step)\s+\d+", " ", question.said))
     counts = [(int(one) if one.isdigit() else 1, f"l{which}>" in clause or f"c{which}>" in clause) for clause in clauses for one in re.findall(r"(?<![<\w])(?:\d+|one)(?![\w>])", clause)]
