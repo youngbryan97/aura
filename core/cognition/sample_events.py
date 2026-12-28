@@ -1,6 +1,7 @@
 """Recover the subject and complement of a condition on a random sample."""
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
 from core.reasoning.position_samples import Clause
@@ -78,7 +79,7 @@ def by_position(words: Sequence[Any], sorts: tuple[str, ...], nouns: frozenset[s
     start = 0
     joins = set()
     for index, token in enumerate(words):
-        if token.dep_ == "cc" and token.lower_ in ("and", "or", "but"):
+        if token.dep_ == "cc" and token.head.lemma_ == "be" and token.lower_ in ("and", "or", "but"):
             chunks.append(words[start:index])
             start = index + 1
             joins.add("or" if token.lower_ == "or" else "and")
@@ -88,22 +89,60 @@ def by_position(words: Sequence[Any], sorts: tuple[str, ...], nouns: frozenset[s
     if len(joins) > 1:
         return None  # Nested scope needs an explicit grouping.
     categories = frozenset(range(len(sorts)))
-    restrictions = []
+    groups = []
     for tokens in chunks:
         if (parsed := _copula(tokens)) is None:
             return None
-        positions = []
-        for token in parsed.subject:
-            ordinal = read_spoken_ordinal(token.lower_)
-            if ordinal is not None:
-                positions.append(ordinal - 1)
-            elif token.dep_ != "det" and token.lemma_ not in nouns:
-                return None
-        if len(positions) != 1:
+        subjects = _position_subjects(parsed.subject, nouns)
+        if subjects is None:
             return None
+        positions, connective = subjects
         label = " ".join(name(token) for token in parsed.complement if token.dep_ != "det" and token.lemma_ not in nouns)
         if not label or label not in sorts:
             return None
         allowed = frozenset({sorts.index(label)})
-        restrictions.append((positions[0], categories - allowed if parsed.negative else allowed))
-    return tuple((constraint,) for constraint in restrictions) if joins == {"or"} else (tuple(restrictions),)
+        if connective == "nor" and parsed.negative:
+            return None
+        if parsed.negative or connective == "nor":
+            allowed = categories - allowed
+        restrictions = tuple((position, allowed) for position in positions)
+        groups.append(tuple((constraint,) for constraint in restrictions) if connective == "or" else (restrictions,))
+    if joins == {"or"}:
+        clauses = tuple(merge for group in groups for merge in group)
+        return clauses if len(clauses) <= 8 else None
+    clauses: tuple[Clause, ...] = ((),)
+    for group in groups:
+        if len(clauses) * len(group) > 8:
+            return None
+        clauses = tuple((*left, *right) for left, right in product(clauses, group))
+    return clauses
+
+
+def _position_subjects(words: Sequence[Any], nouns: frozenset[str]) -> tuple[list[int], str] | None:
+    """A shared predicate applies to each position in its coordinated subject."""
+    positions: list[int] = []
+    pending: int | None = None
+    join, marker = "", ""
+    for token in words:
+        if token.dep_ == "preconj":
+            if pending is not None or marker or token.lower_ not in ("both", "either", "neither"):
+                return None
+            marker = token.lower_
+        elif token.dep_ == "cc":
+            if pending is None or token.lower_ not in ("and", "or", "nor") or join and join != token.lower_:
+                return None
+            join = token.lower_
+            positions.append(pending)
+            pending = None
+        elif (ordinal := read_spoken_ordinal(token.lower_)) is not None:
+            if pending is not None:
+                return None
+            pending = ordinal - 1
+        elif token.dep_ != "det" and token.lemma_ not in nouns:
+            return None
+    if pending is None or marker and {"both": "and", "either": "or", "neither": "nor"}[marker] != join:
+        return None
+    if join == "nor" and marker != "neither":
+        return None
+    positions.append(pending)
+    return positions, join

@@ -53,3 +53,22 @@ def test_limits_and_repeated_constraints():
 def test_positional_and_group_predicates_use_the_stated_inventory(question, expected):
     read = asked_of_a_draw(question)
     assert (read and read.answers[0][1]) == expected
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("event, expected", [
+    ("either the first or the second marble is red", "6/7."),
+    ("neither the first nor the second marble is red", "1/7."),
+    ("the first and the third marbles are red", "2/7."),
+    ("the first or the third marble is blue and the second is red", "16/35."),
+    ("the first is red but the third is not blue", "2/7."),
+])
+def test_the_normal_reply_path_applies_shared_predicates_to_each_position(event, expected):
+    from core.cognition.settled_from_the_words import settled_parts
+
+    text = ("A bag contains 4 red marbles and 3 blue marbles. Three marbles are drawn. "
+            f"What is the probability that {event}?")
+    results = settled_parts(text)
+    assert len(results) == 1
+    assert results[0].producer == "working out the chance of a draw"
+    assert results[0].answer == expected
