@@ -357,6 +357,11 @@ def _eliminated(expression: Any, told: Told) -> Any:
     apart = [one for one in told.relations if isinstance(one, sp.Ne)]
     if not equations or any(not isinstance(one, (sp.Eq, sp.Ne)) for one in told.relations) or told.tests or any(one in (True, False, sp.true, sp.false) for one in equations):
         raise NoOneValueError("not settled")
+    if told.things:
+        from core.reasoning.number_witness import affine_point
+
+        if affine_point(told) is None:
+            raise NoOneValueError("no admissible witness for elimination")
 
     whole = sp.Dummy("w")
     parts, bases = [], [sp.together(one.lhs - one.rhs).as_numer_denom() for one in equations] + [sp.together(expression - whole).as_numer_denom()]

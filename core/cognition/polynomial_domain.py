@@ -10,7 +10,9 @@ from typing import Any
 from core.cognition.stated_polynomials import _Chart, _Term
 from core.cognition.the_floor_she_stands_on import FloorResourceLimit, OutOfFuel, Stuck
 from core.reasoning.defined_quotient import prove_quotient_value, quotient_system
+from core.reasoning.numbers_that_fit import Told
 from core.reasoning.polynomial_consequence import prove_polynomial_value
+from core.reasoning.quadratic_witness import Scalar, Surd
 
 
 class PolynomialFrame:
@@ -51,10 +53,34 @@ class PolynomialFrame:
         return self.chart.normalize(frozenset((term,)))
 
 
-def proved_value_of_expression(expression: Any, relations: tuple[Any, ...]) -> Any | None:
-    """Use the exact polynomial verifier on the ordinary reader's typed operands."""
+def _allowed(frame: PolynomialFrame, point: tuple[Scalar, ...], scope: Told) -> bool:
+    """Try the certificate point first, then seek one in the restricted domain."""
     import sympy as sp
 
+    from core.reasoning.number_witness import admits, affine_point
+
+    def exact(value: Scalar) -> Any:
+        if isinstance(value, Surd):
+            return sp.Rational(value.base) + sp.Rational(value.scale) * sp.sqrt(value.radicand)
+        return sp.Rational(value)
+
+    values = {symbol: exact(value) for symbol, value in zip(frame.symbols, point, strict=True)}
+    return admits(scope, values) or affine_point(scope) is not None
+
+
+def proved_value_of_expression(expression: Any, relations: tuple[Any, ...], *, scope: Told | None = None) -> Any | None:
+    """Prove constancy on the equations and existence on the full domain.
+
+    Dropping restrictions only expands the set on which the identity must
+    hold. A solution of those equations alone cannot show that the original
+    problem has any admissible assignment.
+    """
+    import sympy as sp
+
+    if scope is not None:
+        if tuple(scope.relations) != relations or scope.functions:
+            return None
+        relations = tuple(row for row in relations if isinstance(row, sp.Eq))
     if not 1 <= len(relations) <= 15 or not all(isinstance(row, sp.Eq) for row in relations):
         return None
     if not isinstance(expression, sp.Expr) or not expression.free_symbols or expression.count_ops() > 64:
@@ -72,11 +98,15 @@ def proved_value_of_expression(expression: Any, relations: tuple[Any, ...]) -> A
         constant = (0,) * width
         if bottom.keys() == {constant}:
             proof = prove_polynomial_value(premises, top, width)
-            return sp.Rational(proof.value * bottom_scale / (top_scale * bottom[constant])) if proof else None
+            if proof is None or (scope is not None and not _allowed(frame, proof.point, scope)):
+                return None
+            return sp.Rational(proof.value * bottom_scale / (top_scale * bottom[constant]))
         upper = {powers: value * bottom_scale for powers, value in top.items()}
         lower = {powers: value * top_scale for powers, value in bottom.items()}
         ratio = prove_quotient_value(premises, upper, lower, width)
-        return sp.Rational(ratio.result.value) if ratio is not None else None
+        if ratio is None or (scope is not None and not _allowed(frame, ratio.result.point[:-1], scope)):
+            return None
+        return sp.Rational(ratio.result.value)
     except (ValueError, ArithmeticError, FloorResourceLimit, OutOfFuel, Stuck, RecursionError):
         return None
 
