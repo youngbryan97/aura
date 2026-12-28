@@ -165,6 +165,7 @@ class _Reader:
         self.functions = functions
         self.defined = defined
         self.arrays: Mapping[str, Any] = {}
+        self.scalar_factors: Collection[str] = ()
         self.out = Written()
         #: The greatest digit written in each base that is only a letter.
         self.over: dict[Any, int] = {}
@@ -823,6 +824,11 @@ class _Reader:
             return called
         # A capital beside a capital is a segment or a shape by its corners.
         if not low and re.fullmatch(r"[A-Z]", name) and re.fullmatch(r"[A-Z]", self.peek() or "-"):
+            stop = self.at
+            while stop < len(self.tokens) and re.fullmatch(r"[A-Z]", self.tokens[stop]):
+                stop += 1
+            if name in self.scalar_factors and all(token in self.scalar_factors for token in self.tokens[self.at:stop]):
+                return sp.Symbol(name)
             letters = name
             while re.fullmatch(r"[A-Z]", self.peek() or "-"):
                 letters += self.take()
@@ -1077,7 +1083,7 @@ def read_with_occurrences(text: str) -> tuple[Written, dict[Any, Any]]:
 
 
 def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, Callable[..., Any]] | None = None,
-             arrays: Mapping[str, Any] | None = None) -> Written:
+             arrays: Mapping[str, Any] | None = None, scalar_factors: Collection[str] = ()) -> Written:
     """What ``text`` states. NotReadError where some of it is not read."""
     import sympy as sp
 
@@ -1090,6 +1096,7 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
     try:
         reader = _Reader(text.replace("\\rm ", " "), functions, defined or {})
         reader.arrays = arrays or {}
+        reader.scalar_factors = scalar_factors
         return reader.statements()
     except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError,
             sp.matrices.exceptions.ShapeError) as why:

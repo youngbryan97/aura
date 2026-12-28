@@ -698,9 +698,9 @@ def is_value(one: Any) -> bool:
 
 
 @functools.lru_cache(maxsize=512)
-def tex_of(tex: str, functions: frozenset[str]) -> Written | None:
+def tex_of(tex: str, functions: frozenset[str], scalar_factors: frozenset[str] = frozenset()) -> Written | None:
     try:
-        found = read_tex(tex.rstrip(" .,;?"), functions=functions)
+        found = read_tex(tex.rstrip(" .,;?"), functions=functions, scalar_factors=scalar_factors)
     except NotReadError:
         return None
     if not found.units and any(one is ... for one in found.statements) and (whole := gone_on(found.statements)) is not None and len(whole) <= 1000:

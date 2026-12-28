@@ -44,40 +44,40 @@ def _fraction(value: Any) -> Fraction:
     return exact
 
 
-def _factor_domains(row: Any) -> dict[Any, set[int]]:
-    """Exact outer projections for a relation bilinear in integer powers.
+def _factor_support(row: Any) -> tuple[Any, Any, set[tuple[int, int]]] | None:
+    """Joint integer support for a relation bilinear in integer powers.
 
     In coordinates u = x**m and v = y**n the primitive numerator has
     form Auv + Bu + Cv + D. Every solution gives signed factors of
     BC-AD. Pull each factor pair back through the exact integer powers
-    before keeping either coordinate. The original relation stays in
+    before keeping the joint assignment. The original relation stays in
     the solver for replay.
     """
     import sympy as sp
 
     if not isinstance(row, sp.Eq) or len(row.free_symbols) != 2:
-        return {}
+        return None
     x, y = sorted(row.free_symbols, key=sp.default_sort_key)
     difference = row.lhs - row.rhs
     if (difference.count_ops() > 48 or any(not term.exp.is_Integer or abs(term.exp) > 8
                                             for term in difference.atoms(sp.Pow))):
-        return {}
+        return None
     numerator, _ = sp.together(difference).as_numer_denom()
     if not numerator.is_polynomial(x, y):
-        return {}
+        return None
     poly = sp.Poly(numerator, x, y)
     m, n = poly.degree_list()
     if not 1 <= m <= 8 or not 1 <= n <= 8 or not all(c.is_Rational for c in poly.coeffs()):
-        return {}
+        return None
     if any(i not in (0, m) or j not in (0, n) for i, j in poly.monoms()):
-        return {}
+        return None
     _, whole = poly.clear_denoms(convert=True)
     _, primitive = whole.primitive()
     a, b, c, d = (int(primitive.coeff_monomial(term)) for term in ((m, n), (m, 0), (0, n), (0, 0)))
     product = b*c - a*d
     if not a or not product or abs(product) > 10**8:
-        return {}
-    supported: dict[Any, set[int]] = {x: set(), y: set()}
+        return None
+    supported: set[tuple[int, int]] = set()
     for div in range(1, math.isqrt(abs(product)) + 1):
         if product % div:
             continue
@@ -86,10 +86,8 @@ def _factor_domains(row: Any) -> dict[Any, set[int]]:
             if (first - c) % a == 0 and (second - b) % a == 0:
                 left = _integer_preimages((first - c) // a, m)
                 right = _integer_preimages((second - b) // a, n)
-                if left and right:
-                    supported[x].update(left)
-                    supported[y].update(right)
-    return supported
+                supported.update(itertools.product(left, right))
+    return x, y, supported
 
 
 def _integer_preimages(value: int, exponent: int) -> tuple[int, ...]:
@@ -106,6 +104,46 @@ def _integer_preimages(value: int, exponent: int) -> tuple[int, ...]:
     if value < 0:
         return (-root,)
     return (-root, root) if root and exponent % 2 == 0 else (root,)
+
+
+def _linked_assignments(
+    domains: dict[int, Sequence[int]],
+    supports: dict[tuple[int, int], set[tuple[int, int]]],
+    cost: int,
+) -> list[dict[int, int]] | None:
+    """Intersect pair relations before widening to whole assignments.
+
+    Work is bounded by the number of assignments actually inspected.
+    This avoids charging for the Cartesian product of two linked domains.
+    """
+    parents: dict[tuple[int, int], dict[int, set[int]]] = {}
+    for (left, right), entries in supports.items():
+        if left not in domains or right not in domains:
+            continue
+        for a, b in entries:
+            parents.setdefault((left, right), {}).setdefault(a, set()).add(b)
+            parents.setdefault((right, left), {}).setdefault(b, set()).add(a)
+    if not parents:
+        return None
+    order = sorted(domains, key=lambda axis: (len(domains[axis]), axis))
+    frontier: list[dict[int, int]] = [{}]
+    checked = 0
+    for index, axis in enumerate(order):
+        linked = [(p, parents[p, axis]) for p in order[:index] if (p, axis) in parents]
+        steps = []
+        for point in frontier:
+            allowed = domains[axis]
+            if linked:
+                choices = [mapping.get(point[parent], set()) for parent, mapping in linked]
+                allowed = tuple(v for v in set.intersection(*choices) if v in allowed)
+            checked += len(allowed)
+            if checked > 16_384:
+                raise NoOneValueError("joint support exceeds the proof budget")
+            steps.extend({**point, axis: value} for value in allowed)
+        frontier = steps
+    if len(frontier) > 4096 or len(frontier) * max(cost, 1) > 65_536:
+        raise NoOneValueError("joint support exceeds the replay budget")
+    return frontier
 
 
 def _restrict(bounds: dict[str, Bounds], rows: Sequence[LinConstraint]) -> None:
@@ -211,6 +249,7 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
 
     equalities = []
     projections: dict[Any, set[int]] = {}
+    supports: dict[tuple[int, int], set[tuple[int, int]]] = {}
     cleared = set()
     restrictions = []
     nonlinear = []
@@ -232,14 +271,21 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
             try:
                 matrix, constant = sp.linear_eq_to_matrix([row.lhs - row.rhs], axes)
             except NonlinearError:
-                for name, supported in _factor_domains(row).items():
+                if (factor := _factor_support(row)) is not None:
                     cleared.add(row)
-                    allowed = projections[name] = projections.get(name, supported) & supported
-                    if not allowed:
+                    left, right, pairs = factor
+                    pair = axes.index(left), axes.index(right)
+                    entries = supports[pair] = supports.get(pair, pairs) & pairs
+                    if not entries:
                         return []
-                    axis = limits[labels[axes.index(name)]]
-                    axis.restrict(min(allowed), upper=False)
-                    axis.restrict(max(allowed), upper=True)
+                    for i, name in enumerate((left, right)):
+                        supported = {values[i] for values in entries}
+                        allowed = projections[name] = projections.get(name, supported) & supported
+                        if not allowed:
+                            return []
+                        axis = limits[labels[axes.index(name)]]
+                        axis.restrict(min(allowed), upper=False)
+                        axis.restrict(max(allowed), upper=True)
                 nonlinear.extend((sign * (row.lhs - row.rhs), isinstance(row, (sp.Lt, sp.Gt))) for sign in direction)
                 continue
             for sign in direction:
@@ -300,20 +346,29 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
         if not count:
             return []
         size *= count
+        ranges.append(values)
+
+    try:
+        assignments = _linked_assignments(dict(zip(free, ranges, strict=True)), supports, cost)
+    except (NoOneValueError, OverflowError):
+        return None
+    if assignments is None:
         if size > 4096 or size * max(cost, 1) > 65_536:
             return None
-        ranges.append(values)
+        assignments = [dict(zip(free, values, strict=True)) for values in itertools.product(*ranges)]
 
     # The cleared equation may contain a removable singularity, or
     # substituting directly into two poles may compare zoo with itself.
     denominators = {power.base for row in cleared for power in row.atoms(sp.Pow)
                     if power.exp.is_negative is True}
     found = []
-    for values in itertools.product(*ranges):
-        point = dict(zip(free, map(sp.Integer, values), strict=True))
+    for values in assignments:
+        point = {i: sp.Integer(value) for i, value in values.items()}
         for row, pivot in enumerate(pivots):
             point[pivot] = reduced[row, -1] - sum(reduced[row, col] * point[col] for col in free)
         if not all(value.is_Integer for value in point.values()):
+            continue
+        if any((point[i], point[j]) not in support for (i, j), support in supports.items()):
             continue
         assignment = {letter: point[i] for i, letter in enumerate(axes)}
         try:

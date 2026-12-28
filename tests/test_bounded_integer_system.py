@@ -63,6 +63,28 @@ def test_named_power_coordinates_reach_the_native_reader():
     assert read and come_to(read) and come_to(read)[0] == "484"
 
 
+def test_join_preserves_pairs_when_independent_projections_exceed_replay_budget():
+    a, b, c, d = sp.symbols("a b c d")
+    told = Told([sp.Eq(a*b, 360), sp.Eq(c*d, 840)], {x: Things(x, low=1) for x in (a, b, c, d)})
+    points = bounded_integer_points(told, (a,))
+    assert points is not None
+    assert {(p[a], p[b], p[c], p[d]) for p in points} == {
+        (i, 360//i, j, 840//j)
+        for i, j in product(range(1, 361), range(1, 841))
+        if 360 % i == 0 and 840 % j == 0
+    }
+
+
+@pytest.mark.parametrize("text", [
+    r"Let $A$, $B$, $C$ and $D$ be distinct positive integers such that the product $AB=42$, the product $CD=28$, and $A-B=C+D$. What is $A$?",
+    r"If $A$, $B$, $C$ and $D$ are distinct positive integers and the product $CD=28$ and the product $AB=42$ and $A-B=C+D$, find $A$.",
+])
+def test_product_context_resolves_named_factors_in_full_clauses(text):
+    payload = read_mathematics(text)
+    assert payload
+    assert work_out_mathematics(payload)[1] == "14"
+
+
 def test_power_enclosures_are_exact_after_replaying_the_original_rows():
     x, y = sp.symbols("x y")
     for ceiling in (0, 1, 8, 13, 20):

@@ -293,15 +293,62 @@ class _Reader(InAnotherOrder, _Sayings):
             yield from continued_questions(mine, state)
 
     def _keep_definedness(self, state: State, start: int, end: int) -> State:
-        functions = self.functions.union(state.functions, state.function_parities)
-        parts = [part for word in self.words[start:end] if word.tag == "MATH"
-                 and word not in state.function_guard_words and (part := tex_of(word.tex, functions))]
+        parts = {}
+        for at in range(start, end):
+            word = self.word(at)
+            if word.tag == "MATH" and word not in state.function_guard_words and (part := self.written(at, state)):
+                parts[at] = part
+        # Some clause orders read the equation before its declarations.
+        # Re-read the entire equality when its product roles are known.
+        # Do not substitute an expression into an already simplified AST.
+        if state.things and not state.figures:
+            state = self._close_product_claims(state, parts)
+        parts = tuple(parts.values())
         lost = tuple(divisor for part in parts for divisor in part.cancelled_divisors())
         calls = tuple(call for part in parts for call in part.function_calls)
         if not lost and not calls:
             return state
         return replace(state, required_nonzero=tuple(dict.fromkeys((*state.required_nonzero, *lost))),
                        source_function_calls=tuple(dict.fromkeys((*state.source_function_calls, *calls))))
+
+    def _close_product_claims(self, state: State, parts: dict[int, Any]) -> State:
+        import sympy as sp
+
+        from core.cognition.words_of_numbers import StatedNumberRelation
+
+        functions = self.functions.union(state.functions, state.function_parities)
+        equations = {}
+        for at, part in parts.items():
+            if (not at or not re.search("[A-Z][A-Z]", self.word(at).tex)
+                    or operation_named(self.word(at-1).lemma) != "product" or len(part.statements) != 1):
+                continue
+            original = tex_of(self.word(at).tex, functions)
+            if original is None or len(original.statements) != 1:
+                continue
+            before, = original.statements
+            after, = part.statements
+            if (isinstance(before, sp.Eq) and isinstance(after, sp.Eq)
+                    and isinstance(before.lhs, sp.Symbol) and isinstance(after.lhs, sp.Mul)
+                    and before.rhs == after.rhs and before.rhs.is_Rational
+                    and all(term.is_Symbol for term in after.lhs.args)):
+                equations[before] = after
+        if not equations:
+            return state
+
+        def bind(test: Any) -> Any:
+            if isinstance(test, StatedNumberRelation) and test.relation in equations:
+                return StatedNumberRelation(equations[test.relation])
+            return test
+
+        domains = {letter: replace(domain, said=tuple(equations.get(row, row) for row in domain.said),
+                                   tests=tuple(bind(test) for test in domain.tests))
+                   for letter, domain in state.things.items()}
+        tests = []
+        for keys, test in state.tests:
+            bound = bind(test)
+            tests.append((keys if bound is test else frozenset(bound.relation.free_symbols), bound))
+        return replace(state, relations=tuple(equations.get(row, row) for row in state.relations),
+                       things=domains, tests=tuple(tests))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         from core.cognition.parallel_quantities import fronted_relation
@@ -465,7 +512,8 @@ class _Reader(InAnotherOrder, _Sayings):
         stop = at + int(self.said(at, ","))
         if self.word(stop).low in ("as", "in") and stop + 1 < len(self.words):
             for form, end, now in self._a_form(stop + 1, state):
-                yield replace(now, form=form), end
+                if state.form is None or state.form == form or state.form[0] == "decimal" and form[0] == "rounded":
+                    yield replace(now, form=form), end
         for _, end, now in self._its_form(at, state):
             yield now, end
 
@@ -622,6 +670,20 @@ class _Reader(InAnotherOrder, _Sayings):
         from core.cognition.continued_quantities import parallel_targets
         from core.cognition.number_projections import requested_extent
 
+        # A representation can head the request or follow the value.
+        # Both positions use the same output contract.
+        for cut in range(start + 1, min(len(self.words), start + 7)):
+            if not self.said(cut, "of"):
+                continue
+            prefix = _Reader(self.words[:cut], self.functions)
+            for form, then, typed in prefix._a_form(start, state):
+                if then != cut or typed != state or form[0] not in ("decimal", "mixed", "percent"):
+                    continue
+                if state.form is not None and state.form != form:
+                    continue
+                for value, end, after in self.value(cut + 1, state):
+                    if is_value(value):
+                        yield value, end, replace(after, form=form)
         for value, end, after in self.value(start, state):
             value = requested_extent(self, start, end, value, after)
             yield value, end, after
@@ -783,7 +845,8 @@ class _Reader(InAnotherOrder, _Sayings):
                 return
         if self.word(step).low in ("as", "in", "to"):
             for form, then, now in self._a_form(step + 1, state):
-                yield form, then, replace(now, form=form)
+                if state.form is None or state.form == form or state.form[0] == "decimal" and form[0] == "rounded":
+                    yield form, then, replace(now, form=form)
 
     def _rounded(self, at: int, state: State) -> Iterator[Way]:
         """"To the nearest hundredth": to how many places."""
@@ -843,7 +906,8 @@ class _Reader(InAnotherOrder, _Sayings):
                 yield from domains
                 return
         end = len(self.words)
-        if not words or any(one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN") for one in words):
+        if not words or any(one.tag not in ("NN", "NNS", "NNP", "JJ", "JJS", "JJR", "VBN")
+                            and (one.tag != "VBG" or one.lemma != "terminate") for one in words):
             return
         nouns = {one.lemma for one in words}
         if len(words) <= 2 and is_a_unit(words[-1].lemma) and all(one.low in ("square", "cubic") for one in words[:-1]):
@@ -851,7 +915,7 @@ class _Reader(InAnotherOrder, _Sayings):
             yield ("plain", None), end, state if unit == "degree" else in_these_units(state, unit)
         elif "mixed" in nouns and not nouns - {"mixed", "number", "fraction", "form"}:
             yield ("mixed", None), end, state
-        elif "decimal" in nouns and not nouns - {"decimal", "number", "form", "expansion"}:
+        elif "decimal" in nouns and not nouns - {"decimal", "number", "form", "expansion", "terminate"}:
             yield ("decimal", None), end, state
         elif nouns & {"percent", "percentage"} and not nouns - {"percent", "percentage", "form"}:
             yield ("percent", None), end, state

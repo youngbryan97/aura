@@ -14,6 +14,19 @@ def _said(asked: str) -> str | None:
     return came[0] if came else None
 
 
+@pytest.mark.parametrize(("text", "answer"), [
+    ("Find the terminating decimal expansion of $21/80$.", "0.2625"),
+    ("What is the decimal form of $3/125$?", "0.024"),
+    ("What is the mixed number form of $25/6$?", r"4\frac{1}{6}"),
+    ("Find the decimal expansion of $t$ if $t=19/32$.", "0.59375"),
+    ("Find the terminating decimal expansion of $2/7$.", None),
+    ("Find the nonterminating decimal expansion of $2/7$.", None),
+    ("Find the decimal expansion of $2/7$ as a percent.", None),
+])
+def test_representation_scopes_to_its_operand_and_preserves_its_output_contract(text, answer):
+    assert _said(text) == answer
+
+
 @pytest.mark.parametrize(("asked", "said"), [
     ("What is the difference of the squares of 9 and 7?", "32"),
     ("What is the sum of the reciprocals of 3, 4 and 12?", r"\frac{2}{3}"),

@@ -22,11 +22,15 @@ from core.cognition.words_of_numbers import (
     divides,
     gone_on,
     is_value,
+    operation_named,
     tex_of,
     verb_is,
 )
 from core.reasoning.numbers_that_fit import NoOneValueError, Things
 from core.utils.english_cardinals import read_spoken_integer
+
+if TYPE_CHECKING:
+    from core.reasoning.mathematics_in_tex import Written
 
 
 class Figures:
@@ -47,6 +51,16 @@ class Figures:
 
     # ---- mathematics standing in the sentence
 
+    def written(self, at: int, state: State) -> Written | None:
+        """Use locally declared scalar factors only in the scope of a product."""
+        word = self.word(at)
+        factors = frozenset()
+        if (at and re.search("[A-Z][A-Z]", word.tex) and not state.figures
+                and operation_named(self.word(at-1).lemma) == "product"):
+            factors = frozenset(letter.name for letter in state.things
+                                if getattr(letter, "is_Symbol", False) and re.fullmatch("[A-Z]", letter.name))
+        return tex_of(word.tex, self.functions.union(state.functions, state.function_parities), factors)
+
     def math(self, at: int, state: State) -> list[Any]:
         word = self.word(at)
         if word.tag != "MATH":
@@ -58,7 +72,7 @@ class Figures:
 
             if (value := written_collection(word.tex, state)) is not None:
                 return [value]
-        found = tex_of(word.tex, self.functions.union(state.functions, state.function_parities))
+        found = self.written(at, state)
         if found is None:
             return named_corner(word.tex, state) if state.figures else []
         return [bound_segments(statement, state) for statement in found.statements] if state.figures else found.statements
