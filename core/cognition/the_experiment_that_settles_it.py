@@ -430,14 +430,19 @@ def every_act_that_settles_a_sequence(of_length: int = 4) -> tuple[tuple[int, ..
     all-distinct values separate any two readings that take from different
     places, and every state over two values separates any two doings that treat
     a pair differently, across the lengths where a reading can differ at all.
+
+    A length too long to walk whole adds nothing here: its orderings outrun any
+    machine. Whoever holds the readings adds the rows that part them
+    (``what_would_tell_them_apart``).
     """
     from core.cognition.an_invented_kind import (
         _LENGTHS_TO_SETTLE_IT,
         _every_telling_state,
+        _is_walked_whole,
     )
 
     acts: list[tuple[int, ...]] = []
     for size in sorted({int(of_length), *_LENGTHS_TO_SETTLE_IT}):
-        if size >= 2:
+        if size >= 2 and _is_walked_whole(size):
             acts.extend(_every_telling_state(size))
     return tuple(acts)

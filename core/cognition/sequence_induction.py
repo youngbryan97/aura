@@ -464,6 +464,23 @@ def _work_the_meaning_out(question: SequenceQuestion) -> _SequenceAnswer | None:
     )
 
 
+def _rows_that_part_them(readings: dict[str, Any], of_length: int) -> list[tuple[int, ...]]:
+    """A row for each two readings that differ at a length too long to try whole."""
+    from itertools import combinations
+
+    from core.cognition.an_invented_kind import (
+        Induced,
+        _is_walked_whole,
+        what_would_tell_them_apart,
+    )
+
+    held = [one for one in readings.values() if isinstance(one, Induced)]
+    if _is_walked_whole(of_length):
+        return []
+    rows = (what_would_tell_them_apart(one, other, of_length=of_length) for one, other in combinations(held, 2))
+    return list(dict.fromkeys(row for row in rows if row is not None))
+
+
 def _the_one_thing_worth_asking_him(
     readings: dict[str, Any], of_length: int, says: Any
 ) -> str:
@@ -485,7 +502,7 @@ def _the_one_thing_worth_asking_him(
     try:
         best = what_to_try(
             readings,
-            every_act_that_settles_a_sequence(of_length),
+            (*every_act_that_settles_a_sequence(of_length), *_rows_that_part_them(readings, of_length)),
             predicts=says,
         )
     except Exception as exc:  # noqa: BLE001 - recorded below, not swallowed

@@ -333,13 +333,98 @@ def _how_it_behaves(meaning: Induced, of_length: int = 4) -> tuple[Any, ...]:
     searching for a disagreement between each of them is quadratic in a set
     that is often twenty strong, and the search is exhaustive — which turned a
     correct answer into a suite that took half an hour.
+
+    A length past the ones walked whole is compared by what each position reads
+    there (``_what_each_position_reads``). Walking it holds one result for each
+    ordering of the row, and a row of thirty has more orderings than any machine
+    can hold.
     """
-    return tuple(
+    walked = tuple(
         meaning.read(state)
         for size in sorted({int(of_length), *_LENGTHS_TO_SETTLE_IT})
-        if size >= 2
+        if size >= 2 and _is_walked_whole(size)
         for state in _every_telling_state(size)
     )
+    if _is_walked_whole(int(of_length)):
+        return walked
+    return (*walked, _what_each_position_reads(meaning, int(of_length)))
+
+
+def _is_walked_whole(size: int) -> bool:
+    """Whether every telling state of this length is few enough to try.
+
+    The lengths this module settles meanings over, and none longer: the states of
+    length five number 152, and of length ten over three and a half million.
+    """
+    return size <= max(_LENGTHS_TO_SETTLE_IT)
+
+
+#: What a position comes to where the operation refuses the pair it was given.
+_REFUSED = ("refused",)
+
+
+def _what_a_pair_comes_to(what: Callable[[Any, Any], Any], one: Any, other: Any) -> Any:
+    try:
+        return what(one, other)
+    # not a failure: a derived operation refuses a pair it was never shown, as ``read`` has it.
+    except (IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):
+        return _REFUSED
+
+
+def _what_each_position_reads(meaning: Induced, size: int) -> tuple[Any, ...] | None:
+    """What a meaning does at one length, exactly, without trying a single row of it.
+
+    A position's value is one operation on the values at two places. So two
+    meanings agree on every row when, at each position, they read the same places
+    and make the same of what they find. Three spellings of one thing are brought
+    together: a place whose value never matters is left out, the two places are
+    put in order with the operation turned to match, and a position that reads one
+    place twice is known by what it makes of a single value. The values are those
+    the telling states of this length hold: any two different ones up to the
+    length, and one or two standing twice.
+
+    Exact from length five up, where some place is always free of the four that
+    two meanings can read between them. None where the meaning has nothing to say
+    at this length.
+    """
+    try:
+        where_all = resolve_addressings(meaning.where_from, meaning.and_from)
+        where, other = where_all[meaning.where_from], where_all[meaning.and_from]
+        what = WHAT_OF_IT[meaning.what_of_it]
+        places = [(where(index, size) % size, other(index, size) % size) for index in range(size)]
+    # not a failure: a word she no longer has, or one that says nothing of this length.
+    except (IndexError, KeyError, TypeError, ValueError, ZeroDivisionError):
+        return None
+    values = range(1, size + 1)
+    twice = tuple(_what_a_pair_comes_to(what, one, one) for one in values)
+    made = {
+        (one, two): _what_a_pair_comes_to(what, one, two)
+        for one in values for two in values if one != two or one <= 2
+    }
+    of_the_first: dict[Any, set[Any]] = {}
+    of_the_second: dict[Any, set[Any]] = {}
+    for (one, two), came in made.items():
+        of_the_first.setdefault(one, set()).add(came)
+        of_the_second.setdefault(two, set()).add(came)
+    first_alone = all(len(came) == 1 for came in of_the_first.values())
+    second_alone = all(len(came) == 1 for came in of_the_second.values())
+    by_first = tuple(next(iter(of_the_first[one])) for one in values) if first_alone else ()
+    by_second = tuple(next(iter(of_the_second[two])) for two in values) if second_alone else ()
+    as_read = tuple(made[pair] for pair in sorted(made))
+    turned = tuple(made[(two, one)] for one, two in sorted(made))
+
+    def at(one: int, two: int) -> tuple[Any, ...]:
+        if one == two:
+            return ((), twice[:1]) if len(set(twice)) == 1 else ((one,), twice)
+        if first_alone and second_alone:
+            return ((), by_first[:1])
+        if first_alone:
+            return ((one,), by_first)
+        if second_alone:
+            return ((two,), by_second)
+        return ((one, two), as_read) if one < two else ((two, one), turned)
+
+    return tuple(at(one, two) for one, two in places)
 
 
 def what_would_tell_them_apart(
@@ -362,11 +447,36 @@ def what_would_tell_them_apart(
     for size in sorted({int(of_length), *_LENGTHS_TO_SETTLE_IT}):
         if size < 2:
             continue
-        for state in _every_telling_state(size):
+        for state in _every_telling_state(size) if _is_walked_whole(size) else _rows_that_part(one, other, size):
             mine, theirs = one.read(state), other.read(state)
             if mine is not None and theirs is not None and mine != theirs:
                 return state
     return None
+
+
+def _rows_that_part(one: Induced, other: Induced, size: int) -> Iterator[tuple[int, ...]]:
+    """Rows of a length too long to walk whole, among which one parts these two if any does.
+
+    Where they differ, they differ at some position, and what that position comes
+    to rests on the places the two of them read for it, four at the most. So those
+    places take every set of values, and the rest of the row takes what is left.
+    """
+    from itertools import permutations, product
+
+    mine, theirs = _what_each_position_reads(one, size), _what_each_position_reads(other, size)
+    if mine is None or theirs is None:
+        return
+    for (read, came), (also_read, also_came) in zip(mine, theirs, strict=True):
+        if (read, came) == (also_read, also_came):
+            continue
+        places = sorted({*read, *also_read})
+        for held in permutations(range(1, size + 1), len(places)):
+            rest = iter([value for value in range(1, size + 1) if value not in held])
+            told = dict(zip(places, held, strict=True))
+            yield tuple(told[at] if at in told else next(rest) for at in range(size))
+        for held in product((1, 2), repeat=len(places)):
+            told = dict(zip(places, held, strict=True))
+            yield tuple(told.get(at, 1) for at in range(size))
 
 
 def _every_telling_state(size: int) -> Iterator[tuple[int, ...]]:
