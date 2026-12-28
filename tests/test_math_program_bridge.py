@@ -125,3 +125,19 @@ def test_integer_projection_across_complete_regions(asked, expected):
     readings = asked_in_numbers(words_of(asked), asked)
     result = readings and come_to(readings)
     assert (result and result[0]) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    (r"The matrices $\begin{pmatrix} a & 0 \\ 0 & 5 \end{pmatrix}$ and "
+     r"$\begin{pmatrix} 1/3 & 0 \\ 0 & b \end{pmatrix}$ are inverses of each other. "
+     r"Find the ordered pair $(a,b)$.", r"(3, \frac{1}{5})"),
+    (r"Given $\begin{pmatrix} p+q & 2p-q \\ 0 & 4 \end{pmatrix}=\begin{pmatrix} 7 & 5 \\ 0 & 4 \end{pmatrix}$, "
+     r"could you find $p-q$?", "1"),
+    (r"The matrices $\begin{pmatrix} a & 0 \\ 0 & 5 \end{pmatrix}$ and "
+     r"$\begin{pmatrix} 0 & 0 \\ 0 & b \end{pmatrix}$ are inverses. Find $a$.", None),
+    (r"Find $(2,3)$.", None),
+])
+def test_matrix_facts_compose_with_ordinary_queries(text, expected):
+    readings = asked_in_numbers(words_of(text), text)
+    answer = readings and come_to(readings)
+    assert (answer and answer[0]) == expected

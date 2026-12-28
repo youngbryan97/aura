@@ -112,6 +112,13 @@ class PendingNumberOperation:
 
 
 @dataclass(frozen=True)
+class OrderedNumbers:
+    """An ordered tuple in mathematical notation."""
+
+    coordinates: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
 class NumberSolutionSet:
     """A locally bound coordinate and the conditions that define its values."""
 

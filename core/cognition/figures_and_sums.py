@@ -12,6 +12,7 @@ from core.cognition.words_of_numbers import (
     ORDINALS,
     Condition,
     NumberSolutionSet,
+    OrderedNumbers,
     PendingNumberOperation,
     State,
     Way,
@@ -120,13 +121,18 @@ class Figures:
         word = self.word(at)
         if word.tag == "MATH":
             found = self.math(at, state)
+            if (len(found) == 1 and isinstance(found[0], tuple) and all(map(is_value, found[0]))
+                    and any(each.free_symbols for each in found[0])):
+                yield OrderedNumbers(found[0]), at + 1, state
+                return
             if len(found) == 1 and is_value(found[0]):
                 yield found[0], at + 1, state
-                if found[0].is_number and (with_unit := self.unit_after(found[0], at + 1, state)) is not None:
+                scalar = isinstance(found[0], sp.Expr)
+                if scalar and found[0].is_number and (with_unit := self.unit_after(found[0], at + 1, state)) is not None:
                     yield with_unit
                 if self.said(at + 1, "of"):
                     for other, then, now in self.value(at + 2, state):
-                        if is_value(other) and found[0].is_number:
+                        if is_value(other) and scalar and found[0].is_number:
                             yield found[0] * other, then, now
             elif found and (numbers := gone_on(found)) is not None:
                 yield numbers, at + 1, state

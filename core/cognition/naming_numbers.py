@@ -18,6 +18,7 @@ from core.cognition.words_of_numbers import (
     TESTS,
     Condition,
     NumberSolutionSet,
+    OrderedNumbers,
     PendingNumberOperation,
     State,
     Way,
@@ -172,6 +173,16 @@ class Descriptions(SaidOfNumbers):
         if self.said(at, ":") and self.word(at + 1).tag == "MATH":
             at += 1
         found = self.math(at, state)
+        if head == "matrix" and all(self._says_nothing(one) for one in run[:-1]):
+            for values, then, now in self.listed(at, state):
+                if values and all(getattr(value, "is_Matrix", False) for value in values):
+                    yield values[0] if len(values) == 1 else values, then, now
+            return
+        if kind == "pair" and len(run) <= 2 and (len(run) == 1 or run[0].low == "ordered"):
+            for value, then, now in self.term(at, state):
+                if isinstance(value, OrderedNumbers) and len(value.coordinates) == 2:
+                    yield value, then, now
+            return
         if kind in ("number", "integer") and self.word(at).tag == "CD" and all(self._says_nothing(one) for one in run[:-1]):
             for values, then, now in self.listed(at, state) if run[-1].tag == "NNS" else self.term(at, state):
                 yield values, then, now

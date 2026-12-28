@@ -726,5 +726,6 @@ def read_tex(text: str, *, functions: Collection[str] = (), defined: dict[str, C
     text = re.sub(r"\\(?:begin|end)\{(?:align|aligned|equation|gather|gathered|split|array|eqnarray)\*?\}(?:\{[lcr|]*\})?", " ", text)
     try:
         return _Reader(text.replace("\\rm ", " "), functions, defined or {}).statements()
-    except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError) as why:
+    except (TypeError, AttributeError, OverflowError, ZeroDivisionError, RecursionError, sp.SympifyError,
+            sp.matrices.exceptions.ShapeError) as why:
         raise NotReadError(f"it could not be built: {type(why).__name__}") from why

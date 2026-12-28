@@ -22,6 +22,8 @@ on:
       - core/reasoning/exact_ground_rules.py
       - tests/test_exact_ground_rules.py
       - core/reasoning/mathematics_in_tex.py
+      - core/reasoning/matrix_conditions.py
+      - tests/test_matrix_conditions.py
       - core/reasoning/integer_polynomial_extreme.py
       - core/reasoning/integer_region.py
       - tests/test_integer_region.py
@@ -91,6 +93,7 @@ jobs:
             tests/test_quadratic_witness.py tests/test_polynomial_projections.py tests/test_real_condition.py \
             tests/test_integer_polynomial_extreme.py tests/test_exact_ground_rules.py tests/test_integer_region.py \
             tests/test_stated_coordinates.py \
+            tests/test_matrix_conditions.py \
             tests/test_finite_strings.py \
             tests/test_partial_order.py tests/test_order_count.py tests/test_typed_graph_labeling.py
       - uses: actions/upload-artifact@v4

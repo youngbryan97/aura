@@ -56,7 +56,16 @@ def _split(text: str) -> list[str]:
 
 
 def _related(relation: Any, one: Any, other: Any) -> Any:
-    if isinstance(one, (tuple, Named)) or isinstance(other, (tuple, Named)) or getattr(one, "is_Matrix", False) or getattr(other, "is_Matrix", False) \
+    import sympy as sp
+
+    if isinstance(one, sp.MatrixBase) or isinstance(other, sp.MatrixBase):
+        from core.reasoning.matrix_conditions import matrix_condition
+
+        rows = matrix_condition("equal", one, other) if relation is sp.Eq else None
+        if rows is None:
+            raise NotReadError("matrix comparison needs two equal-shaped arrays")
+        return rows
+    if isinstance(one, (tuple, Named)) or isinstance(other, (tuple, Named)) \
             or getattr(one, "is_set", False) or getattr(other, "is_set", False):
         return "is", one, other
     try:

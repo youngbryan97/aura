@@ -109,6 +109,15 @@ class Likenesses(Descriptions):
         if not is_value(one):
             if isinstance(one, tuple) and one and all(map(is_value, one)) and not after_noun:
                 word = self.word(at)
+                if word.lemma == "inverse" and len(one) == 2:
+                    from core.reasoning.matrix_conditions import matrix_condition
+
+                    conditions = matrix_condition("inverse", *one)
+                    if conditions is not None:
+                        end = at + 1
+                        if self.said(end, "of", "each", "other"):
+                            end += 3
+                        yield Condition(conditions), end, state
                 if (word.low in BOUNDS or word.low in TESTS) and self.word(at + 1).tag not in ("NN", "NNS"):
                     yield functools.reduce(lambda a, b: a + b, (self._adjective_of(each, word.low) for each in one)), at + 1, state
                 yield from self._each_is(one, at, state)

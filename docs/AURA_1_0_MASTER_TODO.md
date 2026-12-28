@@ -193,6 +193,15 @@ The reader requires a consistent placement and a polynomial identity
 for each requested value. Reflection and projection require a proved
 nonzero line length. The present limit is five points per construction.
 
+### December 27 matrix relations
+
+When a question states that two small matrices are equal or inverse,
+the reader turns every entry of the relation into a scalar equation.
+Inversion checks both orders of multiplication. The same exact algebra
+path solves for the entries or verifies the value of a requested expression.
+The [checks](../tests/test_matrix_conditions.py) cover inconsistent entry
+assignments, shape errors, and the distinction between equality and inequality.
+
 [Construction checks](../tests/test_stated_coordinates.py) compare
 generated examples with independent vector arithmetic. The questions
 were written for development.

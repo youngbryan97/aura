@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from core.cognition.words_of_numbers import Condition, NumberSolutionSet, PendingNumberOperation, State, is_value, with_this
+from core.cognition.words_of_numbers import Condition, NumberSolutionSet, OrderedNumbers, PendingNumberOperation, State, is_value, with_this
 from core.reasoning.figures_measured import worked_through
 from core.reasoning.numbers_described import (
     OPERATIONS,
@@ -226,6 +226,11 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         return ", ".join(_written(one, state) for one in found)
     if isinstance(what, PendingNumberOperation):
         return _written(resolve_number_operation(what, state, source=text), state)
+    if isinstance(what, OrderedNumbers):
+        points = tuple(settled(coordinate, told) for coordinate in what.coordinates)
+        if any(point.free_symbols for point in points):
+            raise NoOneValueError("a coordinate is not settled")
+        return "(" + ", ".join(_written(point, state) for point in points) + ")"
     if isinstance(what, Things):
         found = every_one(what, state)
         if not found:
