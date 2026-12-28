@@ -147,7 +147,7 @@ def _by_her_other_reader(plain: str, title: str) -> str:
 @functools.lru_cache(maxsize=2048)
 def sorts_of(names: tuple[str, ...]) -> tuple[tuple[Sort, ...], ...]:
     """For each of ``names``, what each article of that name in her encyclopedia says its subject is. Empty where it has none, or is
-    not on this machine."""
+    not on this machine. TimeoutError where the search did not finish: what was not found then may be there."""
     from core.knowledge.local_corpus import get_local_corpus_store
 
     store = get_local_corpus_store()
@@ -178,5 +178,8 @@ def _also_called(name: str, store: Any) -> list[Any]:
     surpeti) is an instrument"."""
     # Alone between its marks: in "the starfruit plume moth" it is part of another name.
     said = re.compile(rf"(?:^|[(,;/]|\b(?:or|as|called|the|an?|simply|and))\s*[\"'“‘]?{re.escape(name)}s?[\"'”’]?\s*(?:$|[),;/(]|\b(?:or|and)\b)", re.IGNORECASE)
-    return [hit for hit in store.search(name, limit=_READ, deadline_s=_WITHIN_S, as_written=True, opening_chars=_OPENING)
-            if not hit.title.casefold().startswith(name.casefold()) and said.search(re.split(r"\b(?:is|are|was|were)\b", hit.snippet, maxsplit=1)[0])]
+    try:
+        hits = store.search(name, limit=_READ, deadline_s=_WITHIN_S, as_written=True, opening_chars=_OPENING, require_complete=True)
+    except LookupError:
+        return []
+    return [hit for hit in hits if not hit.title.casefold().startswith(name.casefold()) and said.search(re.split(r"\b(?:is|are|was|were)\b", hit.snippet, maxsplit=1)[0])]

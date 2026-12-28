@@ -91,7 +91,12 @@ def _by_its_article(thing: str, kinds: tuple[tuple[str, ...], ...], *, doubtful:
         # What a drum is says what an electric drum is.
         names += tuple(endings)
     own, others, given = [], [], []
-    for name, sorts in zip((*names, *called), sorts_of((*names, *called)), strict=True):
+    try:
+        read = sorts_of((*names, *called))
+    except TimeoutError as why:
+        # On a busy machine a count came out without a thing whose article had not been reached (27 December 2026).
+        raise CannotTellError(thing, doubtful=doubtful) from why
+    for name, sorts in zip((*names, *called), read, strict=True):
         for sort in sorts:
             if name in called and sort.said.split()[-1] not in endings:
                 continue

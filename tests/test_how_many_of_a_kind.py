@@ -235,3 +235,26 @@ def test_a_task_of_hers_reaches_it_by_its_registered_way():
     assert COUNTED.producer in {way.name for way in ready}
     came_to = asyncio.run(work_out_native_directive(goal, within_s=20.0))
     assert came_to.complete and came_to.receipt["answer"] == "12" and came_to.receipt["way"] == COUNTED.producer
+
+
+@pytest.mark.parametrize(("beside", "kind"), [
+    (["tambourine", "goat", "cow"], "musical_instrument"), (["goat", "cow"], "animal"), (["tambourine", "antelope"], None)])
+def test_a_word_that_means_two_things_goes_with_its_own_kin(beside, kind):
+    """Beside a drum and an antelope a bongo may be either, and nobody can tell which was meant."""
+    from core.language.what_a_word_names import is_a, nearest_among
+
+    sense = nearest_among("bongo", beside)
+    assert sense is None if kind is None else is_a(sense, kind)
+
+
+def test_a_search_that_did_not_finish_places_nothing(monkeypatch):
+    """On a busy machine a count came out wrong, with a thing left out whose article had not been reached (27 December 2026)."""
+    from core.cognition.which_of_the_kinds_it_is import _placed
+    from core.language.which_kind_it_is import CannotTellError
+
+    def out_of_time(*_args, **_kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(LocalCorpusStore, "search", out_of_time)
+    with pytest.raises(CannotTellError):
+        _placed("glims", (("musical instruments",),), {})

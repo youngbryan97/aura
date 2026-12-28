@@ -503,7 +503,15 @@ def _all_above(sense: int) -> frozenset[int]:
 def nearest_among(noun: str, beside: Collection[str]) -> int | None:
     """The sense of ``noun`` that shares the narrowest kind with one of the things it is named beside: with walruses and otters a seal
     is an animal, and with wax and ribbon it is not. How narrow is told by how much of what the sense is it shares, so the finer sorting
-    of living things gives them no start over what is made. Of two as near, the one more often met. None where nothing is shared."""
+    of living things gives them no start over what is made. Of two as near, the one more often met. None where nothing is shared.
+
+    One of the next kind up comes first: a bongo is a drum beside a tambourine, though there are goats as well. Beside a tambourine and an
+    antelope nobody can tell which was meant, and it is None."""
+    kin = {above for name in beside if name != noun for first in (things_called(name)[:1],) for above in (*first, *straight_above(name, first))}
+    if len(closest := [sense for sense in things_called(noun) if straight_above(noun, (sense,)) & kin]) > 1:
+        return None
+    if closest:
+        return closest[0]
     others = {other for name in beside if name != noun for other in things_called(name)[:1]}
     shared = {sense: Fraction(max((len(_all_above(one)) for other in others for one in _all_above(sense) & _all_above(other)), default=0), len(_all_above(sense)))
               for sense in things_called(noun)}
