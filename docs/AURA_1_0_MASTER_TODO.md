@@ -48,6 +48,16 @@ The [geometry tests](../tests/test_stated_coordinates.py) cover both
 planar and higher-dimensional cases. The existing proof budget still
 limits the total number of coordinates admitted at once.
 
+### December 27 summaries over finite integer regions
+
+An integer solution set keeps its comparisons in the same scope as its
+coordinate. The arithmetic reader can summarize the checked region as
+disjoint runs, preserving open bounds and gaps. Counts, sums, means,
+medians and ranges can use those runs without enumerating the values.
+Opaque restrictions still require a separate check. The
+[tests](../tests/test_integer_region.py) compare with direct enumeration
+and exercise a bound of 10^30.
+
 ### December 27 exact evaluation of declared recursive functions
 
 Closed calls can follow a supplied definition across several functions

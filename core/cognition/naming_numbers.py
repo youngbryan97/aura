@@ -452,7 +452,10 @@ class Descriptions(SaidOfNumbers):
                                               moved_to(test, placeholder, letter)) for names, test in restriction.tests))
                 # Keep numeric bounds as a domain and replay the full
                 # conditions inside this solution set's own scope.
-                scoped = NumberSolutionSet(letter, condition, with_this(kept, bounds), next(iter(direction), 0))
+                if bounds.tests or bounds.whole or bounds.low is not None:
+                    scoped = NumberSolutionSet(letter, condition, with_this(kept, bounds), next(iter(direction), 0))
+                else:
+                    scoped = NumberSolutionSet(letter, condition + bounds, kept, next(iter(direction), 0))
                 yield scoped, then, now
 
 

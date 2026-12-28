@@ -109,3 +109,19 @@ def test_closed_function_rules_flow_through_the_math_reader(rule, question, expe
     readings = asked_in_numbers(words_of(text), text)
     result = readings and come_to(readings)
     assert (result and result[0]) == expected
+
+
+@pytest.mark.parametrize("asked, expected", [
+    (r"How many integer solutions to $1\le x\le 1000000000000$?", "1000000000000"),
+    (r"Find the sum of the integer solutions of $1\le x\le 1000000000000$.", "500000000000500000000000"),
+    (r"What is the mean of the integer solutions to $-10<x<1000000000$?", "499999995"),
+    (r"Find the median of the integer solutions of $0\le y\le 2000000000$.", "1000000000"),
+    (r"Find the sum of the integer solutions greater than 4 to $-3<y\le 1000000000$.", "500000000499999990"),
+    (r"How many integer solutions of $y^2<2$?", "3"),
+    (r"How many integer solutions to $3<x<4$?", "0"),
+    (r"Find the sum of the positive integer solutions to $x>1$.", None),
+])
+def test_integer_projection_across_complete_regions(asked, expected):
+    readings = asked_in_numbers(words_of(asked), asked)
+    result = readings and come_to(readings)
+    assert (result and result[0]) == expected

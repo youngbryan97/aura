@@ -45,6 +45,10 @@ def worked_by_name(name: str, values: Sequence[Any]) -> Any:
 
 def _bind_number_operation(operation: PendingNumberOperation, state: State, *, closed: bool) -> PendingNumberOperation:
     """Resolve each operand according to whether it denotes a scalar or a collection."""
+    if not closed and len(operation.operands) == 1:
+        projected = _project_integer_region(operation.name, operation.operands[0], state)
+        if projected is not None:
+            return PendingNumberOperation("sum", (projected,))
     arguments = []
     for value in operation.operands:
         if isinstance(value, PendingNumberOperation):
@@ -100,6 +104,55 @@ def _bare(said: str) -> str:
     return re.sub(r"[^\w+\-/^=<>]", "", said)
 
 
+def _project_integer_region(name: str, operand: Any, state: State) -> Any | None:
+    """Use a range summary only where all restrictions are accounted for."""
+    import sympy as sp
+
+    from core.reasoning.integer_region import integers_in_region
+    from core.reasoning.real_condition import real_region
+
+    if name not in ("sum", "count", "mean", "median", "range"):
+        return None
+    scope = state
+    if isinstance(operand, NumberSolutionSet):
+        if operand.direction:
+            return None
+        scope = operand.in_state(state)
+        domain = operand.domain
+    elif isinstance(operand, Things):
+        domain = operand
+    elif isinstance(operand, tuple) and operand[:1] == ("values",) and operand[2] == 0:
+        domain = state.things.get(operand[1])
+        if domain is None:
+            return None
+    else:
+        return None
+    if (not domain.whole or domain.tests or scope.tests or domain.listed is not None
+            or domain.goes_into is not None or {*scope.things} - {domain.letter}):
+        return None
+    letter = domain.letter
+    premises = list(scope.relations)
+    if domain.low is not None:
+        premises.append(sp.Ge(letter, domain.low))
+    if domain.high is not None:
+        premises.append(sp.Le(letter, domain.high))
+    region = real_region(premises, letter)
+    if region is None or (integers := integers_in_region(region, step=domain.every)) is None:
+        return None
+    count = integers.count
+    if name == "count":
+        return sp.Integer(count)
+    if not count:
+        raise NoOneValueError("no values in the region")
+    if name == "sum":
+        return sp.Integer(integers.total)
+    if name == "mean":
+        return sp.Rational(integers.total, count)
+    if name == "median":
+        return sp.Rational(integers.value_at((count - 1) // 2) + integers.value_at(count // 2), 2)
+    return sp.Integer(integers.value_at(count - 1) - integers.value_at(0))
+
+
 def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     """What ``state`` asks for. An answer that only says over what ``text`` asks for is none: "find m + n" where nothing is said of either."""
     import sympy as sp
@@ -138,6 +191,8 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if isinstance(what, tuple) and what[:1] == ("how many",):
         kind, what = "how many", what[1]
     if kind == "how many":
+        if (count := _project_integer_region("count", what, state)) is not None:
+            return _written(count, state)
         return _written(sp.Integer(len(every_one(what, state))), state)
     if isinstance(what, tuple) and what[:1] in (("domain",), ("range",)):
         return _region(_reach(what[0], what[1]))
