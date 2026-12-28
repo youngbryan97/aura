@@ -12,9 +12,36 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.language.complete_readings import Revision, changes_in, complete_reading, revised_text
 
-__all__ = ["MathematicsAsked", "read_mathematics", "work_out_mathematics"]
+__all__ = ["MathematicsAsked", "closed_quantity", "read_mathematics", "work_out_mathematics"]
 
 LONGEST = 4096
+
+
+def closed_quantity(answer: str) -> bool:
+    """Can this answer cross a separate output boundary as one exact value?
+
+    The result has to read back as a rational scalar or a rectangular array
+    of them. An ordered list, a set of solutions and an expression needing
+    further reduction have different contracts. Never infer one from a comma
+    or hand back the first number in a longer expression.
+    """
+    import sympy as sp
+
+    from core.reasoning.mathematics_in_tex import NotReadError, read_tex
+
+    if not answer.strip() or len(answer) > LONGEST:
+        return False
+    try:
+        parsed = read_tex(answer)
+    except (NotReadError, ValueError, ArithmeticError):
+        return False
+    if (len(parsed.statements) != 1 or parsed.listed or parsed.units
+            or parsed.in_degrees or parsed.function_calls or parsed.denominators):
+        return False
+    value, = parsed.statements
+    if isinstance(value, sp.MatrixBase):
+        return bool(value.rows and value.cols) and all(isinstance(cell, sp.Rational) for cell in value)
+    return isinstance(value, sp.Rational)
 
 
 class WordAsRead(BaseModel):

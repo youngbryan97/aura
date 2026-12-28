@@ -380,29 +380,42 @@ async def _keep_what_a_reader_of_the_field_works_out(request: str) -> None:
     against the reply."""
     from core.cognition.invoking_herself import Concern, record_closed_invocation
     from core.cognition.native_problem import OBSERVED_PROBLEM_CHARS, read_native_request, work_out_native_problem
+    from core.cognition.mathematics_asked import closed_quantity
+    from core.language.how_an_answer_is_to_be_given import problem_span
 
     read = partial(read_native_request, of_a_whole_field=True)
     answered = {one["source_sha256"] for one in checked_specialist_observations() if one.get("clause_completed_by_specialist")}
     try:
         async with asyncio.timeout(time_for_supporting_read(6.0)):
             whole = await asyncio.to_thread(read, request)
-            found = [(request.strip(), whole)] if whole else [
-                (clause, notation) for clause in _clauses_of_hers_to_read(request)
+            # Keep the original contract for a sentence already read whole.
+            # Otherwise try a connected problem before splitting its premises.
+            clauses = () if whole else tuple(_clauses_of_hers_to_read(request))
+            span = None
+            body = request.strip()
+            if not whole and len(request) <= 4096 and (bounds := await asyncio.to_thread(problem_span, request)):
+                body = request[slice(*bounds)]
+                if body not in clauses and (whole := await asyncio.to_thread(read, body)):
+                    span = bounds
+            found = [(body, whole)] if whole else [
+                (clause, notation) for clause in clauses
                 if sha256(clause.rstrip(" .!?").encode()).hexdigest() not in answered
                 and (notation := await asyncio.to_thread(read, clause))
                 and not await asyncio.to_thread(_rests_on_the_rest, clause, request)]
             for clause, notation in found:
-                source, began = clause.rstrip(" .!?"), time.monotonic()
+                source, began = clause if span else clause.rstrip(" .!?"), time.monotonic()
                 result = await work_out_native_problem(
                     notation, within_s=time_for_supporting_read(6.0), source_roots=(sha256(source.encode()).hexdigest(),),
                     max_chars=OBSERVED_PROBLEM_CHARS,
                 )
                 if result is None or not result.complete:
                     continue
+                if span and not await asyncio.to_thread(closed_quantity, str(result.receipt["answer"])):
+                    continue
                 record_supporting_reply_evidence(
                     request, producer=result.backend, source=source, observed=f"{result.receipt['answer']}.",
                     scope=result.receipt["method"], evidence_roots=(result.receipt["receipt_sha256"],), completes_clause=True,
-                    short=str(result.receipt["answer"]),
+                    short=str(result.receipt["answer"]), source_span=span, one_of=1 if span else 0,
                 )
                 concern = Concern(source, result.receipt["way"], task="conversation", private=True, has_s=6.0, no_more_than="pure_compute")
                 await record_closed_invocation(concern, result.receipt["way"], result.receipt, time.monotonic() - began, verified=True)

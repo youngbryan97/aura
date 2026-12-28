@@ -18,9 +18,9 @@ from typing import Any
 
 from core.language.how_a_reply_is_to_be_written import PARTS_OF_WRITING
 from core.language.typography import quotation_spans
-from core.language.what_a_word_names import an_act_of, names_a_kind_of
+from core.language.what_a_word_names import an_act_of, name_one_thing, names_a_kind_of
 
-__all__ = ["HowGiven", "fits_what_is_wanted", "how_it_is_to_be_given", "without_how_it_is_given"]
+__all__ = ["HowGiven", "fits_what_is_wanted", "how_it_is_to_be_given", "problem_span", "without_how_it_is_given"]
 
 #: A name in place of words that are quoted, so that her grammar reads the sentence round them.
 _QUOTED = "Q"
@@ -92,9 +92,14 @@ def _kinds_of(noun: Any) -> Iterator[str]:
         raise _NotOfTheAnswerError(noun.text)  # "Base eight": a base is a number to WordNet.
     called = [child for child in noun.children if child.dep_ in ("compound", "amod") and child.pos_ == "NOUN"]
     lemma = noun.lemma_.lower()
-    own = lemma if lemma in _WRITTEN_AS else next((kind for kind in _KINDS if names_a_kind_of(lemma, kind)), "")
+    # Being a subtype does not license the reverse inference. A prime or
+    # a radix is a number, but an arbitrary number cannot fill that role.
+    def same_kind(word: str) -> str:
+        return next((kind for kind in _KINDS if word == kind or name_one_thing(word, kind)), "")
+
+    own = lemma if lemma in _WRITTEN_AS else same_kind(lemma)
     if lemma == "form" or lemma == "format":
-        own = next((kind for child in called for kind in _KINDS if names_a_kind_of(child.lemma_.lower(), kind)), "")
+        own = next((kind for child in called if (kind := same_kind(child.lemma_.lower()))), "")
     if not own:
         raise _NotOfTheAnswerError(noun.text)
     yield own
@@ -246,6 +251,36 @@ def without_how_it_is_given(request: str) -> str:
         start, end = one.span
         request = request[:start] + re.sub(r"[^\n]", " ", request[start:end]) + request[end:]
     return request
+
+
+def problem_span(request: str) -> tuple[int, int] | None:
+    """The contiguous problem inside directions about how to present it.
+
+    Leave substantive answer types with the solver. A change of base or
+    precision can change the value it must compute. Never splice sentences
+    across a direction, or discard data hidden by the presentation grammar.
+    """
+    ways = how_it_is_to_be_given(request)
+    if not ways:
+        return None
+    left, right = len(request) - len(request.lstrip()), len(request.rstrip())
+    original = left, right
+
+    def separate(way: HowGiven) -> bool:
+        phrase = request[slice(*way.span)]
+        return (not way.kinds and not way.one_of and not _ASIDE.search(phrase)
+                and not quotation_spans(phrase, include_unclosed=True)
+                and all(hit[0].endswith("{}") for hit in _SHOWN.finditer(phrase)))
+
+    for way in ways:
+        if way.span[0] != left or not separate(way):
+            break
+        left = len(request) - len(request[way.span[1]:].lstrip())
+    for way in reversed(ways):
+        if way.span[1] != right or not separate(way):
+            break
+        right = len(request[:way.span[0]].rstrip())
+    return (left, right) if left < right and (left, right) != original else None
 
 
 def fits_what_is_wanted(request: str, short: str) -> bool:
