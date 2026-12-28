@@ -119,3 +119,19 @@ def test_the_bank_takes_its_anchors_on_the_pattern() -> None:
     runtime = SimpleNamespace(turn_once=turn_once, snapshot=snapshot)
     asyncio.run(collect_anchor_bank(runtime, ["a", "b"], rounds=28, history_turns=2, spacings=[13, 14]))
     assert taken == [13, 27, 40, 54]
+
+
+def test_a_part_with_one_field_swapped_still_takes_away_what_an_arm_added():
+    """The swap built a plain dict, which cannot say what the part lacked, so an added field stayed for the next arm."""
+    from types import SimpleNamespace
+
+    from core.subject.snapshot import _organ_state, _restore_organ
+    from tools.run_interventional_closure import with_one_changed
+
+    part = SimpleNamespace(count=1, level=0.5)
+    saved = _organ_state(part)
+    swapped = with_one_changed(saved, "level", 0.9)
+    part.note = "from the last arm"
+    _restore_organ(part, swapped)
+    assert vars(part) == {"count": 1, "level": 0.9}
+    assert saved["level"] == 0.5

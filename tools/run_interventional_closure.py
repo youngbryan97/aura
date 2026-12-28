@@ -144,6 +144,13 @@ def verdict_of(moved: list[str], residue: list[dict[str, Any]], decided: bool) -
     return "CLOSED"
 
 
+def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
+    """A saved part with one field from elsewhere. A copy keeps the list of fields it had, which a restore goes by."""
+    kept = copy.copy(saved)
+    kept[key] = value
+    return kept
+
+
 def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> Any:
     """Replace one declared outside unit while retaining the receiving snapshot's other state."""
     from core.subject.copies import identical
@@ -157,7 +164,7 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
         if key is None:
             given = aligned(donor[1], mine[1])
         elif isinstance(mine[1], dict) and isinstance(donor[1], dict) and key in mine[1] and key in donor[1]:
-            given = {**mine[1], key: aligned(donor[1][key], mine[1][key], key)}
+            given = with_one_changed(mine[1], key, aligned(donor[1][key], mine[1][key], key))
         else:
             return None
         if identical(given, mine[1]):
@@ -171,7 +178,7 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
         given = aligned(donor[key], mine[key], key or "")
         if identical(given, mine[key]):
             return None
-        return dataclasses.replace(receiver, organs={**receiver.organs, organ: {**mine, key: given}})
+        return dataclasses.replace(receiver, organs={**receiver.organs, organ: with_one_changed(mine, key, given)})
     field = "services" if name in receiver.services else "phases"
     mine, donor = getattr(receiver, field).get(name), getattr(source, field).get(name)
     if mine is None or donor is None:
@@ -186,7 +193,7 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
     given = aligned(donor[key], mine[key], key)
     if identical(given, mine[key]):
         return None
-    return dataclasses.replace(receiver, **{field: {**getattr(receiver, field), name: {**mine, key: given}}})
+    return dataclasses.replace(receiver, **{field: {**getattr(receiver, field), name: with_one_changed(mine, key, given)}})
 
 def joint_snapshot(receiver: Any, donor: Any, units: list[tuple[str, str | None]]) -> Any:
     """Swap every declared outside unit together, keeping all held state at the receiver.
