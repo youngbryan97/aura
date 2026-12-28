@@ -548,7 +548,7 @@ met its criteria too, but 13 of its 38 gains were grading artifacts
 | Broad reasoning gain under G09’s registered criterion | **REOPENED** on 27 December. Padding had affected the comparison drafts of attempt 6. With the 35 lost drafts asked again and read, 12 gained, 0 lost (*p* = 4.9e-4). Math holds its bar at 8 to 0 and planning misses it at 4 to 0. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
 | Unrestricted open-ended reasoning or transfer to competition mathematics | **NOT ESTABLISHED** by G09; its route admitted no MATH test problem |
 | Static fusion of the learned RLC mechanism into the backbone weights | **NOT CLAIMED** by these results |
-| Frontier performance against named contemporary systems (G12) | **OPEN**. The whole of her is [scored on eight benchmarks](docs/evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md). The matched comparison with her model alone is finished on one of them |
+| Frontier performance against named contemporary systems (G12) | **OPEN**. The whole of her is [scored on eight benchmarks](docs/evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md). Parts of four were [asked again after repairs](docs/evidence/G12_SECOND_ASKING_RESULT_2026-12-28.md). The matched comparison with her model alone is finished on one of them |
 
 #### Native semantic selection
 

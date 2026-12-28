@@ -6293,6 +6293,7 @@ Inherited ledgers (every unresolved child item is included, not just headings):
   independent broad tasks, with resource and tool access reported fairly.
   2026-12-27: the whole of her is scored on eight benchmarks ([result](evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md)).
   The matched comparison with her model alone is finished on MATH-500 only (145 against 142 of 150, p 0.25). IFBench and BBEH Mini remain.
+  2026-12-28: parts of four were asked again after repairs ([result](evidence/G12_SECOND_ASKING_RESULT_2026-12-28.md)).
 - [x] G13 Update public RLC documentation to precisely match measured claims.
   Closed 2026-09-08: [public claim reconciliation](evidence/G13_RLC_PUBLIC_CLAIMS_2026-09-08.md).
   README and RLC guides distinguish typed-machine evidence, backbone recurrence,

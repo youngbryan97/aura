@@ -895,3 +895,5 @@ program written after a puzzle was asked did not have it as a new one, even wher
 
 **One question's opening words were seen.** At 03:01 on 28 December, while a log was read to find out why some answers take 20 minutes, it showed the first few
 words of a question of IFBench. The time had gone into her model's thinking, and nothing was changed.
+
+**The second asking ended at 08:00 on 28 December.** Its results are in [G12_SECOND_ASKING_RESULT_2026-12-28.md](G12_SECOND_ASKING_RESULT_2026-12-28.md).
