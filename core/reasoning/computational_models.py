@@ -1,6 +1,6 @@
 """Reviewed model cells with declared premises, units, and domains of validity."""
 
-from core.reasoning.computational_knowledge import ComputationModel
+from core.reasoning.computation_model import ComputationModel
 from typing import Any
 
 PHYSICS = "https://openstax.org/books/university-physics-volume-1"

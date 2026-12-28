@@ -468,7 +468,47 @@ async def record_computational_support(request: str, *, allow_named: bool = True
     if allow_named and not complete_supported_reply(request):
         await _keep_what_her_procedures_answer(request)
     if allow_named and not checked_specialist_observations():
+        await _keep_what_a_formula_works_out(request)
+    if allow_named and not checked_specialist_observations():
         await keep_what_her_library_says(request)
+
+
+async def _keep_what_a_formula_works_out(request: str) -> None:
+    """Keep the quantity a question asks for, where one reviewed formula works it out from every quantity the question gives."""
+    from core.cognition.invoking_herself import Concern, record_closed_invocation
+    from core.epistemics.what_her_record_refutes import how_likely_each_follows
+    from core.reasoning.worked_by_a_formula import worked_by_a_formula
+    from core.runtime.chat_delivery_journal import canonical_request_hash
+
+    began = time.monotonic()
+    try:
+        async with asyncio.timeout(time_for_supporting_read(6.0)):
+            came = await asyncio.to_thread(worked_by_a_formula, request, how_likely_each_follows)
+    except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+        record_degradation("chat.worked_by_a_formula", exc, severity="info", enforce_failure_policy=False,
+                           action="left the question to the rest of the turn")
+        return
+    if came is None:
+        return
+    source = came.asked.rstrip(" .!?")
+    digest = canonical_request_hash({"formula": came.written, "where": came.where, "given": came.given, "answer": came.answer})
+    record_supporting_reply_evidence(
+        request, producer="a reviewed formula", source=source, observed=came.answer, scope=came.scope, evidence_roots=(digest,),
+        completes_clause=True, source_span=(came.span[0], came.span[0] + len(source)),
+        premises=tuple(one.rstrip(" .!?") for one in _said_beside(request, came.span)),
+    )
+    await record_closed_invocation(
+        Concern(source, "a quantity asked for", task="conversation", private=True, has_s=6.0, no_more_than="pure_compute"),
+        "a reviewed formula", {"receipt_sha256": digest, "status": "checked"}, time.monotonic() - began, verified=True)
+
+
+def _said_beside(request: str, span: tuple[int, int]) -> tuple[str, ...]:
+    """The sentences beside the one question in ``request`` that give a number. All of them went into the answer, so they are what
+    it rests on. A sentence that gives none may be a condition or a wish about the reply, and is left for the rest of her."""
+    from core.runtime.structured_input import literal_sentence_segments
+
+    asked = request[slice(*span)]
+    return tuple(one for one in literal_sentence_segments(request) if re.search(r"\d", one) and one not in asked and asked not in one)
 
 
 _A_NUMBER = r"-?\d+(?:\.\d+|/0*[1-9]\d*)?"

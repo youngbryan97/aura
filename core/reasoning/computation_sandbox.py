@@ -6,6 +6,7 @@ import ast
 from dataclasses import dataclass, replace
 
 from core.engineering.units import dimension_of
+from core.reasoning.computation_model import _rational
 from core.reasoning.computational_knowledge import (
     ComputationModel,
     ComputationRequest,
@@ -14,7 +15,6 @@ from core.reasoning.computational_knowledge import (
     QuantityBounds,
     ScopedPremise,
     _expression,
-    _rational,
     _sha,
     compute_knowledge,
 )

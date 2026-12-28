@@ -449,12 +449,15 @@ def _resolve_symbol(symbol: str) -> tuple[float, Dimension, float]:
     return factor * prefix, dimension, offset
 
 
+_RAISED = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
+_RAISED_RE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+")
 _TERM_RE = re.compile(r"([A-Za-zµμ%][A-Za-z_0-9µμ%]*)\s*(?:\^|\*\*)?\s*(-?\d+(?:/\d+)?)?")
 
 
 def _parse_unit_expression(text: str) -> tuple[float, Dimension, float]:
     """Read ``kg m^2 / s^3`` or ``N*m`` or ``W/(m K)`` into one conversion."""
-    body = text.strip()
+    # A raised figure is a power as "^2" is. Left as it was written, "m/s²" was read as a speed and "cm³" as a length.
+    body = _RAISED_RE.sub(lambda raised: "^" + raised[0].translate(_RAISED), text.strip())
     if not body:
         return (1.0, DIMENSIONLESS, 0.0)
     if body in UNITS:
