@@ -34,6 +34,7 @@ class _Measure:
     many: Fraction
     written: str
     root: str
+    at: int
 
     def in_units_of(self, other: _Measure) -> sp.Rational:
         from core.engineering.units import rational_unit_scale
@@ -97,7 +98,7 @@ class _Story:
         """Keep each literal separate, including a zero or a difference between two amounts."""
         key = self._known(whose, what) or (whose, what)
         symbol = sp.Symbol(f"m{len(self.measures)}")
-        self.measures[symbol] = _Measure(key, many, word.text, word.lemma_)
+        self.measures[symbol] = _Measure(key, many, word.text, word.lemma_, word.i)
         return symbol
 
     def in_common_units(self, wanted: sp.Expr) -> tuple[sp.Expr, list[sp.Eq], str]:
@@ -250,6 +251,11 @@ def _clauses(sentence: Any) -> list[_Clause]:
     heads = [one for one in words if one.pos_ in ("VERB", "AUX") and (one.dep_ == "ROOT" or one.dep_ in ("conj", "advcl", "ccomp", "pcomp", "dep") and _carries(one))
              or one.dep_ == "ROOT" and any(child.dep_ == "aux" and child.lemma_ == "do" for child in one.children)]
     heads = [one for one in heads if not (one.dep_ == "advcl" and any(child.dep_ == "mark" and child.lower_ in ("than", "as") for child in one.children))]
+    if not heads and not sentence.text.rstrip().endswith("?"):
+        # "The copper rod measures 3 meters" can have a noun as its root
+        # even though the grammar gives it a subject and a direct object.
+        heads = [one for one in words if one.dep_ == "ROOT" and one.pos_ == "NOUN"
+                 and {"nsubj", "dobj"} <= {child.dep_ for child in one.children} and can_be_done(one.lemma_.lower())]
     if not heads and not sentence.text.rstrip().endswith("?"):
         # "A printer prints 25 pages", where the grammar takes what is done for a thing: it stands right after what does it.
         heads = [one for before, one in itertools.pairwise(words) if before.pos_ in ("NOUN", "PROPN") and one.pos_ in ("NOUN", "PROPN") and can_be_done(one.lower_)][:1]

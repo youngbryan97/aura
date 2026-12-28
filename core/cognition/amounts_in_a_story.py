@@ -283,8 +283,8 @@ def _put(value: sp.Expr, of: str, story: _Story, unit: str) -> str:
         unit = next((unit for what, unit in story.units.items() if what.split("|")[0] == of or _one_quality(what, of) or unit == "$" and {what.split("|")[0], of} <= {"money", "cost"}), "")
     number = str(value)
     if not value.is_Integer and (scaled := value * 10**4).is_Integer:
-        whole, decimals = divmod(int(scaled), 10**4)
-        number = f"{whole}.{decimals:04d}".rstrip("0")
+        whole, decimals = divmod(abs(int(scaled)), 10**4)
+        number = f"{'-' if value.is_negative else ''}{whole}.{decimals:04d}".rstrip("0")
     if unit == "$":
         return f"${number}." if value.is_Integer else f"${float(value):.2f}."
     return f"{number} {unit}.".replace(" .", ".")
@@ -301,9 +301,21 @@ def asked_of_amounts(text: str) -> Told | None:
         return None
     story, answers = _Story(), []
     try:
-        for sentence in sentences_by_their_marks(document):
+        sentences = list(sentences_by_their_marks(document))
+        for index, sentence in enumerate(sentences):
             if not any(one.is_alpha for one in sentence):
                 continue
+            if story.measures and sentence.text.rstrip().endswith("?"):
+                from core.cognition.operations_on_measurements import expression_asked
+
+                measured = expression_asked(sentence, sentences[:index], story)
+                if measured is not None:
+                    if answers or index + 1 != len(sentences):
+                        return None
+                    value, unit = measured
+                    answer = _put(value, "", story, unit)
+                    return Told((((sentence.start_char, sentence.end_char), answer),),
+                                "Each operand was bound to its stated measure. The equations establish the result in SI units.")
             for clause in _clauses(sentence):
                 if not clause.asks:
                     _tell(clause, story)
