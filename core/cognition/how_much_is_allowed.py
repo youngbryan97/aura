@@ -12,6 +12,9 @@ MEASURED 21 December 2026 on the public IFEval prompts, which are practice mater
 46 sentence limits. This reader was settled on half of the prompts and found 40 of the 47 limits of the other half. It also
 read 3 there that were not the reply's own length but that of its capitalized words. That was mended afterwards, so what it
 does with such a request has not been measured on prompts it had not seen.
+
+MEASURED again 27 December 2026 on all of the prompts, now none of them unseen: 75 of the 96 word and sentence limits before, 89
+after, and none read as another limit than the one set. "300+ words", "5 or 6 sentences" and a count beside another demand were missing.
 """
 from __future__ import annotations
 
@@ -27,6 +30,8 @@ __all__ = ["Allowed", "how_long_a_reply_is_to_be", "how_many_times", "intervals_
 #: Prepositions of place that say which side of a number is meant, and the verb for going past one. WordNet has no opposite
 #: for them. The second value says whether the number itself is allowed.
 _BY_PLACE = {"over": (1, False), "beyond": (1, False), "exceed": (1, False), "under": (-1, False), "within": (-1, True)}
+#: What names how many there are: "the number of words", "a total of 10".
+_HOW_MANY = frozenset({"number", "count", "total"})
 #: What the parts of a piece of writing are called when its length is given.
 _WRITING_IS_COUNTED_IN = frozenset({"word", "sentence", "paragraph"})
 
@@ -109,7 +114,8 @@ def _leading_up_to(document: Any, first: int) -> list[Any]:
     """The words before a number that say how it is meant, back to the last one with a meaning of its own."""
     said: list[Any] = []
     for token in reversed(document[max(document[first].sent.start, first - 7):first]):
-        if _side(token.lower_) is None and _side(token.lemma_.lower()) is None and token.pos_ not in {"ADP", "DET", "SCONJ", "ADV", "PART", "AUX"} and not token.is_punct:
+        if (_side(token.lower_) is None and _side(token.lemma_.lower()) is None and token.pos_ not in {"ADP", "DET", "SCONJ", "ADV", "PART", "AUX"}
+                and not token.is_punct and token.lemma_.lower() not in _HOW_MANY):
             break
         said.append(token)
     return said
@@ -152,13 +158,45 @@ def _is_of_the_whole(noun: Any) -> bool:
     if noun.dep_ in {"nsubj", "nsubjpass"} and noun.head.pos_ in {"VERB", "AUX"} and noun.head.dep_ != "ROOT":
         # "Have more than 4 words be in capitals": something is asked of those words.
         return False
-    if any(child.dep_ in {"conj", "amod"} and _side(child.lower_) is None and child.lower_ != "total" for child in noun.children):
+    if any(child.dep_ == "amod" and child.i < noun.i and _side(child.lower_) is None and child.lower_ != "total" or _shares_the_count(child) for child in noun.children):
         # "Capitalized words", "words or phrases": some of its words, and not all there are. "Words or fewer" is no second thing.
         return False
     if any(child.dep_ in {"relcl", "acl"} and not any(one.is_punct for one in noun.doc[noun.i:child.left_edge.i])
-           or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i == noun.i + 1 for child in noun.children):
-        return False
+           or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i == noun.i + 1
+           and (noun.dep_ == "nsubj" or not _is_in_the_reply(child)) for child in noun.children):
+        return False  # "at least 5 words in your answer should rhyme" is asked of five of them
+    counted = noun.head.head if noun.head.lower_ == "of" and noun.head.head.lemma_.lower() in _HOW_MANY else None
+    if counted is not None and any(child.dep_ == "prep" and child.i > noun.i and not _is_in_the_reply(child) for child in counted.children):
+        return False  # "the number of words in capitals"
     return _is_of_the_whole_text(noun)
+
+
+def _shares_the_count(other: Any) -> bool:
+    """"40 words or phrases" counts both. "At least 40 words and in lowercase", "have 40 words and no commas" and "use 40 words and 2 lists"
+    each ask for a second thing of one reply. "Write 40 words on kelp and 2 recipes" asks for two pieces, and the count is of one."""
+    if other.dep_ != "conj" or _side(other.lower_) is not None or other.pos_ not in {"NOUN", "PROPN", "ADJ"}:
+        return False
+    return not any(child.dep_ == "det" and child.lower_ == "no" for child in other.children) and not _are_told_of_one_reply(other.head, other)
+
+
+def _are_told_of_one_reply(one: Any, other: Any) -> bool:
+    """Whether two things with a count each are both said of the reply: "it must have 40 words and 2 lists", "use 5 sentences, but under 90 words"."""
+    from core.language.a_text_asked_for import brings_about
+
+    if not all(any(child.dep_ == "nummod" for child in each.children) for each in (one, other)):
+        return False
+    if any(child.dep_ == "prep" and not _is_in_the_reply(child) for each in (one, other) for child in each.children):
+        return False
+    verb = next((each for each in one.ancestors if each.pos_ in {"VERB", "AUX"}), None)
+    return verb is not None and not brings_about(verb)
+
+
+def _is_in_the_reply(within: Any) -> bool:
+    """"30 sentences in your answer" are the answer's. "30 words in capitals", "in your title" and "in your first sentence" are of a part."""
+    from core.language.a_text_asked_for import is_of_the_reply
+
+    held = next((child for child in within.children if child.dep_ == "pobj"), None)
+    return held is not None and is_of_the_reply(held) and not _names_a_part(held)
 
 
 def _is_of_the_whole_text(noun: Any) -> bool:
@@ -166,9 +204,13 @@ def _is_of_the_whole_text(noun: Any) -> bool:
     from core.language.a_text_asked_for import the_texts_to_be_written
     from core.language.what_a_word_names import first_sense_is_a, names_a_kind_of
 
+    # "At least 5 sentences, but under 90 words": the sentences are not what the words are counted in.
+    beside = noun.head if noun.dep_ == "conj" and _are_told_of_one_reply(noun.head, noun) else None
     for one in (noun, *noun.ancestors):
+        if one == beside:
+            continue
         # Whose length it is: what does the act, what the act is done to ("keep each under 12 words"), or what the length hangs from.
-        held = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass", "dobj"} and child != noun]
+        held = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass", "dobj"} and child not in (noun, beside)]
         for holder in (*held, *([one] if one.pos_ == "NOUN" else [])):
             if any(word.lower_ in {"each", "every", "per"} for word in (holder, *holder.children)):
                 return False
@@ -178,8 +220,19 @@ def _is_of_the_whole_text(noun: Any) -> bool:
             if names_a_kind_of(name, "section") and name not in the_texts_to_be_written(noun.doc.text):
                 return False  # an introduction, an opening; and an article only where it is no text that was asked for
         if one.pos_ in {"VERB", "AUX"} and one.dep_ != "relcl":
-            break
+            # "Put fewer than 10 words in your title": what they are put in is a part of the reply.
+            return not any(_names_a_part(held) for child in one.children if child.dep_ == "prep" and child.lower_ in {"in", "into"} and child.i > noun.i
+                           for held in child.children if held.dep_ == "pobj")
     return True
+
+
+def _names_a_part(noun: Any) -> bool:
+    """Whether ``noun`` is what a part of a text is called: a title, an opening, a paragraph, a line."""
+    from core.language.what_a_word_names import first_sense_is_a, names_a_kind_of
+
+    name = noun.lemma_.lower()
+    return (name in _WRITING_IS_COUNTED_IN or name == "line" or bool(first_sense_is_a(name, "heading"))
+            or names_a_kind_of(name, "section") and any(one.lower_ in {"your", "the", "its"} for one in noun.children))
 
 
 def is_said_of_a_part(request: str, start: int, end: int) -> bool:
@@ -282,6 +335,12 @@ def _is_asked_about(document: Any, noun: Any) -> bool:
     return below.dep_ != "prep" or opens in {"did", "had", "have", "has"}
 
 
+def _is_told_as_done(noun: Any) -> bool:
+    """"I wrote an essay of more than 500 words": how long something is that is there already, and not how long the reply is to be."""
+    verb = next((one for one in noun.ancestors if one.pos_ in {"VERB", "AUX"} and one.dep_ not in {"relcl", "acl"}), None)
+    return verb is not None and (verb.tag_ == "VBD" or any(child.dep_ == "aux" and child.lemma_ == "have" and child.tag_ != "VB" for child in verb.children))
+
+
 def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
     """The length a request sets for the whole reply, in words, sentences or paragraphs; None without her grammar.
 
@@ -299,9 +358,9 @@ def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
         if index in inside or number_said(token) is None:
             continue
         noun = _what_it_counts(document, index)
-        if noun is None or not _is_of_the_whole(noun) or _is_asked_about(document, noun):
+        if noun is None or not _is_of_the_whole(noun) or _is_shared_out(noun) or _is_asked_about(document, noun) or _is_told_as_done(noun):
             continue
-        limit = ends[index][:2] if index in ends else _allowed(document, index, index, noun)
+        limit = ends[index][:2] if index in ends else _either_of_two(token) or _allowed(document, index, index, noun)
         if limit is not None and Fraction(limit[0]).denominator == 1:
             found.setdefault(noun.lemma_.lower(), []).append(Allowed(noun.lemma_.lower(), int(limit[0]), limit[1] if limit[1] == math.inf else int(limit[1])))
     kept = []
@@ -310,6 +369,15 @@ def how_long_a_reply_is_to_be(request: str) -> tuple[Allowed, ...] | None:
         if fewest <= most:
             kept.append(Allowed(name, fewest, most))
     return tuple(kept)
+
+
+def _either_of_two(number: Any) -> tuple[Fraction, Fraction] | None:
+    """"Five or six": no fewer than the one and no more than the other."""
+    first, last = (number.head, number) if number.dep_ == "conj" else (number, next((one for one in number.children if one.dep_ == "conj"), None))
+    if last is None or not any(one.dep_ == "cc" and one.lower_ == "or" for one in first.children):
+        return None
+    low, high = number_said(first), number_said(last)
+    return (low, high) if low is not None and high is not None and low < high else None
 
 
 #: The adverbs that are a number of times by themselves. English has these three.
@@ -346,9 +414,9 @@ def _what_it_counts(document: Any, number: int) -> Any | None:
     for token in document[number + 1:number + 7]:
         if token.lemma_.lower() in _WRITING_IS_COUNTED_IN and token.pos_ in {"NOUN", "PROPN"}:
             return token
-        if not (token.is_punct or token.pos_ in {"ADJ", "ADV", "SYM", "CCONJ"} or _side(token.lower_)):
+        if not (token.is_punct or token.lower_ == "+" or token.pos_ in {"ADJ", "ADV", "SYM", "CCONJ"} or _side(token.lower_)):
             break
-    for token in reversed(document[max(document[number].sent.start, number - 10):number]):
-        if token.lemma_.lower() in _WRITING_IS_COUNTED_IN and token.head.lower_ == "of" and token.head.head.lemma_.lower() in {"number", "count", "total"}:
+    for token in reversed(document[document[number].sent.start:number]):
+        if token.lemma_.lower() in _WRITING_IS_COUNTED_IN and token.head.lower_ == "of" and token.head.head.lemma_.lower() in _HOW_MANY:
             return token
     return None

@@ -176,3 +176,41 @@ def test_a_length_at_the_end_is_said_of_all_that_was_asked(asked, sentences, wor
 
     contract = requested_output_contract(asked)
     assert (contract.sentence_count, contract.word_max) == (sentences, words)
+
+
+@pytest.mark.parametrize(("request_", "limits"), [
+    ("Write a 300+ word story about a ferry.", {"word": (300, math.inf)}),
+    ("The post should be 600+ words long and polite.", {"word": (600, math.inf)}),
+    ("Have more than 30 sentences in your response.", {"sentence": (31, math.inf)}),
+    ("Use fewer than a total of 10 sentences in your entire answer.", {"sentence": (0, 9)}),
+    ("The number of sentences in your answer should be in the range of 40 to 60.", {"sentence": (40, 60)}),
+    ("Describe a ferry in 5 or 6 sentences.", {"sentence": (5, 6)}),
+    ("Your answer must be at least 300 words and in lowercase letters.", {"word": (300, math.inf)}),
+    ("Your letter must have fewer than 80 words and exactly 3 dates.", {"word": (0, 79)}),
+    ("Your answer should have fewer than 10 sentences and no commas.", {"sentence": (0, 9)}),
+    ("Use at least 12 sentences, but less than 200 words.", {"sentence": (12, math.inf), "word": (0, 199)}),
+])
+def test_a_length_is_read_beside_other_demands_and_in_other_shapes(request_, limits):
+    """Fourteen limits of the public IFEval prompts, which are practice material here, were not read before 27 December 2026."""
+    assert _read(request_) == limits
+
+
+@pytest.mark.parametrize("request_", [
+    "Put fewer than 10 words in your title.",
+    "Have fewer than 5 sentences in your introduction.",
+    "Use fewer than 12 words in your first sentence.",
+    "The number of words in capitals should be at least 7.",
+    "At least 5 words in your answer should rhyme.",
+    "Write at most 3 sentences for each river.",
+    "Write two sentences on kelp and fewer than 20 words on eels.",
+])
+def test_a_length_put_in_a_part_or_shared_out_is_not_the_reply_s(request_):
+    """The first and the sixth were taken for the length of the whole reply."""
+    assert _read(request_) == {}
+
+
+def test_the_length_of_what_is_there_already_is_not_asked_for():
+    assert _read("I wrote an essay of at least 500 words. Can you check it?") == {}
+    assert _read("I have written more than 900 words so far. Can you check them?") == {}
+    assert _read("My essay has to be under 300 words. Can you shorten it?") == {"word": (0, 299)}
+    assert _read("Our teacher said it had to be at least 250 words. Write the essay.") == {"word": (250, math.inf)}

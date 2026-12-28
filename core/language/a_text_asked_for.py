@@ -12,7 +12,7 @@ from typing import Any
 
 from core.language import what_a_word_names as wordnet
 
-__all__ = ["asks_for_a_text", "is_words", "only_words_are_to_be_made", "speaks_for_another", "the_texts_to_be_written", "told_to_a_worker"]
+__all__ = ["asks_for_a_text", "brings_about", "is_of_the_reply", "is_words", "only_words_are_to_be_made", "speaks_for_another", "the_texts_to_be_written", "told_to_a_worker"]
 
 #: What may be told, recited or given as well as written. Whatever a verb of writing makes is a text already.
 _A_TEXT = ("writing", "story", "literary_composition", "song", "monologue")
@@ -61,10 +61,11 @@ def only_words_are_to_be_made(request: str, at: tuple[int, int] | None = None) -
     verbs = [one for one in here if one.i in asked]
     made = [noun for verb in verbs for one in verb.children if one.dep_ in ("dobj", "obj") and one.pos_ in ("NOUN", "PROPN")
             for noun in (one, *one.conjuncts)]
-    return bool(made) and all(_brings_about(verb) for verb in verbs) and all(is_words(str(noun.lemma_).lower()) for noun in made)
+    return bool(made) and all(brings_about(verb) for verb in verbs) and all(is_words(str(noun.lemma_).lower()) for noun in made)
 
 
-def _brings_about(verb: Any) -> bool:
+def brings_about(verb: Any) -> bool:
+    """Whether the act ``verb`` names makes something that was not there: write, compose, draw."""
     return wordnet.an_act_of(str(verb.lemma_).lower(), most=1, make=2, create=1) is True
 
 
@@ -99,7 +100,7 @@ def _the_texts_asked_for(document: Any, asked: frozenset[int]) -> Iterator[Any]:
         if _is_writing(verb):
             yield from made or [verb]
         else:
-            yield from (noun for noun in made if _is_a(noun, ("communication",) if _brings_about(verb) else _A_TEXT))
+            yield from (noun for noun in made if _is_a(noun, ("communication",) if brings_about(verb) else _A_TEXT))
     for sentence in document.sents:
         # "Short story about a lighthouse keeper, first person": a request with no verb of its own names what it is for.
         root = sentence.root
@@ -121,6 +122,11 @@ def _is_told_to_do_it(you: Any, asked: frozenset[int]) -> bool:
     over = verb.head.head if verb.head.pos_ == "ADJ" else verb.head
     return (verb.dep_ == "ccomp" and over.i in asked and verb.tag_ in ("VB", "VBP") and wordnet.only_of_the_mind(str(over.lemma_).lower()) is False
             and not any(one.tag_.startswith("W") for one in verb.subtree))
+
+
+def is_of_the_reply(noun: Any) -> bool:
+    """Whether ``noun`` is the reply or the text it is to be: "your answer", "the entire essay", and not "lowercase letters"."""
+    return any(one.lower_ in ("your", "the", "this") for one in noun.children) and _is_a(noun, _OF_THE_REPLY[:4])
 
 
 def _is_of_her(word: Any, asked: frozenset[int], texts: frozenset[int]) -> bool:
