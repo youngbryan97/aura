@@ -194,17 +194,65 @@ def _nothing_over(words: Sequence[Any], held: dict[str, int], unit: str, unlike:
 @functools.lru_cache(maxsize=8)
 def asked_of_a_draw(text: str) -> Chance | None:
     """The chance ``text`` asks for of drawing certain things at random; None where a part of it was not read."""
-    from core.cognition.who_is_spoken_of import sentences_by_their_marks
     from core.language.english_grammar import parse
 
     if text.count("?") > 1 or len(text) > 2_000 or (document := parse(text)) is None:
         return None
+    literal = _draw_as_stated(document)
+    if literal is not None or not text.rstrip().endswith("?"):
+        return literal
+    return _repair_a_draw(text, document)
+
+
+def _repair_a_draw(text: str, document: Any) -> Chance | None:
+    from core.cognition.who_is_spoken_of import sentences_by_their_marks
+    from core.language.complete_readings import changes_in, complete_reading, original_span
+    from core.language.english_grammar import parse
+
+    words = [one for one in document if not one.is_punct and not one.is_space]
+    if not any(one.pos_ == "VERB" and _draws(one.lemma_) for one in words):
+        return None
+    try:
+        inventory, unit, context = _sorts(words)
+    except _NotReadError:
+        return None
+    sentences = tuple(sentences_by_their_marks(document))
+    if not sentences:
+        return None
+    protected = ((0, sentences[-1].start_char),) + tuple(
+        (token.idx, token.idx + len(token.text)) for at, token in enumerate(words)
+        if at in context or token.pos_ in ("NUM", "PROPN")
+    )
+
+    def replay(candidate: str) -> Chance | None:
+        if candidate == text or (parsed := parse(candidate)) is None:
+            return None
+        parsed_words = [one for one in parsed if not one.is_punct and not one.is_space]
+        try:
+            found, described, _ = _sorts(parsed_words)
+        except _NotReadError:
+            return None
+        return _draw_as_stated(parsed, allow_throw=False) if found == inventory and described == unit else None
+
+    if (result := complete_reading(text, replay, protected=protected)) is None:
+        return None
+    reading, edits = result
+    try:
+        answers = tuple((original_span(span, edits), answer) for span, answer in reading.answers)
+    except ValueError:
+        return None
+    return Chance(answers, f"{changes_in(text, edits)}. {reading.how}")
+
+
+def _draw_as_stated(document: Any, *, allow_throw: bool = True) -> Chance | None:
+    from core.cognition.who_is_spoken_of import sentences_by_their_marks
+
     words = [one for one in document if not one.is_punct and not one.is_space]
     asks = next((at for at, one in enumerate(words) if one.lemma_.lower() in ("probability", "chance", "likely", "likelihood") or one.lower_ == "odds"), None)
     if asks is None:
         return None
     asked = next(span for span in sentences_by_their_marks(document) if span.start <= words[asks].i < span.end)
-    if (thrown := chance_of_a_throw(words[:asks], words[asks + 1:])) is not None:
+    if allow_throw and (thrown := chance_of_a_throw(words[:asks], words[asks + 1:])) is not None:
         chance, throws, faces = thrown
         return Chance((((asked.start_char, asked.end_char), f"{chance}."),), f"Each throw shows one of {faces} faces that are all as likely, and every way {throws} can fall was counted.")
     try:

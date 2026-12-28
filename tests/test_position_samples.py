@@ -72,3 +72,26 @@ def test_the_normal_reply_path_applies_shared_predicates_to_each_position(event,
     assert len(results) == 1
     assert results[0].producer == "working out the chance of a draw"
     assert results[0].answer == expected
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("question,expected,edit", [
+    ("What is the probabilty that the second is red?", "4/7.", "probabilty"),
+    ("How likley is it that neither the first nor the second marble is red?", "1/7.", "likley"),
+    ("What is the probabilty that the firts is red?", None, None),
+    ("What is the probabilty that the second is reed?", None, None),
+    ("What is the probabilty that the first is red given the second is blue?", None, None),
+])
+def test_probability_repairs_keep_the_inventory_and_the_original_question(question, expected, edit):
+    context = "A bag has 4 red marbles and 3 blue marbles. Two marbles are drawn. "
+    request = context + question
+    result = asked_of_a_draw(request)
+    if expected is None:
+        assert result is None
+    else:
+        assert result and result.answers == (((len(context), len(request)), expected),)
+        assert edit in result.how
+        from core.cognition.settled_from_the_words import settled_parts
+
+        through_reply = settled_parts(request)
+        assert len(through_reply) == 1 and through_reply[0].answer == expected

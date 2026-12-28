@@ -47,6 +47,32 @@ def revised_text(text: str, revisions: Sequence[Revision]) -> str:
     return "".join((*parts, text[start:]))
 
 
+def original_span(span: tuple[int, int], revisions: Sequence[Revision]) -> tuple[int, int]:
+    """Transport a parsed constituent back across edits at word boundaries."""
+    def boundary(point: int, *, beginning: bool) -> int:
+        offset = 0
+        for revision in revisions:
+            left = revision.start + offset
+            right = left + len(revision.replacement)
+            if point < left:
+                break
+            if point == left == right:
+                return revision.stop if beginning else revision.start
+            if point == left:
+                return revision.start
+            if point == right:
+                return revision.stop
+            if point < right:
+                raise ValueError("the constituent starts or ends inside a proposed word")
+            offset += right - left - (revision.stop - revision.start)
+        return point - offset
+
+    start, end = boundary(span[0], beginning=True), boundary(span[1], beginning=False)
+    if end <= start:
+        raise ValueError("the constituent has no extent in the source")
+    return start, end
+
+
 def changes_in(text: str, revisions: Sequence[Revision]) -> str:
     """Show what changed at the source, including any explicit self-correction."""
     changes = []
