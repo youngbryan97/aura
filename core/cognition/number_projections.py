@@ -52,6 +52,9 @@ def introduce(state: State, members: tuple[Any, ...], domain: Things, *, head: s
 
 def operation_domain(state: State, name: str, operands: Sequence[Any]) -> State:
     """Record the partial operations before algebra simplifies them."""
+    if state.dimension_pairs is not None and name in ("sum", "difference", "mean", "median", "mode", "range"):
+        for left, right in pairwise(operands):
+            state = state.equal_dimensions(left, right)
     if name == "reciprocal":
         return state.requiring_nonzero(*operands)
     if name in ("ratio", "quotient") and len(operands) == 2:

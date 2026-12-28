@@ -54,6 +54,12 @@ def follows_value(reader: Figures, at: int) -> bool:
 def _apply(kind: str, left: Any, right: Any, state: State) -> tuple[Any, State]:
     if kind == "divide":
         state = state.requiring_nonzero(right)
+    if kind in ("plus", "minus") or kind in _COMPARATIVE:
+        state = state.equal_dimensions(left, right)
+    if kind in ("power", "percent of") and state.dimension_pairs is not None:
+        import sympy as sp
+
+        state = state.equal_dimensions(right if kind == "power" else left, sp.S.One)
     if kind in _BINARY:
         return _BINARY[kind](left, right), state
     if kind in _COMPARATIVE:
@@ -77,6 +83,10 @@ def extend(reader: Figures, left: Any, at: int, state: State, *,
     if prefixes:
         yield left, at, state
     if strength == _POSTFIX:
+        if kind == "percent" and state.dimension_pairs is not None:
+            import sympy as sp
+
+            state = state.equal_dimensions(left, sp.S.One)
         value = left / 100 if kind == "percent" else left ** (2 if kind == "squared" else 3)
         yield from extend(reader, value, start, state, minimum=minimum, prefixes=prefixes)
         return

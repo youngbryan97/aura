@@ -81,6 +81,12 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
     if not isinstance(wanted, sp.Expr) or not wanted.free_symbols or not all(isinstance(row, sp.Equality) for row in state.relations):
         raise _NotReadError("expected a scalar projection of equations")
     symbols = set(wanted.free_symbols)
+    obligations = state.dimension_pairs or ()
+    if len(obligations) > 32 or any(not isinstance(e, sp.Expr) or e.count_ops() > 32
+                                   for pair in obligations for e in pair):
+        raise _NotReadError("source operations exceed proof bounds")
+    operands = [left.free_symbols | right.free_symbols for left, right in obligations]
+    symbols.update(*operands)
     remaining = list(state.relations)
     for row in remaining:
         if row.count_ops() > 26:
@@ -90,10 +96,11 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
         raise _NotReadError("measurements outside the system")
     # A disconnected equation may be an unread part of the request.
     connected = set(wanted.free_symbols)
-    for _ in range(len(remaining)):
-        for row in remaining:
-            if connected & row.free_symbols:
-                connected.update(row.free_symbols)
+    groups = [*(row.free_symbols for row in remaining), *operands]
+    for _ in groups:
+        for group in groups:
+            if connected & group:
+                connected.update(group)
     if connected != symbols:
         raise _NotReadError("disconnected measurement")
     values = {key: number for key, (number, _) in measured.items()}
@@ -117,6 +124,8 @@ def checked_quantity(state: State, measured: dict[sp.Symbol, tuple[sp.Rational, 
                 raise _NotReadError("the residual system also requires a domain proof")
             projected, dimensions, values = measured_projection(remaining, wanted, values, dimensions)
     _check_operands(formulas, dimensions, values)
+    if any(_dimension(left, dimensions) != _dimension(right, dimensions) for left, right in obligations):
+        raise _NotReadError("source operations have incompatible dimensions")
     for row in state.relations:
         if _dimension(row.lhs, dimensions) != _dimension(row.rhs, dimensions) or row.lhs.xreplace(values) != row.rhs.xreplace(values):
             raise _NotReadError("premise replay failed")

@@ -132,6 +132,14 @@ class State:
     #: The expression before reduction. An omitted question can be rebound in
     #: a new case even when simplification erased one of its arguments.
     focus: tuple[Word, ...] = ()
+    #: Only a typed reader asks for the operands of dimension-preserving operations.
+    dimension_pairs: tuple[tuple[Any, Any], ...] | None = None
+
+    def equal_dimensions(self, left: Any, right: Any) -> State:
+        """Retain a type obligation even if algebra later erases both operands."""
+        if self.dimension_pairs is None or left == right or (left, right) in self.dimension_pairs:
+            return self
+        return replace(self, dimension_pairs=(*self.dimension_pairs, (left, right)))
 
     def requiring_nonzero(self, *divisors: Any) -> State:
         """Keep divisors at the point of application, before cancellation."""

@@ -816,10 +816,11 @@ def selected_numbers(words: Sequence[Word], domain: tuple[int, ...]) -> frozense
     return agreement
 
 
-def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "") -> InNumbers | None:
+def asked_in_numbers(sentences: Sequence[Sequence[Word]], text: str = "", *,
+                     check_dimensions: bool = False) -> InNumbers | None:
     """Every way ``sentences`` can be read to the last word as asking for something of numbers. None where there is none."""
     functions = functions_named_in(text)
-    states = [State()]
+    states = [State(dimension_pairs=() if check_dimensions else None)]
     for words in sentences:
         found: list[State] = []
         for state in states:

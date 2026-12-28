@@ -133,7 +133,7 @@ def _answer(text: str) -> tuple[sp.Rational, str, str] | None:
             sentences = words_of(candidate)
             if not sentences or not sentences[-1] or _quantities(sentences, candidate) != (measured, target):
                 return None
-        reading = asked_in_numbers(_clauses(sentences), candidate)
+        reading = asked_in_numbers(_clauses(sentences), candidate, check_dimensions=True)
         if reading is None:
             return None
         return reading, tuple(word.tex for sentence in sentences for word in sentence if word.tex)
