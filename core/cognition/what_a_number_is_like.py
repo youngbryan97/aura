@@ -199,7 +199,10 @@ class Likenesses(WhatItHas):
 
         if not is_value(one):
             if isinstance(one, tuple) and one and all(map(is_value, one)) and not after_noun:
+                from core.cognition.number_proportions import stated_proportion
+
                 word = self.word(at)
+                yield from stated_proportion(self, one, at, state)
                 if word.lemma == "inverse" and len(one) == 2:
                     from core.reasoning.matrix_conditions import matrix_condition
 

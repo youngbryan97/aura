@@ -25,6 +25,7 @@ from core.reasoning.tex_and_its_words import (
     _pow,
     _related,
     _split,
+    proportion_layout,
 )
 from core.reasoning.turned_and_projected import onto
 
@@ -156,6 +157,7 @@ class _Reader:
         text = re.sub(r"\\(?:hspace|vspace|label|phantom)\*?\{[^{}]*\}", " ", text)
         text = re.sub(r"\\(?:dfrac|tfrac|cfrac)", r"\\frac", text)
         self.tokens = [one for one in _TOKEN.findall(text) if not one.isspace() and one not in _SPACE]
+        self.has_colon = ":" in self.tokens or "\\colon" in self.tokens
         self.at = 0
         self.functions = functions
         self.defined = defined
@@ -270,6 +272,8 @@ class _Reader:
             return sp.Not(sp.And(*_logical_rows((self.chain(),))))
         if _parenthesized_condition(self):
             return _logical_group(self)
+        if self.has_colon and (layout := proportion_layout(self.tokens[self.at:])) is not None:
+            return self.proportion(*layout)
         sides, ties = [self.side()], []
         while self.peek() in _RELATIONS:
             ties.append(_RELATIONS[self.take()])
@@ -320,6 +324,30 @@ class _Reader:
         relation = {"==": sp.Eq, "<": sp.Lt, ">": sp.Gt, "<=": sp.Le, ">=": sp.Ge, "!=": sp.Ne}
         made = [_related(relation[tie], one, other) for tie, one, other in zip(ties, sides, sides[1:], strict=False)]
         return made[0] if len(made) == 1 else tuple(made)
+
+    def proportion(self, left: list[list[str]], right: list[list[str]], size: int) -> tuple[Any, ...]:
+        from core.reasoning.proportions import proportional_rows
+
+        def terms(parts: list[list[str]]) -> tuple[Any, ...]:
+            values = []
+            for part in parts:
+                read = type(self)(" ".join(part), self.functions, self.defined).statements()
+                if len(read.statements) != 1 or read.units or read.listed or read.base or read.in_degrees:
+                    raise NotReadError("a ratio coordinate needs one scalar expression")
+                values.append(read.statements[0])
+                for divisor in read.denominators:
+                    self.out.require_nonzero(divisor)
+                self.out.function_calls.extend(read.function_calls)
+            return tuple(values)
+
+        if len(left) != len(right) or not 2 <= len(left) <= 16:
+            raise NotReadError("a proportion needs the same number of terms on both sides")
+        try:
+            rows = proportional_rows(terms(left), terms(right))
+        except ValueError as why:
+            raise NotReadError(str(why)) from why
+        self.at += size
+        return rows
 
     def side(self) -> Any:
         """One side of a relation. A bracket that opens on an interval or a point is read as one."""

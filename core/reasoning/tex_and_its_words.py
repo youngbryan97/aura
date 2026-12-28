@@ -60,6 +60,40 @@ def _split(text: str) -> list[str]:
     return [one for one in _TOKEN.findall(text) if not one.isspace() and one not in _SPACE]
 
 
+def ratio_coordinates(tokens: list[str]) -> tuple[list[list[str]], int]:
+    """Split only at coordinate boundaries, leaving grouped expressions intact."""
+    current: list[list[str]] = [[]]
+    closing = {"(": ")", "[": "]", "{": "}", "\\{": "\\}", "\\langle": "\\rangle", "\\lbrace": "\\rbrace"}
+    stack: list[str] = []
+    end = 0
+    for token in tokens:
+        if not stack:
+            if token in (",", ";", ".", "\\\\", "=") or token in closing.values() or token.startswith(("\\text", "\\mbox")):
+                break
+            if token in (":", "\\colon"):
+                current.append([])
+                end += 1
+                continue
+        if token in closing:
+            stack.append(closing[token])
+        elif stack and token == stack[-1]:
+            stack.pop()
+        current[-1].append(token)
+        end += 1
+    return current, end
+
+
+def proportion_layout(tokens: list[str]) -> tuple[list[list[str]], list[list[str]], int] | None:
+    """Identify a proportion before a colon can be treated as scalar division."""
+    left, at = ratio_coordinates(tokens)
+    if at == len(tokens) or tokens[at] != "=":
+        return None
+    right, width = ratio_coordinates(tokens[at + 1:])
+    if min(len(left), len(right)) >= 2 or max(len(left), len(right)) >= 3:
+        return left, right, at + 1 + width
+    return None
+
+
 def _related(relation: Any, one: Any, other: Any) -> Any:
     import sympy as sp
 

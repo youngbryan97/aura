@@ -347,7 +347,13 @@ def words_of(text: str) -> list[list[Word]]:
     if re.search(r"(?<![A-Za-z\\])[a-z]\s*\\Delta\s*[a-z]\s*=", text):
         text = text.replace("\\Delta", "\\bowtie ")  # the text says what the mark does to two numbers, so it is no letter
     # "Solve for $x:\\ 3x + 5 = 20$" names the letter first and the equation after it.
-    text = re.sub(r"\$\s*([A-Za-z])\s*:(?:\s|\\[ ,;:!]|~)*([^$]+)\$", r"$\1$: $\2$", text)
+    from core.reasoning.tex_and_its_words import _split, proportion_layout
+
+    def named_equation(match: re.Match[str]) -> str:
+        label, rest = match.groups()
+        return match[0] if proportion_layout(_split(f"{label}:{rest}")) else f"${label}$: ${rest}$"
+
+    text = re.sub(r"\$\s*([A-Za-z])\s*:(?:\s|\\[ ,;:!]|~)*([^$]+)\$", named_equation, text)
     stands: dict[str, str] = {}
     occupied = set(re.findall(r"X[a-j]+\b", text))
     out, last = [], 0
