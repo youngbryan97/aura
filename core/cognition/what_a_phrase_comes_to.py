@@ -31,6 +31,7 @@ from core.cognition.words_of_numbers import (
     PLACES,
     LeftError,
     NumberSolutionSet,
+    OrderedNumbers,
     State,
     Way,
     Word,
@@ -330,12 +331,14 @@ class _Reader(InAnotherOrder, _Sayings):
     def _let(self, at: int, state: State) -> Iterator[tuple[State, int]]:
         import sympy as sp
 
+        from core.cognition.coordinate_groups import declaration as group_declaration
         from core.cognition.number_functions import function_declarations
         from core.cognition.number_membership import has_membership
         from core.cognition.parity_in_words import declarations as parity_declarations
         from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.parallel_quantities import declarations
 
+        yield from group_declaration(self, at, state)
         yield from collection_declarations(self, at, state)
         yield from function_declarations(self, at, state)
         yield from parity_declarations(self, at, state)
@@ -506,6 +509,11 @@ class _Reader(InAnotherOrder, _Sayings):
         if not count and self.word(at).low not in ("what", "which"):
             return
         for one, then, now in self.noun_phrase(begins, state):
+            if count and isinstance(one, OrderedNumbers) and self.word(then).lemma == "be":
+                if all(axis in now.things for axis in one.coordinates):
+                    for cond, final, last in self.clauses(then + 1, now):
+                        yield replace(last.holding(cond), asked=("how many", one)), final
+                continue
             letter = one.letter if isinstance(one, Things) else one[1] if isinstance(one, tuple) and one[:1] in (("values",), ("the value",)) else one
             if not getattr(letter, "is_Symbol", False):
                 continue
@@ -630,6 +638,11 @@ class _Reader(InAnotherOrder, _Sayings):
         yield from cardinalities(self, at, state)
         yield from ((("value", one), then, now) for one, then, now in self.how_many_parts(at, state))
         for one, then, now in self.noun_phrase(at, state):
+            if isinstance(one, OrderedNumbers) and all(axis in now.things for axis in one.coordinates):
+                yield ("how many", one), then, now
+                for cond, end, last in self.predicate(one.coordinates, then, now):
+                    yield ("how many", one), end, last.holding(cond)
+                continue
             if isinstance(one, NumberSolutionSet) or isinstance(one, tuple) and one[:1] in (("values",), ("digits",)):
                 yield ("how many", one), then, now
                 if isinstance(one, tuple) and one[0] == "values" and one[1].is_Symbol:

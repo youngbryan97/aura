@@ -1,4 +1,4 @@
-"""Derive finite integer ranges from exact affine constraints and replay the original system."""
+"""Derive finite integer ranges from exact constraints and replay the original system."""
 from __future__ import annotations
 
 import itertools
@@ -70,6 +70,63 @@ def _restrict(bounds: dict[str, Bounds], rows: Sequence[LinConstraint]) -> None:
             return
 
 
+def _power_bounds(difference: Any, strict: bool, axes: dict[Any, Bounds]) -> bool:
+    """Enclose coordinates of a sum of nonnegative monomials bounded above.
+
+    For each monomial all other summands cost at least their minima. In
+    the product, divide only by proved positive lower bounds. An even
+    power needs no sign assumption. An odd one needs a known half-line.
+    False proves an empty interval. Unsupported rows leave bounds intact.
+    """
+    import sympy as sp
+
+    terms = []
+    room = Fraction()
+    for term in sp.Add.make_args(difference):
+        scalar, factors = term.as_coeff_mul()
+        coefficient = _fraction(scalar)
+        if not factors:
+            room -= coefficient
+            continue
+        powers = []
+        for factor in factors:
+            symbol, exponent = factor.as_base_exp()
+            if symbol not in axes or not exponent.is_Integer or not 1 <= exponent <= 32:
+                return True
+            bound = axes[symbol]
+            if bound.low is not None and bound.low >= 0:
+                floor = bound.low
+            elif bound.high is not None and bound.high <= 0:
+                floor = -bound.high
+                if exponent % 2:
+                    coefficient = -coefficient
+            elif exponent % 2:
+                return True
+            else:
+                floor = 0
+            if floor.bit_length() > 256:
+                return True
+            powers.append((symbol, int(exponent), floor ** int(exponent)))
+        if coefficient <= 0:
+            return True
+        minimum = coefficient * math.prod(amount for _, _, amount in powers)
+        terms.append((coefficient, powers, minimum))
+        room -= minimum
+    if room < 0 or strict and not room:
+        return False
+    for coefficient, powers, minimum in terms:
+        for letter, degree, _ in powers:
+            scale = coefficient * math.prod(v for x, _, v in powers if x != letter)
+            if not scale:
+                continue
+            limit = (room + minimum) / scale
+            maximum = math.ceil(limit) - 1 if strict else math.floor(limit)
+            endpoint, _ = sp.integer_nthroot(maximum, degree)
+            axes[letter].restrict(endpoint, upper=True)
+            axes[letter].restrict(-endpoint, upper=False)
+    return True
+
+
 def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = ()) -> list[dict[Any, Any]] | None:
     """Return the complete bounded integer solution set, if it fits the work budget."""
     import sympy as sp
@@ -90,6 +147,7 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
 
     equalities = []
     restrictions = []
+    nonlinear = []
     try:
         cost = sum(map(_bounded_substitution, (*told.relations, *linked, *targets)))
         limits = {}
@@ -104,21 +162,37 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
         for row in told.relations:
             if not isinstance(row, (sp.Eq, sp.Le, sp.Ge, sp.Lt, sp.Gt)):
                 continue
+            direction = (1, -1) if isinstance(row, sp.Eq) else (1,) if isinstance(row, (sp.Le, sp.Lt)) else (-1,)
             try:
                 matrix, constant = sp.linear_eq_to_matrix([row.lhs - row.rhs], axes)
             except NonlinearError:
+                nonlinear.extend((sign * (row.lhs - row.rhs), isinstance(row, (sp.Lt, sp.Gt))) for sign in direction)
                 continue
-            direction = (1, -1) if isinstance(row, sp.Eq) else (1,) if isinstance(row, (sp.Le, sp.Lt)) else (-1,)
             for sign in direction:
                 terms = tuple((name, sign * _fraction(value)) for name, value in zip(labels, matrix, strict=True) if value)
                 restrictions.append(LinConstraint(terms, sign * _fraction(constant[0]), isinstance(row, (sp.Lt, sp.Gt))))
             if isinstance(row, sp.Eq):
                 equalities.append([*matrix, constant[0]])
+        if not restrictions and not nonlinear:
+            return None
+        _restrict(limits, restrictions)
+        if nonlinear:
+            by_axis = {axis: limits[label] for axis, label in zip(axes, labels, strict=True)}
+            # A power can bound a linear neighbour, which can prove the
+            # sign of a factor in another product. Every pass only narrows
+            # the outer ranges. Stopping early leaves a safe superset.
+            for _ in range(2 * len(axes) + 1):
+                before = tuple((axis.low, axis.high) for axis in limits.values())
+                for difference, strict in nonlinear:
+                    if not _power_bounds(difference, strict, by_axis):
+                        return []
+                _restrict(limits, restrictions)
+                if any(axis.empty for axis in limits.values()):
+                    return []
+                if before == tuple((axis.low, axis.high) for axis in limits.values()):
+                    break
     except (NoOneValueError, ArithmeticError, TypeError, ValueError):
         return None
-    if not restrictions:
-        return None
-    _restrict(limits, restrictions)
     if any(axis.empty for axis in limits.values()):
         return []
 
@@ -161,7 +235,12 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
         if not all(value.is_Integer for value in point.values()):
             continue
         assignment = {letter: point[i] for i, letter in enumerate(axes)}
-        result = _holds(told, assignment)
+        try:
+            result = _holds(told, assignment)
+        except (ArithmeticError, TypeError, ValueError):
+            # A bounded point with an undefined original predicate is
+            # insufficient evidence to certify the entire projection.
+            return None
         if result is None:
             return None
         if result:

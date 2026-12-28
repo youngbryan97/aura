@@ -64,6 +64,9 @@ class Descriptions(LinesToldOf, SaidOfNumbers):
     # ---- things named: "the least positive multiple of 7 greater than 50"
 
     def noun_phrase(self, at: int, state: State) -> Iterator[Way]:
+        from core.cognition.coordinate_groups import named_group
+
+        yield from named_group(self, at, state)
         if state.counterpart is not None and self.said(at, "the", "other"):
             yield state.counterpart, at + 2, state
             return

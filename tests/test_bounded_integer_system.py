@@ -7,7 +7,62 @@ import sympy as sp
 from core.cognition.mathematics_asked import binds_to_its_words, read_mathematics, work_out_mathematics
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
 from core.reasoning.bounded_integer_system import bounded_integer_points
+from core.reasoning.integer_equation_filter import integer_equation_filter
 from core.reasoning.numbers_that_fit import FURTHEST, Things, Told, _span, solutions
+
+
+def test_integer_filter_is_an_exact_necessary_condition_with_reordered_axes():
+    x, y, z = sp.symbols("x y z")
+    for rhs in (-9, 0, 11, 81):
+        equation = sp.Eq((x-y)**2 + x*y, rhs)
+        eligible = integer_equation_filter([y, x], [equation, sp.Eq(x, z)])
+        assert eligible
+        for a, b in product(range(-7, 8), repeat=2):
+            assert eligible((b, a)) == bool(equation.subs({x: a, y: b}))
+    assert integer_equation_filter([x], [sp.Eq(1/x, 2), sp.Eq(x, z), sp.Eq(sp.sin(x), 0)]) is None
+
+
+def test_integer_filter_never_replaces_the_original_membership_tests():
+    x, y = sp.symbols("x y")
+    domains = {x: Things(x, low=10, high=99), y: Things(y, low=10, high=99)}
+    given = Told([sp.Eq(x*y, 42*85)], domains, [(frozenset({x}), lambda p: p[x] % 3 == 0)])
+    actual = {(p[x], p[y]) for p in solutions(given, (x, y))}
+    assert actual == {(a,b) for a,b in product(range(10,100), repeat=2) if a*b == 42*85 and a % 3 == 0}
+
+
+def test_power_enclosures_are_exact_after_replaying_the_original_rows():
+    x, y = sp.symbols("x y")
+    for ceiling in (0, 1, 8, 13, 20):
+        for a, b, condition, check in [
+            (Things(x), Things(y), x**2 + 2*y**2 <= ceiling, lambda i, j: i*i + 2*j*j <= ceiling),
+            (Things(x, low=1), Things(y, low=1), x**2*y < ceiling, lambda i, j: i*i*j < ceiling),
+            (Things(x, high=-1), Things(y, low=1), y - 2*x**3 < ceiling, lambda i, j: j-2*i**3 < ceiling),
+            (Things(x, low=1), Things(y, low=1), 2*x + y**2/3 <= ceiling, lambda i, j: 6*i+j*j <= 3*ceiling),
+        ]:
+            actual = bounded_integer_points(Told([condition], {x: a, y: b}), (y,))
+            expected = {(i, j) for i, j in product(range(-24, 25), repeat=2)
+                        if (a.low is None or i >= a.low) and (a.high is None or i <= a.high)
+                        and (b.low is None or j >= b.low) and check(i, j)}
+            assert actual is not None and {(point[x], point[y]) for point in actual} == expected
+
+
+def test_zero_factors_unknown_signs_and_open_tails_never_prove_an_enclosure():
+    x, y = sp.symbols("x y")
+    for constraint in (x*y < 20, x**2-y**2 <= 2, x**2+y**2 >= 7, x**3 + y**2 < 20):
+        assert bounded_integer_points(Told([constraint], {x: Things(x), y: Things(y)}), (x,)) is None
+    nonnegative = {axis: Things(axis, low=0) for axis in (x, y)}
+    assert bounded_integer_points(Told([x*y <= 0], nonnegative), (x, y)) is None
+    assert bounded_integer_points(Told([x**2 <= 1, 1/x > 0], {x: Things(x)}), (x,)) is None
+
+
+def test_alternating_affine_and_product_bounds_are_independent_of_clause_order():
+    x, y, z = sp.symbols("x y z")
+    domains = {x: Things(x, low=1), y: Things(y), z: Things(z)}
+    relations = [x*y <= 12, sp.Eq(y+z, 5), z**2 <= 4]
+    expected = {(a, 5-c, c) for a in range(1, 5) for c in range(-2, 3) if a*(5-c) <= 12}
+    for rows in [relations, relations[::-1]]:
+        points = bounded_integer_points(Told(rows, domains), (x,))
+        assert points and {(p[x], p[y], p[z]) for p in points} == expected
 
 
 def test_affine_constraints_bound_all_axes_before_nonlinear_search():

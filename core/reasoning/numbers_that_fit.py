@@ -447,8 +447,13 @@ def _searched(told: Told, unknown: Sequence[Any], equations: Sequence[Any], came
         return []
     if size > FURTHEST:
         raise NoOneValueError("too many to go through")
+    from core.reasoning.integer_equation_filter import integer_equation_filter
+
+    fits = integer_equation_filter(free, equations)
     found = []
     for numbers in itertools.product(*(range(spans[one][0], spans[one][1] + 1) for one in free)):
+        if fits is not None and not fits(numbers):
+            continue
         known: dict[Any, Any] = {one: sp.Integer(value) for one, value in zip(free, numbers, strict=True)}
         if rest:
             left = [one.subs(known) for one in equations]

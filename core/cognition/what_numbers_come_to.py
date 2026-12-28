@@ -546,6 +546,12 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
     if kind == "solve":
         return _solved(what, state)
     if kind == "how many":
+        if isinstance(what, OrderedNumbers):
+            points = replayable_assignments(told, what.coordinates)
+            if points is None:
+                raise NoOneValueError("no proof that the joint domain is exhausted")
+            projections = {tuple(point[letter] for letter in what.coordinates) for point in points}
+            return _written(sp.Integer(len(projections)), state)
         if (count := _project_integer_region("count", what, state)) is not None:
             return _written(count, state)
         if isinstance(what, NumberCollection):
