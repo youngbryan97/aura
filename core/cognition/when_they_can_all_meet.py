@@ -10,19 +10,19 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Any
 
 from core.cognition.when_it_is_free import (
     FreeTime,
-    Stretch,
     _how_long,
     _is_an_event,
-    _joined,
     _NotFollowedError,
     _standing,
 )
 from core.language.days_in_text import WEEKDAYS
 from core.language.times_of_day import DAY, Clock, clock_words, times_in
+from core.reasoning.time_windows import Stretch, available_in
 
 __all__ = ["asked_when_all_can"]
 
@@ -50,7 +50,6 @@ class _Told:
 
     words: str
     whens: list[_When] = field(default_factory=list)
-    ranges: int = 0
 
 
 @dataclass(slots=True)
@@ -60,7 +59,7 @@ class _Asked:
     people: frozenset[str] = frozenset()
     minutes: int = 0
     days: tuple[str, ...] = ()
-    hours: Stretch | None = None
+    windows: tuple[_When, ...] = ()
 
 
 def _sentences(text: str, times: Sequence[Clock]) -> list[tuple[int, int]]:
@@ -89,24 +88,49 @@ def _taken_apart(sentence: str, times: Sequence[Clock]) -> _Told:
             raise _NotFollowedError("a time nothing leads up to")
         marks.append((lead.start(), one.span[1], (one.minute, DAY) if lead[1].lower() in ("after", "from", "since") else (0, one.minute)))
         place += 1
-    told, left, at, day, bare = _Told(""), [], 0, None, False
-    for start, stop, what in sorted(marks):
+    marks.sort()
+    if marks and not isinstance(marks[0][2], str) and any(isinstance(mark[2], str) for mark in marks):
+        return _days_follow_the_hours(sentence, marks)
+    told, left, at, days, bare = _Told(""), [], 0, [], False
+    for start, stop, what in marks:
         between = sentence[at:start]
-        if not _TIES.fullmatch(between):
+        connected = bool(_TIES.fullmatch(between))
+        if not connected:
             left.append(between)
         if isinstance(what, str):
-            if bare:
-                told.whens.append(_When(day, (0, DAY)))
-            day, bare = what, True
+            if bare and connected:
+                days.append(what)
+            else:
+                if bare:
+                    told.whens.extend(_When(day, (0, DAY)) for day in days)
+                days, bare = [what], True
         else:
-            told.whens.append(_When(day, what))
-            told.ranges += 1
+            told.whens.extend(_When(day, what) for day in days or [None])
             bare = False
         at = stop
     if bare:
-        told.whens.append(_When(day, (0, DAY)))
+        told.whens.extend(_When(day, (0, DAY)) for day in days)
     left.append(sentence[at:])
     told.words = " ".join(_TRAILS.sub("", " ".join(one.split())) for one in left if re.search(r"\w", one)).strip(" ,;.?!")
+    return told
+
+
+def _days_follow_the_hours(sentence: str, marks: Sequence[tuple[int, int, Any]]) -> _Told:
+    """Bind suffix days locally, keeping the qualifier off unrelated ranges."""
+    if any(not _TIES.fullmatch(sentence[previous[1]:mark[0]]) for previous, mark in zip(marks, marks[1:])):
+        raise _NotFollowedError("the day scope changes inside the events")
+    spans: list[Stretch] = []
+    words = (_TRAILS.sub("", sentence[:marks[0][0]].rstrip()) + " " + sentence[marks[-1][1]:]).strip(" ,;.?!")
+    told = _Told(words)
+    for day_run, group in groupby(marks, lambda mark: isinstance(mark[2], str)):
+        values = [value for _, _, value in group]
+        if day_run:
+            told.whens.extend(_When(day, stretch) for day in values for stretch in spans)
+            spans = []
+        else:
+            spans.extend(values)
+    if spans:
+        raise _NotFollowedError("times are left without a day")
     return told
 
 
@@ -193,12 +217,12 @@ class _Reading:
 
     def _ask(self, span: tuple[int, int], told: _Told, who: frozenset[str]) -> None:
         minutes, _ = _how_long(told.words)
-        hours = {one.stretch for one in told.whens if one.stretch != (0, DAY)}
-        if minutes and self.asked.minutes not in (0, minutes) or len(hours) > 1 or hours and self.asked.hours:
+        windows = tuple(one for one in told.whens if one.stretch != (0, DAY))
+        if minutes and self.asked.minutes not in (0, minutes) or windows and self.asked.windows:
             raise _NotFollowedError("two things are asked")
         self.asked = _Asked(self.asked.people | who, minutes or self.asked.minutes,
                             self.asked.days + tuple(dict.fromkeys(one.day for one in told.whens if one.day and one.day not in self.asked.days)),
-                            next(iter(hours), self.asked.hours))
+                            windows or self.asked.windows)
         self.asks = span
 
     def _state(self, told: _Told, read: Any, who: frozenset[str], standing: Sequence[bool]) -> None:
@@ -221,14 +245,19 @@ class _Reading:
 
     def left_on(self, day: str | None) -> list[Stretch]:
         """What is left of a day for everybody who is to be there."""
-        there = lambda who: not who or not self.asked.people or bool(who & self.asked.people)  # noqa: E731
-        left = [self.asked.hours or (0, DAY)]
-        for name in {name for who, _ in self.had if there(who) for name in who}:
-            hours = [one.stretch for who, one in self.had if name in who and one.day in (None, day)]
-            left = [(max(a, c), min(b, d)) for a, b in left for c, d in hours if max(a, c) < min(b, d)]
-        for start, stop in (one.stretch for who, one in self.taken if there(who) and one.day in (None, day)):
-            left = [piece for a, b in left for piece in ((a, min(b, start)), (max(a, stop), b)) if piece[0] < piece[1]]
-        return [one for one in _joined(left) if one[1] - one[0] >= self.asked.minutes]
+        def participants(who: frozenset[str]) -> frozenset[str]:
+            return who & self.asked.people if self.asked.people else who
+
+        windows = [one.stretch for one in self.asked.windows if one.day in (None, day)] or [(0, DAY)]
+        allowed: dict[str | None, list[Stretch]] = {}
+        for who, when in self.had:
+            for name in participants(who) if who else (None,):
+                slots = allowed.setdefault(name, [])
+                if when.day in (None, day):
+                    slots.append(when.stretch)
+        busy = (when.stretch for who, when in self.taken
+                if (not who or participants(who)) and when.day in (None, day))
+        return available_in(windows, allowed.values(), busy, duration=self.asked.minutes)
 
 
 def asked_when_all_can(text: str) -> FreeTime | None:
@@ -249,7 +278,8 @@ def asked_when_all_can(text: str) -> FreeTime | None:
     except _NotFollowedError:
         return None
     asked = reading.asked
-    if reading.asks is None or not asked.minutes or not asked.days or not reading.taken or asked.people - reading.spoken_of:
+    if (reading.asks is None or not asked.minutes or not asked.days or not (reading.taken or reading.had)
+            or asked.people - reading.spoken_of):
         return None
     halves = bool(re.search(r"\d\s*[ap]\.?\s?m\b", text, re.IGNORECASE))
     for day in sorted(asked.days, key=[one.lower() for one in WEEKDAYS].index):

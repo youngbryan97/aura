@@ -8,17 +8,17 @@ one that is denied, or one that speaks of a stretch of time in any other way.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from core.language.days_in_text import WEEKDAYS
 from core.language.options_offered import Offered, options_offered
 from core.language.times_of_day import DAY, HALF, Clock, clock_words, times_in
+from core.reasoning.time_windows import Stretch, available_in
 
 __all__ = ["FreeTime", "asked_when_free"]
 
-Stretch = tuple[int, int]
 
 
 class _NotFollowedError(Exception):
@@ -66,22 +66,7 @@ def _left(said: Sequence[_Said], window: Stretch) -> list[Stretch]:
     for one in said:
         if one.had:
             had.setdefault(one.subject, []).append(one.stretch)
-    left = [window]
-    for stretches in had.values():
-        left = [(max(a, c), min(b, d)) for a, b in left for c, d in stretches if max(a, c) < min(b, d)]
-    for start, stop in (one.stretch for one in said if not one.had):
-        left = [piece for a, b in left for piece in ((a, min(b, start)), (max(a, stop), b)) if piece[0] < piece[1]]
-    return _joined(left)
-
-
-def _joined(stretches: Iterable[Stretch]) -> list[Stretch]:
-    out: list[Stretch] = []
-    for start, stop in sorted(set(stretches)):
-        if out and start <= out[-1][1]:
-            out[-1] = (out[-1][0], max(out[-1][1], stop))
-        else:
-            out.append((start, stop))
-    return out
+    return available_in([window], had.values(), (one.stretch for one in said if not one.had))
 
 
 def _standing(word: str) -> bool | None:
