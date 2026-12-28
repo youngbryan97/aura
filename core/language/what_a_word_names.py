@@ -822,3 +822,38 @@ def comes_of_doing(noun: str, verb: str) -> frozenset[str]:
                 break
             todo.extend(nouns.kinds_above(kind))
     return frozenset(found)
+
+
+#: The pointer from a part to the whole it is part of: Nairobi to Kenya, Kenya to Africa.
+_PART_OF = b"#p"
+
+
+@functools.lru_cache(maxsize=4096)
+def lies_in(place: str, region: str) -> bool | None:
+    """Whether ``place`` is ``region`` or a part of it, however many steps up. None where WordNet has not both as places."""
+    nouns = _nouns()
+    if nouns is None:
+        return None
+    here, there = ([at for at in nouns.senses("_".join(name.lower().split())) if is_a(at, "location") or is_a(at, "land")] for name in (place, region))
+    if not here or not there:
+        return None
+    seen, left = set(), list(here)
+    while left:
+        if (at := left.pop()) not in seen:
+            seen.add(at)
+            left += nouns.points_at(at, _PART_OF, b"n")
+    return bool(seen & set(there))
+
+
+@functools.lru_cache(maxsize=4096)
+def comes_under(thing: str, words: tuple[str, ...]) -> bool:
+    """Whether what WordNet writes of ``thing``, or of a kind it belongs to, speaks of the first of ``words``: coffee is a beverage, "any liquid
+    suitable for drinking", so it is something to drink."""
+    nouns, verbs = _nouns(), _verbs()
+    if nouns is None or verbs is None or not words:
+        return False
+    names = "_".join(thing.lower().split()), thing.lower().split()[-1]
+    senses = next((held for name in names if (held := nouns.senses(name))), [])[:1]
+    wanted = words[0]
+    forms = {wanted, wanted + "ing", re.sub(r"e$", "", wanted) + "ing", re.sub(r"([bdgmnpt])$", r"\1\1ing", wanted)}
+    return any(forms & set(re.findall(r"[a-z]+", nouns.definition_at(above).lower())) for at in senses for above in _all_above(at) if len(_all_above(above)) > 4)

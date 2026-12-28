@@ -261,6 +261,12 @@ def _of_a_collection(request: str) -> ReadThrough | None:
     return what_became_of_them(request)
 
 
+def _of_rules(request: str) -> ReadThrough | None:
+    from core.cognition.rules_that_give_way import asked_of_rules_that_give_way
+
+    return asked_of_rules_that_give_way(request)
+
+
 def _of_a_map(request: str) -> ReadThrough | None:
     from core.cognition.what_was_met_there import asked_what_is_there
 
@@ -727,3 +733,4 @@ STRINGS = _Whole("counting constrained finite sequences", _of_constrained_string
 EVENT_ORDER = _Whole("figuring out the order of stated events", _of_event_order)
 GOT_TO = _Whole("following where things have got to", _of_what_got_where)
 KIN = _Whole("working out who is whose kin", _of_kin)
+RULED = _Whole("following rules that give way to one another", _of_rules)
