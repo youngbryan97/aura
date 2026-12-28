@@ -17,7 +17,7 @@ from typing import Any
 
 from core.subject.carrier_reads import WHOLE, held_attributes_of, held_whole, organs_of
 
-__all__ = ["changed_parts", "outside_parts", "repeatable", "rounds"]
+__all__ = ["changed_parts", "outside_parts", "repeatable", "rounds", "tried_by_nobody"]
 
 
 def _digest(numbers: Mapping[str, float]) -> str:
@@ -90,6 +90,13 @@ def changed_parts(control: Mapping[str, str], swapped: Mapping[str, str], among:
     return sorted(
         part for part in among if part.split("|", 1)[0] != unit and swapped.get(part) != control.get(part)
     )
+
+
+def tried_by_nobody(parts: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The swaps some shard of a run listed and no shard tried. A run speaks for all it lists only when this is empty."""
+    kept = list(parts)
+    listed = {name for part in kept for name in part["enumerated_swaps"]}
+    return sorted(listed - {name for part in kept for name in part["results"]})
 
 
 def rounds(moved_core: Iterable[str], reached: Mapping[str, Iterable[str]]) -> list[list[str]]:

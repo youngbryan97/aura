@@ -77,9 +77,20 @@ def test_no_cycle_shorter_than_the_spacing_hides_behind_the_donors():
 
 
 def test_shards_split_the_swaps_without_overlap_or_gap():
-    shards = [[i for i in range(10) if in_shard(i, f"{k}/3")] for k in range(3)]
-    assert sorted(sum(shards, [])) == list(range(10))
-    assert all(in_shard(i, "0/1") for i in range(10))
+    names = [f"module:core.part_{i}:_state" for i in range(200)]
+    shards = [[name for name in names if in_shard(name, f"{k}/5")] for k in range(5)]
+    assert sorted(sum(shards, [])) == sorted(names)
+    assert all(shards)
+    assert all(in_shard(name, "0/1") for name in names)
+
+
+def test_a_process_with_one_more_module_leaves_no_swap_to_nobody():
+    """The five shards of 28 December numbered the swaps each for itself, and one had loaded a module the others had not."""
+    names = [f"module:core.part_{i}:_state" for i in range(200)]
+    lists = [names[:40] + ["module:core.late:_state"] + names[40:] if k == 1 else names for k in range(5)]
+    tried = [name for k, listed in enumerate(lists) for name in listed if in_shard(name, f"{k}/5")]
+    assert sorted(set(tried) & set(names)) == sorted(names)
+    assert len(tried) == len(set(tried))
 
 
 def test_anchors_thirteen_and_fourteen_apart_hide_no_period() -> None:

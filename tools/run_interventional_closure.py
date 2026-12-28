@@ -44,6 +44,7 @@ import random
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -90,10 +91,15 @@ def donor_offsets(spec: str, anchors: int) -> list[int]:
     } - {0})
 
 
-def in_shard(index: int, shard: str) -> bool:
-    """Whether the index-th swap belongs to shard "k/n"."""
+def in_shard(swap: str, shard: str) -> bool:
+    """Whether the swap of this name belongs to shard "k/n".
+
+    It goes by the name and not by the swap's place in the list. Two processes on one seed can load a module at a
+    different moment, so their lists differ in length, and every later place then stands for another swap. Split by
+    place on seed 71, 28 December, five shards tried 64 swaps twice and left others to nobody.
+    """
     k, _, n = str(shard).partition("/")
-    return index % max(1, int(n or 1)) == int(k or 0)
+    return zlib.crc32(swap.encode()) % max(1, int(n or 1)) == int(k or 0)
 
 
 def periods_in_phase(offsets: list[int], spacing: int, longest: int) -> list[int]:
@@ -268,7 +274,7 @@ async def main(argv: list[str] | None = None) -> int:
                         help="explicit increasing turn indices for a prospective nonuniform donor bank")
     parser.add_argument(
         "--shard", default="0/1",
-        help="k/n: swap only every n-th unit from the k-th, so one seed's test can run in n processes",
+        help="k/n: swap only the units whose names fall to the k-th of n, so one seed's test can run in n processes",
     )
     parser.add_argument(
         "--donors", default="1,half",
@@ -301,10 +307,10 @@ async def main(argv: list[str] | None = None) -> int:
 
     import numpy as np
 
-    from core.subject.influence import changed_parts, outside_parts, repeatable
     from core.subject.carrier_reads import HELD, ORGANS_WHOLE, held_attributes_of, held_whole, read_held
     from core.subject.closure import _core_attributes
     from core.subject.driver import CONDITIONS, build_runtime, calibrate_clock, quiesce_organism, start_organism
+    from core.subject.influence import changed_parts, outside_parts, repeatable
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
     from core.subject.v25_runtime import _run_turns, collect_anchor_bank
@@ -450,6 +456,7 @@ async def main(argv: list[str] | None = None) -> int:
             {**payload, "evidence_source": source, "joint_periphery": args.joint_periphery,
              "turns_per_roll": args.turns,
              "reached_outside": reached if args.follow_outside else None,
+             "enumerated_swaps": [n if k is None else f"{n}.{k}" for n, k in measured_units],
              "coalition_plan": coalition_plan.description(),
              "anchor_turns": positions, "donor_turn_distances": distances,
              "declared_array_plan": observation_declaration,
@@ -470,11 +477,11 @@ async def main(argv: list[str] | None = None) -> int:
                        for i, indices in enumerate(coalition_plan.subsets)}
     measured_units = (units + ([("joint-periphery", None)] if args.joint_periphery else [])
                       + [(label, None) for label in coalition_units])
-    for index, (name, key) in enumerate(measured_units):
-        if not in_shard(index, args.shard):
-            continue
+    for name, key in measured_units:
         label = name if key is None else f"{name}.{key}"
         swap = name if key is None else f"{name}|{key}"
+        if not in_shard(swap, args.shard):
+            continue
         if args.units and name != "joint-periphery" and name not in coalition_units and not re.search(args.units, label):
             continue
         if key is None and name != "joint-periphery" and name not in coalition_units:
