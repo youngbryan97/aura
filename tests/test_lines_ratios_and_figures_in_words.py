@@ -109,6 +109,8 @@ def test_it_is_worked_out(asked, said):
     'The quadratic $2x^2+3x-9$ has three real roots. What is the sum of these roots?',
     'If $n! = 100$, what is $n$?',
     'The function $f(x)$ satisfies $f(xy) = xf(y)$ for all real numbers $x$ and $y$. Find $f(9)$.',
+    # Two rows and three columns have no square. It is left open, and nothing breaks.
+    'The matrix $\\begin{pmatrix} 1 & 2 & 3 \\\\ 4 & 5 & 6 \\end{pmatrix}$ is squared. What is the result?',
 ])
 def test_what_does_not_settle_it_is_left_open(asked):
     assert _said(asked) is None

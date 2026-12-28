@@ -307,7 +307,7 @@ class ColumnsRowsAndSeries(GraphsAndShares):
         import sympy as sp
 
         for one, then, now in self.value(at, state):
-            if not is_value(one) or self.word(then).low != "is" or self.word(then + 1).tag not in ("VBN", "VBD", "JJ"):
+            if not is_value(one) or getattr(one, "is_Matrix", False) or self.word(then).low != "is" or self.word(then + 1).tag not in ("VBN", "VBD", "JJ"):
                 continue
             step, came, many = then + 1, one, 0
             while (done := self._done_to(came, step, now)) is not None:
