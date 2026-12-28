@@ -19,18 +19,23 @@ import copyreg
 import datetime
 import decimal
 import fractions
+import inspect
 import itertools
+import logging
 import math
 import random
 import sys
 import types
 from collections import deque
+from collections.abc import Iterable
 from pathlib import PurePath
 from typing import Any
 
 import numpy as np
 
 from core.subject.monotonic_instants import MonotonicInstant
+
+logger = logging.getLogger("Aura.Subject.Snapshot")
 
 #: A field an object does not have, as distinct from one that holds None.
 _ABSENT = object()
@@ -195,6 +200,37 @@ _HEAP_TYPE = 1 << 9
 #: Whether a type's whole state is its `__dict__`, by type. The answer is a
 #: property of the class, and a fork asks it thousands of times a run.
 _WHOLE_STATE_IS_DICT: dict[type, bool] = {}
+
+
+class SavedFields(dict[str, Any]):
+    """What was copied of an object, by field, and the name of every field it had then.
+
+    A copy leaves some fields out, a lock or a method, so its keys cannot say
+    what the object lacked. `had` can, and a restore takes away what came since.
+    """
+
+    had: frozenset[str] | None = None
+
+
+def _take_away_what_was_added(owner: Any, had: Iterable[str] | None) -> None:
+    """Drop each field `owner` has gained since it held the ones in `had`, where that was written down.
+
+    The workspace keeps how hard its last broadcast landed in a field it makes
+    at the first one. Saved before that and replayed, a moment began its second
+    copy with the note the first had left, and the two felt it differently
+    (seed 72, 28 December 2026). A handle or a method made since is the
+    process's, and it stays.
+    """
+    if had is None:
+        return
+    known = frozenset(had)
+    for name, value in list(vars(owner).items()):
+        if name in known or callable(value) or inspect.ismodule(value) or _is_process_furniture(value):
+            continue
+        try:
+            delattr(owner, name)
+        except (AttributeError, RuntimeError, TypeError) as exc:
+            logger.warning("%s.%s was made after the snapshot and would not go: %s", type(owner).__name__, name, exc)
 
 
 def _state_is_its_dict(value: Any) -> bool:

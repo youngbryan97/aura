@@ -661,6 +661,8 @@ class GlobalWorkspace:
         self._tick: int = 0
         self.attention_schema: Any = attention_schema
         self.last_winner: CognitiveCandidate | None = None
+        #: How hard the broadcasts since the last affect phase landed, until that phase takes it.
+        self.last_broadcast_arousal: dict[str, float] | None = None
         self._attended_reserves: dict[str, DriveReserve] = {}
         self._reserve_observations: dict[str, tuple[DriveReserve, int]] = {}
         #: The priority the last winner won with, at the competition's own

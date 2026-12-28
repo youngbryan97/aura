@@ -38,9 +38,11 @@ from core.runtime.errors import record_degradation
 from core.subject.monotonic_instants import MonotonicInstant
 from core.subject.copies import (  # moved when this module crossed the size ceiling
     _ATOMIC,
+    SavedFields,
     _holds_furniture,
     _is_process_furniture,
     _state_is_its_dict,
+    _take_away_what_was_added,
     _unchanged_or,
 )
 
@@ -110,7 +112,8 @@ def _organ_state(organ: Any, depth: int = 0, skip: frozenset[int] = frozenset())
     """
     if organ is None or not hasattr(organ, "__dict__"):
         return {}
-    out: dict[str, Any] = {}
+    out = SavedFields()
+    out.had = frozenset(vars(organ))
     for name, value in list(vars(organ).items()):
         if callable(value) or inspect.ismodule(value) or _is_process_furniture(value):
             continue
@@ -200,6 +203,7 @@ def _restore_organ(organ: Any, saved: Mapping[str, Any]) -> None:
             _relink(organ, name, value[1])
             continue
         _put_back(organ, name, value, seen)
+    _take_away_what_was_added(organ, getattr(saved, "had", None))
 
 
 def _relink(organ: Any, name: str, service: str) -> None:
@@ -248,6 +252,7 @@ def _restore_guarded(organ: Any, saved: Mapping[str, Any]) -> None:
                     RuntimeError(f"{type(organ).__name__}.{name} could not be rewound in place"),
                     action="left it holding what the arm learned, rather than rebinding a protected container",
                 )
+        _take_away_what_was_added(organ, getattr(saved, "had", None))
 
 
 def _put_back(owner: Any, name: str, saved: Any, seen: set[int]) -> None:
@@ -286,9 +291,9 @@ def _restore_into(current: Any, saved: Any, seen: set[int]) -> bool:
     """Make `current` hold what `saved` holds without replacing it.
 
     False when that cannot be done in place, and the caller writes a copy over
-    the field instead. Fields an arm added to an object are left alone: a copy
-    made through `__getstate__` can leave out a lock the live object needs, and
-    deleting whatever the copy lacks would delete the lock.
+    the field instead. A field an arm added to an object is taken away again.
+    Only an object whose copy holds every field it has comes this far
+    (`_state_is_its_dict`), and a lock made since is left where it is.
     """
     if current is _ABSENT or current is saved or type(current) is not type(saved):
         return False
@@ -335,6 +340,7 @@ def _restore_into(current: Any, saved: Any, seen: set[int]) -> bool:
     seen.add(id(saved))
     for key, value in vars(saved).items():
         _put_back(current, key, value, seen)
+    _take_away_what_was_added(current, vars(saved))
     return True
 
 
