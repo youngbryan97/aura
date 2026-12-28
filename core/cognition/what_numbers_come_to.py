@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from fractions import Fraction
 from inspect import signature
 from typing import TYPE_CHECKING, Any
 
@@ -411,7 +412,7 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
             body = leaf.members.domain if isinstance(leaf.members, NumberSolutionSet) else leaf.members
             if not isinstance(body, Things) or not body.whole:
                 return IntegerBounds()
-            low, high = sp.sympify(body.low), sp.sympify(body.high)
+            low, high = (sp.Rational(end) if isinstance(end, int | Fraction) else end for end in (body.low, body.high))
             low = int(sp.ceiling(low)) if getattr(low, "is_number", False) and low.is_finite and low.is_real else None
             high = int(sp.floor(high)) if getattr(high, "is_number", False) and high.is_finite and high.is_real else None
             return IntegerBounds(low, high)
