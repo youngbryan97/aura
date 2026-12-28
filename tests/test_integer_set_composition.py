@@ -36,6 +36,8 @@ def test_integer_region_summary_agrees_with_explicit_sets():
     (r"Let $A$ be the set $\{1,2,3\}$. Let $B$ be the set $\{2,3,4\}$. Let $C$ be the set $\{4,7\}$. What is the sum of $(A\cup B)\cap C$?", "4"),
     (r"Let $A$ be the set $\{1,2,3\}$. Let $B$ be the set $\{2,3,4\}$. Let $C$ be the set $\{4,7\}$. What is the sum of $A\cup B\cap C$?", "10"),
     (r"Let $A$ be the set $\{1,2,3\}$. What is the sum of $A\setminus A$?", "0"),
+    (r"Let $A$ be the set $\{1,4\}$. Let $B$ be the set $\{4,6\}$. Let $C$ be the set $\{4,9\}$. What is the sum of $(A\cup B)\setminus C$?", "7"),
+    (r"Let $A$ be the set $\{1,4\}$. Let $B$ be the set $\{4,6\}$. Let $C$ be the set $\{4,9\}$. What is the sum of $A\cup(B\setminus C)$?", "11"),
     (r"Let $A$ be the set $\{1,2,3\}$. What is the product of $A\setminus A$?", "1"),
     ("Let $S$ be the set of integers from 1 to 1000000000000. What is the sum of $S$?", "500000000000500000000000"),
     ("Let $S$ be the set of multiples of 3 from 1 to 1000000000000. Let $T$ be the set of multiples of 5 from 1 to 1000000000000. What is the cardinality of the union of $S$ and $T$?", "466666666667"),
@@ -52,6 +54,8 @@ def test_every_operator_and_binding_survives_the_native_worker(question, expecte
     (r"Let $A$ be the set $\{1,2,3\}$. Let $B$ be the list $2,3,4$. What is the sum of $A\cup B$?"),
     (r"Let $A$ be the set $\{1,2,3\}$. What is the sum of $A\cup B$?"),
     (r"Let $A$ be the set $\{1,2,3\}$. What is $A-A+4$?"),
+    # Whether 4 is taken from both sets or from the second alone is not said.
+    (r"Let $A$ be the set $\{1,4\}$. Let $B$ be the set $\{4,6\}$. Let $C$ be the set $\{4,9\}$. What is the sum of $A\cup B\setminus C$?"),
     ("Let $A$ be the set of positive integers. Let $B$ be the set of positive integers less than ten. What is the cardinality of the union of $A$ and $B$?"),
 ])
 def test_an_untyped_or_unbounded_operand_cannot_turn_into_a_scalar(question):

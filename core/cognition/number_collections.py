@@ -145,6 +145,17 @@ def written_collection(tex: str, state: State) -> NumberCollection | None:
 
     if len(tokens) > 64:
         raise LeftError("too many terms in a written set expression")
+    open_groups: list[set[SetConnective]] = [set()]
+    for token in tokens:
+        if token == "(":
+            open_groups.append(set())
+        elif token == ")" and len(open_groups) > 1:
+            open_groups.pop()
+        elif token in marks:
+            open_groups[-1].add(marks[token])
+            if SetConnective.DIFFERENCE in open_groups[-1] and len(open_groups[-1]) > 1:
+                # Writers differ on whether A ∪ B \ C takes C from both or from B alone.
+                raise LeftError("a set difference beside another operation needs its groups written")
     item = read(0)
     if at != len(tokens):
         raise LeftError("a collection cannot fill a scalar operand")
