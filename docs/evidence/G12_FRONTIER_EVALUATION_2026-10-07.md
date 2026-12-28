@@ -711,3 +711,48 @@ its 100th come after that, if the clock leaves room. A set that the clock cuts s
 
 Two rows of BBEH Mini also carry a failed delivery. In both, her model used its whole allowance, 26,705 and 27,937 tokens, and reached no answer. They
 stay misses, by the rule that was set before the run and holds for arm A too.
+
+### A second asking of three benchmarks, on the night of 27 December
+
+*Written on 27 December 2026 between 16:20 and 16:35 PST, after the scores above were worked out and before any question of this section is
+asked.* The scores showed where she lost, and five causes were faults of ours. A second asking shows what they cost.
+
+1. **She answered some requests without thinking first, and in too little room.** The app decides how much room a reply gets by counting the
+   clauses of a request with a pattern of words. A short request got the room of a yes-or-no question, and a reply with that room is written
+   without thinking. On 126 of IFBench's 300 requests that is what happened. Sixteen replies also ran out of room and were continued from the
+   middle, fourteen of them in that room. Her own reading of a request already knew that something was to be written. It now decides, and a
+   demand put as a statement ("the note must be in lowercase") is read as one.
+2. **Most of her puzzle readers were built after BBEH Mini was asked.** It was asked at `19962b52f`, a version of 23 December.
+3. **Her library had lost its fact boxes and tables, and the numbers inside many sentences.** The import threw away everything in a template
+   and every table. Her library is built again from the same dump of 1 December, which was there all along.
+4. **Her reviewed formulas could not be reached from a question.** They can now. No question of these three benchmarks is known to need one.
+5. **Her app edited pieces of writing she had been asked for.** In a letter or a story, a line such as "you told me last week" was taken out as a
+   past she had made up, and "I cannot wait" was replaced as a power she denied having. Nine of IFBench's 300 replies were changed that way, and
+   two of the nine came out right. A rule against ending on a question could take the last line as well. The checks now ask whose words they
+   are reading.
+
+The faults were found by counting over her records: how many replies were thought about first, which of her programs took a question, how
+many library pages have a sentence with a number missing. The wording of a benchmark question was used for none of the repairs, and their tests
+use examples made up for the purpose. The questions themselves have been asked before, though, and these repairs were chosen because of how she
+did on them. So a gain here shows what the faults cost. It is no measure of how she would do on questions she has not met.
+
+So 105 puzzles she was never asked come first. They are the next five of each kind of BBEH Mini in the order of the rules, for the 21 kinds the whole
+of her had not met before the scored run, without the ones `outside_bar/` holds. The file with their ids has the SHA-256
+`1db5e3e70ff742eb4b7f56dfc93ae70b890e0f7be4174c33eeec8f380e679d46`. Her puzzle readers were built on questions of these kinds outside Mini. They were
+finished before any score of BBEH Mini had been worked out, except for what the other development agent has added since. That work is on
+mathematics and on how a question's words are read. This is the figure to read as her score at the new version.
+
+The rules:
+
+* The 105 new puzzles first. Then the same questions as in the first asking, all of them and not only the misses: the 115 of BBEH Mini, the 300 of
+  SimpleQA, and IFBench in the order of the first asking until 05:30 PST on 28 December.
+* One version from the first question to the last, named below before it starts, and one library, built before SimpleQA begins. If BBEH
+  Mini has to begin before the library is ready, it is asked with the old one, and this page says so.
+* The same graders, and no internet, as before. A new copy of her for every 25 questions, which has been asked nothing.
+* A reply that breaks is a miss. It is not asked again.
+* The new puzzles have a score of their own. It is never added to that of the 115.
+* The first scores stay where they are. The second stand beside them, whatever they are, with the version each was asked at. IFBench is compared
+  on the requests that both askings reached.
+* If the clock ends SimpleQA before its last question, the comparison is made on those it reached, and the page says how many.
+
+The version: to be named here.
