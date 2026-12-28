@@ -439,25 +439,27 @@ class _Reader:
             return put(*self.every_term(terms, cut, gaps))
         by_shape = self.by_shape(cut, gap)
         if by_shape is not None:
-            if [sp.simplify(abs(one) - abs(other)) for one, other in zip(by_shape[:gap], terms, strict=False)].count(0) != gap:
+            if not all(_alike(abs(one), abs(other)) for one, other in zip(by_shape[:gap], terms, strict=False)):
                 raise NotReadError("the terms do not go on as they begin")
-            signs = [one / other if other != 0 else 1 for one, other in zip(terms, by_shape, strict=False)]
-            turns = signs[:2] == [1, -1]
-            return put(*[-one if turns and at % 2 else one for at, one in enumerate(by_shape)])
+            signs = _signs_that_repeat([_same_way(one, other) for one, other in zip(terms[:gap], by_shape, strict=False)])
+            if not _alike(terms[-1], signs[(len(by_shape) - 1) % len(signs)] * by_shape[-1]):
+                raise NotReadError("the last does not have the sign its place gives it")
+            return put(*[signs[at % len(signs)] * one for at, one in enumerate(by_shape)])
+        terms, powers = _powers_as_names(terms)
         first, second, last = terms[0], terms[1], terms[-1]
         step = sp.simplify(second - first)
         if all(sp.simplify(terms[at + 1] - terms[at] - step) == 0 for at in range(gap - 1)) and step != 0:
             many = sp.simplify((last - first) / step + 1)
-            if many.is_Integer and not gap < many or many.is_number and not many.is_Integer:
+            if many.is_Integer and not gap < many or many.is_number and not many.is_Integer or many.free_symbols & powers.keys():
                 raise NotReadError("the last does not follow from the first")
             if put is sp.Add:
-                return sp.factor(many * (first + last) / 2) if not many.is_number else many * (first + last) / 2
+                return (sp.factor(many * (first + last) / 2) if not many.is_number else many * (first + last) / 2).xreplace(powers)
             if many.is_Integer and many <= _TERMS:
-                return sp.Mul(*[first + step * at for at in range(int(many))])
+                return sp.Mul(*[first + step * at for at in range(int(many))]).xreplace(powers)
             if step == 1 and first in (1, 2):
                 return sp.factorial(last)
             raise NotReadError("a product that is not written out")
-        if first == 0 or put is not sp.Add:
+        if first == 0 or step == 0 or put is not sp.Add:
             raise NotReadError("terms that do not go on evenly")
         ratio = sp.radsimp(sp.simplify(second / first))
         if any(sp.simplify(terms[at + 1] - terms[at] * ratio) != 0 for at in range(gap - 1)) or not (last.is_number and ratio.is_number):
@@ -473,25 +475,26 @@ class _Reader:
         import sympy as sp
 
         gap = gaps[0]
-        turns = all(sp.simplify(one / other).is_negative for one, other in zip(terms[:gap], terms[1:gap], strict=False))
         plain = self.by_shape([*cut[:gap], cut[-1]], gap)
-        if plain is None:
-            first = terms[0]
-            step = sp.simplify((-terms[1] if turns else terms[1]) - first)
-            last = max((terms[-1], -terms[-1]), key=lambda one: bool(sp.simplify((one - first) / step).is_nonnegative)) if step != 0 else first
+        if plain is not None:
+            signs = _signs_that_repeat([_same_way(one, other) for one, other in zip(terms[:gap], plain, strict=False)])
+        else:
+            short, powers = _powers_as_names(terms)
+            turns = all(sp.simplify(one / other).is_negative for one, other in zip(short[:gap], short[1:gap], strict=False))
+            signs, first = (1, -1) if turns else (1,), short[0]
+            step = sp.simplify((-short[1] if turns else short[1]) - first)
+            last = max((short[-1], -short[-1]), key=lambda one: bool(sp.simplify((one - first) / step).is_nonnegative)) if step != 0 else first
             many = sp.simplify((last - first) / step + 1) if step != 0 else sp.S.Zero
             if not many.is_Integer or not gap < many <= _TERMS:
                 raise NotReadError("the terms do not go on evenly")
-            plain = [first + step * at for at in range(int(many))]
-        elif sp.simplify(plain[0] + terms[0]) == 0:
-            plain = [-one for one in plain]
-        every = [-one if turns and at % 2 else one for at, one in enumerate(plain)]
+            plain = [(first + step * at).xreplace(powers) for at in range(int(many))]
+        every = [signs[at % len(signs)] * one for at, one in enumerate(plain)]
         at = 0
         for low, high in zip((0, *gaps), (*gaps, len(terms)), strict=True):
             part = terms[low:high]
             starts = [len(every) - len(part)] if high == len(terms) else range(at, len(every) - len(part) + 1)
             at = next((begins + len(part) for begins in starts if begins >= at
-                       and all(sp.simplify(one - other) == 0 for one, other in zip(part, every[begins:], strict=False))), -1)
+                       and all(_alike(one, other) for one, other in zip(part, every[begins:], strict=False))), -1)
             if at < 0 or low == 0 and at != len(part):
                 raise NotReadError("a term that is not among the others")
         return every
@@ -964,6 +967,46 @@ class _Reader:
         finally:
             self.out = outer
         return sp.Piecewise(*branches, evaluate=False)
+
+
+def _powers_as_names(terms: Sequence[Any]) -> tuple[list[Any], dict[Any, Any]]:
+    """The terms with a name in place of each power of a sum, and what each name stands for.
+
+    28 December 2026: "(x-1)^{2007} + 2(x-2)^{2006} + ..." had its powers multiplied out to see whether its terms go on evenly. The
+    question was given up after its ten seconds, the work went on behind it, and the four questions after it were lost. Terms that go on
+    evenly hold the same powers, and under a name each is as short as a letter.
+    """
+    import sympy as sp
+
+    found = sorted({one for term in terms for one in term.atoms(sp.Pow) if one.base.is_Add and one.exp != -1}, key=sp.default_sort_key)
+    named = {one: sp.Dummy(f"power_{at}") for at, one in enumerate(found)}
+    return [one.xreplace(named) for one in terms], {name: one for one, name in named.items()}
+
+
+def _alike(one: Any, other: Any) -> bool:
+    """Whether two terms are the same, with no power of a sum multiplied out to tell."""
+    import sympy as sp
+
+    if one == other:
+        return True
+    (short,), _ = _powers_as_names([one - other])
+    return sp.simplify(short) == 0
+
+
+def _same_way(one: Any, other: Any) -> int:
+    """1 where a term is the same as ``other``, and -1 where it is the same with the other sign."""
+    return 1 if _alike(one, other) else -1
+
+
+def _signs_that_repeat(signs: Sequence[int]) -> Sequence[int]:
+    """The shortest run of signs that the written ones repeat. One longer than plus and minus in turn has to be seen twice.
+
+    "1 + 2 - 3 + 4 + 5 - 6 + ... - 99" came to 4950 before 28 December 2026: any signs but "+ -" were taken for all plus.
+    """
+    for many in range(1, len(signs) + 1):
+        if all(one == signs[at % many] for at, one in enumerate(signs)) and (many <= 2 or 2 * many <= len(signs)):
+            return signs[:many]
+    raise NotReadError("the signs do not repeat")
 
 
 def _with_whole_numbers(tokens: Sequence[str]) -> list[str | int]:
