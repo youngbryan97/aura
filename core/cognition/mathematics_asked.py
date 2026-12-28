@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from core.language.complete_readings import Revision, changes_in, complete_reading, revised_text
+
 __all__ = ["MathematicsAsked", "read_mathematics", "work_out_mathematics"]
 
 LONGEST = 4096
@@ -25,6 +27,14 @@ class WordAsRead(BaseModel):
     begins: bool = False
 
 
+class SourceEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    start: int = Field(ge=0, lt=LONGEST)
+    stop: int = Field(gt=0, le=LONGEST)
+    replacement: str = Field(max_length=25)
+
+
 class MathematicsAsked(BaseModel):
     """The question as it was asked and its words as her grammar reads them."""
 
@@ -32,21 +42,42 @@ class MathematicsAsked(BaseModel):
 
     text: str = Field(min_length=1, max_length=LONGEST)
     sentences: list[list[WordAsRead]] = Field(min_length=1, max_length=64)
+    edits: list[SourceEdit] = Field(default_factory=list, max_length=6)
 
 
 def read_mathematics(text: str) -> dict[str, Any] | None:
-    """The input of the engine, where ``text`` asks for something of numbers and every word of it was read."""
+    """Keep one complete parse, carrying its source and any revisions separately."""
     from core.cognition.what_a_phrase_comes_to import asked_in_numbers, words_of
+    from core.cognition.words_of_numbers import _MATH
 
     if not text.strip() or len(text) > LONGEST:
         return None
-    try:
-        sentences = words_of(text)
-        if asked_in_numbers(sentences, text) is None:
+
+    def parse(candidate: str):
+        sentences = words_of(candidate)
+        reading = asked_in_numbers(sentences, candidate)
+        if reading is None:
             return None
+        if any(state.units and not state.figures for state in reading.ways):
+            from core.cognition.measured_equations import has_measurement_projection
+
+            if has_measurement_projection(sentences, candidate):
+                return None
+        return sentences
+
+    try:
+        result = complete_reading(text, parse, protected=tuple(match.span() for match in _MATH.finditer(text)))
     except (ValueError, OverflowError):
         return None
-    return {"text": text, "sentences": [[{"text": one.text, "lemma": one.lemma, "tag": one.tag, "tex": one.tex, "begins": one.begins} for one in words] for words in sentences]}
+    if result is None:
+        return None
+    sentences, edits = result
+    return {
+        "text": text,
+        "sentences": [[{"text": one.text, "lemma": one.lemma, "tag": one.tag, "tex": one.tex, "begins": one.begins}
+                       for one in words] for words in sentences],
+        "edits": [{"start": edit.start, "stop": edit.stop, "replacement": edit.replacement} for edit in edits],
+    }
 
 
 def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -54,23 +85,22 @@ def work_out_mathematics(given: Mapping[str, Any]) -> tuple[str, str, str]:
     from core.cognition.what_a_phrase_comes_to import Word, asked_in_numbers, come_to
 
     asked = MathematicsAsked.model_validate({key: value for key, value in given.items() if key != "within_s"})
-    read = asked_in_numbers([[Word(one.text, one.lemma, one.tag, one.tex, one.begins) for one in words] for words in asked.sentences], asked.text)
+    edits = [Revision(e.start, e.stop, e.replacement) for e in asked.edits]
+    revised = revised_text(asked.text, edits)
+    read = asked_in_numbers([[Word(one.text, one.lemma, one.tag, one.tex, one.begins) for one in words] for words in asked.sentences], revised)
     came = come_to(read) if read is not None else None
     if came is None:
         raise ValueError("the ways it can be read come to no one answer")
+    if edits:
+        return asked.text, came[0], changes_in(asked.text, edits)
     return asked.text, *came
 
 
 def binds_to_its_words(given: Mapping[str, Any]) -> bool:
     """Check the worker's transported parse against the question it names."""
-    from core.cognition.what_a_phrase_comes_to import words_of
-
     try:
         sent = MathematicsAsked.model_validate(given)
-        actual = [
-            [WordAsRead(text=w.text, lemma=w.lemma, tag=w.tag, tex=w.tex, begins=w.begins) for w in row]
-            for row in words_of(sent.text)
-        ]
-        return sent.sentences == actual
+        recomputed = read_mathematics(sent.text)
+        return recomputed is not None and MathematicsAsked.model_validate(recomputed) == sent
     except (ValueError, TypeError, OverflowError, RecursionError):
         return False

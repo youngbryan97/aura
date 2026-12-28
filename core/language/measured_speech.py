@@ -22,12 +22,18 @@ def _repair(number: str, following: str, *, preceding: str = r"(?<!\S)") -> re.P
 
 
 _INTEGER = r"[+−-]?[0-9]{1,10}"
+_EMBEDDED = _repair(_INTEGER, r"(?!\d)", preceding=r"(?<!\d)")
 _REPAIR = _repair(_INTEGER, r"\s|[?.,;]")
 _ASSIGNED_REPAIR = _repair(_INTEGER, r"\s|[?.,;]", preceding=r"(?:(?<!\S)|(?<=[:=]))")
 _LIST_REPAIR = _repair(_INTEGER, r"\s|[?.,;\]]", preceding=r"(?:(?<!\S)|(?<=[\[,]))")
 # Only a caller whose grammar consumes the entire unit may admit an
 # attached suffix. Never split a scientific exponent, range or digit group.
 _LENGTH_REPAIR = _repair(r"[0-9]{1,20}(?:\.[0-9]{1,20})?", r"\s|[?.,;]|[a-zµμ]{1,14}\b")
+
+
+def contains_number_repair(text: str) -> bool:
+    """Recognize a repair even beside delimiters, without permitting an edit there."""
+    return _EMBEDDED.search(text) is not None
 
 
 @dataclass(frozen=True, slots=True)

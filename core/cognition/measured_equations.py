@@ -15,8 +15,9 @@ import sympy as sp
 from core.cognition.numerical_units import checked_quantity
 from core.cognition.sentences_about_amounts import _NotReadError
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers
-from core.cognition.words_of_numbers import LeftError, Word, words_of
+from core.cognition.words_of_numbers import LeftError, Word, _MATH, words_of
 from core.engineering.units import Dimension, DimensionError, rational_unit_scale
+from core.language.complete_readings import changes_in, complete_reading
 
 if TYPE_CHECKING:
     from core.cognition.amounts_in_a_story import Told
@@ -94,13 +95,7 @@ def _quantities(sentences: list[list[Word]], source: str) -> tuple[dict[sp.Symbo
     return measured, target
 
 
-def _answer(text: str) -> tuple[sp.Rational, str] | None:
-    sentences = words_of(text)
-    if not sentences or not sentences[-1]:
-        return None
-    measured, target = _quantities(sentences, text)
-    if not measured:
-        return None
+def _clauses(sentences: list[list[Word]]) -> list[list[Word]]:
     # Restore sentence boundaries split off from unit abbreviations.
     clauses: list[list[Word]] = []
     for row in sentences:
@@ -110,14 +105,47 @@ def _answer(text: str) -> tuple[sp.Rational, str] | None:
                 clauses.append(row[start:i + 1])
                 start = i + 1
         clauses.append(row[start:])
-    reading = asked_in_numbers(clauses, text)
-    if not reading:
+    return clauses
+
+
+def has_measurement_projection(sentences: list[list[Word]], source: str) -> bool:
+    """A target unit and measured operands require dimensional verification."""
+    try:
+        measured, _ = _quantities([row.copy() for row in sentences], source)
+        return bool(measured)
+    except (_NotReadError, DimensionError):
+        return False
+
+
+def _answer(text: str) -> tuple[sp.Rational, str, str] | None:
+    original = words_of(text)
+    if not original or not original[-1]:
         return None
-    formulas = tuple(word.tex for sentence in sentences for word in sentence if word.tex)
+    # The original measurements and requested unit must already be legible.
+    # A spelling proposal cannot introduce a scale or change a dimension.
+    measured, target = _quantities(original, text)
+    if not measured:
+        return None
+
+    def parse(candidate: str):
+        sentences = original
+        if candidate != text:
+            sentences = words_of(candidate)
+            if not sentences or not sentences[-1] or _quantities(sentences, candidate) != (measured, target):
+                return None
+        reading = asked_in_numbers(_clauses(sentences), candidate)
+        if reading is None:
+            return None
+        return reading, tuple(word.tex for sentence in sentences for word in sentence if word.tex)
+
+    result = complete_reading(text, parse, protected=tuple(match.span() for match in _MATH.finditer(text)))
+    if not result:
+        return None
+    (reading, formulas), edits = result
     answers = {checked_quantity(way, measured, target, formulas) for way in reading.ways}
     if len(answers) != 1:
         return None
-    return answers.pop(), target
+    return answers.pop(), target, changes_in(text, edits)
 
 
 def asked_in_units(text: str) -> Told | None:
@@ -132,6 +160,6 @@ def asked_in_units(text: str) -> Told | None:
         return None
     if result is None:
         return None
-    number, unit = result
-    return Told((((0, len(text)), f"{number} {unit}."),),
-                "I converted the measurements to SI, checked the dimensions and substituted the result into every equation.")
+    number, unit, changes = result
+    method = "I converted the measurements to SI, checked the dimensions and substituted the result into every equation."
+    return Told((((0, len(text)), f"{number} {unit}."),), f"{changes}. {method}" if changes else method)
