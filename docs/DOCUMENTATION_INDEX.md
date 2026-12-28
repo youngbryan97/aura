@@ -15,7 +15,7 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1031 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1032 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
@@ -291,7 +291,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 
 ## Historical or frozen record
 
-789 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+790 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -445,6 +445,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Where each can go](design-docs/WHERE_EACH_CAN_GO.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Repair executors and general reasoning](design-docs/repair-executors-and-general-reasoning.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |
 | [Foreground Completion Ownership](evidence/2026-08-30-foreground-completion-ownership.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
+| [ARC-AGI-3, 20 public games at first sight, 26 and 27 December 2026](evidence/ARC_AGI_3_2026-12-27/README.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Audit Spec — Being Closed Loop v3](evidence/AUDIT_SPEC_BEING_CLOSED_LOOP_V3.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Benchmark source cases, 8 October 2026](evidence/BENCHMARK_SOURCE_CASE_IDENTITY_2026-10-08.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Bound actions and terminal proof, 11 October 2026](evidence/BOUND_ACTIONS_AND_TERMINAL_PROOF_2026-10-11.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
