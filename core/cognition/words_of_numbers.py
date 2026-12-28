@@ -406,14 +406,21 @@ def which_end(word: str) -> int:
 
 # ---- things that hold of a number
 
-def holds_where(expression: Any, test: Callable[[Any], bool]) -> Condition:
-    """That a test holds of what an expression comes to."""
-    def tried(known: dict[Any, Any]) -> bool:
-        value = expression.subs(known) if expression.free_symbols else expression
+@dataclass(frozen=True, slots=True)
+class NumberProperty:
+    expression: Any
+    test: Callable[[Any], bool]
+
+    def __call__(self, known: dict[Any, Any]) -> bool:
+        value = self.expression.subs(known) if self.expression.free_symbols else self.expression
         if value.free_symbols:
             raise NoOneValueError("a letter that is left open")
-        return bool(test(value))
-    return Condition(tests=((frozenset(expression.free_symbols), tried),))
+        return bool(self.test(value))
+
+
+def holds_where(expression: Any, test: Callable[[Any], bool]) -> Condition:
+    """That a test holds of what an expression comes to."""
+    return Condition(tests=((frozenset(expression.free_symbols), NumberProperty(expression, test)),))
 
 
 def divides(by: Any, number: Any) -> Condition:
@@ -639,7 +646,7 @@ def not_so(cond: Condition) -> Condition:
 
 
 def moved_to(test: Test, old: Any, new: Any) -> Test:
-    if isinstance(test, RemainderTest):
+    if isinstance(test, (RemainderTest, NumberProperty)):
         return replace(test, expression=test.expression.xreplace({old: new}))
     if isinstance(test, StatedNumberRelation):
         return replace(test, relation=test.relation.xreplace({old: new}))

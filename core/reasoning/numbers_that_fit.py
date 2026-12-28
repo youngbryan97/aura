@@ -140,7 +140,7 @@ def _so(relation: Any) -> bool | None:
         return True
     if relation in (False, sp.false):
         return False
-    if getattr(relation, "free_symbols", None):
+    if getattr(relation, "free_symbols", None) or relation.has(sp.core.function.AppliedUndef):
         return None
     if isinstance(relation, sp.Eq):
         gap = relation.lhs - relation.rhs

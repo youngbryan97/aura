@@ -287,6 +287,13 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
 
     assert state.asked is not None
     kind, what = state.asked[0], state.asked[1]
+    if isinstance(what, tuple) and what[:1] == ("how many",):
+        kind, what = "how many", what[1]
+    if kind == "how many":
+        from core.cognition.number_counts import count_real_inputs
+
+        if (count := count_real_inputs(what, state)) is not None:
+            return _written(sp.Integer(count), state)
     told = state.told()
     if (told.relations or told.tests) and len(told.relations) <= 24:
         from core.reasoning.numbers_that_fit import _holds
@@ -321,8 +328,6 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         return _written(came, state)
     if kind == "solve":
         return _solved(what, state)
-    if isinstance(what, tuple) and what[:1] == ("how many",):
-        kind, what = "how many", what[1]
     if kind == "how many":
         if (count := _project_integer_region("count", what, state)) is not None:
             return _written(count, state)
