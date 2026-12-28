@@ -241,9 +241,13 @@ def _solutions_of_boolean_region(told: Told, letters: Sequence[Any]) -> list[dic
 
     from core.reasoning.real_condition import real_region
 
-    if len(letters) != 1:
-        raise NoOneValueError("more than one coordinate in the alternatives")
-    letter = letters[0]
+    coordinates = set(letters) | set(told.things)
+    coordinates.update(*(row.free_symbols for row in told.relations), *(keys for keys, _ in told.tests))
+    if len(coordinates) != 1:
+        from core.reasoning.affine_alternatives import affine_alternatives
+
+        return affine_alternatives(told, letters)
+    letter, = coordinates
     if (region := real_region(told.relations, letter)) is None:
         raise NoOneValueError("unresolved alternatives")
     if region is sp.S.EmptySet:

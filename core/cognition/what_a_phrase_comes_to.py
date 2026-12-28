@@ -19,6 +19,7 @@ from typing import Any
 
 from core.cognition.figures_told import in_these_units, is_a_unit, measure_of_being
 from core.cognition.numbers_in_a_row import form_a_row
+from core.cognition.numeric_events import result_condition, result_role
 from core.cognition.what_a_number_is_like import Likenesses
 from core.cognition.what_numbers_come_to import answer_of, the_pick
 from core.cognition.words_of_numbers import (
@@ -114,8 +115,44 @@ class _Sayings(Likenesses):
         elif word.lemma in ("form", "make") and isinstance(one, tuple) and len(one) > 2 and all(map(is_value, one)):
             ways = ((form_a_row(one, row[0]), then, now) for row, then, now in self.the_row(at + 1, replace(state, row=None)))
         yield from ways
+        if not modal and isinstance(one, tuple) and word.tag in ("VB", "VBP", "VBZ", "VBD", "NN", "JJ", "RB"):
+            step = at + 1
+            verb = word.lemma
+            if self.word(step).tag == "RP":
+                verb = f"{verb}_{self.word(step).lemma}"
+                step += 1
+            if role := result_role(verb, self.word(step).low):
+                operation, governed = role
+                for value, end, now in self.value(step + int(governed), state):
+                    if condition := result_condition(operation, one, value):
+                        yield condition, end, now
 
     # ---- clauses
+
+    def _about_one_of_a_pair(self, at: int, state: State) -> Iterator[Way]:
+        import sympy as sp
+
+        if not self.said(at, "one") or not state.spoken or state.counterpart is not None:
+            return
+        _, pair = state.spoken[-1]
+        if len(pair) != 2 or pair[0] == pair[1] or not all(map(is_value, pair)):
+            return
+        start = at + 1
+        if self.said(start, "of"):
+            ends = {end for values, end, now in self.noun_phrase(start + 1, state) if values == pair and now == state}
+            if len(ends) != 1:
+                return
+            start = ends.pop()
+
+        subject, counterpart = sp.Dummy("member"), sp.Dummy("counterpart")
+        local = replace(state, counterpart=counterpart)
+        for condition, stop, after in self.predicate(subject, start, local):
+            if after != local or condition.tests or not condition.relations:
+                continue
+            first, second = ({subject: a, counterpart: b} for a, b in (pair, pair[::-1]))
+            left = replace(condition, relations=tuple(row.xreplace(first) for row in condition.relations))
+            right = replace(condition, relations=tuple(row.xreplace(second) for row in condition.relations))
+            yield left | right, stop, state
 
     def clause(self, at: int, state: State) -> Iterator[Way]:
         from core.cognition.number_membership import bind_memberships, has_membership
@@ -140,6 +177,7 @@ class _Sayings(Likenesses):
                 functions, rest = definitions(each, now.functions)
                 yield rest, then, replace(now, functions={**now.functions, **functions})
         yield from self._has_so_many_solutions(at, state)
+        yield from self._about_one_of_a_pair(at, state)
         yield from self.told_of_a_figure(at, state)
         # "X is divided by Y": the remainder and the quotient are of these.
         for (one, other), then, now in self._a_division(at, state):

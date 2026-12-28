@@ -59,6 +59,9 @@ class Descriptions(SaidOfNumbers):
     # ---- things named: "the least positive multiple of 7 greater than 50"
 
     def noun_phrase(self, at: int, state: State) -> Iterator[Way]:
+        if state.counterpart is not None and self.said(at, "the", "other"):
+            yield state.counterpart, at + 2, state
+            return
         if named := list(self.in_a_row(at, state)) or list(self.measured(at, state)):
             yield from named
             return
@@ -77,7 +80,7 @@ class Descriptions(SaidOfNumbers):
         definite = word.low in ("the", "both", "this", "these", "that", "those")
         if whose is None and (word.tag != "DT" or word.low == "the"):
             yield from self._shared_object(then, state)
-        if whose is None and definite and state.spoken and (end := which_end(self.word(then).low) or end_of_two(self.word(then).low)):
+        if whose is None and definite and (end := which_end(self.word(then).low) or end_of_two(self.word(then).low)):
             yield from self._an_end_of_them(end, then + 1, state)
         if whose is None and word.low in ("all", "each", "every", "any") and (found := self.math(then, state)) and all(getattr(one, "is_Symbol", False) for one in found):
             if len(found) == 1:
@@ -121,7 +124,7 @@ class Descriptions(SaidOfNumbers):
 
         pick = sp.Max if end > 0 else sp.Min
         if self.said(at, "of"):
-            if self.said(at + 1, "the"):
+            if state.spoken and self.said(at + 1, "the"):
                 many, stop = self.number(at + 2)
                 values = state.spoken[-1][1]
                 if len(values) > 1 and many == len(values) and all(map(is_value, values)):
@@ -129,7 +132,7 @@ class Descriptions(SaidOfNumbers):
             for values, then, now in self.noun_phrase(at + 1, state):
                 if isinstance(values, tuple) and len(values) > 1 and all(map(is_value, values)):
                     yield pick(*values), then, now
-        elif self.word(at).tag in (".", "END", ","):
+        elif self.word(at).tag in (".", "END", ",", "VB", "VBP", "VBZ", "VBD", "MD"):
             values = next((said for _, said in reversed(state.spoken) if len(said) > 1), ())
             if values and all(map(is_value, values)):
                 yield pick(*values), at, state

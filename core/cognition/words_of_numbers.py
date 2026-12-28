@@ -123,6 +123,8 @@ class State:
     earlier: tuple[State, ...] = ()
     required_nonzero: tuple[Any, ...] = ()
     case_base: State | None = None
+    #: The counterpart of a locally bound member of a pair.
+    counterpart: Any | None = None
 
     def requiring_nonzero(self, *divisors: Any) -> State:
         """Keep divisors at the point of application, before cancellation."""
