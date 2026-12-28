@@ -121,6 +121,12 @@ class Part:
 
 
 @dataclass(frozen=True, slots=True)
+class _Placement:
+    exact: Mapping[str, Held]
+    ambiguous: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
 class _Way:
     """One thing one tool does."""
 
@@ -280,7 +286,7 @@ def _quote_bindings(way: _Way, exact: Sequence[Held], held: Sequence[Held], said
 
 
 def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *, occupied: Iterable[str] = (),
-            held: Sequence[Held] = (), said: str = "") -> dict[str, Held] | None:
+            held: Sequence[Held] = (), said: str = "") -> _Placement | None:
     """Each exact thing in one input, by how well it answers that input's question; None where one that needs a place has none.
     One that is only a part of the words that answer an input is left to them: "run wc -l /tmp/a.txt inside /tmp".
 
@@ -290,7 +296,7 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     ones = [one for one in exact if answers or one.sort in NEEDS_A_PLACE]
     names = [name for name in way.wanted.takes if name in way.asked_for and name not in occupied]
     if not ones:
-        return {}
+        return _Placement({})
     pinned = _quote_bindings(way, ones, held, said) if answers and (held or said) else {}
     if pinned is None:
         return None
@@ -304,21 +310,27 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     roles = {role: named for role, named in roles.items() if len(named) == 1}
     # A number may also take no input, for nothing: a column of its own for each thing, open to numbers and to parts of words.
     worth = np.full((len(ones), len(names) + len(ones)), _NEVER)
+    values: dict[tuple[int, int], Any] = {}
     for row, one in enumerate(ones):
         # Fix this edge before comparing span scores. Two claims on one
         # field cannot both fit, even if a longer text span covers one.
         if one.at in pinned:
             name = pinned[one.at]
-            if name not in names or way.as_the_input(name, one) is None:
+            if name not in names or (value := way.as_the_input(name, one)) is None:
                 return None
-            worth[row, names.index(name)] = 0.0
+            column = names.index(name)
+            values[row, column] = value
+            worth[row, column] = 0.0
             continue
         declared = roles.get(one.role_label, ()) if one.sort == "number" and one.measure is None else ()
         for column, name in enumerate(names):
             if declared and name not in declared:
                 continue
-            if way.as_the_input(name, one) is not None:
-                worth[row, column] = answers[name].of(*one.at) if answers else 0.0
+            if (value := way.as_the_input(name, one)) is not None:
+                score = answers[name].of(*one.at) if answers else 0.0
+                if np.isfinite(score):
+                    worth[row, column] = score
+                    values[row, column] = value
         if not declared and one.sort not in NEEDS_A_PLACE:
             worth[row, len(names) + row] = 0.0
         elif among := [sure for name in wordy if answers for sure, start, end in [answers[name].best()]
@@ -327,7 +339,44 @@ def _placed(way: _Way, exact: Sequence[Held], answers: Mapping[str, Pointed], *,
     rows, columns = linear_sum_assignment(worth, maximize=True)
     if (worth[rows, columns] <= _NEVER / 2).any():
         return None
-    return {names[column]: ones[row] for row, column in zip(rows, columns, strict=True) if column < len(names)}
+    assigned = {int(column): int(row) for row, column in zip(rows, columns, strict=True)}
+    exact_by_name = {name: ones[assigned[column]] for column, name in enumerate(names) if column in assigned}
+    if not answers:
+        return _Placement(exact_by_name)
+    ambiguous = _contested_fields(worth, assigned, values, names)
+    return _Placement(exact_by_name, ambiguous)
+
+
+def _contested_fields(worth: np.ndarray, assigned: Mapping[int, int], values: Mapping[tuple[int, int], Any],
+                      names: Sequence[str]) -> frozenset[str]:
+    """Find exactly which normalized field values differ across optimal assignments."""
+    from scipy.optimize import linear_sum_assignment
+
+    optimum = sum(worth[row, col] for col, row in assigned.items())
+    contested = set()
+    for col, name in enumerate(names):
+        available = [row for row in range(worth.shape[0]) if (row, col) in values]
+        if not available:
+            continue
+        other = worth.copy()
+        if col in assigned:
+            value = values[assigned[col], col]
+            # Forbid the value, including a second spelling that normalizes to it.
+            for row in available:
+                if values[row, col] == value:
+                    other[row, col] = _NEVER
+        else:
+            # Force a use of this column if any complete assignment can use it.
+            # Compare the resulting assignment on the original, unmodified scores.
+            bonus = 1 + 2 * np.abs(worth[worth > _NEVER / 2]).sum()
+            other[available, col] += bonus
+        rows, columns = linear_sum_assignment(other, maximize=True)
+        if col not in assigned and col not in columns:
+            continue
+        score = worth[rows, columns]
+        if (other[rows, columns] > _NEVER / 2).all() and np.isclose(score.sum(), optimum, rtol=0, atol=1e-8):
+            contested.add(name)
+    return frozenset(contested)
 
 
 def reading_of(said: str, tools: Mapping[str, type], *, points: Points = point, bars: Bars = _BARS) -> Read | None:
@@ -596,17 +645,19 @@ def _given_to(way: _Way, said: str, held: Sequence[Held], exact: Sequence[Held],
     digest = hashlib.sha256(said.encode()).hexdigest()
     local = [one for one in held if one.utterance_digest == digest]
     placed = _placed(way, exact, answers, occupied=given if separate else (), held=local, said=said)
-    if placed is None or placed.keys() & given.keys():
+    if placed is None or placed.exact.keys() & given.keys():
         return None
-    given |= {name: way.as_the_input(name, one) for name, one in placed.items()}
+    given |= {name: way.as_the_input(name, one) for name, one in placed.exact.items() if name not in placed.ambiguous}
     chosen: dict[str, float] = {}
     for (name, value, _), one in zip(choices, pointed[len(names):], strict=True):
         if (worth := one.best()[0]) > max(0.0, chosen.get(name, 0.0)):
             given[name], chosen[name] = value, worth
-    taken = separate + [_number_span(way, name, one, said) for name, one in placed.items()]
+    taken = separate + [_number_span(way, name, one, said) for name, one in placed.exact.items()]
     if sized:
         taken.append(sized)
-    unclear = _pointed_at(way, said, held, answers, given, taken)
+    available = {name: point for name, point in answers.items() if name not in placed.ambiguous}
+    unresolved = [name for name in names if name in placed.ambiguous]
+    unclear = unresolved + _pointed_at(way, said, held, available, given, taken)
     if any(all(apart(one.at, at) for at in taken) for one in exact):
         # Something exact was said that is no input and no part of one, so something that was said has not been read.
         return None

@@ -68,6 +68,31 @@ def test_what_is_missing_is_asked_for_by_the_forms_own_question(monkeypatch):
     assert file.pending.question == FILE[2]["content"]
 
 
+def test_competing_paths_do_not_become_a_file_move_in_chat(monkeypatch):
+    from core.language.pointing_at_words import Pointed
+
+    said = "Move between /srv/amber.txt and /srv/chalk.txt."
+    paths = ("/srv/amber.txt", "/srv/chalk.txt")
+    spans = tuple((said.index(path), said.index(path) + len(path)) for path in paths)
+    elsewhere = Pointed((), (), (), 0.)
+    action = reading_a_request.ASKED + FILE[1]["move"].sentence
+    roles = {FILE[2]["path"], FILE[2]["destination"]}
+
+    def points(text, questions):
+        if text != said:
+            return [elsewhere for _ in questions]
+        return [Pointed(((0, len(said)),), (8.,), (8.,), 0.) if question == action
+                else Pointed(spans, (5., 5.), (5., 5.), 0.) if question in roles else elsewhere for question in questions]
+
+    _points_at(monkeypatch, points)
+    result = chat_request_reading.read_in_any_words(said, _catalog(FileOperationSkill))
+    assert result is not None
+    _, file, _ = result
+    assert file.arguments is None and file.pending is not None
+    assert set(file.pending.missing) == {"path", "destination"}
+    assert file.pending.observed == {"action": "move"}
+
+
 def test_a_denied_act_is_never_read_as_asked_for(monkeypatch):
     said = "Do not delete /srv/notes/old.txt"
     assert _read(monkeypatch, said, _catalog(FileOperationSkill), {FILE[1]["delete"].sentence: (said, 9.0)}) is None

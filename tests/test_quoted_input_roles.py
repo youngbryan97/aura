@@ -1,11 +1,14 @@
 """Synthetic unfamiliar forms. Pointer scores deliberately prefer the wrong order."""
 import hashlib
 from dataclasses import replace
+from itertools import permutations
+from random import Random
 
+import numpy as np
 import pytest
 from pydantic import BaseModel, Field
 
-from core.cognition.reading_a_request import WAITS, _given_to, _placed, _Way
+from core.cognition.reading_a_request import WAITS, _contested_fields, _given_to, _placed, _Way
 from core.cognition.units_asked_about import nominal_role
 from core.cognition.values_in_words import exact_in
 from core.cognition.what_each_input_is import held_in
@@ -87,3 +90,42 @@ def test_ask_for_a_whole_unambiguous_nominal():
     assert nominal_role("What is the pigment?") == "pigment"
     assert not nominal_role("Which label is the old one?")
     assert not nominal_role("Which shade or pigment?")
+
+
+def test_same_type_literals_with_equally_good_assignments_leave_both_roles_open():
+    said = 'Pair "clay" and "linen".'
+    held = held_in(said)
+    exact = exact_in(said, held)
+
+    def tied(_said, _questions):
+        places = tuple(one.at for one in exact)
+        return [Pointed(places, (5., 5.), (5., 5.), 0.)] * 2 + [Pointed((), (), (), 0.)]
+
+    for order in (("x", "y"), ("y", "x")):
+        reading = _given_to(replace(_WAY, wanted=replace(_WAY.wanted, needs=order)), said, held, exact, 10., tied)
+        assert reading is not None and not reading.given and set(reading.open) == {"x", "y"}
+
+
+def test_placement_uncertainty_matches_exhaustive_value_agreement():
+    rng = Random(43742)
+    names = ("first", "second", "third")
+    for _ in range(80):
+        values = {}
+        worth = np.full((3, 6), -1e6)
+        for row in range(3):
+            worth[row, 3 + row] = 0  # Each literal can also belong to the surrounding prose.
+            for col in range(3):
+                if rng.randrange(4):
+                    worth[row, col] = rng.randrange(3)
+                    values[row, col] = rng.choice(("same", "other"))
+        fits = list(permutations(range(6), 3))
+        score = max(sum(worth[row, col] for row, col in enumerate(fit)) for fit in fits)
+        winners = [fit for fit in fits if sum(worth[row, col] for row, col in enumerate(fit)) == score]
+        seen = [
+            {values[fit.index(col), col] if col in fit else None for fit in winners}
+            for col in range(3)
+        ]
+        expected = {name for name, alternatives in zip(names, seen, strict=True) if len(alternatives) > 1}
+        for fit in (winners[0], winners[-1]):
+            chosen = {col: row for row, col in enumerate(fit)}
+            assert _contested_fields(worth, chosen, values, names) == expected
