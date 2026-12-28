@@ -83,3 +83,54 @@ def test_a_limit_on_each_is_not_a_limit_on_the_whole(request_):
 
 def test_a_limit_on_it_is_a_limit_on_the_whole():
     assert _read("Keep it under 12 words.") == {"word": (0, 11)}
+
+
+@pytest.mark.parametrize("request_", [
+    "Write a 300-word story about a lighthouse. Every paragraph must be exactly two sentences.",
+    "Write three paragraphs about kelp, each with exactly two sentences.",
+    "Give me five tips on sleep, with two sentences for each.",
+    "List four rivers and describe each in one sentence.",
+    "For each planet, reply with one sentence.",
+    "Write a letter where the first paragraph has exactly two sentences.",
+    "Write an email. The opening must be in exactly two sentences.",
+    "Give a summary in two sentences, then list three tips.",
+    "Write a haiku and explain it in two sentences.",
+    "Give me one sentence on kelp and one on eels.",
+])
+def test_the_length_of_a_part_is_not_the_length_of_the_reply(request_):
+    from core.conversation.response_reliability import repair_instruction_shape, requested_sentence_count
+
+    assert requested_sentence_count(request_) is None
+    reply = "The lamp was lit at dusk. It turned all night.\n\nA letter lay on the step. It was from the sea.\n\nHe read it twice. He wrote back."
+    assert "He wrote back." in repair_instruction_shape(request_, reply)
+
+
+@pytest.mark.parametrize(("request_", "count"), [
+    ("Write exactly three sentences about the sea.", 3),
+    ("Reply with two short sentences.", 2),
+    ("Your answer must be exactly three sentences.", 3),
+    ("Explain tides and answer in two sentences.", 2),
+    ("Tell me about tides. Use exactly four sentences.", 4),
+    ("Write an article on kelp. The article must be exactly four sentences.", 4),
+    ("Write exactly three sentences. Each sentence must have ten words.", 3),
+    ("In one sentence, what is a tide?", 1),
+    ("Answer in one short sentence that names the harbor.", 1),
+])
+def test_the_length_of_the_whole_reply_is_still_read(request_, count):
+    from core.conversation.response_reliability import requested_sentence_count
+
+    assert requested_sentence_count(request_) == count
+
+
+def test_words_are_counted_for_the_part_they_are_said_of():
+    from core.conversation.response_reliability import _requested_word_count_range
+
+    assert _requested_word_count_range("Write four paragraphs about kelp, each with exactly 40 words.") is None
+    assert _requested_word_count_range("Write a story. Its title must be exactly six words.") is None
+    assert _requested_word_count_range("Describe kelp in exactly 40 words.") == (40, 40)
+    assert _requested_word_count_range("In exactly five words, state why kelp matters.") == (5, 5)
+
+
+def test_where_a_text_stands_is_no_limit():
+    assert _read("Sum up the story below in three sentences.") == {}
+    assert _read("Tell me about kelp in under 40 words.") == {"word": (0, 39)}

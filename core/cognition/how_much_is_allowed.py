@@ -115,6 +115,11 @@ def _leading_up_to(document: Any, first: int) -> list[Any]:
     return said
 
 
+def _is_a_place_on_the_page(word: Any) -> bool:
+    """"Below" in "sum up the story below in three sentences", which says where the story is and not how many there may be."""
+    return word.pos_ in {"ADV", "ADP", "ADJ"} and word.head.i < word.i and word.head.pos_ in {"NOUN", "PROPN", "PRON"} and not list(word.children)
+
+
 def _allowed(document: Any, first: int, last: int, noun: Any, number: Fraction | None = None) -> tuple[Fraction, float | Fraction] | None:
     """The floor and the ceiling a single number gives, from the words before it, between it and its noun, and after."""
     number = number_said(document[first]) if number is None else number
@@ -129,7 +134,7 @@ def _allowed(document: Any, first: int, last: int, noun: Any, number: Fraction |
     before = _leading_up_to(document, first)
     for word in before:
         side = _side(word.lower_) or _side(word.lemma_.lower())
-        if side is None:
+        if side is None or _is_a_place_on_the_page(word):
             continue
         way, allowed = side
         if not allowed and _is_ruled_out(word):
@@ -144,17 +149,23 @@ def _allowed(document: Any, first: int, last: int, noun: Any, number: Fraction |
 
 def _is_of_the_whole(noun: Any) -> bool:
     """Whether a length is the reply's own, and not that of each part, of one part, or of some of its words."""
-    from core.language.what_a_word_names import first_sense_is_a
-
     if noun.dep_ in {"nsubj", "nsubjpass"} and noun.head.pos_ in {"VERB", "AUX"} and noun.head.dep_ != "ROOT":
         # "Have more than 4 words be in capitals": something is asked of those words.
         return False
     if any(child.dep_ == "conj" or child.dep_ == "amod" and _side(child.lower_) is None and child.lower_ != "total" for child in noun.children):
         # "Capitalized words", "words or phrases": some of its words, and not all there are.
         return False
-    if any(child.dep_ in {"relcl", "acl"} or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i > noun.i and child.i == noun.i + 1
-           for child in noun.children):
+    if any(child.dep_ in {"relcl", "acl"} and not any(one.is_punct for one in noun.doc[noun.i:child.left_edge.i])
+           or child.dep_ == "prep" and child.lower_ in {"in", "with", "per"} and child.i == noun.i + 1 for child in noun.children):
         return False
+    return _is_of_the_whole_text(noun)
+
+
+def _is_of_the_whole_text(noun: Any) -> bool:
+    """Whether the text a length is said of is the whole of what is asked for."""
+    from core.language.a_text_asked_for import the_texts_to_be_written
+    from core.language.what_a_word_names import first_sense_is_a, names_a_kind_of
+
     for one in (noun, *noun.ancestors):
         # Whose length it is: what does the act, what the act is done to ("keep each under 12 words"), or what the length hangs from.
         held = [child for child in one.children if child.dep_ in {"nsubj", "nsubjpass", "dobj"} and child != noun]
@@ -164,9 +175,67 @@ def _is_of_the_whole(noun: Any) -> bool:
             name = holder.lemma_.lower()
             if name != noun.lemma_.lower() and (name in _WRITING_IS_COUNTED_IN or first_sense_is_a(name, "heading") or name == "line"):
                 return False
+            if names_a_kind_of(name, "section") and name not in the_texts_to_be_written(noun.doc.text):
+                return False  # an introduction, an opening; and an article only where it is no text that was asked for
         if one.pos_ in {"VERB", "AUX"} and one.dep_ != "relcl":
             break
     return True
+
+
+def is_said_of_a_part(request: str, start: int, end: int) -> bool:
+    """Whether the length written from ``start`` to ``end`` of ``request`` is that of each part of the reply, of one part, or of one
+    thing asked for among several. False where it is the whole reply's, where no length ends there, and without her grammar.
+
+    "Every paragraph must be exactly two sentences" was taken for a reply of two sentences, and a story she had written in
+    300 words was cut down to its first paragraph (27 December 2026)."""
+    from core.language import english_grammar
+
+    document = english_grammar.parse(request)
+    if document is None:
+        return False
+    # A reply is held to at least as many paragraphs as are asked for, so those of a part of it hold for the whole.
+    noun = next((token for token in reversed(document) if start <= token.idx < end and token.lemma_.lower() in {"word", "sentence"}), None)
+    if noun is None:
+        return False
+    # "Five words that rhyme" may be some of its words. "Two short sentences that rhyme" are all there are.
+    whole = _is_of_the_whole if noun.lemma_.lower() == "word" else _is_of_the_whole_text
+    return (_is_shared_out(noun) or not whole(noun) or _is_one_count_among_several(noun)
+            or _is_of_one_thing_among_several(document, noun))
+
+
+def _is_shared_out(noun: Any) -> bool:
+    """"Two sentences for each", "each with two sentences", "for each river, reply in one sentence"."""
+    shares = {"each", "every", "per", "apiece"}
+    for one in (noun, *noun.ancestors):
+        beside = [child for child in one.children if child.dep_ in {"prep", "appos", "npadvmod", "advmod"}]
+        near = [one, *beside, *(under for child in beside for under in child.children)]
+        if any(word.lower_ in shares or any(child.lower_ in shares for child in word.children if child.dep_ == "det") for word in near):
+            return True
+        if one.pos_ in {"VERB", "AUX"} and one.dep_ != "relcl":
+            return False
+    return False
+
+
+def _is_one_count_among_several(noun: Any) -> bool:
+    """"One sentence on kelp and one on eels", "two sentences and three examples"."""
+    beside = [child for child in noun.children if child.dep_ == "conj"] + ([noun.head] if noun.dep_ == "conj" else [])
+    beside += [one for one in noun.sent if one.i > noun.i and one.pos_ == "NUM" and one.dep_ == "conj" and any(child.dep_ == "prep" for child in one.children)]
+    return any(one.pos_ == "NUM" or any(child.dep_ == "nummod" for child in one.children) for one in beside)
+
+
+def _is_of_one_thing_among_several(document: Any, noun: Any) -> bool:
+    """"Give a summary in two sentences, then list three tips": the summary's length. "Explain tides and answer in two sentences" and
+    "tell me about tides, and use four sentences" are about the one reply: the act the length is in makes nothing of its own."""
+    from core.language.what_she_is_asked_to_do import requested_predicates
+
+    asked = {index: document[index] for index in requested_predicates(document)}
+    verb = next((one for one in noun.ancestors if one.i in asked), None)
+    if verb is None or len(asked) < 2:
+        return False
+    made = [child for child in verb.children if child.dep_ in {"dobj", "obj", "ccomp"} and child != noun]
+    others = [one for index, one in asked.items() if index != verb.i
+              and any(child.dep_ in {"dobj", "obj", "ccomp", "prep"} for child in one.children)]
+    return bool(made and others)
 
 
 def _is_asked_about(document: Any, noun: Any) -> bool:

@@ -122,7 +122,7 @@ def _text_index_is_unquoted(text: str, index: int) -> bool:
 
 
 def _constraint_match_is_actionable(text: str, match: re.Match[str]) -> bool:
-    """Reject quoted, code-sample, and explicitly negated length language."""
+    """Reject length language that is quoted, code-sample, explicitly negated, or said of a part of the reply."""
 
     before = text[: match.start()]
     if not _text_index_is_unquoted(text, match.start()):
@@ -153,7 +153,7 @@ def _constraint_match_is_actionable(text: str, match: re.Match[str]) -> bool:
         re.IGNORECASE,
     ):
         prefix = ""
-    return not bool(
+    ruled_out = bool(
         re.search(
             r"\b(?:do\s+not|don't|never|ignore|disregard|avoid|rather\s+than|instead\s+of|"
             r"no\s+need\s+to|without|not\s+(?:limited|restricted|confined)\s+to|"
@@ -166,6 +166,11 @@ def _constraint_match_is_actionable(text: str, match: re.Match[str]) -> bool:
             prefix,
         )
     )
+    if ruled_out:
+        return False
+    from core.cognition.how_much_is_allowed import is_said_of_a_part
+
+    return not is_said_of_a_part(text, match.start(), match.end())
 
 
 def _requested_count(pattern: re.Pattern[str], user_message: Any) -> int | None:
