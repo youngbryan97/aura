@@ -879,6 +879,16 @@ unanswered while other work held the machine, and was answered as before in thre
 * **The other agent's reading of numbers told in groups, and of requests in wording not met before.**
 * The ends of a set of numbers are no longer passed to a function that can run text as code.
 
+**The version from here on: `4b3adc7d15f00ee16c6894b9dd9817dd9b6c63c9`,** named at 04:45 on 28 December, with 571 questions asked. Her programs alone were compared with `252b501956` on the
+430 questions. They answer two more of MATH-500's, and nothing else changed. By the rule above, those two are asked of the whole of her. The puzzle named under the
+version before this one came out as a difference once more, and is not asked again. What is new:
+
+* **A calendar can be read again when the request holds a remark put as an order** ("Note that Ana is free on Monday"). A change of 22:55 on 27 December had left every
+  such question to the model. None of the 430 answers compared changed by it.
+* **The other agent's work on whole numbers that hang on one another, on changes of scale and on matrices.** A limit in it had closed off powers of a matrix past 64, and was
+  replaced before this version was named.
+* A sum with a pause in it ("8 times 3, minus 7") is read as one sum.
+
 **Which score of the 105 new puzzles is the one to go by.** Said at 03:01, before any answer is marked at the end: the first whole answer to each. One of the 105
 broke and has its first whole answer from the second try. The answers given after a later version are counted too, and stand beside that score. A
 program written after a puzzle was asked did not have it as a new one, even where it was written on others.
