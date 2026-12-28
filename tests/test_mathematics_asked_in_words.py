@@ -14,6 +14,21 @@ def _said(asked: str) -> str | None:
     return came[0] if came else None
 
 
+@pytest.mark.parametrize(("asked", "answer"), [
+    ("Add $24_6+31_6$. Express your answer in base 6.", "55_6"),
+    (r"Multiply $3\cdot 19$.", "57"),
+    ("Multiply $2^3$ by $5$.", "40"),
+    ("Multiply $3+4$.", None),
+    ("Subtract $25-9$.", "16"),
+    (r"Divide $81\div 9$.", "9"),
+    (r"Divide $16\div 0$.", None),
+    ("Add $5-3$.", None),
+    ("Add $2+3$ and $4$.", "9"),
+])
+def test_operation_in_words_agrees_with_the_outer_operation_in_notation(asked, answer):
+    assert _said(asked) == answer
+
+
 @pytest.mark.parametrize(("text", "answer"), [
     ("Find the terminating decimal expansion of $21/80$.", "0.2625"),
     ("What is the decimal form of $3/125$?", "0.024"),
@@ -24,6 +39,21 @@ def _said(asked: str) -> str | None:
     ("Find the decimal expansion of $2/7$ as a percent.", None),
 ])
 def test_representation_scopes_to_its_operand_and_preserves_its_output_contract(text, answer):
+    assert _said(text) == answer
+
+
+@pytest.mark.parametrize(("text", "answer"), [
+    ("What is the digit in the thousandths place of the decimal equivalent of $7/16$?", "7"),
+    ("Find the digit in the tens place of $-987.61$.", "8"),
+    ("What is the digit in the hundredths position of $8/9$?", "8"),
+    ("What is the 25th digit after the decimal point in the decimal expansion of $2/7$?", "2"),
+    ("What is the first digit after the decimal point of $2/7$?", "2"),
+    ("What is the second digit after the decimal point of $2/7$?", "8"),
+    ("Find the digit in the thousandths place of $1/2$.", "0"),
+    ("Find the digit in the ones place when $389$ is written in decimal notation.", "9"),
+    ("What is the digit in the thousandths place of $11/32$ in base 2?", None),
+])
+def test_place_names_compile_to_exact_weights_in_the_stated_representation(text, answer):
     assert _said(text) == answer
 
 

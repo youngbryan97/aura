@@ -272,6 +272,11 @@ def solutions(told: Told, letters: Sequence[Any]) -> list[dict[Any, Any]]:
     finite = replayable_assignments if len(told.things) >= 2 else finite_assignments
     if (points := finite(told, letters)) is not None:
         return points
+    if len(told.things) == 1 and (told.tests or any(axis.tests for axis in told.things.values())):
+        from core.reasoning.bounded_integer_system import bounded_integer_points
+
+        if (points := bounded_integer_points(told, letters, require_fraction=True)) is not None:
+            return points
     told = replace(told, relations=[_tidied(told.with_functions_worked(one)) for one in told.relations])
     if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
         return _solutions_of_boolean_region(told, letters)
