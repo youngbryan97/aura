@@ -65,6 +65,9 @@ _INSTRUCTION_SIDE_RE = re.compile(
     r"recommend|prefer|tell|show|why|how|what|give|walk)\b",
     re.IGNORECASE,
 )
+#: A question that opens on one of these asks for that thing, and a pair standing in it is only named.
+_ASKS_FOR_ONE_THING_RE = re.compile(r"\W*(?:[a-z]+\s+)?(?:which|who|whom|whose|when|where)\b", re.IGNORECASE)
+_QUOTED_RE = re.compile(r"\"[^\"\n]+\"|\u201c[^\u201d\n]+\u201d")
 _DELIVERY_SUFFIX_RE = re.compile(
     r"\s+(?:in|using|with)\s+(?:(?:exactly|at\s+most|at\s+least)\s+)?"
     r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an)\s+"
@@ -141,6 +144,21 @@ def _subject_tokens(text: Any) -> tuple[str, ...]:
     )
 
 
+def _only_names_the_pair(request: str, match: re.Match[str]) -> bool:
+    """Whether the pair stands inside words the request quotes, or in a question that asks for something else.
+
+    28 December 2026: a question for a month and a year quoted a plan's motto, one thing "versus" another. The motto was taken for
+    two things to compare, and the right month and year were sent back twice for naming neither.
+    """
+    if match.start("left") == match.start() and _ASKS_FOR_ONE_THING_RE.match(match.group("left")):
+        return True
+    joined = (match.end("left"), match.start("right"))
+    return any(
+        quoted.start() < joined[0] and joined[1] < quoted.end() and quoted.group() != request.strip(" .?;")
+        for quoted in _QUOTED_RE.finditer(request)
+    )
+
+
 def compared_subjects(
     request: Any,
 ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
@@ -152,7 +170,7 @@ def compared_subjects(
     probe = text if text.endswith(("?", ".", ";", "\n")) else text + "."
     for pattern, reject_instruction_sides in _RELATION_PATTERNS:
         match = pattern.search(probe)
-        if match is None:
+        if match is None or _only_names_the_pair(text, match):
             continue
         left_text = match.group("left").strip()
         right_text = match.group("right").strip()
