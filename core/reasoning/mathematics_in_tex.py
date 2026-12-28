@@ -50,6 +50,57 @@ def _connective(token: str) -> str | None:
     return match[1] if match is not None else None
 
 
+def _logical_rows(rows: Sequence[Any]) -> tuple[Any, ...]:
+    """Comparison chains and nested conditions are propositions."""
+    import sympy as sp
+
+    atoms = tuple(child for row in rows for child in (row if isinstance(row, tuple) else (row,)))
+    if not atoms or not all(isinstance(row, (sp.Rel, sp.And, sp.Or, sp.Not)) or row in (sp.true, sp.false)
+                            for row in atoms):
+        raise NotReadError("expected a complete condition")
+    return atoms
+
+
+def _parenthesized_condition(reader: _Reader) -> bool:
+    """Parentheses with a relation are parsed as a proposition, never as a scalar."""
+    if reader.peek() != "(":
+        return False
+    depth = 0
+    opaque = 0
+    for token in reader.tokens[reader.at:]:
+        if token in ("{", "[", "\\begin"):
+            opaque += 1
+        elif token in ("}", "]", "\\end"):
+            opaque -= 1
+        elif opaque:
+            continue
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            if not depth:
+                return False
+        elif token in _RELATIONS or _connective(token) in ("and", "or"):
+            return True
+    return False
+
+def _logical_group(reader: _Reader) -> Any:
+    import sympy as sp
+
+    reader.need("(")
+    groups = []
+    conjunction = [reader.chain()]
+    while (connector := _connective(reader.peek())) in ("and", "or", ",") or reader.peek() == ",":
+        reader.take()
+        if connector == "or":
+            groups.append(sp.And(*_logical_rows(conjunction)))
+            conjunction.clear()
+        conjunction.append(reader.chain())
+    reader.need(")")
+    groups.append(sp.And(*_logical_rows(conjunction)))
+    return sp.Or(*groups)
+
+
 @dataclass(slots=True)
 class Written:
     """What a piece of mathematics states: each statement as an expression, a relation, a tuple, a set or a name; what it was said to be in
@@ -138,16 +189,24 @@ class _Reader:
         import sympy as sp
 
         alternatives = []
+        pending = False
         while self.peek():
             connector = _connective(self.peek())
             if connector == "or":
-                if not self.out.statements:
+                if pending or not self.out.statements:
                     raise NotReadError("the left alternative is missing")
                 alternatives.append(tuple(self.out.statements))
                 self.out.statements.clear()
                 self.take()
+                pending = True
                 continue
             if self.peek() in (",", ";", "\\\\", ".") or connector is not None:
+                if connector == "and":
+                    if pending or not self.out.statements:
+                        raise NotReadError("the left conjunction is missing")
+                    pending = True
+                elif pending:
+                    raise NotReadError("an operand is missing after a connective")
                 if self.peek() != "," and self.out.statements and isinstance(self.out.statements[-1], sp.Symbol):
                     # An explicit statement boundary cannot extend a list
                     # of variables into a later domain declaration.
@@ -157,27 +216,33 @@ class _Reader:
                 self.take()
                 continue
             if self.peek() in _MANY and self.out.statements:
+                if pending:
+                    raise NotReadError("an operand is missing after a connective")
                 self.take()
                 self.out.statements.append(...)
                 continue
             self.out.statements.append(self.chain())
+            pending = False
             if self.peek() and self.peek() not in (",", ";", ".", "\\\\") and self.peek() not in _MANY and _connective(self.peek()) is None and not self.peek().startswith(("\\text", "\\mbox")):
                 raise NotReadError(f"{self.peek()} is left over")
             while self.peek().startswith(("\\text", "\\mbox", "\\mathrm")) and _connective(self.peek()) is None:
                 self.out.units.append(re.sub(r"^\\\w+\s*\{|\}$", "", self.take()).strip())
+        if pending:
+            raise NotReadError("an operand is missing after a connective")
         if alternatives:
             groups = (*alternatives, tuple(self.out.statements))
-            groups = tuple(tuple(child for row in group for child in (row if isinstance(row, tuple) else (row,)))
-                           for group in groups)
-            if any(not group or not all(isinstance(row, sp.Rel) for row in group) for group in groups):
-                raise NotReadError("each alternative needs a complete condition")
-            self.out.statements[:] = [sp.Or(*(sp.And(*group) for group in groups))]
+            self.out.statements[:] = [sp.Or(*(sp.And(*_logical_rows(group)) for group in groups))]
             self.out.listed = False
         return self.out
 
     def chain(self) -> Any:
         import sympy as sp
 
+        if self.peek() in ("\\neg", "\\lnot"):
+            self.take()
+            return sp.Not(sp.And(*_logical_rows((self.chain(),))))
+        if _parenthesized_condition(self):
+            return _logical_group(self)
         sides, ties = [self.side()], []
         while self.peek() in _RELATIONS:
             ties.append(_RELATIONS[self.take()])
