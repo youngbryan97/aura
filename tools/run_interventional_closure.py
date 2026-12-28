@@ -94,9 +94,10 @@ def donor_offsets(spec: str, anchors: int) -> list[int]:
 def in_shard(swap: str, shard: str) -> bool:
     """Whether the swap of this name belongs to shard "k/n".
 
-    It goes by the name and not by the swap's place in the list. Two processes on one seed can load a module at a
-    different moment, so their lists differ in length, and every later place then stands for another swap. Split by
-    place on seed 71, 28 December, five shards tried 64 swaps twice and left others to nobody.
+    It goes by the name and not by the swap's place in the list. Two processes on one seed do not always list the
+    same swaps: some parts are made on first use, and one process may have made what the other has not. Every later
+    place then stands for another swap. Split by place on seed 71, 28 December, five shards tried 64 swaps twice and
+    left others to nobody.
     """
     k, _, n = str(shard).partition("/")
     return zlib.crc32(swap.encode()) % max(1, int(n or 1)) == int(k or 0)
@@ -293,6 +294,10 @@ async def main(argv: list[str] | None = None) -> int:
         help="after every roll read each part outside K* too, and record which of them the swap reached",
     )
     parser.add_argument(
+        "--split", default="",
+        help="swap one attribute at a time in the units whose whole name matches this pattern, which K* does not hold yet",
+    )
+    parser.add_argument(
         "--planted", default="",
         help="validation only: plant these known-answer units outside K* (cause,gate,record; core/subject/planted.py)",
     )
@@ -396,6 +401,9 @@ async def main(argv: list[str] | None = None) -> int:
 
     read_by_k = _core_attributes()
 
+    def taken_whole(name: str) -> bool:
+        return name not in held_units and not (args.split and re.fullmatch(args.split, name))
+
     def swaps():
         if not ORGANS_WHOLE:
             for organ in sorted(snaps[0].organs):
@@ -410,7 +418,7 @@ async def main(argv: list[str] | None = None) -> int:
         # phases could never find one of them moving K.
         for key in sorted(set().union(*((s.module_state or {}).keys() for s in snaps))):
             name = f"module:{key}"
-            if name not in held_units:
+            if taken_whole(name):
                 yield name, None
                 continue
             if held_whole(name):
@@ -422,7 +430,7 @@ async def main(argv: list[str] | None = None) -> int:
                     yield name, attribute
         names = sorted(set().union(*(s.services.keys() for s in snaps)) | set().union(*(s.phases.keys() for s in snaps)))
         for name in names:
-            if name not in held_units:
+            if taken_whole(name):
                 yield name, None
                 continue
             if held_whole(name):

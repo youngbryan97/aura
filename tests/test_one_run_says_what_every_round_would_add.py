@@ -7,7 +7,15 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from core.subject.influence import _digest, _numbers_of, changed_parts, repeatable, rounds, tried_by_nobody
+from core.subject.influence import (
+    _digest,
+    _numbers_of,
+    changed_parts,
+    outside_parts,
+    repeatable,
+    rounds,
+    tried_by_nobody,
+)
 
 
 def test_what_moves_a_mover_is_the_next_round():
@@ -62,3 +70,12 @@ def test_a_swap_that_no_shard_tried_is_named():
     two = {"enumerated_swaps": ["a", "b", "c", "late"], "results": {"c": {}}}
     assert tried_by_nobody([one, two]) == ["b", "late"]
     assert tried_by_nobody([one, two, {"enumerated_swaps": [], "results": {"b": {}, "late": {}}}]) == []
+
+
+def test_a_part_with_two_names_goes_by_the_one_a_snapshot_uses(monkeypatch):
+    from core.subject import snapshot
+
+    part, other = SimpleNamespace(level=1.0), SimpleNamespace(level=2.0)
+    monkeypatch.setattr(snapshot, "_built_services", lambda: {"the_service": part})
+    monkeypatch.setattr(snapshot, "_module_holdings", lambda: {"core.somewhere:_INSTANCE": part, "core.somewhere:_OTHER": other})
+    assert sorted(outside_parts(SimpleNamespace(_phases=[]))) == ["module:core.somewhere:_OTHER|level", "the_service|level"]

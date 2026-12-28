@@ -60,8 +60,9 @@ def outside_parts(kernel: Any, organs: Any = None) -> dict[str, str]:
     others = frozenset({id(v) for group in (services, phases, modules) for v in group.values()} | core)
     out: dict[str, str] = {}
     read: set[int] = set(core)
-    for unit, value in {**modules, **services, **phases}.items():
-        # A part held under two names is one part, and is read under the first.
+    # A part held under two names is one part, and is read under the first. A snapshot looks for it as a service before
+    # it looks among the modules, and so must this, or a swap and what it reaches would call one part by two names.
+    for unit, value in {**services, **phases, **modules}.items():
         if id(value) in read or held_whole(unit):
             continue
         read.add(id(value))
