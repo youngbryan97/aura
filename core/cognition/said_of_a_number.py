@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from core.cognition.figures_and_sums import Figures
 from core.cognition.figures_told import FiguresTold
-from core.cognition.number_projections import introduce
+from core.cognition.number_projections import coordinate_names, introduce
 from core.cognition.numbers_in_a_row import InARow
 from core.cognition.words_of_numbers import (
     BOUNDS,
@@ -76,6 +76,8 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         symbols = tuple(one for one in named if getattr(one, "is_Symbol", False))
         if named and len(symbols) == len(named):
             at += 1
+            if run[-1].tag == "NNS" and len(symbols) == 1:
+                symbols, at = coordinate_names(self, symbols, at, state)
         elif named and all(map(is_value, named)):
             return
         elif named:

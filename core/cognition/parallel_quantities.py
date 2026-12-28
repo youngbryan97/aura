@@ -24,6 +24,61 @@ def _join(reader: _Reader, end: int) -> int:
     return at + int(reader.said(at, "and"))
 
 
+def _support(condition: Condition) -> set[Any]:
+    return set().union(*(row.free_symbols for row in condition.relations),
+                       *(keys for keys, _ in condition.tests))
+
+
+def group_constraints(reader: _Reader, subject: Any, at: int, state: State) -> Iterator[Way]:
+    """Bind one common modifier to the group it describes.
+
+    A copula can introduce a relation directly or say something of
+    each member before restricting the group jointly. Preserve both
+    scopes. Require the modifier itself to account for every member.
+    """
+    if not isinstance(subject, tuple) or not 2 <= len(subject) <= 12:
+        return
+    if not all(getattr(x, "is_Symbol", False) for x in subject) or len(set(subject)) != len(subject):
+        return
+    names = set(subject)
+    local = group_referent(state, subject)
+
+    def linked(step: int, separate: Condition) -> Iterator[Way]:
+        first = step + int(reader.said(step, ","))
+        if reader.word(first).tag not in ("IN", "JJ", "RB"):
+            return
+        if reader.word(first).tag != "IN" and reader.word(first + 1).tag != "IN":
+            return
+        for joint, end, after in reader.said_after(subject, step, local):
+            if after == local and _support(joint) == names:
+                yield separate + joint, end, after
+
+    yield from linked(at, Condition())
+    if reader.word(at).tag == "JJ":
+        for each, end, now in reader.complement(subject, at, local):
+            if now == local and _support(each) == names:
+                yield from linked(end, each)
+
+
+def fronted_relation(reader: _Reader, at: int, state: State) -> Iterator[tuple[State, int]]:
+    """Resolve a preposed relation against a subsequent domain declaration.
+
+    Let the existing modifier grammar parse the prepositional phrase.
+    The equation must bind exactly the names introduced in the clause.
+    """
+    if reader.word(at).tag != "IN":
+        return
+    for claim, end, now in reader.said_after(None, at, state):
+        if not reader.said(end, ",") or now != state or not claim.relations:
+            continue
+        keys = _support(claim)
+        if not keys or keys.intersection(state.things):
+            continue
+        for restrictions, stop, last in reader.domain_clause(end + 1, state):
+            if keys == last.things.keys() - state.things.keys():
+                yield last.holding(claim + restrictions), stop
+
+
 def _binding(reader: _Reader, subject: Any, at: int, state: State, *, domain: bool) -> Iterator[Way]:
     """Never copy a complement, including its modifiers, into the next binding."""
     import sympy as sp

@@ -297,8 +297,8 @@ def _put(value: sp.Expr, of: str, story: _Story, unit: str) -> str:
 @functools.lru_cache(maxsize=8)
 def asked_of_amounts(text: str) -> Told | None:
     """What a story's question of amounts comes to; None where a clause that tells of one was not read, or where it is left open."""
-    from core.cognition.who_is_spoken_of import sentences_by_their_marks
     from core.cognition.formal_quantities import in_numeric_prose
+    from core.cognition.who_is_spoken_of import sentences_by_their_marks
     from core.language.english_grammar import parse
 
     if "?" not in text or len(text) > 2_000:
@@ -308,7 +308,9 @@ def asked_of_amounts(text: str) -> Told | None:
         return None
     story, answers = _Story(), []
     names = {symbol for _, term in projection.expressions for symbol in term.free_symbols}
+    names.update(*(relation.free_symbols for _, relation in projection.relations))
     coordinates = {symbol: sp.Dummy(symbol.name) for symbol in names}
+    standalone = {position: relation for position, relation in projection.relations}
     for position, term in projection.expressions:
         story.formal_amounts[position] = term.xreplace(coordinates)
     facts = []
@@ -319,9 +321,21 @@ def asked_of_amounts(text: str) -> Told | None:
             span = projection.source_span(sentence.start_char, sentence.end_char)
             if span is None:
                 return None
+            if sentence.start_char in standalone:
+                # Only the entire declarative sentence can assert a fact.
+                # Embedded, quoted, conditional and questioned formulae
+                # must not be promoted to independent equations.
+                if answers or len(sentence) != 2 or sentence[-1].text != ".":
+                    return None
+                relation = standalone.pop(sentence.start_char)
+                story.say(relation.lhs.xreplace(coordinates), relation.rhs.xreplace(coordinates))
+                story.formal_rules.append(story.rules[-1])
+                continue
             if not any(one.is_alpha for one in sentence):
                 continue
             question = sentence.text.rstrip().endswith("?")
+            if question and (standalone or (story.formal_rules and story.measures)):
+                return None
             current = story.for_question() if question else story
             if story.measures and question:
                 from core.cognition.operations_on_measurements import expression_asked
@@ -353,7 +367,7 @@ def asked_of_amounts(text: str) -> Told | None:
                 facts.append(sentence)
     except _NotReadError:
         return None
-    if not answers or story.read_formal_amounts != story.formal_amounts.keys():
+    if standalone or not answers or story.read_formal_amounts != story.formal_amounts.keys():
         return None
     equations = len(story.rules) + local_equations
     return Told(tuple(answers), f"Every amount told was written as an equation, {equations} in all, and they leave this one value.")
@@ -363,22 +377,26 @@ def _worth(wanted: sp.Expr, story: _Story) -> tuple[sp.Expr, str] | None:
     """The one value the equations leave an amount; None where they leave it open, contradict each other or make a count that cannot be."""
     letters = list(story.amounts.values())
     target, rules, unit = story.in_common_units(wanted)
-    if story.formal_amounts:
+    if story.formal_amounts or story.formal_rules:
         mentioned = set().union(target.free_symbols, *(rule.free_symbols for rule in rules))
-        coordinates = set().union(*(term.free_symbols for term in story.formal_amounts.values()))
+        coordinates = set().union(*(term.free_symbols for term in story.formal_amounts.values()),
+                                  *(row.free_symbols for row in story.formal_rules))
         letters.extend(sorted(coordinates & mentioned, key=sp.default_sort_key))
-    found = sp.linsolve(rules, letters) if rules else sp.FiniteSet(tuple(letters))
+    try:
+        found = sp.linsolve(rules, letters) if rules else sp.FiniteSet(tuple(letters))
+    except ValueError:
+        return None
     if not found or len(found) != 1:
         return None
     values = dict(zip(letters, next(iter(found)), strict=True))
-    if story.formal_amounts:
-        # Check the solution against every equation. Free coordinates may
-        # otherwise hide impossible counts, e.g. two half-integral objects.
-        if any(assigned.free_symbols for assigned in values.values()):
+    if story.formal_amounts or story.formal_rules:
+        from core.cognition.story_equations import proved_projection
+
+        value = proved_projection(story, rules, sp.sympify(target), values)
+        if value is None:
             return None
-        if any(rule.lhs.xreplace(values) != rule.rhs.xreplace(values) for rule in rules):
-            return None
-    value = sp.simplify((sp.Integer(0) + target).subs(values))
+    else:
+        value = sp.simplify((sp.Integer(0) + target).subs(values))
     begun = {story.amounts[key] for key in story.unsaid if key in story.amounts}
     if value.free_symbols and value.free_symbols <= begun:
         # Nobody said there was any before the first came.

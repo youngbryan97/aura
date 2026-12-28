@@ -44,6 +44,47 @@ def _fraction(value: Any) -> Fraction:
     return exact
 
 
+def _factor_domains(row: Any) -> dict[Any, set[int]]:
+    """Exact outer projections for a bilinear constraint on two integers.
+
+    Clearing denominators supplies a necessary condition. For a primitive
+    numerator Axy + Bx + Cy + D = 0 the product (Ax+C)(Ay+B) = BC-AD.
+    When the product is nonzero every integral solution must occur among
+    its signed factor pairs. Keep the original relation for final replay.
+    """
+    import sympy as sp
+
+    if not isinstance(row, sp.Eq) or len(row.free_symbols) != 2:
+        return {}
+    x, y = sorted(row.free_symbols, key=sp.default_sort_key)
+    difference = row.lhs - row.rhs
+    if (difference.count_ops() > 48 or any(not term.exp.is_Integer or abs(term.exp) > 2
+                                            for term in difference.atoms(sp.Pow))):
+        return {}
+    numerator, _ = sp.together(difference).as_numer_denom()
+    if not numerator.is_polynomial(x, y):
+        return {}
+    poly = sp.Poly(numerator, x, y)
+    if poly.degree_list() != (1, 1) or not all(c.is_Rational for c in poly.coeffs()):
+        return {}
+    _, whole = poly.clear_denoms(convert=True)
+    _, primitive = whole.primitive()
+    a, b, c, d = (int(primitive.coeff_monomial(m)) for m in (x*y, x, y, 1))
+    product = b*c - a*d
+    if not a or not product or abs(product) > 10**8:
+        return {}
+    supported: dict[Any, set[int]] = {x: set(), y: set()}
+    for div in range(1, math.isqrt(abs(product)) + 1):
+        if product % div:
+            continue
+        for first in (div, -div, product // div, -product // div):
+            second = product // first
+            if (first - c) % a == 0 and (second - b) % a == 0:
+                supported[x].add((first - c) // a)
+                supported[y].add((second - b) // a)
+    return supported
+
+
 def _restrict(bounds: dict[str, Bounds], rows: Sequence[LinConstraint]) -> None:
     """Each bound uses a lower bound on the sum of all other terms in a row."""
     for _ in range(24):
@@ -146,6 +187,8 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
         return None
 
     equalities = []
+    projections: dict[Any, set[int]] = {}
+    cleared = set()
     restrictions = []
     nonlinear = []
     try:
@@ -166,6 +209,14 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
             try:
                 matrix, constant = sp.linear_eq_to_matrix([row.lhs - row.rhs], axes)
             except NonlinearError:
+                for name, supported in _factor_domains(row).items():
+                    cleared.add(row)
+                    allowed = projections[name] = projections.get(name, supported) & supported
+                    if not allowed:
+                        return []
+                    axis = limits[labels[axes.index(name)]]
+                    axis.restrict(min(allowed), upper=False)
+                    axis.restrict(max(allowed), upper=True)
                 nonlinear.extend((sign * (row.lhs - row.rhs), isinstance(row, (sp.Lt, sp.Gt))) for sign in direction)
                 continue
             for sign in direction:
@@ -217,6 +268,9 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
         first = -(-limit.low // step) * step
         values: Sequence[int] = range(first, limit.high + 1, step)
         count = max(0, 1 + (limit.high - first) // step)
+        if axes[i] in projections:
+            values = tuple(sorted(n for n in projections[axes[i]] if n in values))
+            count = len(values)
         if domains[i].listed is not None:
             values = tuple(sorted({int(value) for value in domains[i].listed if value.is_Integer and int(value) in values}))
             count = len(values)
@@ -227,6 +281,10 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
             return None
         ranges.append(values)
 
+    # The cleared equation may contain a removable singularity, or
+    # substituting directly into two poles may compare zoo with itself.
+    denominators = {power.base for row in cleared for power in row.atoms(sp.Pow)
+                    if power.exp.is_negative is True}
     found = []
     for values in itertools.product(*ranges):
         point = dict(zip(free, map(sp.Integer, values), strict=True))
@@ -236,6 +294,8 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
             continue
         assignment = {letter: point[i] for i, letter in enumerate(axes)}
         try:
+            if any(base.xreplace(assignment).is_zero is True for base in denominators):
+                continue
             result = _holds(told, assignment)
         except (ArithmeticError, TypeError, ValueError):
             # A bounded point with an undefined original predicate is

@@ -9,9 +9,15 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.lines_told_of import LinesToldOf
 from core.cognition.figures_and_sums import Figures
-from core.cognition.number_projections import coordinated_heads, group_referent, operation_domain, unary
+from core.cognition.lines_told_of import LinesToldOf
+from core.cognition.number_projections import (
+    coordinated_heads,
+    group_referent,
+    operation_domain,
+    operation_in_apposition,
+    unary,
+)
 from core.cognition.said_of_a_number import SaidOfNumbers
 from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
@@ -34,11 +40,11 @@ from core.cognition.words_of_numbers import (
     kind_named,
     moved_to,
     names_what_is_written,
-    verb_is,
     number_in,
     operation_named,
-    with_this,
+    verb_is,
     which_end,
+    with_this,
 )
 from core.reasoning.forms_of_an_expression import term_with
 from core.reasoning.numbers_described import OPERATIONS, digits_of, first_of
@@ -228,6 +234,8 @@ class Descriptions(LinesToldOf, SaidOfNumbers):
                 modifiers = tuple(one for one in before if not self._says_nothing(one))
                 if not modifiers:
                     yield from self._operated(operation, at, state, whose)
+                    if not before and (boundary := operation_in_apposition(run, self, at)) is not None:
+                        yield from self._operated(operation, boundary, state, whose)
                     if size > 1 or whose is not None:
                         return
                 if operation == "difference" and all(one.low in ("positive", "absolute") for one in modifiers) and modifiers:

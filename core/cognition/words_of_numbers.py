@@ -81,7 +81,10 @@ class Condition:
         predicates = (*map(StatedNumberRelation, self.relations), *(test for _, test in self.tests))
 
         def tried(known: dict[Any, Any]) -> bool:
-            return all(test(known) for test in predicates)
+            # This conjunction can be negated. A failed necessary
+            # relation cannot hide an undefined operation under "not".
+            outcomes = tuple(test(known) for test in predicates)
+            return all(outcomes)
 
         return letters, tried
 
@@ -201,7 +204,14 @@ class State:
                 # Substitution alone cannot discharge the constraints
                 # on a candidate (e.g. a root must be a positive integer).
                 tests.extend(member_of(letter, domain).tests)
-        return Told(relations, dict(self.things), tests, dict(self.functions), self.every_root,
+        domains = dict(self.things)
+        if tests:
+            from core.cognition.operation_conditions import OperationEquality
+
+            for _, test in tests:
+                if isinstance(test, OperationEquality):
+                    test.constrain(domains)
+        return Told(relations, domains, tests, dict(self.functions), self.every_root,
                     dict(self.function_guards))
 
     def holding(self, cond: Condition) -> State:

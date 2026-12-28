@@ -5,11 +5,92 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from inspect import signature
 from itertools import combinations, pairwise
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.cognition.words_of_numbers import State, Word, moved_to, operation_named
 from core.reasoning.numbers_described import OPERATIONS, polynomial_division
 from core.reasoning.numbers_that_fit import Things
+
+if TYPE_CHECKING:
+    from core.cognition.what_a_phrase_comes_to import _Reader
+
+
+def operation_in_apposition(run: Sequence[Word], reader: _Reader, at: int) -> int | None:
+    """An operator and its gloss must denote the same function on the same arguments.
+
+    Keep the original sentence intact. Return the argument boundary only
+    after checking both complete heads. A parenthetical value, qualifier
+    or competing operation is still part of the problem.
+    """
+    if reader.word(at).tag != "-LRB-":
+        return None
+
+    def meaning(words: Sequence[Word]) -> str | None:
+        if not words or any(w.tag not in ("NN", "JJ") or w.can_name for w in words):
+            return None
+        return operation_named("_".join(w.low for w in words))
+
+    left = meaning(run)
+    if left is None:
+        return None
+    for end in range(at + 2, min(at + 6, len(reader.words))):
+        if reader.word(end).tag == "-RRB-":
+            if meaning(reader.words[at + 1:end]) == left:
+                return end + 1
+            break
+    return None
+
+
+def coordinate_names(reader: _Reader, first: tuple[Any, ...], at: int,
+                     state: State) -> tuple[tuple[Any, ...], int]:
+    """Read a coordinated apposition as a single binding site.
+
+    A plural domain qualifies every name it introduces. Stop at a
+    second description, an expression, or a new clause. A comma alone
+    does not establish that the next name belongs to this group.
+    """
+    names = list(first)
+    step = at
+    while len(names) < 12:
+        comma = reader.said(step, ",")
+        step += int(comma)
+        joined = reader.word(step).tag == "CC" and reader.said(step, "and")
+        if not comma and not joined:
+            break
+        step += int(joined)
+        if reader.word(step).tag != "MATH":
+            break
+        more = reader.math(step, state)
+        if len(more) != 1 or not getattr(more[0], "is_Symbol", False):
+            break
+        names.extend(more)
+        step += 1
+        if joined:
+            return tuple(names), step
+    return first, at
+
+
+def requested_extent(reader: _Reader, start: int, end: int, value: Any, state: State) -> Any:
+    """A plural variable declaration asks for the extension of its domain.
+
+    Both the scalar and domain paths through the grammar retain the
+    same constraints. Only change the projection of a directly named
+    plural, never a formula containing it or a later singular reference.
+    """
+    if not getattr(value, "is_Symbol", False):
+        return value
+    domain = state.things.get(value)
+    if not domain or not domain.named_letter or domain.many is not None:
+        return value
+    for i in range(start, end):
+        word = reader.word(i)
+        if word.tag == "MATH":
+            if i > start and reader.word(i-1).tag == "NNS" and tuple(reader.math(i, state)) == (value,):
+                return ("values", value, 0)
+            break
+        if word.tag not in ("DT", "JJ", "NN", "NNS", "RB"):
+            break
+    return value
 
 
 def introduce(state: State, members: tuple[Any, ...], domain: Things, *, head: str = "") -> State | None:

@@ -65,7 +65,9 @@ def _walk(things: Things, known: dict[Any, Any], *, down: bool = False) -> Itera
         else:
             raise NoOneValueError("numbers without an end either way")
     constraints = replace(things, listed=None)
-    for number in numbers:
+    for index, number in enumerate(numbers):
+        if index >= FURTHEST:
+            raise NoOneValueError("too many candidate values")
         value = sp.Integer(number) if isinstance(number, int) else number
         if _fits(value, constraints, known):
             yield value
@@ -181,6 +183,27 @@ def _harmonic_mean(*values: Any) -> Any:
     return 1 / _mean(*(sp.S.One / value for value in values))
 
 
+def operation_equation(name: str, operands: tuple[Any, ...], expected: Any) -> Any | None:
+    """A necessary polynomial relation for a partial operation, for candidate generation only.
+
+    Neither raising to a power nor clearing a denominator preserves
+    the domain. The caller must also replay the unchanged operation.
+    """
+    import sympy as sp
+
+    function = OPERATIONS[name]
+    if not 2 <= len(operands) <= 8:
+        return None
+    if function is _geometric_mean:
+        return sp.Eq(sp.Mul(*operands), expected**len(operands), evaluate=False)
+    if function is _harmonic_mean:
+        # Multiply the defining reciprocal sum by the product, including
+        # the cases where a factor is zero. Replay rejects those cases.
+        partials = [sp.Mul(*operands[:i], *operands[i+1:]) for i in range(len(operands))]
+        return sp.Eq(len(operands)*sp.Mul(*operands), expected*sp.Add(*partials), evaluate=False)
+    return None
+
+
 def _median(*values: Any) -> Any:
     values = sorted(values)
     half = len(values) // 2
@@ -254,10 +277,19 @@ def settled(expression: Any, told: Told) -> Any:
         if len(results) != 1 or (value := results.pop()).is_finite is not True:
             raise NoOneValueError("no common finite value")
         return _plain(value)
-    if any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
-        # Do not apply an equality shortcut that discards a disjunction.
-        letters = expression.free_symbols | set().union(*(row.free_symbols for row in told.relations))
-        points = solutions(told, sorted(letters, key=str))
+    if told.tests or any(isinstance(row, (sp.And, sp.Or, sp.Not)) for row in told.relations):
+        from core.reasoning.number_witness import admits
+
+        # A value fixed by a subset of the equalities may still have no
+        # witness. Include every dependency of any deferred predicate.
+        letters = expression.free_symbols.union(*(row.free_symbols for row in told.relations),
+                                                *(keys for keys, _ in told.tests))
+        # With no unknowns there is one candidate assignment, the empty
+        # map. Likewise, direct assignments can settle every coordinate.
+        assigned = known_outright(told)
+        points = [assigned] if letters <= assigned.keys() else solutions(told, sorted(letters, key=str))
+        if any(not admits(told, point) for point in points):
+            raise NoOneValueError("not every condition could be replayed")
         results = {sp.simplify(expression.subs(point)) for point in points}
         if len(results) != 1:
             raise NoOneValueError("no shared value across the alternatives")

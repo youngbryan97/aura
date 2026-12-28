@@ -87,6 +87,7 @@ class _Story:
     #: Each formal name is tied to a token occurrence in this source.
     formal_amounts: dict[int, sp.Expr] = field(default_factory=dict)
     read_formal_amounts: set[int] = field(default_factory=set)
+    formal_rules: list[sp.Equality] = field(default_factory=list)
 
     def for_question(self) -> _Story:
         """Fork the facts for one question, preserving symbol and equation identity.

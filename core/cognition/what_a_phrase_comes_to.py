@@ -26,9 +26,9 @@ from core.cognition.said_in_another_order import InAnotherOrder
 from core.cognition.what_a_number_is_like import Likenesses
 from core.cognition.what_numbers_come_to import answer_of, as_relations_alone, the_pick
 from core.cognition.words_of_numbers import (
-    Condition,
     PLACE,
     PLACES,
+    Condition,
     LeftError,
     NumberSolutionSet,
     OrderedNumbers,
@@ -39,11 +39,11 @@ from core.cognition.words_of_numbers import (
     definitions,
     is_value,
     kind_named,
+    moved_to,
     not_so,
     number_in,
     operation_named,
     tex_of,
-    moved_to,
     verb_is,
     which_end,
     with_this,
@@ -116,8 +116,12 @@ class _Sayings(Likenesses):
             if self.said(step, "by"):
                 ways = self._divisibility(one, step + 1, state)
         elif word.lemma == "be":
+            from core.cognition.parallel_quantities import group_constraints
+
             step = at + 1 + int(self.said(at + 1, "also"))
             ways = self.complement(one, step, state)
+            if not modal:
+                yield from group_constraints(self, one, step, state)
         elif word.lemma == "do" and self.word(at + 1).low in ("not", "n't"):
             ways = ((not_so(cond), then, now) for cond, then, now in self._one_predicate(one, at + 2, state)
                     if now == state and (cond.relations or cond.tests))
@@ -300,6 +304,7 @@ class _Reader(InAnotherOrder, _Sayings):
                        source_function_calls=tuple(dict.fromkeys((*state.source_function_calls, *calls))))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        from core.cognition.parallel_quantities import fronted_relation
         from core.cognition.parity_in_words import declarations as parity_declarations
 
         word = self.word(at)
@@ -317,6 +322,7 @@ class _Reader(InAnotherOrder, _Sayings):
         yield from parity_declarations(self, at, state)
         yield from self.of_a_row(at, state)
         if self.said(at, "in"):
+            yield from fronted_relation(self, at, state)
             for _, end, described in self.the_figure(at + 1, state):
                 if self.said(end, ","):
                     for inside, then, now in self.clauses(end + 1, described):
@@ -332,11 +338,11 @@ class _Reader(InAnotherOrder, _Sayings):
         import sympy as sp
 
         from core.cognition.coordinate_groups import declaration as group_declaration
+        from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.number_functions import function_declarations
         from core.cognition.number_membership import has_membership
-        from core.cognition.parity_in_words import declarations as parity_declarations
-        from core.cognition.number_collections import declarations as collection_declarations
         from core.cognition.parallel_quantities import declarations
+        from core.cognition.parity_in_words import declarations as parity_declarations
 
         yield from group_declaration(self, at, state)
         yield from collection_declarations(self, at, state)
@@ -614,8 +620,10 @@ class _Reader(InAnotherOrder, _Sayings):
 
     def _requested_values(self, start: int, state: State) -> Iterator[Way]:
         from core.cognition.continued_quantities import parallel_targets
+        from core.cognition.number_projections import requested_extent
 
         for value, end, after in self.value(start, state):
+            value = requested_extent(self, start, end, value, after)
             yield value, end, after
             if is_value(value):
                 yield from parallel_targets(self, start, end, after, (value,))

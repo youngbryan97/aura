@@ -26,9 +26,10 @@ class FormalQuantity:
     value: Fraction | None
     expression: sp.Expr | None = None
     punctuation: str = ""
+    relation: sp.Equality | None = None
 
 
-def _operand(literal: str) -> tuple[Fraction | None, sp.Expr | None]:
+def _operand(literal: str) -> tuple[Fraction | None, sp.Expr | sp.Equality | None]:
     """Use the same arithmetic grammar for a literal and a relation operand.
 
     Read occurrences before reduction too. A cancelled variable cannot turn
@@ -40,14 +41,15 @@ def _operand(literal: str) -> tuple[Fraction | None, sp.Expr | None]:
     try:
         if len(literal) > 192 or (parsed := tex_of(literal, frozenset())) is None:
             return None, None
-        if (len(parsed.statements) != 1 or parsed.listed or parsed.in_degrees
+        if (len(parsed.statements) != 1 or parsed.listed or parsed.in_degrees or parsed.units
                 or parsed.denominators or parsed.function_calls):
             return None, None
         term, = parsed.statements
-        if not isinstance(term, sp.Expr) or not term.is_commutative:
+        if not isinstance(term, sp.Equality) and not (isinstance(term, sp.Expr) and term.is_commutative):
             return None, None
         distinct, symbols = read_with_occurrences(literal.rstrip(" .,;?"))
-        if set(symbols.values()) != term.free_symbols:
+        if (set(symbols.values()) != term.free_symbols or len(distinct.statements) != 1
+                or distinct.denominators or distinct.function_calls or distinct.units):
             return None, None
         if isinstance(term, sp.Rational):
             if max(int(term.p).bit_length(), int(term.q).bit_length()) <= 128:
@@ -55,10 +57,12 @@ def _operand(literal: str) -> tuple[Fraction | None, sp.Expr | None]:
         elif term.free_symbols:
             # Check the unreduced relation as well. Nonlinear terms that
             # happen to cancel cannot establish an affine interpretation.
-            sp.linear_eq_to_matrix(distinct.statements, tuple(symbols))
+            raw, _ = sp.linear_eq_to_matrix(distinct.statements, tuple(symbols))
             names = sorted(term.free_symbols, key=sp.default_sort_key)
             matrix, rhs = sp.linear_eq_to_matrix([term], names)
-            if all(isinstance(v, sp.Rational) for v in (*matrix, *rhs)):
+            if (all(raw) and all(matrix)
+                    and all(isinstance(v, sp.Rational) and max(int(v.p).bit_length(), int(v.q).bit_length()) <= 128
+                            for v in (*matrix, *rhs))):
                 return None, term
     except (NotReadError, NonlinearError, ArithmeticError, ValueError, TypeError, RecursionError, IndexError):
         return None, None
@@ -74,7 +78,10 @@ def quantities(text: str) -> Iterator[FormalQuantity]:
             continue
         end_mark = literal[-1:] if literal[-1:] in (".", ",", ";", "?") else ""
         value, expression = _operand(literal)
-        yield FormalQuantity(match.span(), value, expression, end_mark)
+        if getattr(expression, "is_Equality", False):
+            yield FormalQuantity(match.span(), None, None, end_mark, expression)
+        else:
+            yield FormalQuantity(match.span(), value, expression, end_mark)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +89,7 @@ class QuantityProjection:
     text: str
     replacements: tuple[tuple[Span, Span], ...]
     expressions: tuple[tuple[int, sp.Expr], ...] = ()
+    relations: tuple[tuple[int, sp.Equality], ...] = ()
 
     def source_span(self, start: int, end: int) -> Span | None:
         """A span owns either the whole formal operand or none of it."""
@@ -108,16 +116,20 @@ def in_numeric_prose(text: str) -> QuantityProjection | None:
     output = []
     replacements = []
     expressions = []
+    relations = []
     offset = previous = 0
     for item in quantities(text):
         start, stop = item.source
         if (start > 0 and text[start - 1].isalnum()) or text[stop:stop + 1].isalnum():
             return None
-        if (item.value is None and item.expression is None) or (item.value is not None and item.value < 0):
+        if (item.value is None and item.expression is None and item.relation is None) or (item.value is not None and item.value < 0):
             return None
         prefix = text[previous:start]
         low = offset + len(prefix)
-        if item.expression is not None:
+        if item.relation is not None:
+            numeral = f"relationtoken{len(relations)}"
+            relations.append((low, item.relation))
+        elif item.expression is not None:
             numeral = f"quantitytoken{len(expressions)}"
             expressions.append((low, item.expression))
         else:
@@ -128,4 +140,4 @@ def in_numeric_prose(text: str) -> QuantityProjection | None:
         replacements.append((item.source, (low, offset)))
         previous = stop
     output.append(text[previous:])
-    return QuantityProjection("".join(output), tuple(replacements), tuple(expressions))
+    return QuantityProjection("".join(output), tuple(replacements), tuple(expressions), tuple(relations))

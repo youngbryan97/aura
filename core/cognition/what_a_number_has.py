@@ -6,8 +6,10 @@ from collections.abc import Iterator
 from typing import Any
 
 from core.cognition.naming_numbers import Descriptions
+from core.cognition.operation_conditions import operation_condition
 from core.cognition.words_of_numbers import (
     Condition,
+    PendingNumberOperation,
     State,
     Way,
     compared,
@@ -71,13 +73,18 @@ class WhatItHas(Descriptions):
             start = step + int(name.low in ("a", "an", "the"))
             for high in range(start + 1, min(start + 4, len(self.words)) + 1):
                 for value, stop, owned in self._headed(self.words[start:high], high, state, owners, True, None):
-                    if stop != high or not is_value(value):
+                    if stop != high or not (is_value(value) or isinstance(value, PendingNumberOperation)):
                         continue
                     after = high + 1 if self.said(high, "of") else high
                     for other, then, now in self.value(after, owned):
                         if not is_value(other):
                             continue
-                        relation = Condition((sp.Eq(value, other, evaluate=False),))
+                        if isinstance(value, PendingNumberOperation):
+                            relation = operation_condition(value, other)
+                            if relation is None:
+                                continue
+                        else:
+                            relation = Condition((sp.Eq(value, other, evaluate=False),))
                         yield relation, then, now
                         nxt = then + int(self.said(then, ","))
                         if self.said(nxt, "and"):

@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from core.cognition.number_projections import introduce
+from core.cognition.operation_conditions import operation_condition
 from core.cognition.what_a_number_has import WhatItHas
 from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
@@ -16,6 +17,7 @@ from core.cognition.words_of_numbers import (
     TESTS,
     Condition,
     NumberSolutionSet,
+    PendingNumberOperation,
     State,
     Way,
     Word,
@@ -197,6 +199,11 @@ class Likenesses(WhatItHas):
 
         from core.language.quantity_relations import RELATIONS
 
+        if isinstance(one, PendingNumberOperation):
+            for target, stop, after in self.value(at, state):
+                if (condition := operation_condition(one, target)) is not None:
+                    yield condition, stop, after
+            return
         if not is_value(one):
             if isinstance(one, tuple) and one and all(map(is_value, one)) and not after_noun:
                 from core.cognition.number_proportions import stated_proportion
@@ -368,6 +375,16 @@ class Likenesses(WhatItHas):
             if step > then:
                 for other, end, last in self._conjoined(step, now):
                     yield cond + other, end, last
+
+    def domain_clause(self, at: int, state: State) -> Iterator[Way]:
+        """A paired subject shares a single predicate, unlike two paired clauses."""
+        if _PAIRS.get(self.word(at).low) == "and":
+            for conditions, end, after in self.clause(at + 1, state):
+                introduced = after.things.keys() - state.things.keys()
+                if len(introduced) == 2 and after.spoken and set(after.spoken[-1][1]) == introduced:
+                    yield conditions, end, after
+        else:
+            yield from self.clause(at, state)
 
     def _has_so_many_solutions(self, at: int, state: State) -> Iterator[Way]:
         """"The equation x^2 + kx + 9 = 0 has exactly one real solution": what that makes of its other letters, where it is of the second degree."""
