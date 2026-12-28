@@ -227,18 +227,23 @@ class Figures:
                 else:
                     yield one + other if done == "add" else other - one if done == "subtract" else one * other, end, last
 
-    def _a_division(self, at: int, state: State) -> Iterator[Way]:
-        """"X is divided by Y", "dividing X by Y", "X divided by Y"."""
+    def _a_division(self, at: int, state: State, *, per_member: bool = False) -> Iterator[Way]:
+        """Read the dividend and divisor, retaining a group for pointwise division."""
+        def operand(value: Any) -> bool:
+            if per_member:
+                return isinstance(value, tuple) and 2 <= len(value) <= 16 and all(map(is_value, value))
+            return is_value(value)
+
         if verb_is(self.word(at).lemma, "divide") and self.word(at).tag in ("VBG", "VB", "VBP") or self.said(at, "you") and verb_is(self.word(at + 1).lemma, "divide"):
             begins = at + 1 if self.word(at).low != "you" else at + 2
             for one, then, now in self.value(begins, state):
-                if self.said(then, "by") and is_value(one):
+                if self.said(then, "by") and operand(one):
                     for other, end, last in self.value(then + 1, now):
                         if is_value(other):
                             yield (one, other), end, last
             return
         for one, then, now in self.term(at, state):
-            if not is_value(one) and not isinstance(one, Things):
+            if not operand(one) and (per_member or not isinstance(one, Things)):
                 continue
             step = then + 1 if self.word(then).low in ("is", "are") else then
             if verb_is(self.word(step).lemma, "divide") and self.said(step + 1, "by"):

@@ -351,10 +351,12 @@ class _Reader(InAnotherOrder, _Sayings):
                        things=domains, tests=tuple(tests))
 
     def _stated(self, at: int, state: State) -> Iterator[tuple[State, int]]:
-        from core.cognition.parallel_quantities import fronted_relation
+        from core.cognition.parallel_quantities import collective_remainders, fronted_relation
         from core.cognition.parity_in_words import declarations as parity_declarations
 
         word = self.word(at)
+        if word.low in ("when", "if"):
+            yield from collective_remainders(self, at + 1, state)
         if word.low in ("suppose", "assume", "given", "if", "and", "also", "then"):
             at += 1
             if self.said(at, "that"):
@@ -446,6 +448,7 @@ class _Reader(InAnotherOrder, _Sayings):
                     yield then_state.holding(conds + more), final
 
     def _asked(self, at: int, state: State) -> Iterator[tuple[State, int]]:
+        from core.cognition.parallel_quantities import collective_remainders
         from core.cognition.parity_in_words import classification, response_choices
 
         word = self.word(at)
@@ -473,6 +476,8 @@ class _Reader(InAnotherOrder, _Sayings):
                 base = state.next_question() if word.low == "and" else state.opening_case()
                 premises = (self._stated(at, base) if word.low == "let" else
                             ((now.given(cond), then) for cond, then, now in self.clauses(begins, base)))
+                if word.low in ("if", "when"):
+                    premises = itertools.chain(premises, collective_remainders(self, begins, base))
                 for now, then in premises:
                     step = then + 1 if self.said(then, ",") else then
                     step = step + 1 if self.said(step, "then") else step
