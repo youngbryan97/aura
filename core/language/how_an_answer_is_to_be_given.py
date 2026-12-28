@@ -42,11 +42,12 @@ _WRITTEN_AS = {"fraction": re.compile(r"[-−]?\s?(?:\d+/\d+|\\[dt]?frac\{\d+\}\
 
 @dataclass(frozen=True, slots=True)
 class HowGiven:
-    """One such sentence: where it stands, what kinds of thing the answer is to be, and the words it is to be one of."""
+    """One such sentence: where it stands, what kinds of thing the answer is to be, the words it is to be one of, and those it begins with."""
 
     span: tuple[int, int]
     kinds: tuple[str, ...] = ()
     one_of: tuple[str, ...] = ()
+    first: str = ""
 
 
 class _NotOfTheAnswerError(Exception):
@@ -167,6 +168,17 @@ def _wanted_by(act: Any, follows: bool) -> tuple[list[str], list[str]]:
     raise _NotOfTheAnswerError(act.text)
 
 
+def _is_to_begin_with_the_quoted(act: Any, follows: bool) -> bool:
+    """"Your reply should start with 'PLAN:'", "begin your answer with the word 'Total'"."""
+    if not an_act_of(act.lemma_.lower(), most=0, begin=0, start=0) or any(child.dep_ in ("neg", "ccomp", "xcomp", "advcl") for child in act.children):
+        return False
+    whole = [child for child in act.children if child.dep_ in _SUBJECT | _OBJECT and child.morph.get("Person") != ["2"]]
+    behind = [below for word in (act, *whole) for child in word.children if child.dep_ == "prep" and child.lemma_ == "with"
+              for below in child.children if below.dep_ == "pobj"]
+    return len(behind) == 1 and _is_quoted(behind[0]) and (bool(whole) or follows) and all(
+        _is_the_answer(one) or follows and one.pos_ == "PRON" for one in whole)
+
+
 def _of_an_option(word: Any) -> bool:
     """"Only the letter of the option", "of your answer": it is still the letter that is wanted."""
     return word.lemma_ == "of" and all(_is_an_option(child) or _is_the_answer(child) for child in word.children if child.dep_ == "pobj")
@@ -181,8 +193,9 @@ def _only(thing: Any, act: Any) -> bool:
     return any(child.dep_ == "advmod" and child.lemma_.lower() in ("only", "just") for child in (*thing.children, *act.children))
 
 
-def _read(sentence: str, follows: bool) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
-    """What ``sentence`` wants the answer to be, or None where it is about anything else. ``follows``: the one before it was of the answer."""
+def _read(sentence: str, follows: bool) -> tuple[tuple[str, ...], tuple[str, ...], str] | None:
+    """What ``sentence`` wants the answer to be and to begin with, or None where it is about anything else. ``follows``: the one before
+    it was of the answer."""
     from core.language.english_grammar import parse
 
     said = _masked(sentence)
@@ -191,11 +204,16 @@ def _read(sentence: str, follows: bool) -> tuple[tuple[str, ...], tuple[str, ...
         return None
     roots = [part.root for part in document.sents]
     if not any(word.pos_ in ("VERB", "AUX") for word in document) and follows and all(map(_stands_for_quoted, roots)):
-        return (), ()
-    kinds, words = [], []
+        return (), (), ""
+    kinds, words, first = [], [], ""
     try:
         for act in (act for root in roots for act in (root, *root.conjuncts)):
             if _is_step_by_step(act) or _is_to_answer_it(act):
+                continue
+            if _is_to_begin_with_the_quoted(act, follows):
+                if first or len(shown := quotation_spans(sentence)) != 1:
+                    return None  # which of the quoted words go first is not told
+                first, follows = sentence[slice(*shown[0])].strip("\"'“”‘’«» "), True
                 continue
             if act.pos_ not in ("VERB", "AUX"):
                 return None
@@ -206,7 +224,7 @@ def _read(sentence: str, follows: bool) -> tuple[tuple[str, ...], tuple[str, ...
     except _NotOfTheAnswerError:
         return None
     asks_which = any(child.dep_ == "advcl" for root in roots for child in root.children) and not words
-    return (() if asks_which else tuple(dict.fromkeys(kinds))), tuple(words)
+    return (() if asks_which else tuple(dict.fromkeys(kinds))), tuple(words), first
 
 
 @functools.lru_cache(maxsize=64)

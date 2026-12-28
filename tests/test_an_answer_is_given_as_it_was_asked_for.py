@@ -161,3 +161,37 @@ def test_a_sentence_that_leads_in_asks_nothing():
     assert (parts := settled_parts(leads_in)) and asks_nothing_else(leads_in, parts)
     asks = f"Write a poem about the following new operations:{facts}"
     assert not asks_nothing_else(asks, settled_parts(asks))
+
+
+VISIT = ("I am in Marlow at 9:00 and want to meet as many friends as I can today. It takes 20 minutes to walk from Marlow to Hatch and 15 minutes from "
+         "Hatch to Marlow. Ida will be in Hatch from 9:30 to 11:00. I would like to meet Ida for at least 30 minutes.")
+
+
+@pytest.mark.parametrize(("said", "first"), [
+    ("Your response should start with 'PLAN:'.", "PLAN:"), ('Begin your answer with "Result".', "Result"), ("Start your reply with the word 'Total'.", "Total"),
+    ("Your reply should not start with 'Sure'.", None), ("If you agree, start your answer with 'Yes'.", None), ("The story should start with 'Once'.", None),
+    ("Every line should begin with '-'.", None), ("End your response with 'DONE'.", None)])
+def test_the_words_a_reply_is_to_begin_with_are_known(said, first):
+    assert [way.first for way in how_it_is_to_be_given(f"What is six times seven? {said}")] == ([first] if first else [])
+
+
+@pytest.mark.parametrize(("said", "observed", "short", "reply"), [
+    ("Start your reply with 'PLAN:'.", "Go to the mill. Then wait for Ann.", "", "PLAN: Go to the mill. Then wait for Ann.\n\nEvery way was tried."),
+    ("Start your reply with 'Total'.", "42", "", "Total 42\n\nEvery way was tried."),
+    ("Start your reply with 'Total:'.", "42", "", "Total: 42\n\nEvery way was tried."),
+    ("Start your reply with 'Sum:' and put the answer within \\boxed{}.", "42", "", "Sum: 42\n\nEvery way was tried.\n\n\\boxed{42}"),
+    ('Finish with "The answer is:" and the answer.', "Go to the mill. Then wait for Ann.", "", "")])
+def test_a_settled_reply_begins_as_it_is_asked_to(said, observed, short, reply):
+    asked = "What is to be done"
+    request = f"{asked}? {said}"
+    turn = TurnOutcome(origin="user_chat")
+    with bind_turn(turn), bind_turn_evidence_custody(session_id="s", turn_id=turn.turn_id):
+        record_supporting_reply_evidence(request, producer="a planner", source=asked, observed=observed, scope="Every way was tried.", completes_clause=True,
+                                         source_span=(0, len(asked)), evidence_roots=("d" * 64,))
+        assert complete_supported_reply(request) == reply
+
+
+@pytest.mark.asyncio
+async def test_a_plan_of_several_sentences_goes_out_behind_the_words_asked_for():
+    reply = await _reply_with_no_model(f"{VISIT}\n\nYour response should start with 'SOLUTION:'.")
+    assert reply.startswith("SOLUTION: You start at Marlow at 9:00AM.") and "You meet Ida for 30 minutes from 9:30AM to 10:00AM." in reply

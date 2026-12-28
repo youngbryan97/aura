@@ -360,13 +360,22 @@ def _put_as_asked(request: str, ordered: list[tuple[str, str, str]], ways: tuple
     "" where an answer cannot go where the request wants it: that is no whole reply, and her own words can still take the finding there."""
     from core.language.an_answer_in_its_place import answer_alone, in_its_place
     from core.language.how_an_answer_is_to_be_given import fits_what_is_wanted
+    from core.language.the_place_for_the_answer import place_for_the_answer
 
     alone = ", ".join(short or answer for answer, _, short in ordered) if len(ordered) == 1 or all(short for _, _, short in ordered) else ""
     placed = in_its_place(request, alone, short=alone if all(short for _, _, short in ordered) else "")
     # "[thursday]" is a list with one word in it, and not the word.
     bare = alone if re.fullmatch(r"\[.*\]", alone.strip()) else answer_alone(request, alone) or alone
+    first = next((way.first for way in ways if way.first), "")
+    if placed is None and first and not place_for_the_answer(request):
+        placed = ""  # What a reply begins with leaves room for a whole plan behind it. "The answer is:" at its end does not.
     if placed is None or ways and not fits_what_is_wanted(request, bare):
         return ""
+    if first:
+        value, placed = (placed[len(first):].strip(), "") if placed.startswith(first) else ("", placed)
+        opens = value if value and value != alone.rstrip(".") else alone or ordered[0][0]
+        others = [answer for answer, _, _ in ordered if answer.rstrip(".") != opens.rstrip(".")]
+        return "\n\n".join(dict.fromkeys([f"{first} {opens}", *others, *(scope for _, scope, _ in ordered), *filter(None, [placed])]))
     ends = [placed] if placed else []
     begins = [alone] if not placed and any(way.kinds or way.one_of for way in ways) and any(short for _, _, short in ordered) else []
     scopes = {scope for _, scope, _ in ordered}
