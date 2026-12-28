@@ -10,7 +10,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.figure_labels import bound_segments, labelled, retain_anonymous_sides
+from core.cognition.figure_labels import bound_segments, boundary_key, labelled, retain_anonymous_sides
 from core.cognition.words_of_numbers import (
     ORDINALS,
     PLACE,
@@ -127,11 +127,17 @@ class FiguresTold:
 
     # ---- which figure
 
-    def the_figure(self, at: int, state: State) -> Iterator[tuple[Figure, int, State]]:
+    def the_figure(self, at: int, state: State, *,
+                   declared_as: str = "") -> Iterator[tuple[Figure, int, State]]:
         """The figure a phrase names and what the phrase tells of it: "a square whose perimeter is 36"."""
         if self.word(at).tag == "MATH":
             written = self.word(at).tex.strip()
             if not written.startswith(("\\triangle", "\\odot")):
+                if not declared_as and re.fullmatch(r"[A-Z]{1,8}", written):
+                    named = [figure for figure in state.figures
+                             if figure.called == (boundary_key(written) if figure.boundary else written)]
+                    if len(named) == 1:
+                        yield named[0], at + 1, state
                 return
             try:
                 notation = read_tex(written).statements
@@ -139,7 +145,7 @@ class FiguresTold:
                 return
             if len(notation) == 1 and isinstance(figure := notation[0], Named):
                 kind = {"triangle": "triangle", "odot": "circle"}.get(figure.kind)
-                if kind:
+                if kind and not declared_as:
                     yield from self._figure_in_scope(kind, "", figure.letters, at + 1, state, definite=True)
             return
         first = self.word(at).low
@@ -161,7 +167,11 @@ class FiguresTold:
             if self.word(then).tag == "MATH" and re.fullmatch(r"(?:\\triangle\s*)?[A-Z]{1,8}", self.word(then).tex.strip(" .,")):
                 vertices = re.sub(r"[^A-Z]", "", self.word(then).tex)
                 then += 1
-            yield from self._figure_in_scope(kind, called, vertices, then, state, definite=first in ("the", "this", "that"))
+                if declared_as and declared_as != vertices:
+                    return
+            alias = declared_as if len(declared_as) == 1 and not vertices else ""
+            yield from self._figure_in_scope(kind, alias or called, vertices or ("" if alias else declared_as), then, state,
+                                             definite=first in ("the", "this", "that"))
             return
 
     def _figure_in_scope(

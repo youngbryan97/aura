@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import itertools
 import logging
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -326,6 +327,9 @@ class _Reader(InAnotherOrder, _Sayings):
         from core.cognition.number_membership import has_membership
         from core.cognition.parallel_quantities import declarations
 
+        label = self.word(at).tex.strip()
+        if self.word(at + 1).low == "be" and re.fullmatch(r"[A-Z]{1,8}", label):
+            yield from ((now, end) for _, end, now in self.the_figure(at + 2, state, declared_as=label))
         cond = self._whole_cond(at, state)
         if cond is not None or has_membership(self.math(at, state)):
             for each, then, now in self.clauses(at, state):
@@ -395,11 +399,13 @@ class _Reader(InAnotherOrder, _Sayings):
             begins = at + 1 + (1 if self.said(at + 1, "that") else 0)
             if word.low != "then":
                 base = state.next_question() if word.low == "and" else state.opening_case()
-                for cond, then, now in self.clauses(begins, base):
+                premises = (self._stated(at, base) if word.low == "let" else
+                            ((now.given(cond), then) for cond, then, now in self.clauses(begins, base)))
+                for now, then in premises:
                     step = then + 1 if self.said(then, ",") else then
                     step = step + 1 if self.said(step, "then") else step
                     if step < len(self.words):
-                        for requested, end in self._asked(step, now.given(cond)):
+                        for requested, end in self._asked(step, now):
                             yield (requested if word.low == "and" else requested.under_case(base)), end
                 if word.low == "for":
                     yield from self._for_how_many(at + 1, state)
