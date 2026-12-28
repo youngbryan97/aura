@@ -184,6 +184,16 @@ def resolve_number_operation(
         answer = _shared_operation_value(operation, state, source)
         if answer is not None:
             return answer
+        if operation.name == "remainder" and len(operation.operands) == 2:
+            import sympy as sp
+
+            from core.reasoning.periodic_projection import common_remainder
+
+            dividend, modulus = operation.operands
+            if isinstance(modulus, sp.Integer):
+                residue = common_remainder(dividend, int(modulus), state.told())
+                if residue is not None:
+                    return sp.Integer(residue)
     bound = _bind_number_operation(operation, state, closed=closed)
     return _replay_operation(bound, source)
 
@@ -483,16 +493,9 @@ def answer_of(state: State, text: str = "") -> str:  # noqa: PLR0911, PLR0912
         elif (open_ones := tuple(term for term in state.required_nonzero if _may_be_zero(term, state))) and not defined_on_every_solution(open_ones, state.relations):
             raise NoOneValueError("a simplified divisor may have been zero")
     if kind == "functional parity":
-        from core.reasoning.function_parity import function_parity
+        from core.reasoning.function_parity import parity_of
 
-        # A concrete definition has to establish its own claimed property.
-        for name, sign in state.function_parities.items():
-            if name in state.functions:
-                _, body = state.functions[name]
-                proved = function_parity(body, {})
-                if proved not in ("both", "odd" if sign < 0 else "even"):
-                    raise NoOneValueError("the stated definition did not prove its reflection law")
-        result = function_parity(what, state.function_parities)
+        result = parity_of(what, state.function_parities, told)
         if result not in choices:
             raise NoOneValueError("the reflection law is not determined")
         if state.form and state.form[0] == "classification wording":
