@@ -119,8 +119,10 @@ Two kinds of ticks can run concurrently.
 
 - **Foreground ticks** fire whenever you send a message. They take priority and
   produce your reply.
-- **Background ticks** run roughly once a second, like a heartbeat. They handle
-  reflection, memory consolidation, and whatever it wants to pursue on its own.
+- **Background ticks** run on two clocks. A heartbeat of about one a second picks
+  what gets attention and predicts what comes next. A slower cycle, 2 seconds apart
+  in conversation, 4 in reflection and 10 in sleep, handles reflection, memory
+  consolidation, and whatever Aura wants to pursue on its own.
 
 When a message arrives during a background tick, the scheduler gives the
 foreground request priority.
