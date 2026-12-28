@@ -179,7 +179,10 @@ class Likenesses(Descriptions):
         """"a and b are positive integers whose sum is 9": what each of several letters is."""
         import sympy as sp
 
-        for other, then, now in self.value(at, state):
+        readings = itertools.chain(self.value(at, state),
+                                   ((values, then, now) for values, then, now in self.listed(at, state)
+                                    if len(values) == len(letters) and all(map(is_value, values))))
+        for other, then, now in readings:
             if isinstance(other, Things) and all(one.is_Symbol for one in letters) and other.many in (None, len(letters)):
                 if other.in_a_row:
                     now = replace(now, relations=(*now.relations, *(sp.Eq(b, a + other.stride, evaluate=False) for a, b in itertools.pairwise(letters))))
@@ -188,7 +191,9 @@ class Likenesses(Descriptions):
                 yield Condition(), then, now
                 yield from self.said_after(letters, then, now)
             elif isinstance(other, tuple) and len(other) == len(letters) and all(map(is_value, other)):
-                yield Condition(tuple(sp.Eq(a, b, evaluate=False) for a, b in zip(letters, other, strict=True))), then + (1 if self.said(then, "respectively") else 0), now
+                end = then + int(self.said(then, ",", "respectively"))
+                end += int(self.said(end, "respectively"))
+                yield Condition(tuple(sp.Eq(a, b, evaluate=False) for a, b in zip(letters, other, strict=True))), end, now
 
     @staticmethod
     def _adjective_of(one: Any, word: str) -> Condition:

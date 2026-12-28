@@ -37,6 +37,19 @@ def test_it_is_worked_out(asked, said):
     assert _said(asked) == said
 
 
+@pytest.mark.parametrize("asked, wanted", [
+    ("The first and the thirteenth terms of an arithmetic sequence are 7 and 31, respectively. What is the seventh term?", "19"),
+    ("An arithmetic sequence has first term 7 and common difference 2. What is the twenty-first term?", "47"),
+    ("An arithmetic sequence has first term 7 and common difference 2. What is the twenty first term?", "47"),
+    ("Suppose a geometric progression has first term 2 and common ratio 3. Determine the twelfth term.", "354294"),
+    ("In an arithmetic sequence, the third term is 15 and the eighth term is 40. What is the thirteenth term?", "65"),
+    ("An arithmetic sequence has first term 7 and common difference 2. What are the twenty-first and thirty-first terms?", "47, 67"),
+    ("An arithmetic sequence has first term 7 and common difference 2. What is the - twenty-first term?", None),
+])
+def test_ordinal_roles_and_quantity_agreement_use_the_same_sequence(asked, wanted):
+    assert _said(asked) == wanted
+
+
 @pytest.mark.parametrize("asked", [
     "What is the sum of the purple factors of 28?",
     "How many positive integers less than 100 are liked by everybody?",

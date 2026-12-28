@@ -58,6 +58,15 @@ cannot take an input a prior case already owns. The
 unattained endpoints and malformed cases. Branch expressions with
 unresolved symbolic denominators remain open.
 
+### December 27 ordered statements about sequences
+
+The sequence reader uses the shared ordinal grammar and carries each
+term position into the same arithmetic or geometric progression.
+Coordinated values with “respectively” bind in order. The
+[wording tests](../tests/test_mathematics_asked_in_words.py)
+cover declarations with and without punctuation, compound ordinals
+and more than one requested term.
+
 ### December 27 exact proofs from ordinary algebra
 
 The ordinary grammar can now submit its typed equations and requested

@@ -10,7 +10,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from core.cognition.words_of_numbers import (
-    ORDINALS,
     PLACE,
     Condition,
     State,
@@ -19,6 +18,7 @@ from core.cognition.words_of_numbers import (
     is_value,
     tex_of,
 )
+from core.utils.english_cardinals import read_spoken_ordinal
 
 __all__ = ["InARow", "form_a_row"]
 
@@ -49,15 +49,23 @@ class InARow:
         def number(self, at: int) -> tuple[Any | None, int]: ...
         def value(self, at: int, state: State) -> Iterator[Way]: ...
 
-    def _ordinal(self, at: int) -> int | None:
+    def _ordinal(self, at: int) -> tuple[int, int] | None:
         word = self.word(at)
         if word.tag == "MATH":
-            found = re.fullmatch(r"(\d+)\s*\^?\s*\{?\s*\\?(?:text|mathrm|textrm)?\s*\{?\s*(?:st|nd|rd|th)\s*\}*", word.tex.strip())
-            return int(found[1]) if found else None
-        if word.low in ORDINALS:
-            return ORDINALS.index(word.low) + 1
-        found = re.fullmatch(r"(\d+)(?:st|nd|rd|th)", word.low)
-        return int(found[1]) if found else None
+            found = re.fullmatch(r"(\d{1,12})\s*\^?\s*\{?\s*\\?(?:text|mathrm|textrm)?\s*\{?\s*(st|nd|rd|th)\s*\}*", word.tex.strip())
+            amount = read_spoken_ordinal(found[1] + found[2]) if found else None
+            return (amount, at + 1) if amount else None
+        for end in range(min(len(self.words), at + 6), at, -1):
+            surface = [one.low for one in self.words[at:end]]
+            if surface[0] == "-" or surface[-1] == "-" or any(a == b == "-" for a, b in zip(surface, surface[1:])):
+                continue
+            parts = [part for part in surface if part != "-"]
+            if any(len(part) > 32 for part in parts):
+                continue
+            amount = read_spoken_ordinal("-".join(parts))
+            if amount is not None and 1 <= amount <= 10**12:
+                return amount, end
+        return None
 
     def in_a_row(self, at: int, state: State) -> Iterator[Way]:
         """"The second and fourth terms", "the first ten terms", "the common difference": of the sequence that is named after it or was before."""
@@ -69,14 +77,16 @@ class InARow:
                     yield by, then, now
             return
         places: list[int] = []
-        while (place := self._ordinal(step)) is not None:
+        while (position := self._ordinal(step)) is not None:
+            place, step = position
             places.append(place)
-            step += 1
             begins = step
             step += 1 if self.said(step, ",") else 0
             step += 1 if self.said(step, "and") else 0
             if step == begins:
                 break
+            if self.word(step).tag == "DT":
+                step += 1
         if places == [1]:
             many, then = self.number(step)
             if many is not None and many.is_Integer and 1 < many <= _MOST:
@@ -84,6 +94,8 @@ class InARow:
         if not places or self.word(step).lemma != "term":
             return
         for row, then, now in self._of_which(step + 1, state):
+            if row[0] == "geometric" and max(places) > _MOST:
+                continue
             terms = tuple(_term(row, place) for place in places)
             yield (terms[0] if len(terms) == 1 else terms), then, now
 

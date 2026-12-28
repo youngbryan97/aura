@@ -155,7 +155,7 @@ class _Reader(_Sayings):
         while last and self.words[last - 1].tag in (".", ":", ",") or last and self.words[last - 1].low in (".", "?", "!", ":"):
             last -= 1
         mine = _Reader(self.words[:last], self.functions)
-        for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state), mine.of_a_row(0, state)):
+        for came, at in itertools.chain(mine._asked(0, state), mine._stated(0, state)):
             if at == last:
                 yield came
         # Conjunctions may be inside an operand. Only split when both
@@ -185,6 +185,12 @@ class _Reader(_Sayings):
         if word.low == "let":
             yield from self._let(at + 1, state)
             return
+        yield from self.of_a_row(at, state)
+        if self.said(at, "in"):
+            for _, end, new in self.the_row(at + 1, state):
+                if self.said(end, ","):
+                    for inside, then, now in self.clauses(end + 1, new):
+                        yield now.holding(inside), then
         for cond, then, now in self.clauses(at, state):
             yield now.holding(cond), then
 
