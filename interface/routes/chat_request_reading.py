@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.cognition.operation_requests import OperationReading
 from core.cognition.reading_a_request import Read, parts_of, tools_that_say
@@ -15,6 +15,10 @@ from core.cognition.registered_inquiries import InquiryReading, inquiry_registra
 from core.runtime.pending_arguments import PendingArguments
 from core.skills.file_operation import FileOperationSkill
 from interface.routes.chat_file_binding import FileReading
+
+if TYPE_CHECKING:
+    from core.cognition.references_in_requests import Mention
+    from core.conversation.rolling_dialogue import DialogueWindow
 
 __all__ = ["Asked", "all_in_any_words", "read_in_any_words"]
 
@@ -37,6 +41,12 @@ def read_in_any_words(said: str, catalog: Mapping[str, Any]) -> Readings | None:
 
 def all_in_any_words(said: str, catalog: Mapping[str, Any]) -> tuple[Asked, ...]:
     """Each part of ``said`` in the order it is said; nothing where it asks for nothing here. Not on the event loop."""
+    return _read_parts(said, catalog)
+
+
+def _read_parts(
+    said: str, catalog: Mapping[str, Any], *, across_turns: tuple[Mention, DialogueWindow | None] | None = None,
+) -> tuple[Asked, ...]:
     from core.cognition.declared_request import declared_parts
     from core.cognition.inquiry_sources import registered_inquiry_sources
     from core.cognition.what_each_input_is import literals_under_denial
@@ -56,9 +66,16 @@ def all_in_any_words(said: str, catalog: Mapping[str, Any]) -> tuple[Asked, ...]
         target = resolve_skill_target(offered[name])
         return not declared_action_scopes(target) and not registered_inquiry_sources(target)
 
-    parts = declared_parts(said, tools, eligible)
-    if parts is None:
-        parts = parts_of(said, tools)
+    if across_turns is None:
+        parts = declared_parts(said, tools, eligible)
+        if parts is None:
+            parts = parts_of(said, tools)
+    else:
+        from core.cognition.references_in_requests import referred_part
+
+        mention, window = across_turns
+        binding = referred_part(said, tools, eligible, window, mention)
+        parts = (binding,) if binding is not None else ()
     return tuple(Asked(part.at, None if part.read is None
                        else _of_one(part.read, offered[part.read.tool], tools[part.read.tool], said, part.at))
                  for part in parts)
@@ -67,7 +84,8 @@ def all_in_any_words(said: str, catalog: Mapping[str, Any]) -> tuple[Asked, ...]
 def _of_one(read: Read, registration: Any, form: type, said: str, at: tuple[int, int]) -> Readings | None:
     from core.cognition.invoking_herself import _validated_skill_arguments
 
-    read = _of_what_there_is(read, registration)
+    if not read.argument_sources:
+        read = _of_what_there_is(read, registration)
     if (_asks_the_world(said, at, read, registration, _kinds_it_makes(form)) or _asks_for_words_instead(said, at, read, form)
             or _is_to_be_written_in_her_reply(said, at, form)
             or _was_given_the_order_itself(said, at, read)):
@@ -242,4 +260,5 @@ def _as_theirs(read: Read, registration: Any, arguments: dict[str, Any] | None, 
         if not scope:
             return None
     question = pending.question if pending is not None else ""
-    return [OperationReading(read.tool, registration, read.action or read.tool, scope, arguments, question, pending)], None, []
+    return [OperationReading(read.tool, registration, read.action or read.tool, scope, arguments, question, pending,
+                             argument_sources=read.argument_sources)], None, []

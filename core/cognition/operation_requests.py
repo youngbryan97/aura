@@ -14,6 +14,7 @@ from core.cognition.what_each_input_is import (
     _written_in,
     requested_predicates,
 )
+from core.conversation.argument_sources import ArgumentSource
 from core.language.what_she_is_asked_to_do import denied_predicates, directed_predicates, the_verbs_asked_of_her
 from core.runtime.argument_types import OperationObservation
 from core.runtime.pending_arguments import PendingArguments
@@ -576,6 +577,7 @@ class OperationReading:
     inquiry_source: str = ""
     observation: OperationObservation | None = None
     prerequisites: tuple[int, ...] = ()
+    argument_sources: tuple[ArgumentSource, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

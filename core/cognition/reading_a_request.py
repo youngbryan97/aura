@@ -57,6 +57,7 @@ from core.cognition.what_each_input_is import (
     _semantic_type,
     held_in,
 )
+from core.conversation.argument_sources import ArgumentSource
 from core.engineering.units import QuantityInput
 from core.language.action_authority import action_source
 from core.language.english_grammar import parse
@@ -96,6 +97,7 @@ class Read:
     given: Mapping[str, Any]
     open: tuple[str, ...]
     sure: float
+    argument_sources: tuple[ArgumentSource, ...] = ()
 
     @property
     def arguments(self) -> dict[str, Any]:
