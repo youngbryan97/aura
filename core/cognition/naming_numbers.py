@@ -9,14 +9,9 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from core.cognition.columns_rows_and_series import ColumnsRowsAndSeries
+from core.cognition.lines_told_of import LinesToldOf
 from core.cognition.figures_and_sums import Figures
-from core.cognition.number_projections import (
-    coordinated_heads,
-    group_referent,
-    operation_domain,
-    unary,
-)
+from core.cognition.number_projections import coordinated_heads, group_referent, operation_domain, unary
 from core.cognition.said_of_a_number import SaidOfNumbers
 from core.cognition.what_numbers_come_to import resolve_number_operation, worked_by_name
 from core.cognition.words_of_numbers import (
@@ -39,11 +34,11 @@ from core.cognition.words_of_numbers import (
     kind_named,
     moved_to,
     names_what_is_written,
+    verb_is,
     number_in,
     operation_named,
-    verb_is,
-    which_end,
     with_this,
+    which_end,
 )
 from core.reasoning.forms_of_an_expression import term_with
 from core.reasoning.numbers_described import OPERATIONS, digits_of, first_of
@@ -55,7 +50,7 @@ __all__ = ["Descriptions", "Figures"]
 logger = logging.getLogger(__name__)
 
 
-class Descriptions(ColumnsRowsAndSeries, SaidOfNumbers):
+class Descriptions(LinesToldOf, SaidOfNumbers):
     """Numbers that are described: by a noun, by what is said of it before and after, and by an operation."""
 
     if TYPE_CHECKING:
