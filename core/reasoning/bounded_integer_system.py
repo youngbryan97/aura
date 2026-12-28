@@ -229,12 +229,16 @@ def _power_bounds(difference: Any, strict: bool, axes: dict[Any, Bounds]) -> boo
     return True
 
 
-def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = ()) -> list[dict[Any, Any]] | None:
+def bounded_integer_points(
+    told: Told, letters: Sequence[Any], *, targets: Sequence[Any] = (), require_fraction: bool = False,
+) -> list[dict[Any, Any]] | None:
     """Return the complete bounded integer solution set, if it fits the work budget."""
     import sympy as sp
     from sympy.solvers.solveset import NonlinearError
 
-    if not 1 <= len(told.things) <= 8 or not 1 <= len(told.relations) <= 24 or told.functions:
+    if not 1 <= len(told.things) <= 8 or len(told.relations) > 24 or told.functions:
+        return None
+    if not told.relations and not any(domain.tests for domain in told.things.values()) and not told.tests:
         return None
     axes = tuple(sorted(told.things, key=sp.default_sort_key))
     labels = tuple(str(i) for i in range(len(axes)))
@@ -264,6 +268,23 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
                     return []
                 limits[label].restrict(math.ceil(min(map(_fraction, domain.listed))), upper=False)
                 limits[label].restrict(math.floor(max(map(_fraction, domain.listed))), upper=True)
+        from core.reasoning.integer_fraction_support import fraction_support
+
+        for label, letter, domain in zip(labels, axes, domains, strict=True):
+            tests = (*domain.tests, *(test for keys, test in told.tests if keys == {letter}))
+            if len(tests) > 24:
+                return None
+            for test in tests:
+                support = fraction_support(test, letter)
+                if support is None:
+                    continue
+                allowed = projections[letter] = projections.get(letter, support) & support
+                if not allowed:
+                    return []
+                limits[label].restrict(min(allowed), upper=False)
+                limits[label].restrict(max(allowed), upper=True)
+        if require_fraction and not projections:
+            return None
         for row in told.relations:
             if not isinstance(row, (sp.Eq, sp.Le, sp.Ge, sp.Lt, sp.Gt)):
                 continue
@@ -293,7 +314,7 @@ def bounded_integer_points(told: Told, letters: Sequence[Any], *, targets: Seque
                 restrictions.append(LinConstraint(terms, sign * _fraction(constant[0]), isinstance(row, (sp.Lt, sp.Gt))))
             if isinstance(row, sp.Eq):
                 equalities.append([*matrix, constant[0]])
-        if not restrictions and not nonlinear:
+        if not restrictions and not nonlinear and not projections:
             return None
         _restrict(limits, restrictions)
         if nonlinear:

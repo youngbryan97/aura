@@ -674,7 +674,8 @@ def member_of(value: Any, things: Things) -> Condition:
     if things.goes_into is not None:
         extra.update(getattr(things.goes_into, "free_symbols", ()))
     letters = frozenset(value.free_symbols | (extra - {things.letter}))
-    if (things.listed is None and value.is_Symbol and things.whole and things.goes_into is None and things.many is None
+    if (things.listed is None and is_value(value) and not getattr(value, "is_Matrix", False)
+            and things.whole and things.goes_into is None and things.many is None
             and not things.in_a_row and all(isinstance(test, (RemainderTest, StatedNumberRelation)) for test in things.tests)):
         import sympy as sp
 
@@ -684,7 +685,7 @@ def member_of(value: Any, things: Things) -> Condition:
             transferred = moved_to(test, things.letter, value)
             evidence = transferred.relation if isinstance(transferred, StatedNumberRelation) else transferred.expression
             tests.append((frozenset(evidence.free_symbols), transferred))
-        return Condition(bounds, tuple(tests), whole=True, low=things.low)
+        return Condition(bounds, tuple(tests), whole=bool(value.is_Symbol), low=things.low if value.is_Symbol else None)
 
     def tried(known: dict[Any, Any]) -> bool:
         one = value.subs(known)

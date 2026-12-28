@@ -12,6 +12,7 @@ from core.cognition.mathematics_asked import (
 from core.cognition.what_a_phrase_comes_to import asked_in_numbers, come_to, words_of
 from core.reasoning.bounded_integer_system import bounded_integer_points
 from core.reasoning.integer_equation_filter import integer_equation_filter
+from core.reasoning.integer_region import RemainderTest
 from core.reasoning.numbers_that_fit import FURTHEST, Things, Told, _span, solutions
 
 
@@ -32,6 +33,31 @@ def test_integer_filter_never_replaces_the_original_membership_tests():
     given = Told([sp.Eq(x*y, 42*85)], domains, [(frozenset({x}), lambda p: p[x] % 3 == 0)])
     actual = {(p[x], p[y]) for p in solutions(given, (x, y))}
     assert actual == {(a,b) for a,b in product(range(10,100), repeat=2) if a*b == 42*85 and a % 3 == 0}
+
+
+def test_integer_valued_fraction_keeps_only_actual_witnesses():
+    x = sp.Symbol("x")
+    value = (3*x + 20) / (2*x - 1)
+    test = RemainderTest(value, 0, 1)
+    complement = RemainderTest(x, 1, 2)
+    told = Told([], {x: Things(x, tests=(test,))}, [(frozenset({x}), complement)])
+    assert {solution[x] for solution in solutions(told, (x,))} == {
+        k for k in range(-43, 44) if k % 2 and (3*k+20) % (2*k-1) == 0
+    }
+
+
+def test_fraction_projection_replays_a_typed_domain_before_adding_values():
+    text = r"What is the sum of all positive integer values of $r$ such that $\frac{r+20}{r}$ is an integer?"
+    payload = read_mathematics(text)
+    assert payload and work_out_mathematics(payload)[1] == "42"
+
+
+def test_proportional_or_unsupported_denominators_do_not_prove_a_finite_domain():
+    from core.reasoning.integer_fraction_support import fraction_support
+
+    x = sp.Symbol("x")
+    assert fraction_support(RemainderTest(3*x/x, 0, 1), x) is None
+    assert fraction_support(RemainderTest(1/(x**2+1), 0, 1), x) is None
 
 
 @pytest.mark.parametrize(("left_power", "right_power", "original"), [
