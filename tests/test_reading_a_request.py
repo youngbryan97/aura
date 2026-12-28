@@ -692,3 +692,25 @@ def test_a_month_is_its_number_and_an_option_is_spelled_as_the_tool_spells_it():
                    {POST["month"]: ("October,", 4.0), POST["wrapping"]: ("stiff brown paper", 5.0)})
     assert read is not None and read.given["wrapping"] == "brown_paper"
     assert read.given["month"] == 10 and read.open == ()
+
+
+def test_canonical_option_is_a_unique_whole_label():
+    from core.cognition.values_in_words import of_the_options
+
+    options = ("art", "digital_art", "watercolor")
+    assert of_the_options("digital-art please", options) == "digital_art"
+    assert of_the_options("cartography", options) == "cartography"
+    assert of_the_options("digital art or watercolor", options) is None
+
+
+def test_competing_options_leave_the_field_open_even_when_it_is_optional():
+    class Wrapper(Post):
+        literal_option_inventory: ClassVar = {"wrapping": ("brown_paper", "tissue_paper")}
+
+    choice = "stiff brown paper or in tissue paper"
+    said = f"Send the parcel in {choice} to https://a.example/in"
+    read = reading_of(said, {"post": Wrapper}, points=pointing({
+        Wrapper.wanted[""].sentence: (said, 9.0), Wrapper.asked_for["wrapping"]: (choice, 4.0),
+    }))
+    assert read is not None and read.open == ("wrapping",)
+    assert read.given == {"where": "https://a.example/in"}

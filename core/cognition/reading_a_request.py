@@ -703,7 +703,8 @@ def _pointed_at(way: _Way, said: str, held: Sequence[Held], answers: Mapping[str
         kinds = _kinds(way.form.model_fields[name])
         amount = an_amount(words, at, held) if {int, float} & kinds else None
         meant = named_values(words) if dict in kinds else of_the_options(words, options.get(name, ()))
-        value = way.as_the_input(name, amount or Held(meant, "words", "words", "what was said", at))
+        evidence = amount or (None if meant is None else Held(meant, "words", "words", "what was said", at))
+        value = way.as_the_input(name, evidence) if evidence is not None else None
         if value is None or (way.names_a_thing(name) and only_described(said, at)):
             unclear.append(name)
         else:

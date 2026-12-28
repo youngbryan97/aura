@@ -15,6 +15,7 @@ from fractions import Fraction
 from core.cognition.what_each_input_is import Held, _written_in, held_in
 from core.engineering.units import UnitMagnitude
 from core.language.english_grammar import parse
+from core.runtime.named_referents import named_referents
 from core.voice.duplex.spoken_form import two_digit_cardinal
 
 __all__ = ["NEEDS_A_PLACE", "an_amount", "apart", "exact_in", "named_values", "of_the_options", "says_more_than_one_thing"]
@@ -101,7 +102,10 @@ def named_values(words: str) -> dict[str, str] | None:
     return dict(HeaderParser().parsestr(words).items()) or None
 
 
-def of_the_options(words: str, options: Iterable[str]) -> str:
-    """The longest option that is in ``words``, as the tool spells it; the words themselves where none is."""
-    spoken = words.casefold().replace("-", " ")
-    return max((one for one in options if one.casefold().replace("_", " ") in spoken), key=len, default=words)
+def of_the_options(words: str, options: Iterable[str]) -> str | None:
+    """Use one whole named option, or leave competing options unresolved."""
+    labels = {option: (option.replace("_", " ").replace("-", " "),) for option in options}
+    found = named_referents(words.replace("-", " ").replace("_", " "), labels)
+    if len(found) > 1:
+        return None
+    return found[0] if found else words
