@@ -153,7 +153,7 @@ Predicts outcomes before acting based on emotion, energy cost, stress risk, iden
 
 ## 0.5 Goal resumption at boot
 
-Aura resumes paused goals automatically after a restart. Default goals include self-maintenance and sensor checking so she always has tasks.
+Aura resumes paused goals automatically after a restart. Default goals include self-maintenance and sensor checking so it always has tasks.
 
 ## 0.6 Proof surface
 
@@ -281,7 +281,7 @@ An approximate search does not certify a global minimum or identify a subject.
 
 Emotions affect how Aura speaks in three ways:
 
-1. **Sampling parameters**: Changes temperature and word limits. High dopamine makes her explore more; high cortisol makes her brief.
+1. **Sampling parameters**: Changes temperature and word limits. High dopamine makes Aura explore more; high cortisol makes it brief.
 2. **System prompt shaping**: Translates emotions into plain text directions like "speak with momentum."
 3. **Activation steering**: Modifies the AI's internal numbers directly.
 
@@ -308,7 +308,7 @@ controls can reduce that strength or keep the channel off.
 
 **Files**: `core/consciousness/liquid_substrate.py`
 
-A continuous math network that gives Aura an ongoing emotional state even when you aren't talking to her. It updates constantly and slows down when idle.
+A continuous math network that gives Aura an ongoing emotional state even when you aren't talking to it. It updates constantly and slows down when idle.
 
 ---
 
@@ -338,7 +338,7 @@ change with the source and are not a measure of capability.
 
 ### Key Modules:
 - **Global Workspace**: Systems compete for attention.
-- **Attention Schema**: Aura's simple model of her own focus.
+- **Attention Schema**: Aura's simple model of its own focus.
 - **Free Energy Engine**: Drives Aura to act and reduce surprises.
 - **Qualia Synthesizer**: Combines metrics into an overall "feeling" state.
 - **Neurochemical System**: 10 chemicals (like Dopamine and Serotonin) that change behavior.
@@ -384,8 +384,8 @@ A 225-test suite designed to prove Aura's architecture actually works and isn't 
 - **Verifier-gated reasoning**: Checks complex answers before speaking.
 - **Frontier discovery**: Classifies knowledge by how proven it is.
 - **Program-DNA**: Analyzes programs and builds behavioral profiles safely.
-- **Source-body proprioception**: Aura can sense changes to her own code and recover from crashes.
-- **Ulysses Covenant**: Allows Aura to bind herself to safety rules.
+- **Source-body proprioception**: Aura can sense changes to its own code and recover from crashes.
+- **Ulysses Covenant**: Allows Aura to bind itself to safety rules.
 - **Resilience**: Prevents the system from crashing under heavy loads by properly managing background tasks and memory limits.
 
 ---
@@ -407,7 +407,7 @@ Adopts strict engineering rules from Linux, Kubernetes, and other stable systems
 
 ## 18. The reality boundary
 
-Defines strictly what Aura can sense and control in the real world. Physical requests must be proven possible before trying them. She tracks her own capabilities and runs untrusted code in strict, secure sandboxes without network access. 
+Defines strictly what Aura can sense and control in the real world. Physical requests must be proven possible before trying them. It tracks its own capabilities and runs untrusted code in strict, secure sandboxes without network access. 
 
 ---
 
@@ -419,9 +419,9 @@ Tests running the AI model in loops to see if it improves reasoning. Looping the
 
 ## 20. Knowledge, kept procedures, and learning in use
 
-- **Corpus** (`core/knowledge/`): an offline Wikipedia copy and pages her searches kept. `passage_index.py` indexes every paragraph on its own with Tantivy (BM25, block-max WAND), about a hundred million paragraphs in milliseconds; `corpus_grounding.py` fuses it with the careful lookup of named articles (`passages_about.py`) and, when her embedder is held, orders passages by meaning. A question that says "he" or "she" also reads whom the conversation is about (`talked_about.py`). A request made only of questions about the world is read for before a reply is written (`what_her_library_says.py`, `core/conversation/library_answers.py`). A hundred paragraphs are gathered, and a reader that can only point at words (`core/language/pointing_at_words.py`) says where in each the answer stands. How sure she is comes from that, from how well the sentence answers (`core/language/does_it_answer.py`), from how much of the question the paragraph speaks of, and from how many articles agree. The different answers share one certainty. As sure as 0.8, and a name, a number or a date, it is the answer, with its sentence and article. Less sure, it is passed on as found. Her model takes no part in choosing.
-- **Kept procedures** (`core/learning/procedures_from_solved_examples.py`): for a kind with solved examples, her model writes `solve()`; it runs in the OS sandbox and is kept only if it agrees with every known answer, the sealed half included. A `ProcedureBook` routes a request by word signatures, then by meaning (`kinds_by_meaning.py`), each kind with a bar set by its least typical sealed problem.
-- **In chat** (`core/brain/cognitive_engine_quick_reply.py`, `core/phases/kept_procedures_in_a_turn.py`): the desktop path consults the book before she drafts. A words-route answer is served when her draft does not state it; a meaning-route answer, after a restatement checked by `restates()`, is evidence only.
+- **Corpus** (`core/knowledge/`): an offline Wikipedia copy and pages its searches kept. `passage_index.py` indexes every paragraph on its own with Tantivy (BM25, block-max WAND), about a hundred million paragraphs in milliseconds; `corpus_grounding.py` fuses it with the careful lookup of named articles (`passages_about.py`) and, when its embedder is held, orders passages by meaning. A question that says "he" or "she" also reads whom the conversation is about (`talked_about.py`). A request made only of questions about the world is read for before a reply is written (`what_her_library_says.py`, `core/conversation/library_answers.py`). A hundred paragraphs are gathered, and a reader that can only point at words (`core/language/pointing_at_words.py`) says where in each the answer stands. How sure Aura is comes from that, from how well the sentence answers (`core/language/does_it_answer.py`), from how much of the question the paragraph speaks of, and from how many articles agree. The different answers share one certainty. As sure as 0.8, and a name, a number or a date, it is the answer, with its sentence and article. Less sure, it is passed on as found. The model takes no part in choosing.
+- **Kept procedures** (`core/learning/procedures_from_solved_examples.py`): for a kind with solved examples, the model writes `solve()`; it runs in the OS sandbox and is kept only if it agrees with every known answer, the sealed half included. A `ProcedureBook` routes a request by word signatures, then by meaning (`kinds_by_meaning.py`), each kind with a bar set by its least typical sealed problem.
+- **In chat** (`core/brain/cognitive_engine_quick_reply.py`, `core/phases/kept_procedures_in_a_turn.py`): the desktop path consults the book before the model drafts. A words-route answer is served when the draft does not state it; a meaning-route answer, after a restatement checked by `restates()`, is evidence only.
 - **Learning in use** (`core/learning/examples_she_meets.py`, `core/brain/reasoning_background.py`): answers a person states and answers independent programs agree on become solved examples; an idle job groups them by meaning and induces one procedure per ready group, at most three requests a group.
 
 ---

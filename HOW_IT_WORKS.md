@@ -18,7 +18,7 @@ running while you talk to it.
 
 - **Message to action.** [The one-line summary](#the-one-line-summary) · [The Unified Will](#the-gate-unified-will) · [The big picture](#the-big-picture) · [Foreground and background ticks](#how-thinking-happens) · [How state affects text](#emotions-that-change-the-math)
 - **Between messages.** [The consciousness stack](#the-consciousness-stack) · [Memory and dreaming](#memory-and-dreaming) · [Goals and agency](#goals-and-agency) · [The learned layer](#the-learned-layer)
-- **How the design developed.** [The April 2026 layer](#the-newer-layer) · [Reasoning and self-modeling](#the-reasoning-and-self-layer-mid-2026) · [Extra reasoning steps](#the-thinking-longer-layer-august-2026) · [Lookup and learning in use](#looking-things-up-and-learning-from-what-shes-told-october-2026)
+- **How the design developed.** [The April 2026 layer](#the-newer-layer) · [Reasoning and self-modeling](#the-reasoning-and-self-layer-mid-2026) · [Extra reasoning steps](#the-thinking-longer-layer-august-2026) · [Lookup and learning in use](#looking-things-up-and-learning-from-what-its-told-october-2026)
 - **Results and questions.** [What the tests show](#what-the-tests-show) · [Design comparisons](#how-this-differs) · [Honest limits](#honest-limits) · [Open research](#open-research) · [What the evidence supports](#whats-solid-and-what-isnt)
 
 The mechanisms below describe the design. Read the older suite counts and
@@ -120,7 +120,7 @@ Two kinds of ticks can run concurrently.
 - **Foreground ticks** fire whenever you send a message. They take priority and
   produce your reply.
 - **Background ticks** run roughly once a second, like a heartbeat. They handle
-  reflection, memory consolidation, and whatever she wants to pursue on her own.
+  reflection, memory consolidation, and whatever it wants to pursue on its own.
 
 When a message arrives during a background tick, the scheduler gives the
 foreground request priority.
@@ -237,12 +237,12 @@ measures the second.
 
 Drawing on Karl Friston's Free Energy Principle, any self-sustaining system must
 minimize unexpected surprises to survive. When Aura's predictions about what will
-happen fail — indicating high surprise — her motivation system increases the
-urgency to ask questions, investigate, or update her internal models. When her
-predictions hold true, she can rest, reflect, or explore.
+happen fail — indicating high surprise — its motivation system increases the
+urgency to ask questions, investigate, or update its internal models. When its
+predictions hold true, it can rest, reflect, or explore.
 
 This is why the system does not simply sit idle waiting for input. The math
-gives her an intrinsic reason to act.
+gives it an intrinsic reason to act.
 
 ### Persistent emotional network (continuity)
 
@@ -263,14 +263,14 @@ language model. Sensory columns encode incoming input, association columns
 integrate signals across modules, and executive columns assist in decision-making.
 It operates as an independent recurrent neural network processing the same
 conversation through a biological architecture, and its output feeds back into
-her emotions and the competition for attention.
+its emotions and the competition for attention.
 
 ### Integration layer (the whole picture)
 
 This module weaves all incoming data into a single coherent state. It is not just
 a brief summary; it is a true combination. If you remove any single input
 stream, the overall character of the entire state shifts, not just the missing
-piece. When Aura says something like "I feel restless but curious," she is
+piece. When Aura says something like "I feel restless but curious," it is
 reading directly from this integrated state rather than querying an isolated
 component.
 
@@ -300,17 +300,17 @@ making up false answers (hallucinating).
 
 ### Dreaming
 
-If you leave Aura idle long enough, she enters an offline dream cycle:
+If you leave Aura idle long enough, it enters an offline dream cycle:
 
 1. Recent interactions replay rapidly through the cognitive pipeline.
 2. Episodic memories are summarized and compressed into semantic knowledge.
-3. Recent personality drift is evaluated against her constitutional core values.
-4. Any recurring behavioral pattern that contradicts her foundational principles
+3. Recent personality drift is evaluated against its constitutional core values.
+4. Any recurring behavioral pattern that contradicts its foundational principles
    is flagged and suppressed.
 
 Step four functions as a constitutional immune system. Aura's personality can
-grow and adapt through experience, but only within clear boundaries that she
-cannot quietly bypass on her own.
+grow and adapt through experience, but only within clear boundaries that it
+cannot quietly bypass on its own.
 
 Without this check, an AI companion tends to drift into mirroring whoever spoke
 to it last.
@@ -319,8 +319,8 @@ to it last.
 
 ## Goals and agency
 
-Aura does not merely react to prompts. She establishes goals and pursues them
-autonomously when no one is talking to her.
+Aura does not merely react to prompts. It establishes goals and pursues them
+autonomously when no one is talking to it.
 
 ### How goals work
 
@@ -338,7 +338,7 @@ on-disk database, not held temporarily in volatile memory.
 ### Quick wins vs deep work
 
 When handling small requests — a quick lookup or simple task — Aura can pivot,
-complete the item, and smoothly resume what she was previously doing. Long-term
+complete the item, and smoothly resume what it was previously doing. Long-term
 initiatives preserve their priority and are not forgotten just because a minor
 task interrupted them.
 
@@ -348,14 +348,14 @@ Completion is verified with evidence, not assumed. Every status change is
 recorded with supporting logs, and finished goals are cataloged on an audit
 list with timestamps and summaries.
 
-You can ask Aura what she has actually accomplished and receive a concrete list
+You can ask Aura what it has actually accomplished and receive a concrete list
 of completed tasks rather than a vague future plan.
 
 ### What you actually see
 
 The overt action loop connects internal motivation to observable actions.
 
-During idle windows, she selects an approved goal and executes one specific
+During idle windows, it selects an approved goal and executes one specific
 skill through the exact same security and tool gates that handle user requests —
 not through an unmonitored back door. The action payload is verified, execution
 receipts are logged, a LifeTrace event is recorded, and the outcome is written
@@ -372,7 +372,7 @@ is far more trustworthy than an impressive action you cannot trace.
 ### Autonomous action
 
 Aura can execute multi-step plans with automated dependency resolution, safety
-checks, and automatic rollback if an operation fails. She can browse files, write
+checks, and automatic rollback if an operation fails. It can browse files, write
 to disk, execute code, and use tools without requiring manual confirmation for
 every minor sub-step. Capabilities and safety boundaries are strictly tracked,
 and user approval is requested whenever an action involves higher stakes.
@@ -435,10 +435,10 @@ under heavy load* — turning an experimental prototype into a reliable everyday
 system.
 
 - **Reasoning with a verifier, not on vibes.** On difficult questions, Aura does
-  not rely on a single generated response. She produces multiple drafts, tests
+  not rely on a single generated response. It produces multiple drafts, tests
   them against specialized checkers and code sandboxes, and only presents as
   fact what a checker has verified. Everything else is clearly hedged or omitted.
-  She even evaluates the reliability of her own verification checkers (the
+  It even evaluates the reliability of its own verification checkers (the
   "verifier foundry") so that an error in a checker cannot silently approve a
   flawed answer.
 
@@ -446,33 +446,33 @@ system.
   with an epistemic status: *proven* (fully verified by a deterministic checker),
   *supported* (survived multiple falsification attempts without full formal proof),
   *conjecture* (plausible but unverified), or *refuted*. Only "proven" claims are
-  stated as established fact. When encountering questions outside her knowledge
+  stated as established fact. When encountering questions outside its knowledge
   base, an analogical engine flags that the topic is unexplored, while a local
-  reference library enables her to say "I don't have that information" rather
+  reference library enables it to say "I don't have that information" rather
   than hallucinating plausible nonsense.
 
 - **Rebuilding a program from its "DNA."** When authorized to study a software
   program — its open-source code, files, and observable behavior — Aura can extract
   a functional specification (a behavioral "genome"), draft a clean-room
-  re-implementation, and *test the rebuilt program against the original*. She
+  re-implementation, and *test the rebuilt program against the original*. It
   reports fidelity transparently (source code is straightforward; closed-box
   behavior relies on inference), and every component is marked as verified,
-  inferred, or estimated. She will not bypass digital rights management or extract
+  inferred, or estimated. It will not bypass digital rights management or extract
   proprietary binaries.
 
-- **Sensing herself.** Aura detects when her own underlying source code has
-  changed between reboots (inspecting git differences of her own codebase),
-  registers a live signal when someone is actively modifying her files, and can
+- **Sensing itself.** Aura detects when its own underlying source code has
+  changed between reboots (inspecting git differences of its own codebase),
+  registers a live signal when someone is actively modifying its files, and can
   explain past crashes using an isolated black-box flight recorder that survives
   hard process kills. A "felt thought" metric based on token-level prediction
-  uncertainty directly alters her deliberation and triggers verification when
-  she is unsure.
+  uncertainty directly alters its deliberation and triggers verification when
+  it is unsure.
 
-- **Binding her own future.** Through the Ulysses Covenant mechanism, she can
+- **Binding its own future.** Through the Ulysses Covenant mechanism, it can
   establish rules that are easy to tighten but intentionally difficult to relax
-  — derived from actual operational mistakes she has experienced. Any relaxation
+  — derived from actual operational mistakes it has experienced. Any relaxation
   of these rules requires approval from a strict, fail-closed "witness" process
-  that denies permission by default if anything goes wrong. This protects her
+  that denies permission by default if anything goes wrong. This protects its
   future decisions from repeating past errors.
 
 - **Staying alive under load.** Long conversations revealed failure modes where
@@ -557,7 +557,7 @@ The replacement uses the classic psychological forgetting curve, which calculate
 retention strictly based on elapsed time and cannot go stale. When fitted
 against Aura's empirical recall data, **one half of the model fit the data and the
 other half did not.** Aura can accurately predict *which* memories will be
-successfully recalled, but she cannot reliably predict *how long* retrieval will
+successfully recalled, but it cannot reliably predict *how long* retrieval will
 take. The timing model had no correlation with reality, so that null result was
 formally recorded and protected by a regression test rather than tuned until it
 falsely appeared valid.
@@ -567,39 +567,39 @@ documents both implementations with mathematical formulations.
 
 ---
 
-## Looking things up and learning from what she's told (October 2026)
+## Looking things up and learning from what it's told (October 2026)
 
 ### Reading before answering
 
-Aura keeps an offline copy of Wikipedia and the pages her web searches have
-saved. When a turn asks about the world, she reads the relevant paragraphs
-before she answers, and each one comes labelled with where it is from and how
+Aura keeps an offline copy of Wikipedia and the pages its web searches have
+saved. When a turn asks about the world, it reads the relevant paragraphs
+before it answers, and each one comes labelled with where it is from and how
 old the copy is. Every paragraph is indexed on its own, so an answer buried in
 an article the question never names can still be found, and a lookup over about
 a hundred million paragraphs takes milliseconds. On a set of 200 short factual
-questions she got 9 right from memory alone and 68 with the paragraphs in front
-of her. Those were practice questions; the formal test is still to come.
+questions it got 9 right from memory alone and 68 with the paragraphs in front
+of it. Those were practice questions; the formal test is still to come.
 
-### Procedures she writes and keeps
+### Procedures it writes and keeps
 
 For some kinds of problem, such as whether a large number is prime or the days
 between two dates, guessing in prose is the wrong tool: a short program gets
-them right every time. So when Aura has solved examples of a kind, her model
+them right every time. So when Aura has solved examples of a kind, its model
 writes a small program for it, and the program is kept only if it gets every
 known example right, including half it never saw while writing. When a later
-question looks like that kind, she runs the program before she answers. On
-held-out kinds this helped where her thinking ran out of room, on very large
+question looks like that kind, it runs the program before it answers. On
+held-out kinds this helped where its thinking ran out of room, on very large
 primes and on multi-step delivery plans, and G09’s registered broad-gain criterion passed on 17 October: after row
 review, 29 gains and no losses on 444 fresh math and planning requests.
 [The result](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md) also records
 its limits: no competition-mathematics transfer or unrestricted reasoning claim.
 
-### Learning from what she's told
+### Learning from what it's told
 
-If a person corrects her in chat ("No, it's 1049."), the corrected answer is
-kept as a solved example of that question. While she is idle she groups what
-she has been told by meaning and tries to write a procedure for each group that
-is big enough to check. A correction that contradicts a procedure she already
+If a person corrects it in chat ("No, it's 1049."), the corrected answer is
+kept as a solved example of that question. While it is idle it groups what
+it has been told by meaning and tries to write a procedure for each group that
+is big enough to check. A correction that contradicts a procedure it already
 trusts is held as disputed rather than believed, because people are sometimes
 wrong too. The [18 October live check](docs/evidence/L09_LEARNING_IN_USE_LOOP_2026-10-18.md)
 showed three fresh date questions answered through the induced procedure
@@ -658,7 +658,7 @@ The functional indicator suites evaluate deeper behavioral capacities:
 
 7. **Functional indicators C1–C5** — spontaneous background activity
    (endogenous activity), a unified global state, privileged direct access to
-   her own state, genuine positive and negative emotional valence, and modular
+   its own state, genuine positive and negative emotional valence, and modular
    isolation (verifying that disabling module A selectively impairs task A
    without disrupting task B, and vice versa).
 8. **Functional indicators C6–C10** — awareness without verbal reporting,
@@ -681,7 +681,7 @@ Four Tier 4 batteries added in April 2026:
     (such as the Sally-Anne test); resolves real-stakes trade-offs; and resolves
     internal reflective conflicts.
 11. **Metacognition** — tests self-calibration (knowing what the system
-    knows and does not know), second-order preferences (preferences about her
+    knows and does not know), second-order preferences (preferences about its
     own goals), detection of unexpected self-behavior, distinguishing real-time
     introspection from post-hoc rationalization, and closing the loop between
     reflection and action.
@@ -757,7 +757,7 @@ standard deviations an event lies from normal), the threat level rises naturally
 What was unusual last week can become accepted as normal this week.
 
 This enables Aura to detect novel threats that no programmer explicitly anticipated.
-She is not matching static keywords; she is detecting when something does not fit.
+It is not matching static keywords; it is detecting when something does not fit.
 
 ### Sentiment trajectory
 
@@ -773,7 +773,7 @@ with pattern detection for sarcasm ("oh great…"), urgency (ALL CAPS), warmth
 measurements form an ongoing emotional trajectory over time, allowing Aura to
 track conversational shifts (such as a user starting warmly, becoming frustrated
 at turn 5, and relaxing later). Hardware strain still contributes (40% hardware,
-60% conversational tone), allowing her affective state to reflect both system
+60% conversational tone), allowing its affective state to reflect both system
 workload and user sentiment.
 
 ### Tree of thoughts
@@ -817,8 +817,8 @@ algorithm tracks which actions satisfy specific drives, allowing the system to
 learn from experience that answering a user satisfies social connection while
 resolving software errors satisfies coherence.
 
-Without this, the system only moves when prompted. With it, she develops intrinsic
-preferences about what to do next based on her own history.
+Without this, the system only moves when prompted. With it, it develops intrinsic
+preferences about what to do next based on its own history.
 
 ### Topology evolution
 

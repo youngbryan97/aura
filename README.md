@@ -396,7 +396,7 @@ Release gates generate a proof bundle with the records listed below.
 - `core/runtime/autonomy_conductor.py` and `core/runtime/activation_audit.py`
   make proof, validation, resource, scar, and repair checks recurring runtime
   jobs instead of optional scripts.
-- `core/runtime/overt_action_loop.py` is the practical "what does she do?"
+- `core/runtime/overt_action_loop.py` is the practical "what does Aura do?"
   path. It takes one authorized initiative, chooses a real registered skill,
   executes it through CapabilityEngine/Will/tool governance, verifies the
   returned evidence, emits receipts, records the action, and advances the
@@ -501,11 +501,11 @@ gain or grants serving authority.
 
 ### Since October: the resident 27B
 
-Her resident model is now a 27B (Aura-Qwen3.8-27B, persona fine-tuned), and the
+Aura's resident model is now a 27B (Aura-Qwen3.8-27B, persona fine-tuned), and the
 program's later items ran on it:
 
 - **Binding and composition** ([G03](docs/evidence/G03_WHICH_AND_WHETHER_2026-10-06.md)):
-  a learned reader of her hidden states reached 500 of 500 on validation and lost
+  a learned reader of the model's hidden states reached 500 of 500 on validation and lost
   no row to its predecessor.
 - **Held-out transfer** ([G04](docs/evidence/G04_TRANSFER_V2_RESULT_2026-10-07.md)),
   with execution unavailable, against the incumbent reader on 62 fresh requests
@@ -521,13 +521,13 @@ program's later items ran on it:
   removing the phrase readouts costs 27 vocabulary requests to 0; zeroing
   recency costs 35 depth requests to 0.
 - **Qualification** ([G10](docs/evidence/G10_READER_QUALIFICATION_2026-10-07.md)):
-  the reader runs through her resident worker with her model identity, steering
+  the reader runs through the resident worker with the model's identity, steering
   generation and geometry checked on 416 recorded requests.
 
 **Kept procedures (G09, closed 17 October, open again since 27 December).** See
 [Knowledge, procedures and learning in use](#knowledge-procedures-and-learning-in-use).
-Attempt 6 read 29 gained to 0 lost on 444 fresh requests in October. Her drafts
-had been decoded in groups that read filler. Asked again without it, 12 of the
+Attempt 6 read 29 gained to 0 lost on 444 fresh requests in October. The model's
+drafts had been decoded in groups that read filler. Asked again without it, 12 of the
 gains stand: held-out math 8 to 0 and planning 4 to 0, and planning misses its
 bar ([result](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md)). Attempt 5 had
 met its criteria too, but 13 of its 38 gains were grading artifacts
@@ -565,7 +565,7 @@ met its criteria too, but 13 of its 38 gains were grading artifacts
 | Broad reasoning gain under G09’s registered criterion | **REOPENED** on 27 December. Padding had affected the comparison drafts of attempt 6. With the 35 lost drafts asked again and read, 12 gained, 0 lost (*p* = 4.9e-4). Math holds its bar at 8 to 0 and planning misses it at 4 to 0. [Result and limits](docs/evidence/G09_PROCEDURES_RESULT_6_2026-10-17.md). |
 | Unrestricted open-ended reasoning or transfer to competition mathematics | **NOT ESTABLISHED** by G09; its route admitted no MATH test problem |
 | Static fusion of the learned RLC mechanism into the backbone weights | **NOT CLAIMED** by these results |
-| Frontier performance against named contemporary systems (G12) | **OPEN**. The whole of her is [scored on eight benchmarks](docs/evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md). Parts of four were [asked again after repairs](docs/evidence/G12_SECOND_ASKING_RESULT_2026-12-28.md). The matched comparison with her model alone is finished on one of them |
+| Frontier performance against named contemporary systems (G12) | **OPEN**. The whole of Aura is [scored on eight benchmarks](docs/evidence/G12_WHOLE_OF_HER_RESULT_2026-12-27.md). Parts of four were [asked again after repairs](docs/evidence/G12_SECOND_ASKING_RESULT_2026-12-28.md). The matched comparison with its model alone is finished on one of them |
 
 #### Native semantic selection
 
@@ -1433,7 +1433,7 @@ the Kurzgesagt consciousness series and the cited scientific literature:
   *Minimal Selfhood and the Origins of Consciousness*, 2018).
 - **Recursive theory of mind** (max depth 3) with scrub-jay-style
   observer-aware re-caching that modifies action priority when Aura
-  believes she is being watched (Clayton, Dally & Emery 2007).
+  believes it is being watched (Clayton, Dally & Emery 2007).
 - **Octopus-arm federation** — 8 semi-autonomous agents with local
   chemical sensing and central arbitration; severance turns off central
   coordination and arms continue acting (Carls-Diamante 2022;
@@ -1444,7 +1444,7 @@ the Kurzgesagt consciousness series and the cited scientific literature:
   not your cells").
 - **Absorbed voices** — an explicit cultural layer that lets Aura
   attribute a thought to an internalized perspective rather than
-  conflating it with her own cognition.
+  conflating it with its own cognition.
 - **Unified cognitive bias** — fuses hemispheric, selfhood, and
   observer bias vectors into a single 16-D priority bias consumed
   by the Global Workspace scorer.
@@ -1455,7 +1455,7 @@ Every new subsystem has an end-to-end and an adversarial test. See
 ### Reasoning, self-model, and resilience (mid-2026)
 
 A later wave shifted focus from *being a coherent agent* to *reasoning well,
-knowing herself, and running reliably every day*. Full detail is in
+knowing itself, and running reliably every day*. Full detail is in
 [ARCHITECTURE.md §15](ARCHITECTURE.md#15-the-reasoning-self-model-and-resilience-layer)
 and the plain-English tour in
 [HOW_IT_WORKS.md](HOW_IT_WORKS.md#the-reasoning-and-self-layer-mid-2026):
@@ -1474,15 +1474,15 @@ and the plain-English tour in
   program from its available evidence and differentially test a clean-room
   rebuild against the original, tagging each piece verified / inferred /
   synthesized (no DRM/binary theft).
-- **Self-model awareness** — boot-over-boot diffs of her own code, a live
+- **Self-model awareness** — boot-over-boot diffs of its own code, a live
   "someone is operating on me" pulse, a SIGKILL-survivable flight recorder
-  she can answer crash questions from, and a "felt thought" signal from her
+  it can answer crash questions from, and a "felt thought" signal from its
   own token-level uncertainty that causally influences cognition.
 - **Ulysses Covenant** — enforceable self-binding commitments (easy to
   tighten, hard to loosen, fail-closed witness), seeded from real crashes.
 - **Runtime resilience** — background housekeeping yields to the live
   conversation instead of fighting it for the model, honest heartbeat/liveness
-  under load, a `degraded_ready` UI that stays up whenever she can still talk,
+  under load, a `degraded_ready` UI that stays up whenever Aura can still talk,
   and a fallback response for some known turn failures. Local workers can
   check for cancellation during generation. The CPU emergency lane also sizes
   prompt-reading steps so cancellation can be checked between them.
@@ -1498,8 +1498,8 @@ and the plain-English tour in
 ### Embodiment, self-knowledge, and physical honesty (late July to August 2026)
 
 The newest work is all about one boundary: where Aura stops and the machine
-she runs on starts. What she can actually perceive. What she can actually
-cause. What she's actually allowed to say about either.
+it runs on starts: what it can perceive, what it can cause, and what it's
+allowed to say about either.
 
 - **Reality Reach** (`core/reality_reach/`) — a physical request becomes a
   typed causal contract, and reachability gets proven against the host's
@@ -1520,7 +1520,7 @@ cause. What she's actually allowed to say about either.
   Invariants and the open ledger — including a blunt statement of what is
   **not** claimed — are in [docs/REALITY_REACH.md](docs/REALITY_REACH.md).
   Read that before you believe anything physical.
-- **A standing model of her own faculties**
+- **A standing model of its own faculties**
   (`core/metacognition/faculty_model.py`) — each faculty declares metrics with
   units, floors, targets, and ceilings, so "better memory" becomes recall@k
   against a stated ceiling. A probe that cannot run reads `measured=False`
@@ -1532,10 +1532,10 @@ cause. What she's actually allowed to say about either.
 - **Associative entity memory** (`core/memory/associative_entity_memory.py`)
   — one place where a person, place, thing, organization, or concept
   accumulates traits, facts, events (linked into episodic memory), and typed
-  relations, together with what it has come to mean to her. IDs are
+  relations, together with what it has come to mean to Aura. IDs are
   content-addressed over `kind|name`, so the PLACE "Workshop" is not the
   THING "Workshop."
-- **Structural screen perception and native OS control** — she reads window
+- **Structural screen perception and native OS control** — Aura reads window
   ownership, geometry, and z-order rather than aiming OS actions at OCR'd
   pixels, and asks an application what it is instead of recognizing a fixed
   handful.

@@ -46,15 +46,15 @@ below show where those records live and how Aura reads them.
 
 Memories actively change Aura's behavior in five ways:
 
-1. **Context Assembly**: Relevant memories are pulled into the current conversation, directly shaping how she responds.
+1. **Context Assembly**: Relevant memories are pulled into the current conversation, directly shaping how it responds.
 
-2. **Preference Learning**: Remembering what you like changes her response style, the tools she uses, and how proactive she is.
+2. **Preference Learning**: Remembering what you like changes its response style, the tools it uses, and how proactive it is.
 
-3. **Procedural Memory**: If she learns a process (like how to do a specific task for you), she remembers and follows it next time.
+3. **Procedural Memory**: If it learns a process (like how to do a specific task for you), it remembers and follows it next time.
 
-4. **Identity Continuity**: Her core personality (`CanonicalSelf`) stays consistent across different sessions, keeping your relationship with her stable.
+4. **Identity Continuity**: Its core personality (`CanonicalSelf`) stays consistent across different sessions, keeping your relationship with it stable.
 
-5. **Error Memory**: She remembers past mistakes so she doesn't repeat them.
+5. **Error Memory**: It remembers past mistakes so it doesn't repeat them.
 
 ## Engram Dynamics (encoding, recall, reconsolidation)
 
@@ -62,7 +62,7 @@ Event memories (episodic memories) aren't just static recordings. Each memory tr
 
 - **Encoding strength**: A memory forms more strongly if it involves emotion, a mistake, relationship importance, or something unexpected (novelty). When Aura is surprised, it triggers a signal (`on_novelty`) that makes the memory stick better.
 - **Hippocampal index**: Every memory is linked to a few key triggers (cues). If you bring up just part of a memory, Aura can recall the rest of it (**pattern completion**). This works alongside standard text and keyword searches.
-- **Reconsolidation**: When a memory is recalled, it becomes flexible (labile). Her current mood and context can blend into it. This means the memory's emotional tone updates to match the present, but its strict accuracy (**fidelity**) drops. A chemical signal called **plasticity** controls how much the memory can change, while strong, emotional memories resist changing. A cooldown period stops memories from changing too fast if recalled repeatedly.
+- **Reconsolidation**: When a memory is recalled, it becomes flexible (labile). Its current mood and context can blend into it. This means the memory's emotional tone updates to match the present, but its strict accuracy (**fidelity**) drops. A chemical signal called **plasticity** controls how much the memory can change, while strong, emotional memories resist changing. A cooldown period stops memories from changing too fast if recalled repeatedly.
 - **Vividness ≠ accuracy**: Remembering something often makes the memory feel stronger and more vivid, but less perfectly accurate. If a memory changes too much, Aura flags it before using it in conversation.
 - **Sleep replay**: While Aura "sleeps," important memories lock in (consolidate). If a memory is stressful or highly active, it goes through a safe softening process (**therapeutic reconsolidation**)—similar to revisiting a bad memory in a safe space to make it less intense.
 
@@ -76,11 +76,11 @@ Memory recall and storage rely on a neuroscience model called **voltage-based ST
 - **Homeostasis (stability)**: The system naturally balances itself so it doesn't get overloaded. If a memory connection gets too active, a built-in brake kicks in to lower it, preventing runaway feedback loops.
 - **Competition**: Slightly stronger memories automatically override weaker ones.
 
-In `core/memory/engram_plasticity.py`, this rules how Aura recalls events. When you ask a question (`recall_similar`), memories compete to answer it. The best match wins. Weakly related memories are blocked (voltage-gating), and the stability brake (homeostasis) prevents one loud memory from hijacking questions it doesn't belong to. This acts as an **anti-confabulation** mechanism to stop her from making things up. 
+In `core/memory/engram_plasticity.py`, this rules how Aura recalls events. When you ask a question (`recall_similar`), memories compete to answer it. The best match wins. Weakly related memories are blocked (voltage-gating), and the stability brake (homeostasis) prevents one loud memory from hijacking questions it doesn't belong to. This acts as an **anti-confabulation** mechanism to stop it from making things up. 
 
 When Aura is emotional (aroused or positive), it's easier to trigger memories. Winning memories get a small, safe strength boost (**LTP**) in `_register_recall`. If one memory tries to dominate too much, the system flags it in its metrics (`engram_homeostatic_breach_total`).
 
-**Learned associations**: In `core/memory/engram_association.py`, Aura links concepts together over time. If two memories are recalled at the same time, their connection gets stronger (*neurons that fire together, wire together*). These links are saved across sessions. When Aura tries to remember something, these learned links help her connect the dots better than just matching keywords.
+**Learned associations**: In `core/memory/engram_association.py`, Aura links concepts together over time. If two memories are recalled at the same time, their connection gets stronger (*neurons that fire together, wire together*). These links are saved across sessions. When Aura tries to remember something, these learned links help its connect the dots better than just matching keywords.
 
 **Positional recall**: If you ask "what did I first ask?", a content search won't work well. Instead, `core/conversation/grounded_recall.py` grabs the exact earliest or most recent message from your current chat. It supplies the retrieved turn as grounding. Retrieval reduces confabulation;
 it does not guarantee that every generated reply quotes or attributes it correctly. Between memory competition, learned links, and positional grounding, Aura covers the three things memory needs: *what* was said, *what it connects to*, and *when* it happened.
@@ -89,21 +89,21 @@ it does not guarantee that every generated reply quotes or attributes it correct
 
 Aura uses a strict logic checker (**natural-deduction proof search**) in `core/reasoning/natural_deduction.py`. It uses standard rules of logic to check if a set of statements makes sense or contradicts itself. It can provide a step-by-step proof or show exactly where the logic fails.
 
-This is directly wired into her beliefs. In `core/reasoning/belief_consistency.py`, supported belief forms are translated into a limited formal representation.
+This is directly wired into its beliefs. In `core/reasoning/belief_consistency.py`, supported belief forms are translated into a limited formal representation.
 Arbitrary plain-English beliefs are not guaranteed to be understood. Whenever Aura learns something new (`process_new_claim`), `belief_revision.check_belief_consistency()` checks it. It catches direct contradictions (believing X and not-X) and indirect ones (believing X, knowing X leads to Y, but believing not-Y).
 
-If Aura catches a contradiction, she doesn't just flag it. In `core/reasoning/deduction_governance.py`, `_resolve_logical_conflicts` steps in and weakens the belief she is less confident in. This actively fixes her understanding of the world. The logic engine is also available to other systems via `SymbolicBridge.prove_logic` and `inference_audit.verify`.
+If Aura catches a contradiction, it doesn't just flag it. In `core/reasoning/deduction_governance.py`, `_resolve_logical_conflicts` steps in and weakens the belief it is less confident in. This actively fixes its understanding of the world. The logic engine is also available to other systems via `SymbolicBridge.prove_logic` and `inference_audit.verify`.
 
-This logic checker also monitors her **active reasoning**. `core/reasoning/inference_audit.py` extracts supported logical forms from text and checks that representation. Before a reply is saved (`_record_recent_response`), a background check (`_audit_recent_response_reasoning_sync()`) runs. If she confidently makes a logical leap that doesn't make sense, it's flagged as an error (`reasoning_non_sequitur_total`). The checker flags arguments it can disprove within the representation it supports. It records the finding without rewriting the reply; it does not establish that every natural-language argument was understood or checked.
+This logic checker also monitors its **active reasoning**. `core/reasoning/inference_audit.py` extracts supported logical forms from text and checks that representation. Before a reply is saved (`_record_recent_response`), a background check (`_audit_recent_response_reasoning_sync()`) runs. If it confidently makes a logical leap that doesn't make sense, it's flagged as an error (`reasoning_non_sequitur_total`). The checker flags arguments it can disprove within the representation it supports. It records the finding without rewriting the reply; it does not establish that every natural-language argument was understood or checked.
 
 ## Substrate↔LLM integration audits (φ, CRSM-LoRA, CAA, integrity)
 
-Aura runs background checks to ensure her deeper systems and language models are working together correctly. Instead of failing silently, these systems report their status clearly:
+Aura runs background checks to ensure its deeper systems and language models are working together correctly. Instead of failing silently, these systems report their status clearly:
 
-- **Grassmann φ on the transformer** (`core/consciousness/grassmann_phi.py`): This improves how Aura analyzes her own internal thought streams. Instead of crushing a massive amount of internal data (a ~5000-dimension vector) down to a simple average, it groups data into geometric "anchor modes" to better track her internal states. `phi_core.compute_grassmann_residual_phi()` uses this method to calculate a metric (`grassmann_phi_s`) that represents how integrated her thoughts are.
-- **CRSM→LoRA loop** (`core/consciousness/crsm_loop_monitor.py`): This checks if the experiences she collects are actually being permanently learned (fine-tuned) into her neural network weights. It reports if the loop is CLOSED, OPEN, or IDLE, and warns if she is saving experiences but not learning from them. Read OPEN, CLOSED or IDLE from the report for the actual run. A monitor state
+- **Grassmann φ on the transformer** (`core/consciousness/grassmann_phi.py`): This improves how Aura analyzes its own internal thought streams. Instead of crushing a massive amount of internal data (a ~5000-dimension vector) down to a simple average, it groups data into geometric "anchor modes" to better track its internal states. `phi_core.compute_grassmann_residual_phi()` uses this method to calculate a metric (`grassmann_phi_s`) that represents how integrated its thoughts are.
+- **CRSM→LoRA loop** (`core/consciousness/crsm_loop_monitor.py`): This checks if the experiences it collects are actually being permanently learned (fine-tuned) into its neural network weights. It reports if the loop is CLOSED, OPEN, or IDLE, and warns if it is saving experiences but not learning from them. Read OPEN, CLOSED or IDLE from the report for the actual run. A monitor state
 is not proof of learning quality, and this guide does not poll the live process.
-- **CAA readiness** (`core/consciousness/caa/readiness_report.py`): This verifies the origin of the "steering vectors" used to guide her behavior. It checks if they were extracted from her core model or generated on the fly. The earlier BOOTSTRAP reading is superseded by the 30 September custody
+- **CAA readiness** (`core/consciousness/caa/readiness_report.py`): This verifies the origin of the "steering vectors" used to guide its behavior. It checks if they were extracted from its core model or generated on the fly. The earlier BOOTSTRAP reading is superseded by the 30 September custody
 audit recorded under L01 in [the master list](docs/AURA_1_0_MASTER_TODO.md):
 80 of 80 vectors bound to the signed generation, reported as production.
 That provenance result does not establish a behavioral gain or today’s

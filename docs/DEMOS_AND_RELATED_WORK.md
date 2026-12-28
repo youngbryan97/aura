@@ -354,7 +354,7 @@ What it found wrong, and where each point stands on December 27, 2026:
 | A trusted belief could not be contradicted by any amount of evidence | Fixed. As many references against it as it has for it reopen it. Same tests |
 | Edit, Delete, Freeze, Contest, and Mark False on the memory panel did nothing | Fixed. [Tests](../tests/test_the_memory_panel_changes_the_memory.py) |
 | Pruning does not weigh whether a memory is contested | Open. A memory that a person has frozen is now kept |
-| Search ignored the "contested" mark | Fixed where a person set it. Where Aura sets it herself, on a memory stored under strain, she still recalls that memory |
+| Search ignored the "contested" mark | Fixed where a person set it. Where Aura sets it itself, on a memory stored under strain, it still recalls that memory |
 | One command for setting a memory aside is never called | Open |
 
 ### Other pages about Aura
