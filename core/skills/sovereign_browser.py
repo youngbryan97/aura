@@ -5,7 +5,6 @@ from .sovereign_browser_rounds import (  # noqa: F401  (re-exported: they were d
 import asyncio
 import hashlib
 import logging
-import os
 import random
 import re
 import time
@@ -446,7 +445,14 @@ class SovereignBrowserSkill(_NarratesTheBrowsing, _UnderstandsThePage, BaseSkill
     def _in_a_window(mode: str) -> bool:
         """A pursuit is worked where it can be watched and stopped. LIVE 2026-12-27 a runtime with no screen of its own opened a
         window over a person's work, and it took their typing: it opens none."""
-        return mode == "pursue" and os.environ.get("AURA_HEADLESS") != "1"
+        from core.runtime.flags import FlagKind, declare
+
+        no_screen = declare(
+            "AURA_HEADLESS", kind=FlagKind.BOOL, default=False,
+            description="This runtime has no screen of its own: it opens no window and looks at none.",
+            owner="core/skills/sovereign_browser.py",
+        ).value()
+        return mode == "pursue" and not no_screen
 
     async def _create_browser(
         self, preference: str = "auto", *, visible: bool = False
