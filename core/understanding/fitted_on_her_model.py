@@ -271,13 +271,16 @@ class FittedOnHerModel:
         That fit takes seconds and is made once in a run of hers. On 27 December 2026 a request came six seconds
         before it was done. It went on unread, and to the wrong tool.
         """
-        while not await asyncio.to_thread(self.ready, client):
+        while True:
+            # Whether a fit is under way is asked first. One that ends between the two questions is then seen as ready.
             with self._lock:
                 held = self._held
-                if held.needs_her_model or not (held.learning or (learning is not None and not learning.done())):
-                    return False
+                to_wait_for = not held.needs_her_model and (held.learning or (learning is not None and not learning.done()))
+            if await asyncio.to_thread(self.ready, client):
+                return True
+            if not to_wait_for:
+                return False
             await asyncio.sleep(0.05)
-        return True
 
     def status(self) -> dict[str, Any]:
         declared = self.examples()

@@ -125,3 +125,36 @@ def test_a_turn_that_came_too_early_is_read(tmp_path, monkeypatch):
     monkeypatch.setattr(chat, "_beside", beside)
     asyncio.run(chat.read_what_this_turn_asks("Water the plants.", session_id="s"))
     assert words == ["Water the plants"]
+
+
+def test_a_fit_that_ends_between_two_looks_is_seen(tmp_path):
+    """The fit is over just after she was found not ready. She is ready then, and the request is read."""
+    asyncio.run(a_reader(tmp_path).learn(Client()))
+    reader, client = a_reader(tmp_path), Client()
+    ready = reader.ready
+
+    async def turn():
+        learning = asyncio.Event()
+
+        async def fit():
+            await learning.wait()
+
+        task = asyncio.create_task(fit())
+        looks = []
+
+        def look(asked_of):
+            looks.append(asked_of)
+            if len(looks) == 1:  # not ready, and over before anybody can ask whether it is still under way
+                found = ready(asked_of)
+                loop.call_soon_threadsafe(learning.set)
+                asyncio.run_coroutine_threadsafe(reader.learn(asked_of), loop).result(10)
+                while not task.done():
+                    pass
+                return found
+            return ready(asked_of)
+
+        loop = asyncio.get_running_loop()
+        reader.ready = look
+        return await reader.ready_with_what_is_kept(client, task)
+
+    assert asyncio.run(turn()) is True
