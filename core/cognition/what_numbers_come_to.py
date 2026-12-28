@@ -32,6 +32,9 @@ def worked_by_name(name: str, values: Sequence[Any]) -> Any:
         values = values[0]
     if any(isinstance(one, (Things, tuple, NumberSolutionSet, PendingNumberOperation)) for one in values):
         return PendingNumberOperation(name, tuple(values))
+    if name in ("geometric mean", "harmonic mean") and any(one.free_symbols for one in values):
+        # Check the sign of each operand once the premises have fixed it.
+        return PendingNumberOperation(name, tuple(values))
     if len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
                                      "greatest common divisor", "least common multiple", "difference"):
         return PendingNumberOperation(name, tuple(values))

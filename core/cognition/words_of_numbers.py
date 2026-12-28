@@ -216,6 +216,10 @@ def _senses(noun: str) -> frozenset[int]:
 def operation_named(noun: str) -> str | None:
     """Which operation a noun names: "greatest common factor" names what "greatest common divisor" does, as WordNet has them for one."""
     name = noun.replace("_", " ")
+    # WordNet groups the arithmetic mean with expectation. A distribution
+    # would also need the weights, so keep this spelling an exact alias.
+    if name == "arithmetic mean":
+        return "mean"
     names = OPERATIONS.keys() or OPERATIONS["sum"] and OPERATIONS.keys()
     if name in names:
         return name
@@ -225,8 +229,8 @@ def operation_named(noun: str) -> str | None:
     for one in names:
         if mine & _senses(one.replace(" ", "_")):
             return one
-    # An average is what a mean is said to be.
-    return "mean" if any(noun in _defined_by(sense) for sense in _senses("mean")) or "mean" in noun.split("_") else None
+    # A compound such as "mean deviation" must match as a whole.
+    return "mean" if any(noun in _defined_by(sense) for sense in _senses("mean")) else None
 
 
 def _defined_by(sense: int) -> list[str]:

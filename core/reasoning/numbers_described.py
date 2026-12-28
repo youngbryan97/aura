@@ -154,7 +154,27 @@ def _modulo(number: Any, by: int) -> int:
 
 
 def _mean(*values: Any) -> Any:
-    return sum(values) / len(values)
+    import sympy as sp
+
+    if not values:
+        raise NoOneValueError("the mean needs at least one value")
+    return sp.Add(*values) / len(values)
+
+
+def _geometric_mean(*values: Any) -> Any:
+    import sympy as sp
+
+    if not values or any(value.is_nonnegative is not True for value in values):
+        raise NoOneValueError("the geometric mean needs nonnegative real operands")
+    return sp.root(sp.Mul(*values), len(values))
+
+
+def _harmonic_mean(*values: Any) -> Any:
+    import sympy as sp
+
+    if not values or any(value.is_positive is not True for value in values):
+        raise NoOneValueError("the harmonic mean needs positive real operands")
+    return 1 / _mean(*(sp.S.One / value for value in values))
 
 
 def _median(*values: Any) -> Any:
@@ -197,6 +217,7 @@ def _table() -> dict[str, Callable[..., Any]]:
         "sum": lambda *values: sp.Add(*values), "product": product, "difference": lambda one, other: one - other, "quotient": quotient,
         "remainder": _remainder, "greatest common divisor": of_wholes(lambda *values: sp.Integer(math.gcd(*map(int, values)))),
         "least common multiple": of_wholes(lambda *values: sp.Integer(math.lcm(*map(int, values)))), "mean": _mean, "median": _median, "mode": _mode,
+        "geometric mean": _geometric_mean, "harmonic mean": _harmonic_mean,
         "range": lambda *values: max(values) - min(values), "square": lambda one: one ** 2, "cube": lambda one: one ** 3, "square root": lambda one: sp.sqrt(one),
         "cube root": lambda one: sp.real_root(one, 3) if one.is_number else sp.cbrt(one), "reciprocal": lambda one: 1 / one, "absolute value": lambda one: sp.Abs(one),
         "factorial": lambda one: sp.factorial(one), "opposite": lambda one: -one, "ratio": lambda one, other: one / other,
