@@ -46,6 +46,8 @@ from core.subject.copies import (  # moved when this module crossed the size cei
     _unchanged_or,
 )
 
+from core.subject.holders import ABSENT, held_at, names_kept_by, put_at
+
 from .declared_host import (  # noqa: F401 — the driver and the tests ask for these here
     _DeclaredHost,
     _HeldObserver,
@@ -185,7 +187,7 @@ def _guards_its_own_writes(organ: Any) -> bool:
 
 
 #: A field an object does not have, as distinct from one that holds None.
-_ABSENT = object()
+_ABSENT = ABSENT
 
 
 def _restore_organ(organ: Any, saved: Mapping[str, Any]) -> None:
@@ -1509,18 +1511,15 @@ def _module_holdings(skip: frozenset[int] = frozenset()) -> dict[str, Any]:
         # reply was refused as "gate saturated" with nothing running
         # (the reports dry run of 21 October, two arms of thirty-two).
         process_state = frozenset(getattr(module, "__process_state__", ()) or ())
-        for name, value in list(vars(module).items()):
-            if name.startswith("__") or name in process_state or id(value) in seen or not _is_held_state(value):
+        for key, name, value in names_kept_by(module_name, module):
+            if name in process_state or id(value) in seen or not _is_held_state(value):
                 continue
             seen.add(id(value))
-            out[f"{module_name}:{name}"] = value
+            out[key] = value
     return out
 
 
-def _held(key: str) -> Any:
-    module_name, _, name = key.partition(":")
-    module = sys.modules.get(module_name)
-    return _ABSENT if module is None else vars(module).get(name, _ABSENT)
+_held = held_at
 
 
 def _module_state(
@@ -1587,9 +1586,7 @@ def _empty_module_slots(keys: Iterable[str] | None = None) -> frozenset[str]:
             continue
         if _in_packages(module_name, _MACHINERY_PACKAGES):
             continue
-        for name, value in list(vars(module).items()):
-            if value is None and name.startswith("_") and not name.startswith("__"):
-                out.add(f"{module_name}:{name}")
+        out.update(key for key, name, value in names_kept_by(module_name, module) if value is None and name.startswith("_"))
     return frozenset(out)
 
 
@@ -1601,14 +1598,10 @@ def _empty_again(keys: Iterable[str]) -> list[str]:
     """
     emptied: list[str] = []
     for key in keys:
-        module_name, _, name = key.partition(":")
-        module = sys.modules.get(module_name)
-        if module is None:
-            continue
-        current = vars(module).get(name, _ABSENT)
+        current = _held(key)
         if current is _ABSENT or current is None or not _is_held_state(current):
             continue
-        setattr(module, name, None)
+        put_at(key, None)
         emptied.append(key)
     return emptied
 
@@ -1617,12 +1610,8 @@ def _restore_module_state(saved: Mapping[str, tuple[Any, Any]] | None) -> None:
     if not saved:
         return
     for key, (held, captured) in saved.items():
-        module_name, _, name = key.partition(":")
-        module = sys.modules.get(module_name)
-        if module is None:
+        if _held(key) is not held and not put_at(key, held):
             continue
-        if vars(module).get(name, _ABSENT) is not held:
-            setattr(module, name, held)
         if isinstance(held, _CONTAINERS):
             _restore_into(held, captured, set())
         else:

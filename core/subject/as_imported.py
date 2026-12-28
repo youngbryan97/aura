@@ -20,6 +20,7 @@ from importlib.machinery import ModuleSpec, SourceFileLoader
 from types import ModuleType
 from typing import Any
 
+from core.subject.holders import names_kept_by
 from core.subject.snapshot import (
     _MACHINERY_PACKAGES,
     _ORGANISM_PACKAGES,
@@ -63,7 +64,7 @@ class _ReadsAsImported(MetaPathFinder):
 
     @staticmethod
     def _as_it_stands(name: str, module: ModuleType) -> tuple[frozenset[str], dict[str, tuple[Any, Any]]]:
-        private = [f"{name}:{slot}" for slot in vars(module) if slot.startswith("_") and not slot.startswith("__")]
+        private = [key for key, slot, _value in names_kept_by(name, module) if slot.startswith("_")]
         held = {key for key in _module_holdings() if key.partition(":")[0] == name}
         return _empty_module_slots(private), _module_state(held)
 

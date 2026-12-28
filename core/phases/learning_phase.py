@@ -141,6 +141,10 @@ def _recall_her_talk() -> int:
     return talk.remember_talk(exchanges, only_if_empty=True)
 
 
+#: The exchange handed over last, so that none is handed over twice.
+_HANDED_OVER: dict[str, tuple[Any, ...] | None] = {"exchange": None}
+
+
 def _said_this_turn(state: AuraState) -> list[str]:
     """What the last person to speak said and what she answered, once each.
 
@@ -165,9 +169,9 @@ def _said_this_turn(state: AuraState) -> list[str]:
             answered = content
             reply_at = entry.get("timestamp")
     exchange = (question_at, reply_at, heard, answered)
-    if not heard or exchange == getattr(_said_this_turn, "last", None):
+    if not heard or exchange == _HANDED_OVER["exchange"]:
         return []
-    _said_this_turn.last = exchange
+    _HANDED_OVER["exchange"] = exchange
     return [heard, answered]
 
 

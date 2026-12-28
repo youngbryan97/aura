@@ -189,7 +189,7 @@ def test_her_stored_conversations_are_what_a_new_subject_stands_out_against(tmp_
 def test_what_was_said_is_the_newest_message_and_her_answer_after_it():
     from core.phases import learning_phase
 
-    learning_phase._said_this_turn.last = None
+    learning_phase._HANDED_OVER["exchange"] = None
     state = SimpleNamespace(
         cognition=SimpleNamespace(
             working_memory=[
