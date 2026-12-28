@@ -8,6 +8,32 @@ from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
+class IntegerBounds:
+    """An inclusive envelope. An absent endpoint is unbounded on that side."""
+
+    first: int | None = None
+    last: int | None = None
+
+    @property
+    def empty(self) -> bool:
+        return self.first is not None and self.last is not None and self.first > self.last
+
+    def intersection(self, other: IntegerBounds) -> IntegerBounds:
+        low = max((x for x in (self.first, other.first) if x is not None), default=None)
+        high = min((x for x in (self.last, other.last) if x is not None), default=None)
+        return IntegerBounds(low, high)
+
+    def union_envelope(self, other: IntegerBounds) -> IntegerBounds:
+        if self.empty:
+            return other
+        if other.empty:
+            return self
+        low = min(self.first, other.first) if self.first is not None and other.first is not None else None
+        high = max(self.last, other.last) if self.last is not None and other.last is not None else None
+        return IntegerBounds(low, high)
+
+
+@dataclass(frozen=True, slots=True)
 class IntegerRegion:
     runs: tuple[tuple[int, int, int], ...]
 
@@ -18,6 +44,12 @@ class IntegerRegion:
     @property
     def total(self) -> int:
         return sum(count * (2 * first + (count - 1) * step) // 2 for first, step, count in self.runs)
+
+    def envelope(self) -> IntegerBounds:
+        if not self.runs:
+            return IntegerBounds(0, -1)
+        first, step, many = self.runs[-1]
+        return IntegerBounds(self.runs[0][0], first + step*(many - 1))
 
     def value_at(self, position: int) -> int:
         for first, step, count in self.runs:

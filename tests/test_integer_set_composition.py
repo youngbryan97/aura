@@ -26,7 +26,8 @@ def test_integer_region_summary_agrees_with_explicit_sets():
             (SetConnective.DIFFERENCE, a - b), (SetConnective.SYMMETRIC, a ^ b),
         ]:
             expr = NumberCollection(SetExpression(kind, x, y), True)
-            assert set_totals(expr, lambda leaf: leaf.members) == (len(expected), sum(expected))
+            assert set_totals(expr, lambda leaf, _: leaf.members,
+                              lambda leaf: leaf.members.envelope()) == (len(expected), sum(expected))
 
 
 @pytest.mark.usefixtures("grammars_loaded")

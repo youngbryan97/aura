@@ -17,7 +17,7 @@ from core.cognition.words_of_numbers import (
     kind_named,
 )
 from core.reasoning.numbers_that_fit import Things
-from core.reasoning.integer_region import IntegerRegion
+from core.reasoning.integer_region import IntegerBounds, IntegerRegion
 
 if TYPE_CHECKING:
     from core.cognition.what_a_phrase_comes_to import _Reader
@@ -65,9 +65,37 @@ def _combined(kind: SetConnective, left: NumberCollection, right: NumberCollecti
     return NumberCollection(SetExpression(kind, left, right), distinct=True)
 
 
-def set_totals(collection: NumberCollection, resolve: Callable[[NumberCollection], IntegerRegion | None]) -> tuple[int, int] | None:
+def set_totals(
+    collection: NumberCollection,
+    resolve: Callable[[NumberCollection, IntegerBounds], IntegerRegion | None],
+    envelope: Callable[[NumberCollection], IntegerBounds],
+) -> tuple[int, int] | None:
     """Use the algebra of set indicators to count and sum without enumeration."""
     seen: dict[int, dict[IntegerRegion, int] | None] = {}
+    envelopes: dict[int, IntegerBounds] = {}
+
+    def bound(node: NumberCollection) -> IntegerBounds:
+        key = id(node)
+        if key in envelopes:
+            return envelopes[key]
+        expression = node.members
+        if not isinstance(expression, SetExpression):
+            result = envelope(node)
+        elif expression.connective == SetConnective.DIFFERENCE:
+            result = bound(expression.left)
+        elif expression.connective == SetConnective.INTERSECTION:
+            result = bound(expression.left).intersection(bound(expression.right))
+        else:
+            result = bound(expression.left).union_envelope(bound(expression.right))
+        envelopes[key] = result
+        return result
+
+    window = bound(collection)
+    if window.first is None or window.last is None:
+        return None
+    if window.empty:
+        return 0, 0
+    mask = IntegerRegion(((window.first, 1, window.last - window.first + 1),))
 
     def indicator(node: NumberCollection) -> dict[IntegerRegion, int] | None:
         key = id(node)
@@ -78,8 +106,8 @@ def set_totals(collection: NumberCollection, resolve: Callable[[NumberCollection
     def compile_indicator(node: NumberCollection) -> dict[IntegerRegion, int] | None:
         expression = node.members
         if not isinstance(expression, SetExpression):
-            region = resolve(node)
-            return {region: 1} if region is not None else None
+            region = resolve(node, window)
+            return {region.intersection(mask): 1} if region is not None else None
         left, right = indicator(expression.left), indicator(expression.right)
         if left is None or right is None or len(left)*len(right) > 256:
             return None

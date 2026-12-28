@@ -7,7 +7,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import replace
 from inspect import signature
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.cognition.figure_labels import solved_triangles
 from core.cognition.words_of_numbers import (
@@ -35,6 +35,10 @@ from core.reasoning.numbers_described import (
 )
 from core.reasoning.numbers_that_fit import NoOneValueError, Things, replayable_assignments, solutions
 from core.reasoning.said_for_every_number import by_the_laws, factorials_undone, member_by_its_formula
+
+if TYPE_CHECKING:
+    from core.reasoning.integer_region import IntegerBounds, IntegerRegion
+    from core.reasoning.radix_projection import RadixCount
 
 logger = logging.getLogger(__name__)
 
@@ -304,7 +308,8 @@ def _bare(said: str) -> str:
     return re.sub(r"[^\w+\-/^=<>]", "", said)
 
 
-def _integer_region(operand: Any, state: State) -> Any | None:
+def _integer_region(operand: Any, state: State, *,
+                    window: IntegerBounds | None = None) -> tuple[IntegerRegion, tuple[RadixCount, ...]] | None:
     """Extract the exact finite integer region and any filters still to apply."""
     import sympy as sp
 
@@ -342,6 +347,11 @@ def _integer_region(operand: Any, state: State) -> Any | None:
         premises.append(sp.Ge(letter, domain.low))
     if domain.high is not None:
         premises.append(sp.Le(letter, domain.high))
+    if window is not None:
+        if window.first is not None:
+            premises.append(sp.Ge(letter, window.first))
+        if window.last is not None:
+            premises.append(sp.Le(letter, window.last))
     constraints = (*domain.tests, *(test for _, test in scope.tests))
     progression = (0, domain.every)
     counts = []
@@ -363,7 +373,7 @@ def _integer_region(operand: Any, state: State) -> Any | None:
     if region is None:
         return None
     integers = IntegerRegion(()) if progression is None else integers_in_region(region, residue=progression[0], step=progression[1])
-    return (integers, counts) if integers is not None else None
+    return (integers, tuple(counts)) if integers is not None else None
 
 
 def _project_integer_region(name: str, operand: Any, state: State) -> Any | None:
@@ -371,21 +381,32 @@ def _project_integer_region(name: str, operand: Any, state: State) -> Any | None
     import sympy as sp
 
     from core.cognition.number_collections import SetExpression, set_totals
-    from core.reasoning.integer_region import IntegerRegion
+    from core.reasoning.integer_region import IntegerBounds, IntegerRegion
     from core.reasoning.radix_projection import projected_totals
 
     if isinstance(operand, NumberCollection) and isinstance(operand.members, SetExpression):
         if name not in ("sum", "count", "mean"):
             return None
 
-        def resolve(leaf: NumberCollection) -> IntegerRegion | None:
+        def resolve(leaf: NumberCollection, window: IntegerBounds | None = None) -> IntegerRegion | None:
             if isinstance(leaf.members, tuple) and all(getattr(m, "is_Integer", False) for m in leaf.members):
                 return IntegerRegion(tuple((n, 1, 1) for n in sorted(set(map(int, leaf.members)))))
-            if (region := _integer_region(leaf, state)) is not None and not region[1]:
+            if (region := _integer_region(leaf, state, window=window)) is not None and not region[1]:
                 return region[0]
             return None
 
-        totals = set_totals(operand, resolve)
+        def envelope(leaf: NumberCollection) -> IntegerBounds:
+            if (region := resolve(leaf)) is not None:
+                return region.envelope()
+            body = leaf.members.domain if isinstance(leaf.members, NumberSolutionSet) else leaf.members
+            if not isinstance(body, Things) or not body.whole:
+                return IntegerBounds()
+            low, high = sp.sympify(body.low), sp.sympify(body.high)
+            low = int(sp.ceiling(low)) if getattr(low, "is_number", False) and low.is_finite and low.is_real else None
+            high = int(sp.floor(high)) if getattr(high, "is_number", False) and high.is_finite and high.is_real else None
+            return IntegerBounds(low, high)
+
+        totals = set_totals(operand, resolve, envelope)
         if totals is None:
             return None
         count, total = totals
