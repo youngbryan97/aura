@@ -252,6 +252,10 @@ class _Reader(_Sayings):
             return
         yield from self.of_a_row(at, state)
         if self.said(at, "in"):
+            for _, end, described in self.the_figure(at + 1, state):
+                if self.said(end, ","):
+                    for inside, then, now in self.clauses(end + 1, described):
+                        yield now.holding(inside), then
             for _, end, new in self.the_row(at + 1, state):
                 if self.said(end, ","):
                     for inside, then, now in self.clauses(end + 1, new):

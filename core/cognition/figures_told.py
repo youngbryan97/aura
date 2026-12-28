@@ -10,6 +10,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from core.cognition.figure_labels import labelled, retain_anonymous_sides
 from core.cognition.words_of_numbers import (
     ORDINALS,
     PLACE,
@@ -120,6 +121,7 @@ class FiguresTold:
         def math(self, at: int, state: State) -> list[Any]: ...
         def number(self, at: int) -> tuple[Any | None, int]: ...
         def one_number(self, at: int, state: State) -> Iterator[Way]: ...
+        def satisfied(self, at: int, state: State) -> Iterator[Way]: ...
 
     # ---- which figure
 
@@ -140,17 +142,19 @@ class FiguresTold:
             if kind not in KINDS and kind.removeprefix("regular ") not in CORNERS:
                 continue
             then = begins + size
+            vertices = ""
             if self.word(then).tag == "MATH" and re.fullmatch(r"(?:\\triangle\s*)?[A-Z]{1,8}", self.word(then).tex.strip()):
-                called = "".join(sorted(re.sub(r"[^A-Z]", "", self.word(then).tex)))
+                vertices = re.sub(r"[^A-Z]", "", self.word(then).tex)
                 then += 1
+            made = figure_of(kind, f"{PLACE}f{len(state.figures)}")
+            if made is None:
+                return
+            made = labelled(made, vertices) if vertices else replace(made, called=called)
+            called = made.called
             held = next((one for one in reversed(state.figures) if (one.called == called or not called) and (one.kind == kind or one.kind.endswith(f" {kind}"))), None)
             if held is not None and (called or first in ("the", "this", "that")):
                 yield held, then, state
                 return
-            made = figure_of(kind, f"{PLACE}f{len(state.figures)}")
-            if made is None:
-                return
-            made = replace(made, called=called)
             now = replace(state, figures=(*state.figures, made), relations=(*state.relations, *made.relations))
             yield made, then, now
             step = then + 1 if self.said(then, ",") else then
@@ -245,6 +249,11 @@ class FiguresTold:
                 step = more
             if len(values) not in (1, len(letters)) or not values:
                 continue
+            if meant.name == "side":
+                bound = retain_anonymous_sides(figure, values, letters, now)
+                if bound is None:
+                    continue
+                now = bound
             told = zip(letters, values * len(letters) if len(values) == 1 else values, strict=False)
             now = now.holding(Condition(tuple(sp.Eq(letter, value, evaluate=False) for letter, value in told)))
             step += 1 if self.word(step).low in ("long", "wide", "high", "tall") else 0
@@ -262,6 +271,8 @@ class FiguresTold:
             if self.word(then).lemma == "have":
                 for end, last in self.properties(then + 1, figure, now):
                     yield Condition(), end, last
+                if figure.boundary:
+                    yield from self.satisfied(then + 1, now)
             if self.word(then).lemma == "be":
                 yield from self._so_much_each_way(then + 1, figure, now)
         for letters, then, now in self.measured(at, state):

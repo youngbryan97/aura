@@ -70,6 +70,8 @@ class Figure:
     relations: tuple[Any, ...]
     #: The letters it is called by, where a text gives them: triangle ABC.
     called: str = ""
+    boundary: tuple[tuple[str, Any], ...] = ()
+    unordered_sides: bool = False
 
     def named(self, name: str) -> tuple[Any, ...]:
         """The measures that go by ``name``: one radius, two legs, three sides."""

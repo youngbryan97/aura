@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from core.cognition.figure_labels import bound_segments
 from core.cognition.what_numbers_come_to import the_pick
 from core.cognition.words_of_numbers import (
     ORDINALS,
@@ -50,7 +51,9 @@ class Figures:
         if word.tag != "MATH":
             return []
         found = tex_of(word.tex, self.functions)
-        return found.statements if found is not None else []
+        if found is None:
+            return []
+        return [bound_segments(statement, state) for statement in found.statements] if state.figures else found.statements
 
     def cond_of(self, statement: Any) -> Condition | None:
         import sympy as sp
