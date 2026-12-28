@@ -84,6 +84,39 @@ def test_a_web_address_preserves_its_literal_type_across_turns():
     assert source[slice(*receipt.source_span)] == "https://example.com/a"
 
 
+def _batch_tool():
+    return made_up(dict(name="batch-checker", wanted="Someone wants to inspect a sample batch.", inputs={
+        "code": dict(kind="words", question="Which serial number?", needed=True),
+        "vials": dict(kind="whole number", question="How many vials?", needed=True),
+    }))
+
+
+@pytest.mark.parametrize("said", [
+    "Inspect the sample batch with 5 vials and that serial number.",
+    "Could you inspect a sample batch with that serial number and 5 vials?",
+])
+def test_current_literals_and_a_past_field_bind_to_different_roles(said):
+    source = 'Serial number: "F-17".'
+    binding = _read(said, _window(_exchange(1, source)), _batch_tool())
+    assert binding.arguments == {"code": "F-17", "vials": 5}
+    receipt, = binding.argument_sources
+    assert receipt.field == "code" and source[slice(*receipt.source_span)] == '"F-17"'
+    assert said[slice(*receipt.mention_span)] == "that serial number"
+
+
+def test_complete_but_competing_field_mentions_leave_the_binding_open():
+    source = _window(_exchange(1, 'Serial number: "F-17".'))
+    said = 'Inspect the sample batch with serial number "F-18", that serial number, and 5 vials.'
+    assert _read(said, source, _batch_tool()) is None
+
+
+def test_an_incomplete_binding_does_not_send_a_borrowed_value_into_clarification():
+    source = _window(_exchange(1, 'Serial number: "F-17".'))
+    binding = _read("Inspect the sample batch with that serial number.", source, _batch_tool())
+    assert binding.arguments is None and binding.pending.missing == {"code", "vials"}
+    assert binding.argument_sources == ()
+
+
 @pytest.mark.parametrize("turns", [
     (_exchange(1, 'Serial numbers: "R-1" and "B-0".'),),
     (_exchange(1, 'Serial number: "R-1".'), _exchange(2, 'Serial number: "B-0".')),
