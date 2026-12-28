@@ -232,7 +232,7 @@ def _repair_a_draw(text: str, document: Any) -> Chance | None:
             found, described, _ = _sorts(parsed_words)
         except _NotReadError:
             return None
-        return _draw_as_stated(parsed, allow_throw=False) if found == inventory and described == unit else None
+        return _draw_as_stated(parsed, categorized_only=True) if found == inventory and described == unit else None
 
     if (result := complete_reading(text, replay, protected=protected)) is None:
         return None
@@ -244,7 +244,7 @@ def _repair_a_draw(text: str, document: Any) -> Chance | None:
     return Chance(answers, f"{changes_in(text, edits)}. {reading.how}")
 
 
-def _draw_as_stated(document: Any, *, allow_throw: bool = True) -> Chance | None:
+def _draw_as_stated(document: Any, *, categorized_only: bool = False) -> Chance | None:
     from core.cognition.who_is_spoken_of import sentences_by_their_marks
 
     words = [one for one in document if not one.is_punct and not one.is_space]
@@ -252,7 +252,12 @@ def _draw_as_stated(document: Any, *, allow_throw: bool = True) -> Chance | None
     if asks is None:
         return None
     asked = next(span for span in sentences_by_their_marks(document) if span.start <= words[asks].i < span.end)
-    if allow_throw and (thrown := chance_of_a_throw(words[:asks], words[asks + 1:])) is not None:
+    if not categorized_only and any(one.lemma_ in ("uniform", "uniformly") for one in words):
+        from core.cognition.uniform_sampling import asked_for_uniform
+
+        if continuous := asked_for_uniform(document.text, (asked.start_char, asked.end_char)):
+            return continuous
+    if not categorized_only and (thrown := chance_of_a_throw(words[:asks], words[asks + 1:])) is not None:
         chance, throws, faces = thrown
         return Chance((((asked.start_char, asked.end_char), f"{chance}."),), f"Each throw shows one of {faces} faces that are all as likely, and every way {throws} can fall was counted.")
     try:
