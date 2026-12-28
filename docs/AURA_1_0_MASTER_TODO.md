@@ -58,6 +58,15 @@ Opaque restrictions still require a separate check. The
 [tests](../tests/test_integer_region.py) compare with direct enumeration
 and exercise a bound of 10^30.
 
+### December 27 operations across alternative solutions
+
+Scalar operations can use the same assignment for every operand and
+check each point in a finite one-variable real solution set. This lets
+Aura prove that a median, common divisor, or mean is fixed even when the
+individual operands vary. The [tests](../tests/test_finite_operation_values.py)
+require agreement across the surviving points and check that undefined
+operations leave the request open.
+
 ### December 27 exact evaluation of declared recursive functions
 
 Closed calls can follow a supplied definition across several functions

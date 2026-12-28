@@ -5,9 +5,18 @@ import logging
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from inspect import signature
 from typing import Any
 
-from core.cognition.words_of_numbers import Condition, NumberSolutionSet, OrderedNumbers, PendingNumberOperation, State, is_value, with_this
+from core.cognition.words_of_numbers import (
+    Condition,
+    NumberSolutionSet,
+    OrderedNumbers,
+    PendingNumberOperation,
+    State,
+    is_value,
+    with_this,
+)
 from core.reasoning.figures_measured import worked_through
 from core.reasoning.numbers_described import (
     OPERATIONS,
@@ -30,16 +39,18 @@ def worked_by_name(name: str, values: Sequence[Any]) -> Any:
     """An operation put to its values. One put to things that are described waits until they are found."""
     if len(values) == 1 and isinstance(values[0], tuple) and all(map(is_value, values[0])):
         values = values[0]
+    if len(values) > 1 and any(isinstance(one, PendingNumberOperation) for one in values):
+        # A unary operation cannot take extra operands from a nested list.
+        signature(OPERATIONS[name]).bind_partial(*values)
     if any(isinstance(one, (Things, tuple, NumberSolutionSet, PendingNumberOperation)) for one in values):
         return PendingNumberOperation(name, tuple(values))
-    if name in ("geometric mean", "harmonic mean") and any(one.free_symbols for one in values):
-        # Check the sign of each operand once the premises have fixed it.
+    if name in ("geometric mean", "harmonic mean", "remainder", "greatest common divisor",
+                "least common multiple", "median", "mode", "range") and any(one.free_symbols for one in values):
+        # Order, sign and integrality can depend on which solution holds.
         return PendingNumberOperation(name, tuple(values))
     if len(values) == 1 and name in ("sum", "product", "mean", "median", "mode", "range",
                                      "greatest common divisor", "least common multiple", "difference"):
         return PendingNumberOperation(name, tuple(values))
-    if any(one.free_symbols for one in values) and name in ("remainder", "greatest common divisor", "least common multiple", "median", "mode", "range"):
-        raise NoOneValueError("not settled yet")
     return OPERATIONS[name](*values)
 
 
@@ -71,11 +82,93 @@ def _bind_number_operation(operation: PendingNumberOperation, state: State, *, c
 def resolve_number_operation(
     operation: PendingNumberOperation, state: State, *, closed: bool = False, source: str = "",
 ) -> Any:
+    if not closed and state.relations:
+        answer = _shared_operation_value(operation, state, source)
+        if answer is not None:
+            return answer
     bound = _bind_number_operation(operation, state, closed=closed)
+    return _replay_operation(bound, source)
 
+
+def _shared_operation_value(operation: PendingNumberOperation, state: State, source: str) -> Any | None:
+    """Evaluate the whole tree at each allowed point of one finite real set."""
+    import sympy as sp
+
+    from core.reasoning.numbers_that_fit import _holds
+    from core.reasoning.real_condition import bounded_polynomial, real_region
+
+    # An explicit collection has its own scope. Only scalar leaves can
+    # share a substitution across the entire operation.
+    leaves: list[Any] = []
+
+    def collect(node: Any) -> bool:
+        if isinstance(node, PendingNumberOperation):
+            return all(map(collect, node.operands))
+        if not isinstance(node, sp.Expr):
+            return False
+        leaves.append(node)
+        return True
+
+    if not collect(operation):
+        return None
+    letters = set().union(*(node.free_symbols for node in leaves))
+    if len(letters) != 1 or state.things.keys() - letters:
+        return None
+    letter, = letters
+    domain = state.things.get(letter)
+    region = real_region(state.relations, letter)
+    if region is sp.S.EmptySet:
+        raise NoOneValueError("no real solution")
+    if not isinstance(region, sp.FiniteSet):
+        return None
+    if domain and (domain.listed is not None or domain.goes_into is not None):
+        raise NoOneValueError("the letter has an additional collection constraint")
+    # Bound growth before substituting into a power or a function.
+    try:
+        for node in leaves:
+            if node.free_symbols:
+                bounded_polynomial(node, letter)
+    except ValueError:
+        return None
+
+    def bind(node: Any, point: Any) -> Any:
+        if isinstance(node, PendingNumberOperation):
+            return PendingNumberOperation(node.name, tuple(bind(child, point) for child in node.operands))
+        return node.xreplace({letter: point})
+
+    told = state.told()
+    shared = None
+    for point in region:
+        if domain and domain.every != 1:
+            multiple = (point / domain.every).is_integer
+            if multiple is None:
+                raise NoOneValueError("unknown divisibility at a solution")
+            if not multiple:
+                continue
+        allowed = _holds(told, {letter: point})
+        if allowed is None:
+            raise NoOneValueError("an unresolved condition on a solution")
+        if allowed:
+            value = sp.simplify(_replay_operation(bind(operation, point), source, require_real=True))
+            if shared is not None and sp.simplify(value - shared) != 0:
+                raise NoOneValueError("the operation gives different answers")
+            shared = value
+    if shared is None:
+        raise NoOneValueError("no solution satisfies all the conditions")
+    return shared
+
+
+def _replay_operation(bound: PendingNumberOperation, source: str, *, require_real: bool = False) -> Any:
     def replay(node: Any) -> Any:
         if isinstance(node, PendingNumberOperation):
-            return OPERATIONS[node.name](*(replay(value) for value in node.operands))
+            operands = tuple(map(replay, node.operands))
+            if node.name == "factorial":
+                from core.reasoning.read_as_mathematics import _bounded_count
+
+                _bounded_count(*operands)
+            node = OPERATIONS[node.name](*operands)
+        if require_real and (node.is_real is not True or node.is_finite is not True):
+            raise NoOneValueError("an intermediate value is undefined over the reals")
         return node
 
     reference = replay(bound)
@@ -279,7 +372,7 @@ def values_of(inner: Any, state: State, *, closed: bool = False) -> list[Any]:
         except NoOneValueError:
             values = every_one(inner, state)
             if not values:
-                raise NoOneValueError("no value to select")
+                raise NoOneValueError("no value to select") from None
             return [(max if direction > 0 else min)(values)]
     if getattr(inner, "is_Symbol", False):
         # "The sum of the possible values of x" is of all there are, be it one.
