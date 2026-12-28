@@ -31,27 +31,40 @@ Written at 19:17 on 27 December 2026, before the set is opened. The readers have
 
 ### What came of it
 
-Opened at 19:18. Four versions have been given the set, all with no language model.
+Opened at 19:18. Five versions have been given the set, all with no language model. The last is of 21:55 the same evening.
 
-| | morning, `d53541e0a` | `3d3f0d15a5` | `104aaa4002` | `d1544e61fb` |
-| --- | --- | --- | --- | --- |
-| BIG-Bench Hard (135) | 96 | 96 | 96 | 96 |
-| BIG-Bench Extra Hard (138) | 87 | 89 | 89 | 89 |
-| MATH (98) | 17 | 16 | 17 | 17 |
-| Natural Plan (15) | 15 | 10 | 15 | 15 |
-| MuSR (12) | 0 | 0 | 0 | 0 |
-| PlanBench (12) | 12 | 12 | 12 | 12 |
-| **right, of 410** | **227** | **223** | **229** | **229** |
-| wrong | 4 | 3 | 3 | 3 |
-| left open | 179 | 184 | 178 | 178 |
+| | morning, `d53541e0a` | `3d3f0d15a5` | `104aaa4002` | `d1544e61fb` | `06c653a85b` |
+| --- | --- | --- | --- | --- | --- |
+| BIG-Bench Hard (135) | 96 | 96 | 96 | 96 | 96 |
+| BIG-Bench Extra Hard (138) | 87 | 89 | 89 | 89 | 89 |
+| MATH (98) | 17 | 16 | 17 | 17 | 23 |
+| Natural Plan (15) | 15 | 10 | 15 | 15 | 15 |
+| MuSR (12) | 0 | 0 | 0 | 0 | 0 |
+| PlanBench (12) | 12 | 12 | 12 | 12 | 12 |
+| **right, of 410** | **227** | **223** | **229** | **229** | **235** |
+| wrong | 4 | 3 | 3 | 3 | 4 |
+| left open | 179 | 184 | 178 | 178 | 171 |
 
 - `3d3f0d15a5` worked out five meeting plans and left them to the language model to put in words. All five were right. They are counted as left open here. A change made that evening had caused it, and `018430d6c2` fixed it.
 - `104aaa4002` narrows four checks that had cost right answers on open practice problems. `d1544e61fb` corrects four kinds of wrong answer, also found on practice problems.
-- Of the 410, 375 have a stretch of text of their own to search for. Thirty-four of those turn up in the records of the two agents that build the readers: 34 in Claude's, none in Codex's. Without the 34, the morning's version has 207 of 376 and `d1544e61fb` has 209 of 376.
+- Of the 410, 375 have a stretch of text of their own to search for. Thirty-four of those turn up in the records of the two agents that build the readers: 34 in Claude's, none in Codex's. Without the 34, the morning's version has 207 of 376 and `d1544e61fb` has 209 of 376. Counted again at 21:51, 38 had come up. Without the 38, the morning's version has 207 of 372, `d1544e61fb` has 209, and `06c653a85b` has 213.
 - The first three sets at `d1544e61fb`: 225, 223 and 229 right. In the morning they were 225, 219 and 227.
 - Only counts by kind were looked at. No question of the set and no wrong answer was read.
 
 **Why a day of work moved it by two.** 1,200 other problems from the training half of MATH were put to `d1544e61fb` as plain questions. The reader of mathematics could not account for every word of 927 of them. It read 55 more, and nothing worked those out. The other 218 were answered, 202 of them right by the MATH-500 grader. The morning's version has 191 right on the same problems. Most of the day's work was on solving and checking, which begins only once a problem has been read. With a closing sentence that says how the answer is to be given, the morning's version answered 6 of the 1,200, and `d1544e61fb` answers 146, with 138 right. No question of the 410 ends that way.
+
+**What the evening after it did.** The work from 20:00 to 21:50 went into reading: more of the ways a problem is put in words. It was built from the practice problems that `d1544e61fb` could not read. Of the 1,200, 66 were in one of the four draws and were taken out before it began, which leaves 1,134. Another 1,135 were kept closed until the code was on main and then given to both versions once.
+
+| problems answered | `d1544e61fb` | `06c653a85b` |
+| --- | --- | --- |
+| practice problems the work was built from (1,134) | 201 | 383 |
+| practice problems nobody had looked at (1,135) | 214 | 275 |
+| contest problems of the fourth set (98), right | 17 | 23 |
+
+- Of the 275 answers on the closed half, 272 are right. The other three have the right value and are left as an expression nobody has finished working out, and the grader does not take those.
+- One problem of the closed half made the reader fail with an error instead of leaving it open. `06c653a85b` still does that.
+- 811 of the 1,135 are still not read.
+- The one more wrong answer in the fourth set is a contest problem. It stands.
 
 ## Everyday questions in fresh wording
 

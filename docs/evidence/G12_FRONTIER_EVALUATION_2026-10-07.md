@@ -787,3 +787,7 @@ through the night, and some of its work may change what her own programs answer.
 **The end moves from 05:30 to 07:00 on 28 December.** Changed at 20:14 on 27 December, with 86 questions asked and none marked. The paper is posted
 three hours later than planned, so there is time to ask more of the same questions again. Nothing else in the rules changes: the order stays as it
 is, and what has not been asked again by 07:00 keeps its first answer.
+
+**The version from here on: `06c653a85b44f36571039ed597f5c717c4126216`,** named at 21:59 on 27 December, with 104 questions asked and none marked. Her
+programs alone answer 6 of the 430 questions compared differently than at `cba0463c18`: 5 of MATH-500 they left open before, and one more of
+MATH-500 has other results laid before her model. Those 6 are asked of the whole of her at this version. No other question is asked again for it.
