@@ -63,6 +63,8 @@ class Told:
     things: dict[Any, Things] = field(default_factory=dict)
     tests: list[tuple[frozenset[Any], Test]] = field(default_factory=list)
     functions: dict[str, tuple[tuple[Any, ...], Any]] = field(default_factory=dict)
+    #: The roots themselves are asked for, all of them, and not what a letter is.
+    every_root: bool = False
 
     def with_functions_worked(self, expression: Any) -> Any:
         """``expression`` with every function the text defines put in by its definition."""
@@ -169,7 +171,9 @@ def _so(relation: Any) -> bool | None:
         near = abs(sp.N(gap, 40))
         if near.is_number and near > sp.Float(10) ** -20:
             return False
-        return sp.simplify(gap) == 0
+        # A difference too small to see that is not shown to be nothing leaves the matter open. It was taken for a refusal, and two of the
+        # three roots of a cubic went missing from an answer given as exact.
+        return True if sp.simplify(gap) == 0 else gap.equals(0) if gap.is_algebraic else False
     came = relation.doit()
     if came in (sp.true, sp.false):
         return bool(came)
@@ -304,15 +308,24 @@ def _solutions_of_boolean_region(told: Told, letters: Sequence[Any]) -> list[dic
 
 
 def _kept(told: Told, came: Sequence[dict[Any, Any]], *, settled_by: bool) -> list[dict[Any, Any]]:
-    kept = []
-    for one in came:
-        holds = _holds(told, one)
-        if holds is None and settled_by:
-            raise NoOneValueError("something stated is not settled by the solution")
-        if holds is not False:
-            kept.append(one)
-    # The numbers that are not real are meant where there are no others: x³ = 8 is asked for its 2, z⁴ = −4 for all four.
-    return [one for one in kept if not any(value.is_real is False for value in one.values())] or kept
+    import sympy as sp
+
+    def held(ones: Sequence[dict[Any, Any]]) -> list[dict[Any, Any]]:
+        kept = []
+        for one in ones:
+            holds = _holds(told, one)
+            if holds is None and settled_by:
+                raise NoOneValueError("something stated is not settled by the solution")
+            if holds is not False:
+                kept.append(one)
+        return kept
+
+    # "Solve x³ = 8" is asked for its 2, and "the roots of x³ = 8" for all three. With powers and logarithms of the letter there may be no
+    # end to the others, so only the real ones are given. The others are meant as well where there are no real ones: z⁴ = −4.
+    if told.every_root and all(isinstance(row, sp.Eq) and (row.lhs - row.rhs).is_rational_function(*row.free_symbols) for row in told.relations):
+        return held(came)
+    others = [one for one in came if any(value.is_real is False for value in one.values())]
+    return held([one for one in came if one not in others]) or held(others)
 
 
 def _tidied(equation: Any) -> Any:

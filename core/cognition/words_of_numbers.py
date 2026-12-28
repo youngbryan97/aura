@@ -125,6 +125,8 @@ class State:
     case_base: State | None = None
     #: The counterpart of a locally bound member of a pair.
     counterpart: Any | None = None
+    #: The roots or the solutions are asked for by that name, so the ones that are not real are among them.
+    every_root: bool = False
 
     def requiring_nonzero(self, *divisors: Any) -> State:
         """Keep divisors at the point of application, before cancellation."""
@@ -174,7 +176,7 @@ class State:
                 # Substitution alone cannot discharge the constraints
                 # on a candidate (e.g. a root must be a positive integer).
                 tests.extend(member_of(letter, domain).tests)
-        return Told(relations, dict(self.things), tests, dict(self.functions))
+        return Told(relations, dict(self.things), tests, dict(self.functions), self.every_root)
 
     def holding(self, cond: Condition) -> State:
         return replace(self, relations=self.relations + tuple(one for one in cond.relations if one not in self.relations), tests=self.tests + cond.tests)
@@ -205,7 +207,8 @@ class NumberSolutionSet:
     direction: int = 0
 
     def in_state(self, state: State) -> State:
-        return replace(state.holding(self.conditions), things={**state.things, self.letter: self.domain})
+        # The least or the greatest is of the real ones: the others have no order.
+        return replace(state.holding(self.conditions), things={**state.things, self.letter: self.domain}, every_root=not self.direction)
 
 
 # ---- words

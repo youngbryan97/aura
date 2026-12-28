@@ -526,7 +526,8 @@ class _Reader(_Sayings):
         step += int(self.said(step, ",", "separated"))
         if self.said(step, "separated", "by", "commas"):
             if isinstance(state.asked[1], NumberSolutionSet) or state.asked[0] == "solve":
-                yield replace(state, form=state.form or ("plain", None)), step + 3
+                every = state.every_root or noun.tag == "NNS" and kind_named(noun.lemma) == "solution"
+                yield replace(state, form=state.form or ("plain", None), every_root=every), step + 3
             return
         if self.word(step).low not in ("as", "in", "to", "using"):
             return

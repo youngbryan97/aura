@@ -80,9 +80,40 @@ def _bind_number_operation(operation: PendingNumberOperation, state: State, *, c
     return PendingNumberOperation(operation.name, tuple(arguments))
 
 
+def _put_to_every_root(node: Any, state: State) -> Any:
+    """``node`` with each sum, mean or product over all the roots of one polynomial put in as what it comes to."""
+    from core.reasoning.over_every_root import over_every_root
+
+    if not isinstance(node, PendingNumberOperation):
+        return node
+    sets: list[NumberSolutionSet] = []
+
+    def of_one_root(part: Any) -> Any | None:
+        if isinstance(part, NumberSolutionSet):
+            sets.append(part)
+            return part.letter
+        if is_value(part):
+            return part if part.is_number else None
+        if not isinstance(part, PendingNumberOperation) or part.name in ("sum", "mean", "product"):
+            return None
+        inside = [of_one_root(one) for one in part.operands]
+        return None if any(one is None for one in inside) else OPERATIONS[part.name](*inside)
+
+    if node.name in ("sum", "mean", "product") and len(node.operands) == 1 and (term := of_one_root(node.operands[0])) is not None and len(sets) == 1:
+        found, = sets
+        rows = {*state.relations, *found.conditions.relations}
+        if (not found.direction and found.domain == Things(found.letter, whole=False) and not found.conditions.tests and not found.conditions.whole
+                and found.conditions.low is None and len(rows) == 1 and is_value(term)
+                and (value := over_every_root(node.name, term, rows.pop(), found.letter)) is not None):
+            return value
+    return PendingNumberOperation(node.name, tuple(_put_to_every_root(one, state) for one in node.operands))
+
+
 def resolve_number_operation(
     operation: PendingNumberOperation, state: State, *, closed: bool = False, source: str = "",
 ) -> Any:
+    if not closed and not isinstance(operation := _put_to_every_root(operation, state), PendingNumberOperation):
+        return operation
     if not closed and (state.relations or state.things):
         answer = _shared_operation_value(operation, state, source)
         if answer is not None:
