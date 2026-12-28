@@ -911,6 +911,21 @@ def _without_quoted_passages(text: str) -> str:
     return own
 
 
+def _without_tables(text: str) -> str:
+    """The message without the rows of its tables: two lines or more, one after another, each with cells parted by a bar or a tab.
+
+    A row is what the question is about. LIVE 27 December 2026: a table of words with twelve numbered blanks, "el iris | (4) |
+    rainbow", and one blank to fill in. Each blank was taken for something asked, a whole answer was held to have left five
+    of them out, and she wrote on for part after part until nobody was waiting. So it went for a list of sentences and what they
+    mean, "3. ku sala? | Who sings?": each was a question put to her.
+    """
+    lines = text.split("\n")
+    cells = ["|" in line or "\t" in line.strip() for line in lines]
+    kept = [line for at, line in enumerate(lines)
+            if not (cells[at] and (at > 0 and cells[at - 1] or at + 1 < len(lines) and cells[at + 1]))]
+    return "\n".join(kept) if len(kept) < len(lines) else text
+
+
 def literal_question_segments(text: str) -> tuple[str, ...]:
     """Return a decomposition only if the segments account for every source word."""
     segments = analyze_prompt_shape(text).question_segments
@@ -944,16 +959,17 @@ def analyze_prompt_shape(text: str) -> PromptShape:
             directive_lines += 1
 
     connector_parts = len(_CONNECTOR_RE.findall(raw))
-    inline_numbered_segments = _inline_numbered_segments(raw)
+    asking = _without_tables(raw)
+    inline_numbered_segments = _inline_numbered_segments(asking)
     numbered_parts = max(
-        len(_NUMBERED_ITEM_RE.findall(raw)),
+        len(_NUMBERED_ITEM_RE.findall(asking)),
         len(inline_numbered_segments),
     )
     repeated_clause_parts = max(0, len(_REPEATED_CLAUSE_RE.findall(raw)) - 1)
     imperative_parts = len(_COORDINATED_DIRECTIVE_RE.findall(raw))
 
-    own_words = _without_quoted_passages(raw)
-    ask_segments = (_question_segments(own_words) if own_words != raw else ()) or _question_segments(raw)
+    own_words = _without_quoted_passages(asking)
+    ask_segments = (_question_segments(own_words) if own_words != asking else ()) or _question_segments(asking)
 
     announced_parts = _parts_announced(raw)
 

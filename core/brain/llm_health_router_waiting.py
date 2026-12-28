@@ -54,14 +54,19 @@ async def _await_while_it_is_working(
     budget_s: float,
     user_facing: bool,
     person_is_waiting: bool = False,
+    a_draft_stands: bool = False,
 ) -> Any:
     """Renew a foreground wait from owned progress; keep probe waits bounded.
+
+    ``a_draft_stands``: the asker is given an earlier draft if this call brings nothing, so the call ends where the wait
+    they named ends, at work or not. LIVE 27 December 2026: a rewrite was begun 12 s before the end of a 2,400 s wait and
+    was still being written 300 s after it. The draft was never sent.
 
     The endpoint owns worker liveness and cancellation. This outer wait must
     drain that cancellation before returning, so a timed-out request cannot
     leave its generation holding the lane.
     """
-    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S, most_a_turn_may_take
+    from core.runtime.response_policy import USER_FACING_COMPLETION_DEADLINE_MAX_S, most_a_turn_may_take, what_is_left_of_their_wait
     from core.runtime.turn_outcome import current_turn
     from core.runtime.turn_progress import (
         capture_progress,
@@ -83,6 +88,13 @@ async def _await_while_it_is_working(
         if done:
             return task.result()
         if not user_facing:
+            raise TimeoutError
+
+        if a_draft_stands and (left := what_is_left_of_their_wait()) is not None:
+            done, _ = await asyncio.wait({task}, timeout=left)
+            if done:
+                return task.result()
+            logger.info("The wait the asker named is over, and the draft that stands is theirs.")
             raise TimeoutError
 
         if owned_foreground:

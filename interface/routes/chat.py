@@ -3533,7 +3533,7 @@ async def _run_cognitive_engine_chat_turn(
         label: str,
         operation: Callable[[], Any],
         *,
-        operation_timeout: float,
+        operation_timeout: float, a_draft_stands: bool = False,
     ) -> Any:
         if pool is not None and not require_engine:
             return await pool.execute_with_retry(
@@ -3582,7 +3582,7 @@ async def _run_cognitive_engine_chat_turn(
                     operation(),
                     budget_s=attempt_timeout,
                     user_facing=bool(require_engine),
-                    person_is_waiting=bool(require_engine),
+                    person_is_waiting=bool(require_engine), a_draft_stands=a_draft_stands,
                 )
             except TimeoutError:
                 raise
@@ -3945,7 +3945,7 @@ async def _run_cognitive_engine_chat_turn(
             repair_thought = await _execute_cognitive_operation(
                 "CognitiveEngine.desktop_chat_turn.repair",
                 repair_engine_think_operation,
-                operation_timeout=repair_timeout,
+                operation_timeout=repair_timeout, a_draft_stands=bool(_servable_draft_or_none(rejected_reply, visible)),
             )
         except TimeoutError:
             _force_clear_mlx_foreground_owner(
