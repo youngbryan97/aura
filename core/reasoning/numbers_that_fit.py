@@ -15,6 +15,10 @@ class NoOneValueError(ValueError):
     """What is stated does not leave one value, or none that is found here."""
 
 
+class OpenNumberDomain(NoOneValueError):
+    """A domain test still needs a coordinate or a function value."""
+
+
 Test = Callable[[dict[Any, Any]], bool]
 
 
@@ -100,16 +104,30 @@ class Told:
 
 
 def _fits(value: Any, things: Things, known: dict[Any, Any]) -> bool:
+    """Replay every component of a number description at the same point."""
     if things.listed is not None and value not in things.listed:
         return False
-    if value.is_real is False and not things.whole and things.low is None and things.high is None and not things.tests:
+    if (value.is_real is False and not things.whole and things.low is None and things.high is None and not things.tests
+            and things.every == 1 and things.goes_into is None):
         # Of a letter nothing is said but that it is asked for, so it may stand for any number there is.
         return True
     if things.whole and not value.is_integer or not value.is_real:
         return False
     if things.low is not None and value < things.low or things.high is not None and value > things.high:
         return False
-    return all(test({**known, things.letter: value}) for test in things.tests)
+    if things.every != 1 and (value / things.every).is_integer is not True:
+        return False
+    point = {**known, things.letter: value}
+    if things.goes_into is not None:
+        if value.is_zero is True or value.is_integer is not True:
+            return False
+        dividend = things.goes_into
+        ratio = (dividend if type(dividend) is int else dividend.subs(point)) / value
+        if ratio.is_integer is None:
+            raise OpenNumberDomain("the dividend is unresolved")
+        if not ratio.is_integer:
+            return False
+    return all(test(point) for test in things.tests)
 
 
 def _holds(told: Told, known: dict[Any, Any]) -> bool | None:
@@ -122,8 +140,12 @@ def _holds(told: Told, known: dict[Any, Any]) -> bool | None:
         elif not came:
             return False
     for letter, things in told.things.items():
-        if letter in known and known[letter].is_number and not _fits(in_fractions(known[letter]), things, known):
-            return False
+        if letter in known and known[letter].is_number:
+            try:
+                if not _fits(in_fractions(known[letter]), things, known):
+                    return False
+            except OpenNumberDomain:
+                settled_all = False
     for letters, test in told.tests:
         if letters <= set(known) and all(known[one].is_number for one in letters):
             if not test(known):
@@ -183,14 +205,17 @@ def finite_assignments(told: Told, letters: Sequence[Any], *, targets: Sequence[
     if not told.things or any(domain.listed is None for domain in told.things.values()):
         return None
     names = tuple(told.things)
-    used = set(letters).union(*(row.free_symbols for row in told.relations), *(keys for keys, _ in told.tests))
+    linked = tuple(domain.goes_into for domain in told.things.values()
+                   if domain.goes_into is not None and type(domain.goes_into) is not int)
+    used = set(letters).union(*(row.free_symbols for row in told.relations), *(keys for keys, _ in told.tests),
+                             *(term.free_symbols for term in linked))
     if not used.issubset(names):
         return None
     domains = tuple(told.things[name].listed or () for name in names)
     size = math.prod(map(len, domains))
     if len(names) > 12 or size > 4096:
         raise NoOneValueError("joint finite domain too large")
-    cost = sum(map(_bounded_substitution, (*told.relations, *targets)))
+    cost = sum(map(_bounded_substitution, (*told.relations, *targets, *linked)))
     if cost * size > 65536:
         raise NoOneValueError("too many finite substitutions")
     points = []

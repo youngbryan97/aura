@@ -18,14 +18,6 @@ def admits(told: Told, point: Mapping[Any, Any]) -> bool:
             value = point[name]
             if name != domain.letter or not value.is_number or value.is_finite is not True:
                 return False
-            if domain.listed is not None and value not in domain.listed:
-                return False
-            if domain.every != 1 and (value / domain.every).is_integer is not True:
-                return False
-            if domain.goes_into is not None:
-                top = domain.goes_into.subs(point)
-                if value.is_zero is not False or (top / value).is_integer is not True:
-                    return False
         return _holds(told, dict(point)) is True
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return False

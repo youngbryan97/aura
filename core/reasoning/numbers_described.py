@@ -20,6 +20,7 @@ from core.reasoning.numbers_that_fit import (
     NoOneValueError,
     Things,
     Told,
+    _fits,
     _holds,
     _tidied,
     finite_assignments,
@@ -62,9 +63,10 @@ def _walk(things: Things, known: dict[Any, Any], *, down: bool = False) -> Itera
             numbers = range(high, high - FURTHEST * things.every, -things.every)
         else:
             raise NoOneValueError("numbers without an end either way")
+    constraints = replace(things, listed=None)
     for number in numbers:
         value = sp.Integer(number) if isinstance(number, int) else number
-        if all(test({**known, things.letter: value}) for test in things.tests):
+        if _fits(value, constraints, known):
             yield value
 
 

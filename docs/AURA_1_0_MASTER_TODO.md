@@ -56,6 +56,13 @@ five bases. The English digit descriptions use decimal notation.
 The two counting defects surfaced in open development data. These
 checks supply no new sealed score.
 
+At revision `5e7d3d5170`, the numeric prose reader matched 156 answer
+strings on 1,118 reference-bearing questions sampled from the seven
+open math categories. Six more answers simplified to equivalent
+expressions. Twelve comparisons remained unresolved and four reached
+the four-second cap. This exercise ran the numeric prose reader
+and its evaluator. The sealed 410 and the signed desktop run are separate.
+
 ### December 27 checking the domain of a proof
 
 A proof that an expression has a fixed value over the equations can
@@ -72,6 +79,10 @@ finite sets of rational values. The finite search checks each joint
 assignment against the original predicates before projecting an answer.
 It declines products over 4,096 assignments and expressions outside
 its substitution budget. Transfer to new problem distributions is open.
+Enumeration, proof replay and tests of membership now use the same
+bounds, finite values, stride and linked dividend. The
+[replay tests](../tests/test_number_domain_replay.py) cover joint
+divisibility and conjunctions in both orders.
 
 ### December 27 declarations and shared properties
 

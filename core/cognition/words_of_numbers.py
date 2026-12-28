@@ -14,7 +14,7 @@ from typing import Any
 from core.reasoning.integer_region import RemainderTest
 from core.reasoning.mathematics_in_tex import Written, read_tex
 from core.reasoning.numbers_described import OPERATIONS, all_of
-from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told
+from core.reasoning.numbers_that_fit import NoOneValueError, Test, Things, Told, _fits
 from core.reasoning.radix_projection import RadixCount
 from core.reasoning.tex_and_its_words import Named, NotReadError, functions_named_in
 from core.utils.english_cardinals import read_spoken_integer
@@ -494,8 +494,10 @@ def with_this(things: Things, cond: Condition) -> Things:
         if isinstance(relation, (sp.Lt, sp.Le, sp.Gt, sp.Ge, sp.Eq)) and relation.free_symbols == {things.letter}:
             try:
                 region = relation.as_set() if not isinstance(relation, sp.Eq) else sp.solveset(relation, things.letter, sp.S.Reals)
-                low = region.inf if region.inf.is_finite else low
-                high = region.sup if region.sup.is_finite else high
+                if region.inf.is_finite:
+                    low = region.inf if low is None else max(low, region.inf)
+                if region.sup.is_finite:
+                    high = region.sup if high is None else min(high, region.sup)
             except (NotImplementedError, AttributeError, TypeError, ValueError):
                 pass
         tests.append(StatedNumberRelation(relation))
@@ -520,10 +522,11 @@ class StatedNumberRelation:
 
 def member_of(value: Any, things: Things) -> Condition:
     """That a value is one of the things described."""
-    if things.listed is not None:
-        return holds_where(value, lambda one: one in things.listed)
-    letters = frozenset(value.free_symbols)
-    if (value.is_Symbol and things.whole and things.goes_into is None and things.many is None
+    extra = set().union(*(row.free_symbols for row in things.said))
+    if things.goes_into is not None:
+        extra.update(getattr(things.goes_into, "free_symbols", ()))
+    letters = frozenset(value.free_symbols | (extra - {things.letter}))
+    if (things.listed is None and value.is_Symbol and things.whole and things.goes_into is None and things.many is None
             and not things.in_a_row and all(isinstance(test, (RemainderTest, StatedNumberRelation)) for test in things.tests)):
         import sympy as sp
 
@@ -539,9 +542,7 @@ def member_of(value: Any, things: Things) -> Condition:
         one = value.subs(known)
         if one.free_symbols:
             raise NoOneValueError("a letter that is left open")
-        if things.whole and not one.is_integer or things.low is not None and one < things.low or things.high is not None and one > things.high:
-            return False
-        return all(test({**known, things.letter: one}) for test in things.tests)
+        return _fits(one, things, known)
     return Condition(tests=((letters, tried),), whole=things.whole and value.is_Symbol, low=things.low if value.is_Symbol else None)
 
 
