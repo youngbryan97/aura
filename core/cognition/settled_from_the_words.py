@@ -231,10 +231,9 @@ def _on_the_calendar(request: str) -> ReadThrough | None:
 
 
 def _of_free_time(request: str) -> ReadThrough | None:
-    from core.cognition.when_it_is_free import asked_when_free
-    from core.cognition.when_they_can_all_meet import asked_when_all_can
+    from core.cognition.when_they_can_all_meet import asked_availability
 
-    return asked_when_free(request) or asked_when_all_can(request)
+    return asked_availability(request)
 
 
 def _of_places_and_times(request: str) -> ReadThrough | None:

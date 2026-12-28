@@ -13,18 +13,21 @@ from dataclasses import dataclass, field
 from itertools import groupby
 from typing import Any
 
+from core.cognition.words_of_numbers import asks_for
 from core.cognition.when_it_is_free import (
     FreeTime,
     _how_long,
     _is_an_event,
     _NotFollowedError,
     _standing,
+    asked_when_free,
 )
 from core.language.days_in_text import WEEKDAYS
 from core.language.times_of_day import DAY, Clock, clock_words, times_in
+from core.language.what_a_word_names import degree_of
 from core.reasoning.time_windows import Stretch, available_in
 
-__all__ = ["asked_when_all_can"]
+__all__ = ["asked_availability", "asked_when_all_can"]
 
 _DAY = re.compile(rf"\b(?:{'|'.join(WEEKDAYS)})\b", re.IGNORECASE)
 _JOINS = re.compile(r"\s*(?:to|until|till|through|and|-|–|—)\s*", re.IGNORECASE)
@@ -60,6 +63,7 @@ class _Asked:
     minutes: int = 0
     days: tuple[str, ...] = ()
     windows: tuple[_When, ...] = ()
+    order: int = 0
 
 
 def _sentences(text: str, times: Sequence[Clock]) -> list[tuple[int, int]]:
@@ -151,6 +155,45 @@ def _wants_the_first(read: Any) -> bool:
     return any(one.lemma_.lower() in ("early", "soon") and one.tag_ in ("JJS", "RBS") or one.lower_ in ("earliest", "soonest") for one in read)
 
 
+def _order_requested(read: Any) -> int:
+    orders = set()
+    for word in read:
+        if word.dep_ == "amod" and word.head.lemma_.lower() == "time" and word.lower_ in ("first", "last"):
+            orders.add(-1 if word.lower_ == "last" else 1)
+        if word.tag_ in ("JJS", "RBS"):
+            bases = degree_of(word.lower_) or frozenset()
+            if bases & {"early", "soon"}:
+                orders.add(1)
+            if "late" in bases:
+                orders.add(-1)
+    if len(orders) > 1:
+        raise _NotFollowedError("two time orders are requested")
+    return next(iter(orders), 0)
+
+
+def _asks_for_slot(read: Any) -> bool:
+    """Bind the interrogative to a time, including an inverted copular subject."""
+    queries = [word for word in read if word.tag_.startswith("W") and word.head.dep_ != "relcl"]
+    if not queries:
+        return _speaks_of_meeting(read) or any(
+            word.lemma_.lower() == "time" and word.dep_ == "dobj" and asks_for(word.head.lemma_.lower())
+            for word in read)
+    if len(queries) != 1:
+        return False
+    query, = queries
+    head = query.head
+    if query.lower_ == "when" and head.dep_ == "ROOT":
+        return head.lemma_.lower() == "meet" or any(
+            word.lemma_.lower() == "meeting" or _standing(word.lemma_.lower()) is True
+            for word in head.children)
+    if query.lower_ not in ("what", "which"):
+        return False
+    if query.dep_ == "det" and head.lemma_.lower() == "time":
+        return head.dep_ in ("attr", "nsubj", "dobj", "ROOT")
+    return head.dep_ == "ROOT" and head.lemma_ == "be" and query.dep_ in ("attr", "nsubj") and any(
+        word.lemma_.lower() == "time" and word.dep_ in ("attr", "nsubj") for word in head.children)
+
+
 def _takes_none(read: Any) -> bool:
     """Whether it is said that somebody has nothing on: "no meetings"."""
     return any(one.lower_ == "no" and one.dep_ == "det" and _is_an_event(one.head.lemma_.lower()) for one in read)
@@ -187,6 +230,7 @@ class _Reading:
         self.spoken_of: set[str] = set()
         self.asks: tuple[int, int] | None = None
         self.last: tuple[frozenset[str], bool] | None = None
+        self.question_seen = False
 
     def take_in(self, span: tuple[int, int], sentence: str, times: Sequence[Clock]) -> None:
         from core.language.english_grammar import parse
@@ -204,10 +248,20 @@ class _Reading:
             raise _NotFollowedError("a sentence her grammar does not take")
         who = _people(read)
         standing = [state for one in read if (state := _standing(one.lower_)) is not None and one.pos_ == "ADJ"]
-        if _is_the_task(read, sentence) and (told.whens or _how_long(told.words)[0] or "?" in sentence or _speaks_of_meeting(read) and who):
-            self._ask(span, told, who)
+        wants_slot = _asks_for_slot(read)
+        if "?" in sentence:
+            if self.question_seen or not wants_slot:
+                raise _NotFollowedError("another question does not ask for this meeting")
+            self.question_seen = True
+            self._ask(span, told, who, _order_requested(read))
+            return
+        if _is_the_task(read, sentence) and (wants_slot or told.whens and _how_long(told.words)[0]):
+            self._ask(span, told, who, _order_requested(read))
             return
         if not who and not told.whens and not standing:
+            if any(word.dep_ == "ROOT" and word.tag_ == "VB"
+                   and not any(child.dep_ == "nsubj" for child in word.children) for word in read):
+                raise _NotFollowedError("an additional request is not a time constraint")
             if _wants_the_first(read) or not _speaks_of_meeting(read) or not _is_put_off(read):
                 return
             raise _NotFollowedError("a meeting that is not to be")
@@ -215,14 +269,15 @@ class _Reading:
             raise _NotFollowedError("not said outright")
         self._state(told, read, who, standing)
 
-    def _ask(self, span: tuple[int, int], told: _Told, who: frozenset[str]) -> None:
+    def _ask(self, span: tuple[int, int], told: _Told, who: frozenset[str], order: int) -> None:
         minutes, _ = _how_long(told.words)
         windows = tuple(one for one in told.whens if one.stretch != (0, DAY))
-        if minutes and self.asked.minutes not in (0, minutes) or windows and self.asked.windows:
+        if (minutes and self.asked.minutes not in (0, minutes) or windows and self.asked.windows
+                or order and self.asked.order not in (0, order)):
             raise _NotFollowedError("two things are asked")
         self.asked = _Asked(self.asked.people | who, minutes or self.asked.minutes,
                             self.asked.days + tuple(dict.fromkeys(one.day for one in told.whens if one.day and one.day not in self.asked.days)),
-                            windows or self.asked.windows)
+                            windows or self.asked.windows, order or self.asked.order)
         self.asks = span
 
     def _state(self, told: _Told, read: Any, who: frozenset[str], standing: Sequence[bool]) -> None:
@@ -282,9 +337,16 @@ def asked_when_all_can(text: str) -> FreeTime | None:
             or asked.people - reading.spoken_of):
         return None
     halves = bool(re.search(r"\d\s*[ap]\.?\s?m\b", text, re.IGNORECASE))
-    for day in sorted(asked.days, key=[one.lower() for one in WEEKDAYS].index):
+    latest = asked.order < 0
+    for day in sorted(asked.days, key=[one.lower() for one in WEEKDAYS].index, reverse=latest):
         if left := reading.left_on(day):
-            first = left[0][0]
+            first = left[-1][1] - asked.minutes if latest else left[0][0]
             came = f"{day.capitalize()}, {_clock(first, halves)} - {_clock(first + asked.minutes, halves)}".rstrip(".") + "."
-            return FreeTime([(reading.asks, came)], "Everything each of them has on was taken away, and what they would rather not. This is the first time left.")
+            order = "last" if latest else "first"
+            return FreeTime([(reading.asks, came)], f"All the busy times and stated restrictions were applied. This is the {order} time left.")
     return FreeTime([(reading.asks, "There is no time when all of them can.")], "Everything each of them has on was taken away, and what they would rather not. Nothing long enough is left.")
+
+
+def asked_availability(text: str) -> FreeTime | None:
+    """Use the same coverage and scheduling rules at both chat entry points."""
+    return asked_when_free(text) or asked_when_all_can(text)

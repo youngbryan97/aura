@@ -33,6 +33,8 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
     ("R is equidistant from (0,0) and (6,0). What is the x-coordinate of R?",
      "planar coordinate relationships", "3"),
     ("How many binary strings of length 8 contain no 11?", "counting constrained sequences", "55"),
+    ('Each sequence contains six symbols. The only symbols are "ABC". '
+     'How many sequences begin with "B" and end with "C"?', "counting constrained sequences", "81"),
     ("A fair coin is tossed five times. What is the probability of getting exactly three heads?",
      "counting constrained sequences", "5/16"),
     ('Rin told Sami, “The pump is quiet.” Sami saw that the pump was not quiet. Sami replied, “The pump is quiet.” '
@@ -41,6 +43,9 @@ pytestmark = pytest.mark.usefixtures("grammars_loaded")
      "what is the probability of exactly one silver pin?", "counting samples from a stated inventory", "7/15"),
     ("Ari is free from 9am to noon. Dev is free from 10am to 1pm. Mina is free from 11am to 2pm. "
      "When can Ari, Dev and Mina meet?", "shared availability", "From 11 a.m. to noon."),
+    ("Find a one-hour meeting for Maya and Jun on Monday or Tuesday between 9:00 and 13:00. "
+     "Maya is free on Monday and Tuesday from 10:00 to 12:00. Jun is free on Monday and Tuesday from 11:00 to 13:00.",
+     "shared availability", "Monday, 11:00 - 12:00."),
     ('Nola restored “Red Room”. Lev painted “Red Room”. Lev painted “Lantern”. '
      'What did Nola restore and Lev paint?', "joining stated relationships", "Red Room"),
     ('Mira painted “Kite”. Jon framed “Kite”. Leon painted “Wind”. Sora painted “Stone”. Lee framed “Stone”. '

@@ -84,7 +84,33 @@ def test_longest_matches_exhaustive_endpoint_checks_with_rules_and_clock_offsets
      "Maya is busy from 9:00 to 12:30 on Monday and from 10:30 to 13:00 on Tuesday. "
      "Jun is free on Monday and Tuesday from 8:00 to 16:00.",
      "Tuesday, 9:00 - 10:00."),
+    ("Find a one-hour meeting for Maya and Jun on Monday or Tuesday between 9:00 and 13:00. "
+     "Maya is free on Monday and Tuesday from 10:00 to 12:00. Jun is free on Monday and Tuesday from 10:00 to 13:00. "
+     "What is the latest time that works?",
+     "Tuesday, 11:00 - 12:00."),
 ])
 def test_multiple_days_and_participants(text, expected):
     read = asked_when_all_can(text)
     assert read and read.answers[0][1] == expected
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("extra", (
+    "What is 4 plus 5?", "Send an invitation.", "How many people are at the meeting?",
+    "What time zone is Jun in?", "How much time does it take?", "What was the first meeting about?",
+))
+def test_availability_does_not_take_ownership_of_unrelated_requests(extra):
+    calendar = ("Find a one-hour meeting for Maya and Jun on Monday from 9:00 to 13:00. "
+                "Maya is free on Monday from 10:00 to 12:00. Jun is free on Monday from 10:00 to 13:00.")
+    assert asked_when_all_can(calendar)
+    assert asked_when_all_can(f"{calendar} {extra}") is None
+
+
+@pytest.mark.usefixtures("grammars_loaded")
+@pytest.mark.parametrize("question", ("Which time suits us all?", "What time works?", "What time is the meeting?",
+                                       "When can they meet?", "When are they free?"))
+def test_slot_binds_across_grammatical_roles(question):
+    calendar = ("Find a one-hour meeting for Maya and Jun on Monday from 9:00 to 13:00. "
+                "Maya is free on Monday from 10:00 to 12:00. Jun is free on Monday from 10:00 to 13:00.")
+    answer = asked_when_all_can(f"{calendar} {question}")
+    assert answer and answer.answers[0][1] == "Monday, 10:00 - 11:00."
