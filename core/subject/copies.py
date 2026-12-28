@@ -60,6 +60,20 @@ _ABSENT = object()
 _FURNITURE_DEPTH: int = 3
 
 
+def _loaded_grammars() -> tuple[type, ...]:
+    """The pipelines the readers of English share. Four sentences read the same before and after 400 others were read.
+
+    A copy of the medium English model went into every saved moment and another was made at every restore: 2.8 of the 3.0
+    seconds a restore took on seed 71 (28 December).
+    """
+    try:
+        from spacy.language import Language
+    except ImportError as exc:
+        logger.info("no grammar to leave out of a saved moment (%s)", exc)
+        return ()
+    return (Language,)
+
+
 def _furniture_types() -> tuple[type, ...]:
     import ctypes
     import io
@@ -136,6 +150,7 @@ def _furniture_types() -> tuple[type, ...]:
         asyncio.AbstractEventLoop,
         Executor,
         Future,
+        *_loaded_grammars(),
     )
 
 
