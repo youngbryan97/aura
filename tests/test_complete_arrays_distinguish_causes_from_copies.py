@@ -102,9 +102,10 @@ def test_a_one_off_effect_stays_a_one_off_in_the_existing_comparison():
         return np.array([[1. if calls == 2 else 0.]]), {}
     one_offs = []
     result = asyncio.run(compare_swap(roll, "receiver", "swapped", 0, (np.zeros((1, 1)), {}), set(),
-                                     label="one off", one_offs=one_offs))
+                                     label="one off", one_offs=one_offs, names=["affect.valence"]))
     assert result == (False, 0., [], 0.)
     assert len(one_offs) == 1
+    assert one_offs[0]["where"] == [[0, "affect.valence", 1.0]]
 
 
 @pytest.mark.parametrize("subset_only", [False, True])
@@ -153,7 +154,7 @@ def test_the_interventional_entrypoint_records_an_array_cause_and_its_horizon(tm
     monkeypatch.setattr(isolation, "isolate_state", lambda *a: None)
     monkeypatch.setattr(v25, "collect_anchor_bank", bank)
     monkeypatch.setattr(v25, "_run_turns", turns)
-    monkeypatch.setattr(recording, "build_recording", lambda *a: SimpleNamespace(x=np.zeros((2, 1))))
+    monkeypatch.setattr(recording, "build_recording", lambda *a: SimpleNamespace(x=np.zeros((2, 1)), columns=("only",)))
     monkeypatch.setattr(carrier, "read_held", lambda *a, **k: {})
     monkeypatch.setattr(carrier, "HELD", ())
     monkeypatch.setattr(closure, "_core_attributes", lambda: {})

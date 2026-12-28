@@ -19,10 +19,12 @@ one back at the same distance before now that it stood before the snapshot.
 What counts as a reading is decided by its value. Every reading this process
 can have made lies between the moment the process started and now, plus a day
 for deadlines set ahead; a float in that window is taken as one. The window
-sits at the machine's uptime, hundreds of thousands of seconds, and is a few
-hours wide in a run. A count, a rate or a duration held as a float does not
-land there by accident, and a census of what was tagged on a real snapshot is
-in docs/ISC_V6_PREREGISTRATION.md (26 October addendum).
+sits at the machine's uptime. After days up that is hundreds of thousands of
+seconds, where no count, rate or duration of hers lies, and a census of what was
+tagged on a real snapshot is in docs/ISC_V6_PREREGISTRATION.md (26 October
+addendum). Hours after a restart it is tens of thousands, where a day of seconds
+lies and half a day does (28 December, the machine five hours up). The clock
+counts in billionths of a second, so a whole number is not a reading of it.
 """
 
 from __future__ import annotations
@@ -131,7 +133,7 @@ def tag_instants(
     """
     kind = type(value)
     if kind is float:
-        return MonotonicInstant(value) if low < value <= high else value
+        return MonotonicInstant(value) if low < value <= high and not value.is_integer() else value
     if kind in (str, bytes, int, bool, type(None), MonotonicInstant) or isinstance(value, np.ndarray):
         return value
     if depth > _DEPTH or id(value) in seen:

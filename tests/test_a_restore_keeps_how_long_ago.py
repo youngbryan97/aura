@@ -68,6 +68,15 @@ def test_only_readings_of_this_process_clock_are_tagged() -> None:
     assert held["array"].dtype == np.float64
 
 
+def test_a_number_of_her_own_is_not_taken_for_a_reading_on_a_machine_just_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On 28 December the machine had been up five hours, so the window held a day of seconds and half a day.
+    monkeypatch.setattr(monotonic_instants, "PROCESS_START", 16_000.0)
+    held = {"half_life_s": 86_400.0, "window": 65_536.0, "every": (43_200.0, 20_000.0), "stamp": 18_123.482917}
+    tag_instants(held, 16_000.0, 18_200.0 + HORIZON_S, set())
+    assert type(held["stamp"]) is MonotonicInstant
+    assert [type(v) for v in (held["half_life_s"], held["window"], *held["every"])] == [float] * 4
+
+
 def _probe_module(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module = types.ModuleType(PROBE)
 

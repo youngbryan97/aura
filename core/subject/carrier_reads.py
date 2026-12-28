@@ -118,6 +118,9 @@ HELD: tuple[Held, ...] = (
     Held("module:core.affect.feelings_about:_LEDGER", WHOLE, "A"),  # (3.7)
     Held("module:core.affect.frisson:_LEDGER", WHOLE, "A"),  # (2.2)
     Held("module:core.affect.tangled:_LEDGER", WHOLE, "A"),  # (0.0018, at 2 or 3 anchors of every seed)
+    # The dread her joy brings, learned from what has followed joy: `core/phases/affect_readings.py` raises dread by it.
+    # Swapped alone it moved K at 1 of 16 swaps on seed 71 (0.2, 28 December), in two runs of the closure test.
+    Held("module:core.affect.fear_of_happiness:_ledger", WHOLE, "A"),
     # The emotions' neurochemical recipes and the motivational state she assembles.
     Held("module:core.consciousness.emotion_signatures:_emotion_engine", WHOLE, "A"),
     Held("module:core.conation.engine:_ENGINE", WHOLE, "A"),
@@ -151,6 +154,9 @@ HELD: tuple[Held, ...] = (
     Held("module:core.memory.reliving:_RETURNS", WHOLE, "M"),  # (7.7)
     Held("module:core.memory.reliving:_MATCHES", WHOLE, "M"),  # (1.0)
     Held("module:core.memory.unbidden:_LEDGER", WHOLE, "M"),  # (7.6)
+    # The exchange handed on last. It decides whether what was just said is new, and so whether her wants for talk and
+    # care count it (held readings moved at 2 of 16 swaps on seed 71, 28 December).
+    Held("module:core.phases.learning_phase:_HANDED_OVER", WHOLE, "M"),
     # Her development: what the ontogeny core has learned and where it stands.
     # Held by attribute, not whole: its experience spine is the record each
     # turn writes, read back only when maintenance trains, which an experiment
@@ -181,6 +187,12 @@ HELD: tuple[Held, ...] = (
     Held("module:core.runtime.errors:_RECORDS", WHOLE, "I"),
     # Self-state: how she has grown, and the rhythm of a relationship that sets her bond.
     Held("module:core.self.growth:_LEDGER", WHOLE, "S"),
+    # The relief of believing somebody cares, and how much of that belief has been tested. Two of S's own readings,
+    # `untested_relief` and `relief_ground`, are this ledger's (8 of 16 swaps on seed 71, up to 0.063, 28 December).
+    Held("module:core.social.unchecked_relief:_LEDGER", WHOLE, "S"),
+    # What her model of herself asks of what she does next. Memory search, planning and the limits on a reply read it.
+    # Of the being runtime's own attributes it is the one that moved K (12 of 16 swaps on seed 71, up to 3.1, 28 December).
+    Held("being_runtime", "_last_closed_loop_policy", "S"),
     # Held by attribute: the phase also holds the service container, and a
     # whole hold reached through it.
     Held("BondingPhase", "_usual_gap_s", "S"),

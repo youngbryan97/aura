@@ -219,10 +219,19 @@ def joint_snapshot(receiver: Any, donor: Any, units: list[tuple[str, str | None]
     return hybrid if changed else None
 
 
+def where_apart(one: Any, other: Any, names: Any = None) -> list[list[Any]]:
+    """The first places two rolls part: the frame, the column, and how far apart they are there."""
+    import numpy as np
+
+    gap = np.abs(one - other)
+    rows = np.flatnonzero(gap.max(axis=1) > 0)[:2]
+    return [[int(r), names[c] if names else int(c), float(gap[r, c])] for r in rows for c in np.flatnonzero(gap[r] > 0)[:24]]
+
+
 async def compare_swap(
     roll: Any, receiver: Any, swapped: Any, index: int, baseline: Any,
     comparable: set[str], *, label: str, one_offs: list[dict[str, Any]],
-    observations: Any = None,
+    observations: Any = None, names: Any = None,
 ) -> tuple[bool, float, list[str], float]:
     """Compare paired rolls and repeat a movement, with optional full-array custody.
 
@@ -248,10 +257,12 @@ async def compare_swap(
         reapart = float(np.max(np.abs(y - again_x)))
         rechanged = sorted(k for k in comparable if g.get(k) != again_h.get(k))
         if (apart > 0.0 or changed) and not (reapart > 0.0 or rechanged):
-            one_offs.append({"swap": label, "anchor": index, "apart": apart, "kind": "a swap that did not come back"})
+            one_offs.append({"swap": label, "anchor": index, "apart": apart, "kind": "a swap that did not come back",
+                             "where": where_apart(x, control_x, names), "readings": changed[:24]})
             apart, changed = 0.0, []
         if drift > 0.0 and redrift == 0.0:
-            one_offs.append({"swap": label, "anchor": index, "drift": drift, "kind": "an untouched roll that did not come back"})
+            one_offs.append({"swap": label, "anchor": index, "drift": drift, "kind": "an untouched roll that did not come back",
+                             "where": where_apart(control_x, baseline[0], names)})
             drift = 0.0
     return apart > 0.0 or bool(changed), apart, changed, drift
 
@@ -371,6 +382,8 @@ async def main(argv: list[str] | None = None) -> int:
     outside_read: list[dict[str, str]] = []
     outside_comparable: list[frozenset[str]] = []
 
+    columns: list[str] = []
+
     async def roll(snapshot: Any, index: int) -> tuple[Any, dict[str, Any]]:
         runtime.restore(snapshot)
         frames = await _run_turns(runtime, CONDITIONS[index % len(CONDITIONS)], args.turns)
@@ -379,7 +392,9 @@ async def main(argv: list[str] | None = None) -> int:
             outside_read.append(outside_parts(runtime.kernel, runtime.organs))
         if observations is not None:
             held_readings.update(observations.digests(runtime.kernel, runtime.organs))
-        return build_recording(frames).x, held_readings
+        recording = build_recording(frames)
+        columns[:] = recording.columns
+        return recording.x, held_readings
 
     base: list[Any] = []
     comparable: list[set[str]] = []
@@ -452,7 +467,7 @@ async def main(argv: list[str] | None = None) -> int:
     async def moves(swapped: Any, a: int, label: str = "") -> tuple[bool, float, list[str], float]:
         return await compare_swap(
             roll, snaps[a], swapped, a, base[a], comparable[a],
-            label=label, one_offs=one_offs, observations=observations,
+            label=label, one_offs=one_offs, observations=observations, names=columns,
         )
 
     async def write(payload: dict[str, Any]) -> None:
