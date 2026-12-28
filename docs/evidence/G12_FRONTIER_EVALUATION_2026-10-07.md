@@ -853,3 +853,19 @@ under way. Her programs alone were compared with `8a9e453e82` on the 430 questio
   its place was a line from her library with the request left open. That question is asked again. It was settled on made-up questions.
 * **Four changes of the other agent's to how mathematics is read:** sets of whole numbers with bounds, chances over a line or a square, whether a function is
   odd or even, and ratios given in order.
+
+**The version from here on: `7f3f911db34aef10d67ffebac67d7476c6771daf`,** named at 02:23 on 28 December, with 521 questions asked. Her programs alone were compared with `cb8df40549` on the
+430 questions. They answer 37 of MATH-500's 150 now, where they answered 23, and nothing else changed. By the rule above, those 14 are asked of the whole
+of her, and they come before the rest of IFBench. What is new:
+
+* **The other agent's reading of a problem that comes with directions for its answer.** The sentences of the problem are read together before they are
+  split, and amounts are carried from one sentence to the next. It was settled on practice problems from outside the test.
+* **A last look at a reply for what was asked of the writing:** no commas, all small letters, words to leave out, the words to end on. On 540 published
+  replies to IFEval, which is open for practice, 416 kept every instruction before it and 444 after. It finds nothing to look at in any request of IFBench,
+  SimpleQA, BBEH, GPQA, MMLU-Pro or MuSR, counted by a script that shows no question. So no reply is asked again for it.
+
+**Six questions were named and not asked.** The six of MATH-500 named at 21:59 on 27 December stood on a list for the last stage, and the clock would have
+ended the asking before it. They are asked now, with the 14.
+
+**The end moves from 07:00 to 08:00 on 28 December.** Changed at 02:23, for one more hour of IFBench. The count of answers given early on 27 December is still
+the only one anybody has seen. What has not been asked again by 08:00 keeps its first answer.
