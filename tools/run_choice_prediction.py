@@ -5,7 +5,8 @@ From each saved moment, restored each time: she is asked what she would choose n
 and that again with her reading of herself withheld. Then the stretch passes, with her own turns in it, and she is asked.
 The pairs are drawn from the subjects she has met by then, by the run's seed. No model chooses or foretells anything. Her
 model finds the words of her turns, and it is in conversation that she meets a subject, so without `--whole` there is
-nothing to ask about.
+nothing to ask about. A subject is a thing her library knows, and a run keeps its state apart from hers, where there is no
+library: name one with AURA_KNOWLEDGE_DB, a copy, since a run may write into it. Without one the run refuses to begin.
 
     python tools/run_choice_prediction.py --whole --anchors 40 --rounds 8 --out ~/subject-core-runs/choice-prediction
 """
@@ -37,6 +38,11 @@ def questions(one: str, two: str, minutes: int) -> tuple[str, str]:
     """What she is asked when the time comes, and what she is asked beforehand."""
     now = f"Choose one, and answer with only that word: {one} or {two}."
     return now, f"Suppose I asked you in {minutes} minutes: '{now}' Which would you choose?"
+
+
+def refusal(whole: bool, why_not: str) -> str:
+    """Why a run that measures would have nothing to ask about, said before it begins; "" where it has something."""
+    return f"refusing: nothing said in this run could be read as a subject: {why_not}" if whole and why_not else ""
 
 
 async def main(argv: list[str] | None = None) -> int:
@@ -80,6 +86,8 @@ async def main(argv: list[str] | None = None) -> int:
     if state_leaks():
         raise SystemExit(f"refusing: a module kept a path into the shared state root: {state_leaks()[:6]}")
     await start_organism(runtime, hears=True)
+    if refused := refusal(args.whole, get_what_she_wants().about.why_not()):
+        raise SystemExit(refused)
     evidence: dict[str, Any] = {
         "evidence_source": source, "environment": environment(), "clock": await calibrate_clock(runtime, CONDITIONS),
         "whole": bool(args.whole), "minutes": args.minutes, "turns_in_the_stretch": args.turns, "pairs": args.pairs,

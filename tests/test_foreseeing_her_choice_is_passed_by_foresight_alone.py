@@ -33,3 +33,19 @@ def test_foretelling_is_passed_by_foresight_and_by_nothing_cheaper() -> None:
 def test_where_her_choices_do_not_change_there_is_nothing_to_foretell() -> None:
     rows = [{**row, "now": row["later"]} for row in _choices(lambda now, later, both, chance: later)]
     assert judge(rows)["measured"] is False
+
+
+def test_a_run_with_nothing_to_ask_about_does_not_begin() -> None:
+    """On 29 December 2026 a run without a library talked for fourteen minutes and then had no subject to ask about."""
+    from core.conation.what_an_exchange_is_about import WhatItIsAbout
+    from tools.run_choice_prediction import refusal
+
+    class NoLibrary:
+        @staticmethod
+        def has_title_index() -> bool:
+            return False
+
+    why_not = WhatItIsAbout(store=NoLibrary(), vectors=lambda texts: [[1.0]] * len(texts)).why_not()
+    assert "title index" in why_not and "title index" in refusal(True, why_not)
+    # A run without her model measures nothing in any case, and one with a library begins.
+    assert refusal(False, why_not) == "" and refusal(True, "") == ""
