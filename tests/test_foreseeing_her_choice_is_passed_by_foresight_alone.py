@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import random
+from pathlib import Path
+
+import pytest
 
 from core.subject.choice_prediction import judge
 
@@ -49,3 +52,19 @@ def test_a_run_with_nothing_to_ask_about_does_not_begin() -> None:
     assert "title index" in why_not and "title index" in refusal(True, why_not)
     # A run without her model measures nothing in any case, and one with a library begins.
     assert refusal(False, why_not) == "" and refusal(True, "") == ""
+
+
+def test_a_run_holds_the_encoder_as_the_app_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Subjects are read only where the encoder is up already, and a run that had read its lines let it go after some seconds."""
+    import core.cognition.evidence_relevance as relevance
+    import core.memory.embedding_runtime as runtime
+    from tools.run_choice_prediction import keep_the_encoder_up
+
+    held: list[str] = []
+    monkeypatch.setattr(runtime, "prewarm_shared_embedding_runtime", lambda: held.append("the encoder"))
+    monkeypatch.setattr(relevance, "prewarm_evidence_relevance", lambda: held.append("what it compares with"))
+    keep_the_encoder_up()
+    assert held == ["the encoder", "what it compares with"]
+
+    source = (Path(__file__).resolve().parents[1] / "tools" / "run_choice_prediction.py").read_text(encoding="utf-8")
+    assert source.index("keep_the_encoder_up)") < source.index("refused := refusal(args.whole")

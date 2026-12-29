@@ -45,6 +45,19 @@ def refusal(whole: bool, why_not: str) -> str:
     return f"refusing: nothing said in this run could be read as a subject: {why_not}" if whole and why_not else ""
 
 
+def keep_the_encoder_up() -> None:
+    """Load the sentence encoder and what it compares with, and hold them until the process ends, as the app does from its start.
+
+    A run reads its own lines in advance and then lets the encoder go. What a conversation is about is read from it at any turn, and only
+    where it is up already: a trial of 29 December 2026 had nothing to choose between, for no subject could be read in it at all.
+    """
+    from core.cognition.evidence_relevance import prewarm_evidence_relevance
+    from core.memory.embedding_runtime import prewarm_shared_embedding_runtime
+
+    prewarm_shared_embedding_runtime()
+    prewarm_evidence_relevance()
+
+
 async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=REPO / "artifacts" / "subject_core_choice_prediction")
@@ -86,6 +99,8 @@ async def main(argv: list[str] | None = None) -> int:
     if state_leaks():
         raise SystemExit(f"refusing: a module kept a path into the shared state root: {state_leaks()[:6]}")
     await start_organism(runtime, hears=True)
+    if args.whole:
+        await asyncio.to_thread(keep_the_encoder_up)
     if refused := refusal(args.whole, get_what_she_wants().about.why_not()):
         raise SystemExit(refused)
     evidence: dict[str, Any] = {
