@@ -117,13 +117,13 @@ class Written:
     denominators: list[Any] = field(default_factory=list)
     function_calls: list[Any] = field(default_factory=list)
 
-    def require_nonzero(self, divisor: Any) -> None:
+    def require_nonzero(self, divisor: Any, *, limit: int = 16) -> None:
         if getattr(divisor, "is_Matrix", False):
             raise NotReadError("a denominator must be scalar")
         if divisor == 0:
             raise NotReadError("a division by nothing")
         if getattr(divisor, "free_symbols", None) and divisor not in self.denominators:
-            if len(self.denominators) >= 16:
+            if len(self.denominators) >= limit:
                 raise NotReadError("too many symbolic divisors")
             self.denominators.append(divisor)
 
@@ -574,7 +574,13 @@ class _Reader:
             marks = [each for at, mark in enumerate(shapes[0]) for each in _as_marks(steps[at][0] + steps[at][1] * number if at in steps else mark)]
             inner = _Reader("", self.functions, self.defined)
             inner.tokens = marks
-            out.append(inner.product())
+            term = inner.product()
+            if inner.peek():
+                raise NotReadError("a generated term was not read in full")
+            out.append(term)
+            for divisor in inner.out.denominators:
+                self.out.require_nonzero(divisor, limit=128)
+            self.out.function_calls.extend(inner.out.function_calls)
         return out
 
     def product(self) -> Any:

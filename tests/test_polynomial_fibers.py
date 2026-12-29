@@ -22,6 +22,7 @@ from core.reasoning.polynomial_fibers import real_input_count
     (r"How many real numbers $t$ satisfy $\frac{t}{t-3}=t$?", "2"),
     (r"Find the number of real solutions to the equation $\frac{x^2-4}{x-2}=4$.", "0"),
     (r"How many real roots does $\frac{t}{t-3}-t$ have?", "2"),
+    (r"How many real numbers $x$ satisfy $\frac{x-1}{x-1}+\frac{x-2}{x-2}+\cdots+\frac{x-5}{x-5}=x+2$?", "0"),
 ])
 def test_count_in_transported_prose(question, expected):
     packet = read_mathematics(question)
