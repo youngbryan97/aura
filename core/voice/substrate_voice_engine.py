@@ -514,28 +514,15 @@ def _extract_affect(state: Any) -> Any:
 
 
 def _extract_neurochemicals() -> dict[str, float]:
-    """Pull current neurochemical effective levels from the consciousness stack."""
+    """Pull current neurochemical effective levels from the chemistry that is running.
+
+    Until 28 December this asked the consciousness bridge for a field it never had, so the chemistry reached neither the
+    voice nor the choice of lane, and both went by fixed middle values.
+    """
     try:
-        from core.container import ServiceContainer
-        bridge = ServiceContainer.get("consciousness_bridge", default=None)
-        if bridge and hasattr(bridge, "neurochemicals"):
-            nc = bridge.neurochemicals
-            if nc and hasattr(nc, "chemicals"):
-                return {
-                    name: chem.effective
-                    for name, chem in nc.chemicals.items()
-                }
-        # Fallback: try consciousness system directly
-        cs = ServiceContainer.get("consciousness_system", default=None)
-        if cs and hasattr(cs, "bridge"):
-            b = cs.bridge
-            if b and hasattr(b, "neurochemicals"):
-                nc = b.neurochemicals
-                if nc and hasattr(nc, "chemicals"):
-                    return {
-                        name: chem.effective
-                        for name, chem in nc.chemicals.items()
-                    }
+        chemistry = optional_service("neurochemical_system", default=None)
+        if chemistry is not None:
+            return {name: chemical.effective for name, chemical in chemistry.chemicals.items()}
     except (ImportError, AttributeError, RuntimeError) as e:
         record_degradation('substrate_voice_engine', e)
         logger.debug("Neurochemical extraction failed: %s", e)
