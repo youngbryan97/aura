@@ -204,7 +204,7 @@ class _KeepsItsStateOnDisk:
                 (last * 3) // 4,
             })
             samples = tuple(float(flat[idx]) for idx in indices)
-        return (id(weights), tuple(arr.shape), str(arr.dtype), samples)
+        return (tuple(arr.shape), str(arr.dtype), samples)
 
     def _sync_weight_cache_locked(self) -> None:
         raw = np.asarray(self.W)
@@ -217,7 +217,7 @@ class _KeepsItsStateOnDisk:
         else:
             self.W_torch = torch.from_numpy(w_torch_source).to(self.device)
         self._cached_connectivity_norm = float(np.linalg.norm(raw))
-        self._cached_connectivity_array_id = id(self.W)
+        self._cached_connectivity_array = self.W
         self._cached_connectivity_signature = self._weight_cache_signature(self.W)
         self._weight_cache_dirty = False
 

@@ -176,7 +176,8 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
         self.v_torch = torch.zeros(self.config.neuron_count, device=self.device)
         self._weight_cache_dirty: bool = True
         self._cached_connectivity_norm: float = 0.0
-        self._cached_connectivity_array_id: int = 0
+        # The table itself. An address says nothing once the table is gone: another can be made in its place.
+        self._cached_connectivity_array: np.ndarray | None = None
         self._cached_connectivity_signature: tuple[Any, ...] = ()
         self._sync_weight_cache_locked()
 
@@ -586,7 +587,7 @@ class LiquidSubstrate(_HowTheSubstrateLearns, _KeepsItsStateOnDisk):
                 source_revision = self._state_revision
                 if (
                     self._weight_cache_dirty
-                    or id(self.W) != self._cached_connectivity_array_id
+                    or self.W is not self._cached_connectivity_array
                     or self._weight_cache_signature(self.W)
                     != self._cached_connectivity_signature
                     or tuple(self.W_torch.shape) != tuple(self.W.shape)
