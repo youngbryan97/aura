@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -115,6 +116,55 @@ def test_whether_a_swap_took_is_read_off_the_part(two_moments):
         stood.append((part_now(runtime, UNIT, None, kept[UNIT]), part_now(runtime, "mind", None, kept["mind"])))
     assert not identical(stood[0][0], stood[1][0])
     assert identical(stood[0][1], stood[1][1]), "the service itself was not swapped"
+
+
+@dataclass(frozen=True)
+class Reading:
+    novelty: float
+    seen: int
+
+
+def test_a_value_that_refuses_to_be_written_into_is_replaced(two_moments, monkeypatch):
+    runtime = two_moments[0]
+    module = types.ModuleType("core._reading_probe")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(Reading, "__module__", module.__name__)
+    key = "core._reading_probe:_last"
+    moments = []
+    for reading in (Reading(0.1, 1), Reading(0.7, 2)):
+        module._last = reading
+        moments.append(SimpleNamespace(module_state=_module_state({key}), services={}, phases={}, organs={}))
+    here, there = moments
+    mine, theirs = here.module_state[key][0], there.module_state[key][0]
+    swapped = Swapped(hybrid_snapshot(here, there, f"module:{key}", None), (f"module:{key}",), {})
+    swapped.restore(runtime)
+    assert module._last == Reading(0.7, 2) and mine == Reading(0.1, 1) and theirs == Reading(0.7, 2)
+    runtime.restore(here)
+    assert module._last is mine, "an untouched roll has its own back"
+
+
+def test_what_is_on_disk_and_what_a_layer_keeps_are_parts_too():
+    def moment(rows: str, tick: int) -> dict:
+        return {"module_state": {}, "services": {}, "phases": {}, "organs": {}, "stores": {"entries": {"notes.jsonl": ("file", (tick, 0), rows)}},
+                "layers": {"bridge": {"tick": tick}}, "singletons": {"budget": {"left": tick}}}
+
+    @dataclass
+    class Moment:
+        module_state: dict
+        services: dict
+        phases: dict
+        organs: dict
+        stores: dict
+        layers: dict
+        singletons: dict
+
+    here, there = Moment(**moment("one", 1)), Moment(**moment("two", 2))
+    assert hybrid_snapshot(here, there, "stores", None).stores is there.stores
+    again = Moment(**moment("one", 1) | {"stores": moment("one", 9)["stores"]})
+    assert hybrid_snapshot(here, again, "stores", None) is None, "written at another time, and the same"
+    assert hybrid_snapshot(here, there, "layer:bridge", None).layers == {"bridge": {"tick": 2}}
+    given = hybrid_snapshot(here, there, "singleton:budget", None)
+    assert given.singletons == {"budget": {"left": 2}} and given.layers is here.layers and given.stores is here.stores
 
 
 def test_one_object_under_two_names_is_one_part_and_a_held_name_comes_first():

@@ -13,6 +13,7 @@ back, for the test to see that the swap took effect.
 from __future__ import annotations
 
 import copy
+import importlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -20,6 +21,8 @@ from typing import Any
 from core.subject.as_imported import imported_late
 from core.subject.snapshot import (
     _CONTAINERS,
+    _LINK,
+    _MODULE_SINGLETONS,
     _NESTED,
     _ORGAN_DEPTH,
     _built_services,
@@ -30,20 +33,28 @@ from core.subject.snapshot import (
     _restore_module_state,
     _restore_organ,
     _restore_services,
+    _store_state,
 )
+from core.subject.steppable import layers_of
 
 __all__ = [
+    "STORES",
     "Swapped",
     "less_other_parts",
     "live_parts",
     "made_late",
+    "on_disk",
     "one_name_each",
     "part_now",
     "parts_kept_by",
+    "standing_as",
     "with_one_changed",
 ]
 
 Path = tuple[str, ...]
+
+#: The name of all that Aura has written to disk: its records and its databases.
+STORES = "stores"
 
 
 def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
@@ -53,6 +64,19 @@ def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, A
     return kept
 
 
+def on_disk(saved: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What each file held, without when it was written: a restore writes a file anew."""
+    return {name: (kind, held) for name, (kind, _when, held) in ((saved or {}).get("entries") or {}).items()}
+
+
+def _singleton(name: str) -> Any:
+    """What the accessor of this name in the fork's own list gives."""
+    for called, module, accessor in _MODULE_SINGLETONS:
+        if called == name:
+            return getattr(importlib.import_module(module), accessor)()
+    return None
+
+
 def live_part(runtime: Any, name: str) -> Any:
     """The object that goes by this name in Aura now, or None."""
     if name.startswith("module:"):
@@ -60,6 +84,11 @@ def live_part(runtime: Any, name: str) -> Any:
         return held if hasattr(held, "__dict__") or isinstance(held, _CONTAINERS) else None
     if name.startswith("organ:"):
         return getattr(runtime.organs, name.split(":", 1)[1], None)
+    if name.startswith("layer:"):
+        organism = getattr(runtime, "organism", None)
+        return None if organism is None else layers_of(organism).get(name.split(":", 1)[1])
+    if name.startswith("singleton:"):
+        return _singleton(name.split(":", 1)[1])
     service = _built_services().get(name)
     if service is not None:
         return service
@@ -73,6 +102,8 @@ def live_parts(runtime: Any, snapshots: Iterable[Any]) -> dict[str, Any]:
         names.update(dict.fromkeys(f"organ:{field}" for field in snapshot.organs))
         names.update(dict.fromkeys((*snapshot.services, *snapshot.phases)))
         names.update(dict.fromkeys(f"module:{key}" for key in snapshot.module_state or {}))
+        names.update(dict.fromkeys(f"layer:{key}" for key in getattr(snapshot, "layers", None) or {}))
+        names.update(dict.fromkeys(f"singleton:{key}" for key in getattr(snapshot, "singletons", None) or {}))
     found = {name: live_part(runtime, name) for name in names}
     return {name: part for name, part in found.items() if part is not None}
 
@@ -144,6 +175,9 @@ def _saved(snapshot: Any, name: str) -> Any:
         return entry[1] if isinstance(entry, tuple) and len(entry) == 2 else None
     if name.startswith("organ:"):
         return snapshot.organs.get(name.split(":", 1)[1])
+    if name.startswith(("layer:", "singleton:")):
+        kind, _, key = name.partition(":")
+        return (getattr(snapshot, f"{kind}s") or {}).get(key)
     return snapshot.services.get(name) if name in snapshot.services else snapshot.phases.get(name)
 
 
@@ -158,6 +192,9 @@ class Swapped:
     def restore(self, runtime: Any) -> None:
         runtime.restore(self.snapshot)
         for name in self.names:
+            if name == STORES:
+                # The files are written last by the restore, and nothing else keeps a copy of them.
+                continue
             state = _saved(self.snapshot, name)
             if state is None:
                 continue
@@ -165,8 +202,8 @@ class Swapped:
             if name.startswith("module:"):
                 key = name.split(":", 1)[1]
                 _restore_module_state({key: (self.snapshot.module_state[key][0], state)})
-            elif name.startswith("organ:"):
-                _restore_organ(getattr(runtime.organs, name.split(":", 1)[1], None), state)
+            elif name.startswith(("organ:", "layer:", "singleton:")):
+                _restore_organ(live_part(runtime, name), state)
             elif name in self.snapshot.services:
                 # A value published anew each tick is replaced and not written into, and the restore has just pointed
                 # everything that keeps it at the new one.
@@ -176,8 +213,25 @@ class Swapped:
                 runtime._restore_phases({name: state})
 
 
+def standing_as(mine: Any, donor: Any, state: Any) -> Any:
+    """The object a module's part is after a swap.
+
+    Most are written into. A value published anew each step refuses that, as a frozen one does, so a new one stands in its
+    place. On seed 71 (28 December) the last reading of the ontogeny core's lifetime state went unswapped for it.
+    """
+    if not _is_published_value(mine) or type(donor) is not type(mine) or not isinstance(state, dict):
+        return mine
+    fresh = copy.copy(donor)
+    for name, value in state.items():
+        if not (isinstance(value, tuple) and len(value) == 2 and value[0] in (_NESTED, _LINK)):
+            object.__setattr__(fresh, name, value)
+    return fresh
+
+
 def part_now(runtime: Any, name: str, key: str | None = None, kept: Iterable[Path] = ()) -> Any:
     """A copy of what this part, or one field of it, holds now, less the other parts it keeps."""
+    if name == STORES:
+        return on_disk(_store_state())
     part = live_part(runtime, name)
     if not hasattr(part, "__dict__"):
         state = copy.deepcopy(part)
