@@ -5,13 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from core.subject.influence import (
-    TEXT,
     changed_parts,
     outside_parts,
     repeatable,
     rounds,
     tried_by_nobody,
 )
+from core.subject.whole_state import TEXT
 
 
 def test_what_moves_a_mover_is_the_next_round():

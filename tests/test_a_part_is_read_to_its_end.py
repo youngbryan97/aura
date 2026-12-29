@@ -18,8 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from core.subject.influence import TEXT
-from core.subject.whole_state import state_digests
+from core.subject.whole_state import TEXT, state_digests
 
 pytestmark = pytest.mark.unit
 

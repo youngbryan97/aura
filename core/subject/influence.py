@@ -13,11 +13,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from core.subject.carrier_reads import WHOLE, held_attributes_of, held_whole, organs_of
+from core.subject.whole_state import TEXT, state_digests
 
-#: What the name of a digest of words ends with (core/subject/whole_state.py).
-TEXT = "#text"
-
-__all__ = ["TEXT", "changed_parts", "outside_parts", "repeatable", "rounds", "tried_by_nobody"]
+__all__ = ["changed_parts", "outside_parts", "repeatable", "rounds", "tried_by_nobody"]
 
 
 def outside_parts(kernel: Any, organs: Any = None) -> dict[str, str]:
@@ -26,7 +24,6 @@ def outside_parts(kernel: Any, organs: Any = None) -> dict[str, str]:
     Its words are under the same name with `TEXT` after it (core/subject/whole_state.py).
     """
     from core.subject.snapshot import _built_services, _module_holdings
-    from core.subject.whole_state import state_digests
 
     services = {name: service for name, service in _built_services().items() if service is not None}
     phases = {type(phase).__name__: phase for phase in getattr(kernel, "_phases", []) or []}
