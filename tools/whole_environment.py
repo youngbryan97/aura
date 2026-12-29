@@ -46,6 +46,16 @@ _CUSTODY: dict[str, str] = {
     "AURA_CORTEX_AUTHORITY_KEY_FILE": "str(a.default_authority_key_path())",
 }
 
+#: What her processes may hold together, and what her worker may keep of freed buffers: the app's own numbers for this
+#: Mac. A campaign got a lower ceiling (35.8 GB of 64, where the app has 51.8) while her models were let in under a
+#: higher one (46.1), so her brainstem was admitted beside her cortex and her cortex was then stopped for the memory
+#: the two held. On 29 December 2026 it could not come back for the rest of a trial. In October's reading with seed
+#: 101 it was stopped 17 times.
+_MEMORY: dict[str, str] = {
+    "AURA_PROCESS_RSS_LIMIT_GB": "str(round(b.compute_process_rss_limit(memory, app) / 2**30, 3))",
+    "AURA_METAL_CACHE_CAP_GB": "str(round(b.compute_mlx_cache_limit(memory, app) / 2**30, 3))",
+}
+
 #: Variables that make a process a campaign rather than the desktop.
 _ISOLATION = ("AURA_STATE_ROOT", "AURA_TESTING", "AURA_PROOF_RUN", "AURA_LOG_DIR")
 
@@ -84,7 +94,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
 
 
 def enter_whole_environment(repo: Path, python: str | None = None) -> dict[str, str]:
-    """Load the desktop's `.env` and pin the lanes it would serve. Returns what was pinned.
+    """Load the desktop's `.env`, pin the lanes it would serve and the memory it gives them. Returns what was pinned.
 
     Existing variables win, as `load_dotenv(override=False)` lets them in the
     desktop, so a pin set by hand is kept.
@@ -93,15 +103,18 @@ def enter_whole_environment(repo: Path, python: str | None = None) -> dict[str, 
     if env_file is not None:
         for key, value in _read_env_file(env_file).items():
             os.environ.setdefault(key, value)
-    pins = {**_LANES, **_CUSTODY}
+    pins = {**_LANES, **_CUSTODY, **_MEMORY}
     wanted = {name: call for name, call in pins.items() if not os.environ.get(name)}
     pinned: dict[str, str] = {name: os.environ[name] for name in pins if os.environ.get(name)}
     if wanted:
         child_env = {key: value for key, value in os.environ.items() if key not in _ISOLATION}
         script = (
-            "import json\n"
+            "import json, os\n"
             "from core.brain.llm import model_registry as m\n"
             "from core.learning import cortex_migration_authority as a\n"
+            "from core.runtime import desktop_boot_safety as b\n"
+            "memory = os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')\n"
+            "app = {**os.environ, 'AURA_DESKTOP_RESOURCE_GUARD': '1'}\n"
             f"print(json.dumps({{{', '.join(f'{name!r}: {call}' for name, call in wanted.items())}}}))\n"
         )
         result = subprocess.run(
