@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.cognition.words_of_numbers import TESTS, NumberProperty, State, StatedNumberRelation
+from core.cognition.words_of_numbers import TESTS, NumberProperty, NumberSolutionSet, State, StatedNumberRelation
 from core.reasoning.numbers_that_fit import Things
 from core.reasoning.polynomial_fibers import real_input_count
 
@@ -12,6 +12,11 @@ def count_real_inputs(operand: Any, state: State) -> int | None:
     """Require explicit real scope. Every additional predicate must have a symbolic image."""
     import sympy as sp
 
+    if isinstance(operand, NumberSolutionSet):
+        if operand.direction:
+            return None
+        state = operand.in_state(state)
+        operand = operand.domain
     if not isinstance(operand, Things) or state.figures or state.units:
         return None
     letter = operand.letter

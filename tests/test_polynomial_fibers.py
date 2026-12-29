@@ -20,6 +20,8 @@ from core.reasoning.polynomial_fibers import real_input_count
     ("Let $p(r)=r^2+1$. How many real numbers $t$ satisfy $p(p(t))=2$?", "1"),
     (r"How many real numbers $x$ satisfy $\frac{x^2-4}{x-2}=4$?", "0"),
     (r"How many real numbers $t$ satisfy $\frac{t}{t-3}=t$?", "2"),
+    (r"Find the number of real solutions to the equation $\frac{x^2-4}{x-2}=4$.", "0"),
+    (r"How many real roots does $\frac{t}{t-3}-t$ have?", "2"),
 ])
 def test_count_in_transported_prose(question, expected):
     packet = read_mathematics(question)
