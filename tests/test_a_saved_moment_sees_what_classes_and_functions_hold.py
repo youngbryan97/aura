@@ -7,8 +7,8 @@ function saw were left as the arm before had them, so the first replay of a mome
 from __future__ import annotations
 
 import ast
+import importlib.util
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -40,10 +40,13 @@ read.seen = []
 
 
 @pytest.fixture
-def made_up(monkeypatch):
-    module = types.ModuleType(NAME)
-    exec(compile(SOURCE, NAME, "exec"), vars(module))
+def made_up(monkeypatch, tmp_path):
+    written = tmp_path / "made_up.py"
+    written.write_text(SOURCE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(NAME, written)
+    module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, NAME, module)
+    spec.loader.exec_module(module)
     return module
 
 
