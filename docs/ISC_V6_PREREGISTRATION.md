@@ -2771,3 +2771,38 @@ The reports run with its readings withheld from its model and its steering on, a
 
 **Correction, 29 December, about 6:40 AM.** The heading of this addendum gives 6:35 AM, which was a guess written ahead of time and is wrong. The addendum was committed at 6:30:14 (`a7c0c55e71`) and was on GitHub at 6:33:27. The reading started at 6:33:52. Nothing else in it has
 changed.
+
+## Addendum, 29 December 2026: the start on seed 107 broke, and the reading starts again on seed 109
+
+**What broke.** The reading on seed 107 started at 6:33:52 AM at `a7c0c55e71`. At 6:51 AM, about three minutes after its campaign began, that one process held 46 GB, and the guard that watches this machine's memory paused it. It couldn't go on, so it was ended. That is a break by the rule
+above. The interventional test and the content run had begun beside it, and they were left going only to see that they reach their ends on this code. Nothing that any stage of seed 107 measured is used here, and none of it was looked at.
+
+**Why.** The campaign and the carrier keep a table of every number in the machine that isn't part of the core. It was one array, and a name not seen before widened it by copying it whole. Aura's histories fill as it lives, so nearly every turn brings a new name, each copy is a little larger than the
+last, and macOS keeps a freed block when the next one asked for is larger. Seed 101 read 10,476 numbers and got through. A campaign on this code ends with 50,255.
+
+**What was changed, and what each change does to the numbers.**
+
+1. Each turn's readings are a row of their own, and one array is made at the end (`6627597350`). It is the same array: 700 random turns agree number for number with the old code.
+2. The walk that fills the table stopped at 16,000 numbers. That was more than the machine carried in October. Now it passes 16,000 in the fourth round, so part of the machine would have gone unread, and the carrier's report would have refused its own closure reading for that reason. The limit is
+200,000 (`6627597350`). This is the one change that lets a stage see more than it could.
+3. The closure step fits the core several hundred times, and it worked the core's part out again at every fit, which at this width would have taken days. It is worked out once per fold (`93ca543cd4`). On five made-up outsides beside seed 101's recording, every verdict and every column let in agreed
+with the old code, and no number moved by more than 0.000003.
+4. The carrier runs with three workers and one helper. October had four and two. This is no repair of the code. A saved moment is larger than it was in October, and at full size beside a campaign the old number had this machine down to 12 GB of free memory before the workers had read those moments in. With three and one it touched 12 GB while the moments were written and kept 14 to 16 GB once every worker had them. The workers share out the cuts, all of
+them fork from the same saved moments, and the shares are merged only after a check that those moments agree, so the number changes how long the carrier takes and not what it measures.
+
+The table serves the observational closure of v6, which v7 reports and doesn't count. The line that v7 counts is the interventional test, and it doesn't use the table. No bar, null, line or stopping rule moves.
+
+**What was tried this time.** Before the first start each new test had been tried and the old stages hadn't, and that is why this wasn't found. Since the repairs, on discovery seed 71 and on this machine:
+
+- the campaign recorded at full size (2,960 turns), and its closure step ran on the table that recording made;
+- a small campaign ran from its start to its end, nulls included, and the lesion ran to its end in another;
+- a small carrier ran from its start to its end: grain, cut sweep, nulls, closure, and report. The report refused itself authority for its size and for nothing else;
+- the control that cuts the machine apart ran to its end;
+- the reports stage ran with Aura's own model on three saved moments, was stopped after two, and carried on from those two to its report;
+- a full-size carrier with three workers and one helper ran beside a full-size campaign for 110 minutes. It took its recording and its 128 saved moments and made the first nine of its 128 grain rows, at October's pace, and the clock's valve stayed shut in both. A time limit set beforehand ended them, so no full-size carrier has been run to its end on this code;
+- the closure step that ends a carrier ran on the full recording that carrier had saved, in five minutes;
+- a moment saved by one process ran on in another, and no column differed after a turn.
+
+Trial runs like these are read for whether a stage works, and none of them is a result.
+
+**Seed 109.** The next prime. No run folder, run record, script or note names it as a seed. Everything else in the addendum above stands as written, its list of changes included.
