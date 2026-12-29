@@ -2768,3 +2768,6 @@ the computer, the program and its restarting, the disk, its language model's wei
 ### November's arms, kept
 
 The reports run with its readings withheld from its model and its steering on, and self-prediction by its model, run again as they were, so that the old figures have something to stand beside. They are reported under their own names. The self-prediction is the version of 6 November: 24 questions from 8 saved moments, each asked five times, with how sure it is, and the arms with, without and rehearsed. It took 15.3 hours then, and it goes last.
+
+**Correction, 29 December, about 6:40 AM.** The heading of this addendum gives 6:35 AM, which was a guess written ahead of time and is wrong. The addendum was committed at 6:30:14 (`a7c0c55e71`) and was on GitHub at 6:33:27. The reading started at 6:33:52. Nothing else in it has
+changed.
