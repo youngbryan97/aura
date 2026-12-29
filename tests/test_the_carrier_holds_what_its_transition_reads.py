@@ -203,6 +203,37 @@ def test_a_ledger_kept_at_module_scope_is_held_whole_read_whole_and_held_still_b
     assert ledger == {"praise": [0.2, 0.4], "rebuke": [0.6]}
 
 
+def test_an_object_kept_at_module_scope_is_read_for_its_own_numbers(monkeypatch):
+    """A part K* holds is one of the units its reader skips when another part leads to it. It skipped the part itself too.
+
+    Every object of hers that a module keeps gave no reading, so nothing outside K* could be seen to change one.
+    """
+    import sys
+    import types
+
+    from core.subject import carrier_reads
+    from core.subject.carrier_reads import WHOLE, Held, read_held
+
+    module = types.ModuleType("core._ledger_probe")
+
+    class Ledger:
+        def __init__(self) -> None:
+            self.level = 0.25
+            self.recent = [1.0, 2.0]
+
+    Ledger.__module__ = module.__name__
+    module._LEDGER, module._OTHER = Ledger(), Ledger()
+    module._LEDGER.friend = module._OTHER
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    unit = "module:core._ledger_probe:_LEDGER"
+    monkeypatch.setattr(carrier_reads, "HELD", (Held(unit, WHOLE, "A"),))
+
+    read = read_held(SimpleNamespace(_phases=[]))
+    assert read[f"held.{unit}.level"] == 0.25
+    assert read[f"held.{unit}.recent[1]"] == 2.0
+    assert not any("friend" in name for name in read)
+
+
 def test_a_cut_holds_a_units_own_state_and_not_a_neighbour_it_keeps_as_a_field():
     """Her heartbeat keeps other services as fields, and the bonding phase keeps the container.
 
@@ -259,3 +290,46 @@ def test_the_body_report_and_what_the_immune_system_tells_apart_are_held_with_th
     held.apply()
     assert chemistry._body_exposure == reported
     assert immune.expansion_engine._observation_count == seen
+
+
+def test_the_tired_body_the_meshs_regulator_and_how_acts_turned_out_are_held(monkeypatch):
+    """Each moved the core when it was swapped alone from another moment, on seed 31 or 71 (28 December)."""
+    from core.agency import consequence
+    from core.being.body_state_service import BodyStateService
+    from core.consciousness.criticality_regulator import CriticalityRegulator
+    from core.subject import carrier_reads
+    from core.subject.carrier_reads import read_held
+    from core.subject.clamp import Clamp
+
+    body, model, regulator = BodyStateService(), consequence.ConsequenceModel(), CriticalityRegulator()
+    monkeypatch.setattr(BodyStateService, "_instance", body)
+    monkeypatch.setattr(consequence, "_MODEL", model)
+    real_units = carrier_reads._units
+    monkeypatch.setattr(
+        carrier_reads, "_units", lambda kernel, organs=None: {**real_units(kernel, organs), "criticality_regulator": regulator}
+    )
+    runtime = SimpleNamespace(state=SimpleNamespace(), organs=None, kernel=SimpleNamespace(_phases=[]))
+
+    def live() -> None:
+        body.commit_cost({"fatigue": 0.2}, receipt_id=f"act-{len(body._spend_receipts)}")
+        model.learn("act:mend", np.array([0.1, 0.4]), True)
+        regulator._activity_history.append(3.0)
+        regulator._gain_adjustment += 0.1
+
+    live()
+    before = read_held(runtime.kernel)
+    clamps = {domain: Clamp(runtime, [domain]) for domain in "ICDA"}
+    held = {
+        "I": ("held.module:core.being.body_state_service:BodyStateService._instance", lambda: body._fatigue_charges),
+        "C": ("held.criticality_regulator", lambda: regulator._gain_adjustment),
+        "D": ("held.module:core.agency.consequence:_MODEL", lambda: len(model._kinds["act:mend"])),
+    }
+    kept = {domain: repr(read()) for domain, (_name, read) in held.items()}
+    live()
+    after = read_held(runtime.kernel)
+    for domain, (name, read) in held.items():
+        assert any(key.startswith(name) and before.get(key) != after.get(key) for key in after), name
+        clamps["A"].apply()
+        assert repr(read()) != kept[domain], "holding another domain leaves it free"
+        clamps[domain].apply()
+        assert repr(read()) == kept[domain]

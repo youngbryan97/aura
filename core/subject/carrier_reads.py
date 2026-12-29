@@ -129,9 +129,16 @@ HELD: tuple[Held, ...] = (
     Held("module:core.conation.engine:_ENGINE", WHOLE, "A"),
     # Her habits and reflexes, which her choices answer to.
     Held("module:core.agency.habits_are_hers:_LEDGER", WHOLE, "D"),  # (0.45)
+    # How her acts have turned out in worlds like this one, which weighs what each is worth now (K moved at 1 of 16 swaps
+    # on seed 31, by 0.21, 28 December).
+    Held("module:core.agency.consequence:_MODEL", WHOLE, "D"),
     # The substrate's perturbations and its say in her decisions.
     Held("module:core.consciousness.controlled_chaos:_instances_by_dim", WHOLE, "C"),
     Held("module:core.consciousness.substrate_gates:_GATES", WHOLE, "C"),
+    # What steers the mesh toward the edge of runaway: its running account of how far one tick's activity carries into the
+    # next, and the gain and noise it answers with. K moved at 16 of 16 swaps on seeds 71 and 31 (up to 0.02, 28 December).
+    # It holds still until it can fit that number, and in the first run on seed 71 it never could, so swapping it did nothing.
+    Held("criticality_regulator", WHOLE, "C"),
     # The drafts that compete to become what she is aware of.
     Held("module:core.consciousness.multiple_drafts:_engine", WHOLE, "G"),
     # The rhythm of the conversation as it engages her workspace, and what
@@ -192,6 +199,9 @@ HELD: tuple[Held, ...] = (
     # allowed is charged to the body. Of that system's parts it is the one that moved the core (held readings at 4 of 16
     # swaps on seed 71 and K at 1, up to 0.0005, 28 December).
     Held("adaptive_immune_system", "expansion_engine", "I"),
+    # How tired the body is, what it owes, and what its last acts cost. The being runtime prices every plan with it, so it
+    # sets how bold the next reply may be: the policy held under S moved at 16 of 16 swaps on seeds 71 and 31 (28 December).
+    Held("module:core.being.body_state_service:BodyStateService._instance", WHOLE, "I"),
     # Self-state: how she has grown, and the rhythm of a relationship that sets her bond.
     Held("module:core.self.growth:_LEDGER", WHOLE, "S"),
     # The relief of believing somebody cares, and how much of that belief has been tested. Two of S's own readings,
@@ -291,10 +301,9 @@ def read_held(kernel: Any, units: Mapping[str, Any] | None = None, organs: Any =
     attribute itself, so a field below the walk's depth limit is read here
     rather than silently left out of both.
     """
-    from core.subject.closure import _contents, _is_array, _is_clock, _numbers, _sketch_array
-
     import math
 
+    from core.subject.closure import _contents, _is_array, _is_clock, _numbers, _sketch_array
     from core.subject.snapshot import _built_services
 
     out: dict[str, float] = {}
@@ -320,6 +329,9 @@ def read_held(kernel: Any, units: Mapping[str, Any] | None = None, organs: Any =
             value, name = organ, f"held.{entry.unit}"
         else:
             value, name = getattr(organ, entry.attribute, None), f"held.{entry.unit}.{entry.attribute}"
+        # A unit held whole is among the others for every part but itself. Until 28 December it was skipped here too, so
+        # no object her modules keep gave a reading, and no swap could be seen to change one.
+        skipped = others - {id(value)} if entry.attribute == WHOLE else others
         if isinstance(value, bool):
             out[name] = 1.0 if value else 0.0
         elif isinstance(value, (int, float)):
@@ -328,12 +340,12 @@ def read_held(kernel: Any, units: Mapping[str, Any] | None = None, organs: Any =
                 out[name] = number
         elif isinstance(value, (list, tuple, dict, set)) or type(value).__name__ == "deque":
             out[f"{name}#"] = float(len(value))
-            _contents(value, name, out, seen=set(others))
+            _contents(value, name, out, seen=set(skipped))
         elif _is_array(value):
             summary = _sketch_array(value)
             if summary is not None:
                 for part, number in summary.items():
                     out[f"{name}.{part}"] = number
-        elif hasattr(value, "__dict__") and id(value) not in others:
-            _numbers(value, name, out, depth=0, ceiling=None, seen=set(others))
+        elif hasattr(value, "__dict__") and id(value) not in skipped:
+            _numbers(value, name, out, depth=0, ceiling=None, seen=set(skipped))
     return out

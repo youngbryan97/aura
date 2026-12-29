@@ -32,7 +32,7 @@ from core.subject.snapshot import (
     _restore_module_state,
 )
 
-__all__ = ["empty_slots_of_late_modules", "restore_modules", "watch_imports"]
+__all__ = ["empty_slots_of_late_modules", "imported_late", "restore_modules", "watch_imports"]
 
 
 class _ReadsAsImported(MetaPathFinder):
@@ -81,6 +81,11 @@ def watch_imports() -> None:
 def empty_slots_of_late_modules() -> frozenset[str]:
     """The slots, in modules imported since the watch began, that were empty then and still are."""
     return _empty_module_slots([key for empty, _held in _WATCH.born.values() for key in empty])
+
+
+def imported_late(key: str) -> bool:
+    """Whether the module that keeps this was first imported after the watch began."""
+    return key.partition(":")[0] in _WATCH.born
 
 
 def restore_modules(saved: Mapping[str, tuple[Any, Any]] | None, empty: frozenset[str]) -> None:

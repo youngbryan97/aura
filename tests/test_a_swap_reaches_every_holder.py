@@ -1,0 +1,165 @@
+"""A part swapped in from another moment is in every place that keeps it, and the closure test sees that it is.
+
+On seed 71 (28 December) 19 of the 189 swaps that had something to swap changed nothing: the part was kept by a service
+as well as by its module, and the restore wrote the service's copy over the swap. They had counted as swaps that moved
+nothing.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+from types import SimpleNamespace
+
+import pytest
+
+from core.subject import as_imported, interchange, snapshot, snapshot_services
+from core.subject.copies import identical
+from core.subject.interchange import (
+    Swapped,
+    live_parts,
+    made_late,
+    one_name_each,
+    part_now,
+    parts_kept_by,
+)
+from core.subject.snapshot import (
+    _module_state,
+    _organ_state,
+    _restore_module_state,
+    _restore_organ,
+    _service_state,
+)
+from tools.read_closure_parts import together
+from tools.run_interventional_closure import hybrid_snapshot, never_took, verdict_of
+
+pytestmark = pytest.mark.unit
+
+UNIT = "module:core._body_probe:_BODY"
+
+
+class Body:
+    def __init__(self) -> None:
+        self.fatigue = 0.1
+
+
+class Mind:
+    """A service that keeps the module's body as a field, as Aura's being runtime does."""
+
+    def __init__(self, body: Body) -> None:
+        self.body = body
+        self.mood = 0.5
+
+
+class Runtime:
+    ORGAN_FIELDS = ()
+
+    def __init__(self) -> None:
+        self.kernel, self.organs, self.empty_at_calibration = SimpleNamespace(_phases=[]), None, frozenset()
+
+    def snapshot(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            module_state=_module_state({"core._body_probe:_BODY"}), services=_service_state(), phases={}, organs={}
+        )
+
+    def restore(self, saved: SimpleNamespace) -> None:
+        # Modules and then services, as the real one.
+        _restore_module_state(saved.module_state)
+        for name, fields in saved.services.items():
+            _restore_organ(snapshot._built_services()[name], fields)
+
+
+@pytest.fixture
+def two_moments(monkeypatch):
+    module = types.ModuleType("core._body_probe")
+    Body.__module__ = module.__name__
+    module._BODY = Body()
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    mind = Mind(module._BODY)
+    for place in (snapshot, snapshot_services, interchange):
+        if hasattr(place, "_built_services"):
+            monkeypatch.setattr(place, "_built_services", lambda: {"mind": mind})
+    runtime = Runtime()
+    here = runtime.snapshot()
+    module._BODY.fatigue, mind.mood = 0.9, 0.2
+    there = runtime.snapshot()
+    # The hybrid the tool builds is a copy with one part replaced.
+    monkeypatch.setattr("dataclasses.replace", lambda saved, **new: SimpleNamespace(**{**vars(saved), **new}))
+    parts = live_parts(runtime, [here, there])
+    kept = {name: parts_kept_by(part, frozenset(map(id, parts.values()))) for name, part in parts.items()}
+    return runtime, module._BODY, mind, here, there, kept
+
+
+def test_a_modules_part_that_a_service_keeps_too_is_swapped(two_moments):
+    runtime, body, mind, here, there, kept = two_moments
+    hybrid = hybrid_snapshot(here, there, UNIT, None, kept[UNIT])
+    runtime.restore(hybrid)
+    assert body.fatigue == 0.1, "written over by the service's copy: the fault this guards against"
+    Swapped(hybrid, (UNIT,), kept).restore(runtime)
+    assert body.fatigue == 0.9 and mind.body is body and mind.mood == 0.5
+
+
+def test_a_service_is_swapped_without_the_part_it_keeps(two_moments):
+    runtime, body, mind, here, there, kept = two_moments
+    assert kept["mind"] == {("body",)}
+    Swapped(hybrid_snapshot(here, there, "mind", None, kept["mind"]), ("mind",), kept).restore(runtime)
+    assert mind.mood == 0.2 and body.fatigue == 0.1
+    assert hybrid_snapshot(here, there, "mind", "body", kept["mind"]) is None, "the body is swapped under its own name"
+
+
+def test_whether_a_swap_took_is_read_off_the_part(two_moments):
+    runtime, body, mind, here, there, kept = two_moments
+    stood = []
+    for moment in (here, Swapped(hybrid_snapshot(here, there, UNIT, None, kept[UNIT]), (UNIT,), kept)):
+        runtime.restore(moment) if moment is here else moment.restore(runtime)
+        stood.append((part_now(runtime, UNIT, None, kept[UNIT]), part_now(runtime, "mind", None, kept["mind"])))
+    assert not identical(stood[0][0], stood[1][0])
+    assert identical(stood[0][1], stood[1][1]), "the service itself was not swapped"
+
+
+def test_one_object_under_two_names_is_one_part_and_a_held_name_comes_first():
+    one, two = Body(), Body()
+    parts = {"loop": one, "LoopPhase": one, "organ:world": two, "module:w": two}
+    assert one_name_each(parts, lambda name: name == "LoopPhase") == {
+        "loop": "LoopPhase", "LoopPhase": "LoopPhase", "organ:world": "organ:world", "module:w": "organ:world",
+    }
+
+
+def test_a_part_kept_inside_one_that_is_taken_apart_is_found_and_left_alone():
+    import threading
+
+    inner = Body()
+    engine = SimpleNamespace(lock=threading.Lock(), body=inner, gain=0.3)
+    owner = SimpleNamespace(engine=engine, level=1.0)
+    kept = parts_kept_by(owner, frozenset({id(inner)}))
+    assert kept == {("engine", "body")}
+    mine = _organ_state(owner)
+    inner.fatigue, engine.gain = 0.9, 0.8
+    given = interchange.less_other_parts(_organ_state(owner), mine, kept)
+    assert given["engine"][1]["gain"] == 0.8 and given["engine"][1]["body"].fatigue == 0.1
+
+
+def test_a_part_no_swap_changed_leaves_the_question_open():
+    rows = {"a": {"tested": 4, "took": 0}, "b": {"tested": 4, "took": 4}, "c": {"tested": 0, "took": 0}, "d": {"tested": 2, "took": None}}
+    assert never_took(rows) == ["a"]
+    assert verdict_of([], [], True, never_took(rows)) == "UNRESOLVED"
+    assert verdict_of([], [], True, []) == "CLOSED"
+
+
+def test_a_part_made_on_first_use_is_tried_by_every_process_that_has_it(monkeypatch):
+    runtime = SimpleNamespace(empty_at_calibration=frozenset({"core.a:_BUS"}))
+    monkeypatch.setitem(as_imported._WATCH.born, "core.b", (frozenset(), {}))
+    assert made_late(runtime, "module:core.a:_BUS") and made_late(runtime, "module:core.b:_GRAPH")
+    assert not made_late(runtime, "module:core.c:_LEDGER") and not made_late(runtime, "mind")
+
+    row = {"tested": 2, "took": 2, "moved_k": 1, "moved_held": 0, "max_k": 0.1, "held_keys": ["x"]}
+    more = {**row, "moved_k": 0, "moved_held": 2, "max_k": 0.0, "held_keys": ["y"]}
+    shard = {"enumerated_swaps": ["module:core.a:_BUS"], "moves_k_star": ["module:core.a:_BUS"], "residue": [], "verdict": "OPEN"}
+    whole = together([
+        {**shard, "results": {"module:core.a:_BUS": row}, "reached_outside": {"module:core.a:_BUS": {"z|n": 1}}},
+        {**shard, "results": {"module:core.a:_BUS": more}, "reached_outside": {"module:core.a:_BUS": {"z|n": 2}}},
+    ])
+    assert whole["moved"]["module:core.a:_BUS"] == {
+        "tested": 4, "took": 4, "moved_k": 1, "moved_held": 2, "max_k": 0.1, "held_keys": ["x", "y"],
+    }
+    assert whole["never_took"] == []

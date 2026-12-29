@@ -5,7 +5,13 @@ from collections import Counter, OrderedDict, defaultdict, namedtuple
 
 import pytest
 
-from tools.run_interventional_closure import aligned, donor_offsets, in_shard, periods_in_phase, verdict_of
+from tools.run_interventional_closure import (
+    aligned,
+    donor_offsets,
+    in_shard,
+    periods_in_phase,
+    verdict_of,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -95,7 +101,12 @@ def test_a_process_with_one_more_module_leaves_no_swap_to_nobody():
 
 def test_anchors_thirteen_and_fourteen_apart_hide_no_period() -> None:
     """Anchors 13 apart hid every period 13 divides; 13 and 14 in turn hide none (external audit, 27 October)."""
-    from tools.run_interventional_closure import anchor_turns, donor_distances, periods_hidden, spacing_pattern
+    from tools.run_interventional_closure import (
+        anchor_turns,
+        donor_distances,
+        periods_hidden,
+        spacing_pattern,
+    )
 
     even = anchor_turns(spacing_pattern("13"), 8)
     assert periods_hidden(donor_distances(even, [1, 4]), 120) == [13]
@@ -136,8 +147,8 @@ def test_a_part_with_one_field_swapped_still_takes_away_what_an_arm_added():
     """The swap built a plain dict, which cannot say what the part lacked, so an added field stayed for the next arm."""
     from types import SimpleNamespace
 
+    from core.subject.interchange import with_one_changed
     from core.subject.snapshot import _organ_state, _restore_organ
-    from tools.run_interventional_closure import with_one_changed
 
     part = SimpleNamespace(count=1, level=0.5)
     saved = _organ_state(part)

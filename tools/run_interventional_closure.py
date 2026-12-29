@@ -27,7 +27,8 @@ them (`periods_hidden`).
 
 CLOSED: no swap moves K or any comparable K* reading at any anchor whose
 untouched twins agree, with no residue. OPEN names what moves it and, for a
-whole unit, which of its attributes. UNRESOLVED: residue, or no anchor decided.
+whole unit, which of its attributes. UNRESOLVED: residue, no anchor decided, or
+a part that stood as before after every swap of it.
 
     python tools/run_interventional_closure.py --anchors 8 --spacing 13,14 --seed 61 --out runs/interventional
 """
@@ -45,6 +46,7 @@ import re
 import sys
 import time
 import zlib
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -142,25 +144,32 @@ def anchor_schedule(spec: str, anchors: int, spacing: str | int) -> list[int]:
     return positions
 
 
-def verdict_of(moved: list[str], residue: list[dict[str, Any]], decided: bool) -> str:
-    """OPEN when something moved K*, UNRESOLVED on residue or with no anchor decided, CLOSED otherwise."""
+def verdict_of(moved: list[str], residue: list[dict[str, Any]], decided: bool, dead: Iterable[str] = ()) -> str:
+    """OPEN when something moved K*, UNRESOLVED on residue, on a part no swap changed or with no anchor decided, CLOSED otherwise."""
     if moved:
         return "OPEN"
-    if residue or not decided:
+    if residue or not decided or list(dead):
         return "UNRESOLVED"
     return "CLOSED"
 
 
-def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
-    """A saved part with one field from elsewhere. A copy keeps the list of fields it had, which a restore goes by."""
-    kept = copy.copy(saved)
-    kept[key] = value
-    return kept
+def never_took(results: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The parts that had something to swap and stood as before after every swap. Nothing was learned about them."""
+    return sorted(name for name, row in results.items() if row["tested"] and row.get("took") == 0)
 
 
-def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> Any:
-    """Replace one declared outside unit while retaining the receiving snapshot's other state."""
+def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept: Iterable[tuple[str, ...]] = ()) -> Any:
+    """Replace one declared outside unit while retaining the receiving snapshot's other state.
+
+    `kept` is where this unit keeps units of another name. Those are the receiver's still (core/subject/interchange.py).
+    """
     from core.subject.copies import identical
+    from core.subject.interchange import less_other_parts, with_one_changed
+
+    def own(donor: Any, mine: Any, field: str | None = None) -> Any:
+        if field is None:
+            return less_other_parts(aligned(donor, mine), mine, kept)
+        return less_other_parts({field: aligned(donor, mine, field)}, {field: mine}, kept)[field]
 
     if name.startswith("module:"):
         held_key = name.split(":", 1)[1]
@@ -169,9 +178,9 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
         if not (isinstance(mine, tuple) and isinstance(donor, tuple) and len(mine) == len(donor) == 2):
             return None
         if key is None:
-            given = aligned(donor[1], mine[1])
+            given = own(donor[1], mine[1])
         elif isinstance(mine[1], dict) and isinstance(donor[1], dict) and key in mine[1] and key in donor[1]:
-            given = with_one_changed(mine[1], key, aligned(donor[1][key], mine[1][key], key))
+            given = with_one_changed(mine[1], key, own(donor[1][key], mine[1][key], key))
         else:
             return None
         if identical(given, mine[1]):
@@ -182,7 +191,7 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
         mine, donor = receiver.organs.get(organ), source.organs.get(organ)
         if not isinstance(mine, dict) or not isinstance(donor, dict) or key not in mine or key not in donor:
             return None
-        given = aligned(donor[key], mine[key], key or "")
+        given = own(donor[key], mine[key], key)
         if identical(given, mine[key]):
             return None
         return dataclasses.replace(receiver, organs={**receiver.organs, organ: with_one_changed(mine, key, given)})
@@ -191,18 +200,20 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None) -> A
     if mine is None or donor is None:
         return None
     if key is None:
-        given = aligned(donor, mine)
+        given = own(donor, mine)
         if identical(given, mine):
             return None
         return dataclasses.replace(receiver, **{field: {**getattr(receiver, field), name: given}})
     if not isinstance(mine, dict) or not isinstance(donor, dict) or key not in mine or key not in donor:
         return None
-    given = aligned(donor[key], mine[key], key)
+    given = own(donor[key], mine[key], key)
     if identical(given, mine[key]):
         return None
     return dataclasses.replace(receiver, **{field: {**getattr(receiver, field), name: with_one_changed(mine, key, given)}})
 
-def joint_snapshot(receiver: Any, donor: Any, units: list[tuple[str, str | None]]) -> Any:
+def joint_snapshot(
+    receiver: Any, donor: Any, units: list[tuple[str, str | None]], kept: Mapping[str, Iterable[tuple[str, ...]]] | None = None
+) -> Any:
     """Swap every declared outside unit together, keeping all held state at the receiver.
 
     Individual swaps miss interactions: from outside state (0, 0), neither
@@ -212,7 +223,7 @@ def joint_snapshot(receiver: Any, donor: Any, units: list[tuple[str, str | None]
     hybrid = receiver
     changed = False
     for name, key in units:
-        updated = hybrid_snapshot(hybrid, donor, name, key)
+        updated = hybrid_snapshot(hybrid, donor, name, key, (kept or {}).get(name, ()))
         if updated is not None:
             hybrid = updated
             changed = True
@@ -323,10 +334,31 @@ async def main(argv: list[str] | None = None) -> int:
 
     import numpy as np
 
-    from core.subject.carrier_reads import HELD, ORGANS_WHOLE, held_attributes_of, held_whole, read_held
+    from core.subject.carrier_reads import (
+        HELD,
+        ORGANS_WHOLE,
+        held_attributes_of,
+        held_whole,
+        read_held,
+    )
     from core.subject.closure import _core_attributes
-    from core.subject.driver import CONDITIONS, build_runtime, calibrate_clock, quiesce_organism, start_organism
+    from core.subject.copies import identical
+    from core.subject.driver import (
+        CONDITIONS,
+        build_runtime,
+        calibrate_clock,
+        quiesce_organism,
+        start_organism,
+    )
     from core.subject.influence import changed_parts, outside_parts, repeatable
+    from core.subject.interchange import (
+        Swapped,
+        live_parts,
+        made_late,
+        one_name_each,
+        part_now,
+        parts_kept_by,
+    )
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
     from core.subject.v25_runtime import _run_turns, collect_anchor_bank
@@ -377,15 +409,26 @@ async def main(argv: list[str] | None = None) -> int:
     hidden = periods_hidden(distances, max(distances, default=0))
     print(f"donors at {offsets} anchors, {distances} turns away; periods in phase with every donor: {hidden}", flush=True)
     held_units = {entry.unit for entry in HELD}
+    live = live_parts(runtime, snaps)
+    named = one_name_each(live, lambda name: name in held_units)
+    kept = {name: parts_kept_by(part, frozenset(map(id, live.values()))) for name, part in live.items()}
 
     #: What stood outside K* after each roll since this was last emptied.
     outside_read: list[dict[str, str]] = []
     outside_comparable: list[frozenset[str]] = []
 
     columns: list[str] = []
+    #: The part a swap is of, and what it held after each restore since this was last emptied.
+    watched: list[tuple[str, str | None]] = []
+    stood: list[Any] = []
 
     async def roll(snapshot: Any, index: int) -> tuple[Any, dict[str, Any]]:
-        runtime.restore(snapshot)
+        if isinstance(snapshot, Swapped):
+            snapshot.restore(runtime)
+        else:
+            runtime.restore(snapshot)
+        for part, field in watched:
+            stood.append(part_now(runtime, part, field, kept.get(part, ())))
         frames = await _run_turns(runtime, CONDITIONS[index % len(CONDITIONS)], args.turns)
         held_readings: dict[str, Any] = read_held(runtime.kernel, organs=runtime.organs)
         if args.follow_outside:
@@ -433,6 +476,8 @@ async def main(argv: list[str] | None = None) -> int:
         # phases could never find one of them moving K.
         for key in sorted(set().union(*((s.module_state or {}).keys() for s in snaps))):
             name = f"module:{key}"
+            if named.get(name, name) != name:
+                continue
             if taken_whole(name):
                 yield name, None
                 continue
@@ -445,6 +490,8 @@ async def main(argv: list[str] | None = None) -> int:
                     yield name, attribute
         names = sorted(set().union(*(s.services.keys() for s in snaps)) | set().union(*(s.phases.keys() for s in snaps)))
         for name in names:
+            if named.get(name, name) != name:
+                continue
             if taken_whole(name):
                 yield name, None
                 continue
@@ -456,11 +503,13 @@ async def main(argv: list[str] | None = None) -> int:
                     yield name, key
 
     def hybrid(a: int, b: int, name: str, key: str | None) -> Any:
-        if name == "joint-periphery":
-            return joint_snapshot(snaps[a], snaps[b], units)
-        if name in coalition_units:
-            return joint_snapshot(snaps[a], snaps[b], coalition_units[name])
-        return hybrid_snapshot(snaps[a], snaps[b], name, key)
+        if name == "joint-periphery" or name in coalition_units:
+            together = units if name == "joint-periphery" else coalition_units[name]
+            snapshot = joint_snapshot(snaps[a], snaps[b], together, kept)
+        else:
+            together = [(name, key)]
+            snapshot = hybrid_snapshot(snaps[a], snaps[b], name, key, kept.get(name, ()))
+        return None if snapshot is None else Swapped(snapshot, tuple(dict.fromkeys(n for n, _ in together)), kept)
 
     one_offs: list[dict[str, Any]] = []
 
@@ -471,8 +520,8 @@ async def main(argv: list[str] | None = None) -> int:
         )
 
     async def write(payload: dict[str, Any]) -> None:
-        from core.subject.latch import refuse_if_latched
         from core.runtime.atomic_writer import async_atomic_write_text
+        from core.subject.latch import refuse_if_latched
 
         refuse_if_latched("the interventional closure results")
         await async_atomic_write_text(out / "interventional_closure.json", json.dumps(
@@ -503,13 +552,14 @@ async def main(argv: list[str] | None = None) -> int:
     for name, key in measured_units:
         label = name if key is None else f"{name}.{key}"
         swap = name if key is None else f"{name}|{key}"
-        if not in_shard(swap, args.shard):
+        if not in_shard(swap, args.shard) and not made_late(runtime, name):
             continue
         if args.units and name != "joint-periphery" and name not in coalition_units and not re.search(args.units, label):
             continue
         if key is None and name != "joint-periphery" and name not in coalition_units:
             whole.add(label)
-        row: dict[str, Any] = {"tested": 0, "moved_k": 0, "moved_held": 0, "max_k": 0.0, "held_keys": []}
+        watched[:] = [] if name == "joint-periphery" or name in coalition_units else [(name, key)]
+        row: dict[str, Any] = {"tested": 0, "took": 0 if watched else None, "moved_k": 0, "moved_held": 0, "max_k": 0.0, "held_keys": []}
         for a in range(len(snaps)):
             if base[a] is None:
                 continue
@@ -519,7 +569,10 @@ async def main(argv: list[str] | None = None) -> int:
                     continue
                 row["tested"] += 1
                 outside_read.clear()
+                stood.clear()
                 _hit, apart, changed, drift = await moves(swapped, a, label)
+                if watched:
+                    row["took"] += not identical(stood[0], stood[1])
                 if args.follow_outside:
                     # The untouched roll and the swapped one, and where that moved K*, the same two again.
                     pairs = zip(outside_read[::2], outside_read[1::2], strict=True)
@@ -545,6 +598,7 @@ async def main(argv: list[str] | None = None) -> int:
         await write({"seed": args.seed, "anchors": len(snaps), "results": results, "moves_k_star": moved, "residue": residue,
                "one_offs": one_offs})
 
+    watched.clear()
     culprits: dict[str, list[str]] = {}
     for label in [m for m in moved if m in whole]:
         if label.startswith("module:"):
@@ -568,7 +622,9 @@ async def main(argv: list[str] | None = None) -> int:
         culprits[label] = found
         print(f"  {label}: the attributes that move K*: {found}", flush=True)
 
-    verdict = verdict_of(moved, residue, any(b is not None for b in base))
+    dead = never_took(results)
+    verdict = verdict_of(moved, residue, any(b is not None for b in base), dead)
+    print(f"parts no swap changed, so nothing is known of them: {dead}", flush=True)
     print(f"\ninterventional closure of K*: {verdict}; {len(results)} swaps; moved by: {moved}", flush=True)
     # A unit that is the same in every anchor and its donors is never varied by
     # a swap, so the test says nothing about it (167 of 960 varied on seed 73).
@@ -579,7 +635,7 @@ async def main(argv: list[str] | None = None) -> int:
           "and a donor", flush=True)
     await write({"seed": args.seed, "anchors": len(snaps), "spacing": pattern, "donor_offsets": offsets, "donor_distances": distances, "periods_hidden": hidden, "shard": args.shard,
            "verdict": verdict, "results": results, "moves_k_star": moved,
-           "residue": residue, "one_offs": one_offs, "culprit_attributes": culprits, "coverage": coverage})
+           "residue": residue, "one_offs": one_offs, "culprit_attributes": culprits, "coverage": coverage, "never_took": dead})
     return 0
 
 
