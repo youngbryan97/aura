@@ -33,6 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +109,26 @@ def read_her() -> dict[str, float]:
     return {name: number for part in READ for name, number in _numbers(state.get(part), part).items()}
 
 
+@lru_cache(maxsize=1)
+def what_the_app_serves() -> dict[str, str]:
+    """The models the app would serve, the key that confirms them, and the memory it gives them.
+
+    Beside a folder of its own a copy can confirm none of that, and it waited for a model that is no longer kept: on 29 December 2026 a life
+    was not ready after ten minutes. Only these are handed on. The app's own settings also name the accounts she is connected to, and a copy
+    made for a test has no business with them.
+    """
+    from tools.whole_environment import enter_whole_environment
+
+    before = dict(os.environ)
+    try:
+        served = enter_whole_environment(REPO)
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+    served.pop("env_file", None)
+    return served
+
+
 class Running:
     """A whole copy of her on a folder of its own, for as long as the block lasts."""
 
@@ -141,7 +162,7 @@ class Running:
             "AURA_LOG_DIR": str(self.root / "logs"),
             "AURA_SECURITY__INTERNAL_ONLY_MODE": "true",
         }
-        env = build_safe_boot_env(dict(os.environ), mode="headless", observer=observer) | own
+        env = build_safe_boot_env(dict(os.environ), mode="headless", observer=observer) | what_the_app_serves() | own
         self.root.mkdir(parents=True, exist_ok=True)
         with (self.root / "boot.log").open("a", encoding="utf-8") as log:
             command = [sys.executable, "aura_main.py", "--headless", "--port", str(PORT)]

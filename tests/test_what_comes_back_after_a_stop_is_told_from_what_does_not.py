@@ -81,3 +81,26 @@ def test_the_eight_lives_can_be_told_apart_and_the_questions_give_nothing_away()
     assert len(said) == 8 and {len(lines) for lines in said} == {10}
     assert [told_life([" ".join(lines)], said, REALLY_ASKED) for lines in said] == list(range(8))
     assert told_life([" ".join(REALLY_ASKED)], said, REALLY_ASKED) is None
+
+
+def test_a_copy_is_given_the_apps_models_and_none_of_its_accounts(monkeypatch) -> None:
+    """Without them it waited for a model that is no longer kept, and was not ready after ten minutes."""
+    import os
+
+    import tools.whole_environment as whole
+    from tools.run_across_a_gap import what_the_app_serves
+
+    def entered(repo):
+        os.environ["SOME_ACCOUNT_TOKEN"] = "not for a copy"
+        os.environ["AURA_LLM__MLX_MODEL_PATH"] = "/models/the-one-it-serves"
+        return {"AURA_LLM__MLX_MODEL_PATH": "/models/the-one-it-serves", "env_file": "/somewhere/.env"}
+
+    monkeypatch.setattr(whole, "enter_whole_environment", entered)
+    monkeypatch.delenv("AURA_LLM__MLX_MODEL_PATH", raising=False)
+    before = dict(os.environ)
+    what_the_app_serves.cache_clear()
+    try:
+        assert what_the_app_serves() == {"AURA_LLM__MLX_MODEL_PATH": "/models/the-one-it-serves"}
+        assert dict(os.environ) == before
+    finally:
+        what_the_app_serves.cache_clear()

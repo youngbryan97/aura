@@ -2659,3 +2659,15 @@ def test_the_vault_schema_refuses_to_drop_a_field_that_is_gone():
 
     with pytest.raises(ValueError, match="drops fields"):
         _vault_allowed_fields(HardwiredPathway, dropped={"never_existed"}, added=set())
+
+
+@pytest.mark.asyncio
+async def test_a_copy_with_a_folder_of_its_own_keeps_the_vaults_key_there_too(network, monkeypatch, tmp_path):
+    """The vault went to the copy's folder and its key stayed beside the code, so a folder carried elsewhere could not be read back whole."""
+    beside_the_code, its_own = tmp_path / "code", tmp_path / "life"
+    monkeypatch.setenv("AURA_ROOT", str(beside_the_code))
+    monkeypatch.setenv("AURA_STATE_ROOT", str(its_own))
+    assert await network.vault_sync() is True
+    assert (its_own / "data" / "mycelium_vault.db").exists() and (its_own / "data" / "mycelium_vault.key").exists()
+    assert not list(beside_the_code.rglob("mycelium_vault*"))
+    assert await MycelialNetwork.restore_from_vault() is True

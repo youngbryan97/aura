@@ -4431,7 +4431,7 @@ class MycelialNetwork(_ReadsTheVault):
                 # known-good generation.
                 self._decode_vault_topology(topology)
                 encoded = json.dumps(topology, allow_nan=False, sort_keys=True)
-                key = _vault_mac_key(config.paths.base_dir)
+                key = _vault_mac_key(where_she_keeps("", config.paths.base_dir))
                 mac = _vault_mac(key, encoded) if key else ""
                 db_path.parent.mkdir(parents=True, exist_ok=True)
                 with connecting(sqlite3.connect(db_path)) as conn:
@@ -4569,7 +4569,7 @@ class MycelialNetwork(_ReadsTheVault):
                         f"({len(encoded)} > {_VAULT_MAX_ENCODED_BYTES} bytes)"
                     )
                 attested = cls._verify_vault_attestation(
-                    encoded, attestation_row, base_dir=config.paths.base_dir
+                    encoded, attestation_row, base_dir=where_she_keeps("", config.paths.base_dir)
                 )
                 topology = cls._decode_vault_topology(json.loads(encoded))
                 cls._stage_restored_generation(
