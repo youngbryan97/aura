@@ -167,9 +167,9 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept
     from core.subject.interchange import (
         STORES,
         less_other_parts,
-        on_disk,
         standing_as,
         with_one_changed,
+        with_shelf_from,
     )
 
     def own(donor: Any, mine: Any, field: str | None = None) -> Any:
@@ -203,8 +203,8 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept
             return None
         return dataclasses.replace(receiver, organs={**receiver.organs, organ: with_one_changed(mine, key, given)})
     if name == STORES:
-        mine, donor = (getattr(s, "stores", None) for s in (receiver, source))
-        return None if identical(on_disk(mine), on_disk(donor)) else dataclasses.replace(receiver, stores=donor)
+        stores = with_shelf_from(getattr(receiver, "stores", None), getattr(source, "stores", None), str(key))
+        return None if stores is None else dataclasses.replace(receiver, stores=stores)
     if name.startswith(("layer:", "singleton:")):
         kind, _, which = name.partition(":")
         mine, donor = (getattr(s, f"{kind}s") or {} for s in (receiver, source))
@@ -359,6 +359,8 @@ async def main(argv: list[str] | None = None) -> int:
     from core.subject.carrier_reads import (
         HELD,
         ORGANS_WHOLE,
+        WHOLE,
+        _units,
         held_attributes_of,
         held_whole,
         read_held,
@@ -381,6 +383,7 @@ async def main(argv: list[str] | None = None) -> int:
         one_name_each,
         part_now,
         parts_kept_by,
+        shelves,
     )
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
@@ -435,6 +438,9 @@ async def main(argv: list[str] | None = None) -> int:
     held_units = {entry.unit for entry in HELD}
     live = live_parts(runtime, snaps)
     named = one_name_each(live, lambda name: name in held_units)
+    # A part that K* holds as a field of another one is held under that name.
+    owners = _units(runtime.kernel, runtime.organs)
+    held_fields = {id(getattr(owners.get(entry.unit), entry.attribute, runtime)) for entry in HELD if entry.attribute != WHOLE}
     kept = {name: parts_kept_by(part, frozenset(map(id, live.values()))) for name, part in live.items()}
 
     #: What stood outside K* after each roll since this was last emptied.
@@ -517,10 +523,11 @@ async def main(argv: list[str] | None = None) -> int:
         # And what a saved moment carries that is none of these: the objects some layers of a frame keep to themselves, the
         # budget her noise is drawn from, and what she has written to disk.
         for name in sorted(n for n in named if n.startswith(("layer:", "singleton:"))):
-            if named[name] == name and not held_whole(name):
+            if named[name] == name and id(live[name]) not in held_fields:
                 yield name, None
-        if not held_whole(STORES) and any(getattr(s, "stores", None) for s in snaps):
-            yield STORES, None
+        for shelf in shelves(snaps):
+            if shelf not in held_attributes_of(STORES):
+                yield STORES, shelf
         names = sorted(set().union(*(s.services.keys() for s in snaps)) | set().union(*(s.phases.keys() for s in snaps)))
         for name in names:
             if named.get(name, name) != name:

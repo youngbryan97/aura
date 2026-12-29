@@ -145,6 +145,10 @@ HELD: tuple[Held, ...] = (
     # next, and the gain and noise it answers with. K moved at 16 of 16 swaps on seeds 71 and 31 (up to 0.02, 28 December).
     # It holds still until it can fit that number, and in the first run on seed 71 it never could, so swapping it did nothing.
     Held("criticality_regulator", WHOLE, "C"),
+    # When the bridge between her layers last pulled the substrate toward her chemistry, and the integration it compares the
+    # next reading with. It is a layer no service or organ carries, and no swap had reached it before 28 December (K at 16
+    # of 16 swaps on seed 71, up to 0.24).
+    Held("consciousness", "bridge", "C"),
     # The drafts that compete to become what she is aware of.
     Held("module:core.consciousness.multiple_drafts:_engine", WHOLE, "G"),
     # The rhythm of the conversation as it engages her workspace, and what
@@ -203,6 +207,9 @@ HELD: tuple[Held, ...] = (
     # so until 28 December a swap of it was written over. Once it reached the network, K moved at 16 of 16 swaps on seed 71
     # (up to 1.44).
     Held("module:core.world_model.learned_world_model:_instance", WHOLE, "W"),
+    # What she has worked out about the other's aims and state of mind, which says what to expect of them (held readings at
+    # 1 of 16 swaps on seed 71, 28 December).
+    Held("other_agent_model", WHOLE, "W"),
     # How she delivers what she says.
     Held("module:core.expression.delivery:_LEDGER", WHOLE, "D"),  # (2.8)
     # Her body: what she carries, her fatigue, what she holds in, her pulse.

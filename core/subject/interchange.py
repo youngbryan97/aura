@@ -14,17 +14,21 @@ from __future__ import annotations
 
 import copy
 import importlib
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any
 
 from core.subject.as_imported import imported_late
+from core.subject.copies import identical
 from core.subject.snapshot import (
     _CONTAINERS,
     _LINK,
     _MODULE_SINGLETONS,
     _NESTED,
     _ORGAN_DEPTH,
+    STORE_VIEWS,
     _built_services,
     _held,
     _holds_furniture,
@@ -46,15 +50,23 @@ __all__ = [
     "on_disk",
     "one_name_each",
     "part_now",
+    "shelves",
     "parts_kept_by",
     "standing_as",
     "with_one_changed",
+    "with_shelf_from",
 ]
 
 Path = tuple[str, ...]
 
-#: The name of all that Aura has written to disk: its records and its databases.
+#: The name of what Aura has written to disk: its records and its databases, each a field of this part (`shelf_of`).
 STORES = "stores"
+
+#: The modules that keep in mind what they read off the disk.
+_VIEWS = frozenset(module for module, _reader in STORE_VIEWS)
+
+#: A file named by an identifier made for it is one record of a collection.
+_MADE_UP_NAME = re.compile(r"[0-9a-f]{8}")
 
 
 def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, Any]:
@@ -64,9 +76,36 @@ def with_one_changed(saved: dict[str, Any], key: str, value: Any) -> dict[str, A
     return kept
 
 
-def on_disk(saved: Mapping[str, Any] | None) -> dict[str, Any]:
-    """What each file held, without when it was written: a restore writes a file anew."""
-    return {name: (kind, held) for name, (kind, _when, held) in ((saved or {}).get("entries") or {}).items()}
+def shelf_of(name: str, root: str) -> str:
+    """The part of what is on disk that a file belongs to: itself, or the folder of a collection its record is in."""
+    path = PurePath(name)
+    short = path.relative_to(root) if path.is_relative_to(root) else path
+    return f"{short.parent}/" if _MADE_UP_NAME.search(short.stem) else str(short)
+
+
+def on_disk(saved: Mapping[str, Any] | None, shelf: str | None = None) -> dict[str, Any]:
+    """What each file held, or each of one shelf, without when it was written: a restore writes a file anew."""
+    entries, root = (saved or {}).get("entries") or {}, (saved or {}).get("root", "")
+    return {
+        name: (kind, held)
+        for name, (kind, _when, held) in entries.items()
+        if shelf is None or shelf_of(name, root) == shelf
+    }
+
+
+def shelves(moments: Iterable[Any]) -> list[str]:
+    """Every part of what is on disk in any of these moments."""
+    kept = [getattr(moment, "stores", None) or {} for moment in moments]
+    return sorted({shelf_of(name, one.get("root", "")) for one in kept for name in one.get("entries") or {}})
+
+
+def with_shelf_from(mine: Mapping[str, Any] | None, donor: Mapping[str, Any] | None, shelf: str) -> dict[str, Any] | None:
+    """What is on disk in one moment with one shelf of another, or None where that shelf holds the same."""
+    if not mine or not donor or identical(on_disk(mine, shelf), on_disk(donor, shelf)):
+        return None
+    rest = {name: entry for name, entry in mine["entries"].items() if shelf_of(name, mine["root"]) != shelf}
+    given = {name: entry for name, entry in donor["entries"].items() if shelf_of(name, donor["root"]) == shelf}
+    return {**mine, "entries": {**rest, **given}}
 
 
 def _singleton(name: str) -> Any:
@@ -193,7 +232,10 @@ class Swapped:
         runtime.restore(self.snapshot)
         for name in self.names:
             if name == STORES:
-                # The files are written last by the restore, and nothing else keeps a copy of them.
+                # The restore writes the files last and has what is kept in mind about them read again. That is a part of
+                # its own and stays as this moment had it.
+                views = {key: held for key, held in (self.snapshot.module_state or {}).items() if key.split(":", 1)[0] in _VIEWS}
+                _restore_module_state(views)
                 continue
             state = _saved(self.snapshot, name)
             if state is None:
@@ -231,7 +273,7 @@ def standing_as(mine: Any, donor: Any, state: Any) -> Any:
 def part_now(runtime: Any, name: str, key: str | None = None, kept: Iterable[Path] = ()) -> Any:
     """A copy of what this part, or one field of it, holds now, less the other parts it keeps."""
     if name == STORES:
-        return on_disk(_store_state())
+        return on_disk(_store_state(), key)
     part = live_part(runtime, name)
     if not hasattr(part, "__dict__"):
         state = copy.deepcopy(part)

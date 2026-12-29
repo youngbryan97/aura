@@ -145,7 +145,12 @@ def test_a_value_that_refuses_to_be_written_into_is_replaced(two_moments, monkey
 
 def test_what_is_on_disk_and_what_a_layer_keeps_are_parts_too():
     def moment(rows: str, tick: int) -> dict:
-        return {"module_state": {}, "services": {}, "phases": {}, "organs": {}, "stores": {"entries": {"notes.jsonl": ("file", (tick, 0), rows)}},
+        entries = {
+            "/root/data/notes.jsonl": ("file", (tick, 0), rows),
+            "/root/data/wants.json": ("file", (tick, 0), rows),
+            f"/root/memory/episodic/mem-{tick:08x}.json": ("file", (tick, 0), rows),
+        }
+        return {"module_state": {}, "services": {}, "phases": {}, "organs": {}, "stores": {"root": "/root", "entries": entries},
                 "layers": {"bridge": {"tick": tick}}, "singletons": {"budget": {"left": tick}}}
 
     @dataclass
@@ -159,9 +164,15 @@ def test_what_is_on_disk_and_what_a_layer_keeps_are_parts_too():
         singletons: dict
 
     here, there = Moment(**moment("one", 1)), Moment(**moment("two", 2))
-    assert hybrid_snapshot(here, there, "stores", None).stores is there.stores
-    again = Moment(**moment("one", 1) | {"stores": moment("one", 9)["stores"]})
-    assert hybrid_snapshot(here, again, "stores", None) is None, "written at another time, and the same"
+    assert interchange.shelves([here, there]) == ["data/notes.jsonl", "data/wants.json", "memory/episodic/"]
+    given = interchange.on_disk(hybrid_snapshot(here, there, "stores", "data/notes.jsonl").stores)
+    assert given["/root/data/notes.jsonl"] == ("file", "two") and given["/root/data/wants.json"] == ("file", "one")
+    # A collection is taken whole: its records of this moment go, and those of the other come.
+    records = interchange.on_disk(hybrid_snapshot(here, there, "stores", "memory/episodic/").stores, "memory/episodic/")
+    assert records == {"/root/memory/episodic/mem-00000002.json": ("file", "two")}
+    again = Moment(**moment("one", 1) | {"stores": {"root": "/root", "entries": {
+        name: (kind, (9, 9), held) for name, (kind, _, held) in here.stores["entries"].items()}}})
+    assert hybrid_snapshot(here, again, "stores", "data/notes.jsonl") is None, "written at another time, and the same"
     assert hybrid_snapshot(here, there, "layer:bridge", None).layers == {"bridge": {"tick": 2}}
     given = hybrid_snapshot(here, there, "singleton:budget", None)
     assert given.singletons == {"budget": {"left": 2}} and given.layers is here.layers and given.stores is here.stores
