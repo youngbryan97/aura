@@ -71,3 +71,13 @@ def test_swapping_only_group_boundaries_changes_the_arithmetic():
 ])
 def test_symbol_binding_undefinedness_and_ambiguity(text, expected):
     assert evaluated(text) == expected
+
+
+@pytest.mark.parametrize(("operand", "expected"), [
+    ("$28d$", None),
+    (r"$28\cdot d$", "9"),
+    ("the three-digit number $28d$", "8"),
+])
+def test_a_declared_digit_does_not_silently_choose_a_notation(operand, expected):
+    text = f"What is the largest digit $d$ for which {operand} is divisible by 6?"
+    assert evaluated(text) == expected

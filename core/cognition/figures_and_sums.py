@@ -67,6 +67,12 @@ class Figures:
             return []
         if word.stands is not None:
             return [word.stands]
+        if state.digit_names and re.fullmatch(r"[0-9A-Za-z]+", literal := word.tex.strip()):
+            letters = {character for character in literal if character.isalpha()}
+            if letters and letters <= state.digit_names and any(character.isdigit() for character in literal):
+                # A bare numeral followed by a declared digit can mean a
+                # product or a filled-in numeral. Neither is licensed alone.
+                return []
         if state.collections:
             from core.cognition.number_collections import written_collection
 
