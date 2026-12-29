@@ -153,6 +153,8 @@ class SaidOfNumbers(InARow, FiguresTold, Figures):
         if square:
             things = self._power_of(things, 2 if kind == "square" else 3)
         for after, then, now in self._what_of(things, kind, tuple(of_words), at, state, whose):
+            if kind == "digit" and len(symbols) == 1 and isinstance(after, Things):
+                now = replace(now, digit_names=now.digit_names | {symbols[0].name})
             for full, end, last in self._said_on(after, then, now):
                 yield from self._picked(run, full, pick, symbols, end, last)
 

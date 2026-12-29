@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.cognition.stated_references import _marked_names
-from core.cognition.words_of_numbers import verb_is
+from core.cognition.words_of_numbers import asks_for, verb_is
 from core.language.english_grammar import parse, prepositional_complements
 from core.language.what_a_word_names import names_a_kind_of
 from core.reasoning.finite_strings import Occurrences, StringSpace
@@ -155,7 +155,26 @@ class Clause:
             raise Unread("the source of the letters is unresolved")
         self.nominal(head, quantified=True)
         self.use(edge)
-        return self.literal(_one(prepositional_complements(edge)))
+        return self.word_literal(_one(prepositional_complements(edge)))
+
+    def word_literal(self, head: Any) -> str:
+        # A type noun followed by a name denotes spelling. The dependency
+        # parse can put the type or the name at the head of that phrase.
+        if head.lemma_ == "word":
+            noun, name = head, _child(head, "appos")
+        else:
+            types = [word for word in head.children if word.dep_ == "compound" and word.lemma_ == "word"]
+            if not types:
+                return self.literal(head)
+            noun, name = _one(types), head
+        self.use(noun)
+        self.use(*(word for word in head.children if word.dep_ == "det" and word.lower_ == "the" and word.i < noun.i))
+        if (name.i == noun.i + 1 and name.pos_ in {"NOUN", "PROPN"}
+                and name.text.isascii() and name.text.isalpha()
+                and (name.text.islower() or name.text.isupper())):
+            self.use(name)
+            return name.text
+        return self.literal(name)
 
     def amount(self, head: Any) -> int:
         numeral = _child(head, "nummod")
@@ -246,14 +265,7 @@ class Clause:
                 self.use(*(word for word in root.children if word.lower_ in ("you", "one", "we", "can")
                            and word.dep_ in ("aux", "nsubj") or word.lower_ == "in" and word.dep_ == "prep" and word.head == root
                            and word.i < marker.i))
-                self.domain.set("stock", self.letters(_child(root, "dobj")))
-                for restrict in (word for word in root.children if word.dep_ == "advcl"):
-                    subject = _child(restrict, "nsubj")
-                    if subject.lemma_ != "result":
-                        raise Unread("the restriction is not about the arrangement")
-                    self.nominal(subject)
-                    self.use(*(w for w in restrict.children if w.dep_ == "mark" and w.lower_ in ("so", "that")))
-                    self.predicates(restrict)
+                self.arrange(root)
                 return
             self.collection(target)
             if target != root:
@@ -269,16 +281,57 @@ class Clause:
                     raise Unread("the counted sequence is not the subject of the restriction")
                 self.predicates(root)
             return
-        if not verb_is(root.lemma_, "count") or root.tag_ != "VB" or any(w.dep_ == "nsubj" for w in root.children):
-            raise Unread("the passage does not ask to count sequences")
-        self.use(root)
-        target = _child(root, "dobj")
+        target = self.counted_subject(root)
+        if _kind(target, "way"):
+            action = _child(target, "relcl", "acl")
+            if not verb_is(action.lemma_, "arrange"):
+                raise Unread("the ways do not describe arrangements")
+            infinitive = _one(w for w in action.children if w.tag_ == "TO" and w.dep_ in {"aux", "mark"})
+            self.nominal(target)
+            self.use(action, infinitive)
+            self.arrange(action)
+            return
         self.collection(target)
         for restrict in (word for word in target.children if word.dep_ == "relcl"):
             relative = _child(restrict, "nsubj")
             if relative.lower_ not in ("which", "that"):
                 raise Unread("the restriction concerns a different subject")
             self.use(relative)
+            self.predicates(restrict)
+
+    def counted_subject(self, root: Any) -> Any:
+        if root.lemma_ == "be":
+            interrogative = _child(root, "attr")
+            if interrogative.lemma_ != "what" or interrogative.tag_ != "WP":
+                raise Unread("the question does not ask for the count")
+            self.use(interrogative)
+            target = _child(root, "nsubj")
+        else:
+            if root.tag_ != "VB" or any(word.dep_ == "nsubj" for word in root.children):
+                raise Unread("the passage does not ask to count sequences")
+            target = _child(root, "dobj")
+            if verb_is(root.lemma_, "count") and target.lemma_ not in {"number", "cardinality"}:
+                self.use(root)
+                return target
+            if not asks_for(root.lemma_):
+                raise Unread("the operation on the collection is unresolved")
+        if target.lemma_ not in {"number", "cardinality"}:
+            raise Unread("the requested property is not a count")
+        edge = _child(target, "prep")
+        if edge.lower_ != "of":
+            raise Unread("the counted collection is unresolved")
+        self.nominal(target)
+        self.use(root, edge)
+        return _one(prepositional_complements(edge))
+
+    def arrange(self, verb: Any) -> None:
+        self.domain.set("stock", self.letters(_child(verb, "dobj")))
+        for restrict in (word for word in verb.children if word.dep_ == "advcl"):
+            subject = _child(restrict, "nsubj")
+            if subject.lemma_ != "result":
+                raise Unread("the restriction is not about the arrangement")
+            self.nominal(subject)
+            self.use(*(word for word in restrict.children if word.dep_ == "mark" and word.lower_ in ("so", "that")))
             self.predicates(restrict)
 
     def predicates(self, first: Any) -> None:
@@ -290,8 +343,8 @@ class Clause:
 
 
 def sequence_space(text: str) -> StringSpace | None:
-    """Recognize a whole passage anchored in quoted literal data."""
-    if len(text) > 1200 or not any(quote in text for quote in ('"', "“")) or (names := _marked_names(text)) is None:
+    """Recognize a whole passage anchored in a stated sequence domain."""
+    if len(text) > 1200 or (names := _marked_names(text)) is None:
         return None
     marked, literals = names
     document = parse(marked)

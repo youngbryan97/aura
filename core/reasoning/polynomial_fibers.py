@@ -1,4 +1,4 @@
-"""Count real inputs shared by polynomial equations, without solving for radicals."""
+"""Count real inputs shared by rational equations, without solving for radicals."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -8,13 +8,19 @@ from core.reasoning.numbers_that_fit import NoOneValueError
 from core.reasoning.real_condition import real_region
 
 
-class _Polynomial:
-    """Interpret a scoped expression directly in QQ[x], bounding each intermediate result."""
+class _RationalFunction:
+    """Interpret scoped expressions as polynomial pairs while retaining poles."""
 
     def __init__(self, letter: Any, functions: Mapping[str, Any]) -> None:
         self.letter = letter
         self.functions = functions
         self.remaining = 512
+        self.excluded: list[Any] = []
+
+    def polynomial(self, value: Any) -> Any:
+        import sympy as sp
+
+        return self.checked(sp.Poly(value, self.letter, domain=sp.QQ))
 
     @staticmethod
     def checked(p: Any) -> Any:
@@ -22,7 +28,7 @@ class _Polynomial:
             raise NoOneValueError("polynomial exceeds the exact counting budget")
         return p
 
-    def read(self, term: Any, bindings: Mapping[Any, Any], stack: tuple[str, ...] = ()) -> Any:
+    def read(self, term: Any, bindings: Mapping[Any, Any], stack: tuple[str, ...] = ()) -> tuple[Any, Any]:
         import sympy as sp
 
         self.remaining -= 1
@@ -31,7 +37,7 @@ class _Polynomial:
         if term in bindings:
             return bindings[term]
         if isinstance(term, sp.Rational):
-            return self.checked(sp.Poly(term, self.letter, domain=sp.QQ))
+            return self.polynomial(term), self.polynomial(1)
         if isinstance(term, sp.core.function.AppliedUndef):
             name = term.func.__name__
             if name not in self.functions or name in stack:
@@ -41,21 +47,30 @@ class _Polynomial:
                 raise ValueError("not a function signature")
             args = (self.read(v, bindings, stack) for v in term.args)
             return self.read(body, dict(zip(formals, args, strict=True)), (*stack, name))
-        if isinstance(term, sp.Pow) and term.exp.is_Integer and 0 <= term.exp <= 64:
-            base = self.read(term.base, bindings, stack)
-            if base.degree() * int(term.exp) > 64:
+        if isinstance(term, sp.Pow) and term.exp.is_Integer and abs(term.exp) <= 64:
+            numerator, denominator = self.read(term.base, bindings, stack)
+            power = int(term.exp)
+            if power < 0:
+                self.excluded.append(numerator)
+                numerator, denominator = denominator, numerator
+            if max(numerator.degree(), denominator.degree()) * abs(power) > 64:
                 raise NoOneValueError("composed degree outside proof budget")
-            return self.checked(base ** int(term.exp))
+            return self.checked(numerator**abs(power)), self.checked(denominator**abs(power))
         if not isinstance(term, (sp.Add, sp.Mul)):
             raise ValueError("outside the polynomial algebra")
-        total = self.read(term.args[0], bindings, stack)
+        numerator, denominator = self.read(term.args[0], bindings, stack)
         for arg in term.args[1:]:
-            part = self.read(arg, bindings, stack)
-            total = self.checked(total + part if term.is_Add else total * part)
-        return total
+            top, bottom = self.read(arg, bindings, stack)
+            if term.is_Add:
+                numerator = self.checked(numerator * bottom + top * denominator)
+            else:
+                numerator = self.checked(numerator * top)
+            denominator = self.checked(denominator * bottom)
+        return numerator, denominator
 
 
-def real_input_count(letter: Any, relations: Sequence[Any], functions: Mapping[str, Any]) -> int | None:
+def real_input_count(letter: Any, relations: Sequence[Any], functions: Mapping[str, Any], *,
+                     required_nonzero: Sequence[Any] = ()) -> int | None:
     """Intersect zeros by gcd and remove excluded factors before counting distinct real roots.
 
     An interval count includes the endpoints. Subtract an endpoint only when it
@@ -63,14 +78,17 @@ def real_input_count(letter: Any, relations: Sequence[Any], functions: Mapping[s
     """
     import sympy as sp
 
-    if not isinstance(letter, sp.Symbol) or not 1 <= len(relations) <= 24:
+    if not isinstance(letter, sp.Symbol) or not 1 <= len(relations) <= 24 or len(required_nonzero) > 24:
         return None
-    reader = _Polynomial(letter, functions)
-    bindings = {letter: sp.Poly(letter, letter, domain=sp.QQ)}
+    reader = _RationalFunction(letter, functions)
+    bindings = {letter: (reader.polynomial(letter), reader.polynomial(1))}
     common = None
     exclude = []
     bounds = []
     try:
+        for divisor in required_nonzero:
+            top, _ = reader.read(divisor, bindings)
+            exclude.append(top)
         for row in relations:
             if row is sp.true:
                 continue
@@ -78,18 +96,23 @@ def real_input_count(letter: Any, relations: Sequence[Any], functions: Mapping[s
                 return 0
             if not isinstance(row, sp.Rel) or row.free_symbols - {letter}:
                 return None
-            gap = reader.checked(reader.read(row.lhs, bindings) - reader.read(row.rhs, bindings))
+            left, left_denominator = reader.read(row.lhs, bindings)
+            right, right_denominator = reader.read(row.rhs, bindings)
+            denominator = reader.checked(left_denominator * right_denominator)
+            gap = reader.checked(left * right_denominator - right * left_denominator)
             if isinstance(row, sp.Eq):
                 if not gap.is_zero:
                     common = gap if common is None else common.gcd(gap)
             elif isinstance(row, sp.Ne):
                 exclude.append(gap)
             else:
-                bounds.append(row.func(gap.as_expr(), 0))
+                # Multiplying by the denominator's square preserves order at
+                # every defined input. The pole exclusions are kept separately.
+                bounds.append(row.func(reader.checked(gap * denominator).as_expr(), 0))
         if common is None:
             return None
         roots = common.sqf_part()
-        for unwanted in exclude:
+        for unwanted in (*exclude, *reader.excluded):
             roots = roots.exquo(roots.gcd(unwanted))
         if roots.degree() == 0:
             return 0

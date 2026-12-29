@@ -12,7 +12,7 @@ def count_real_inputs(operand: Any, state: State) -> int | None:
     """Require explicit real scope. Every additional predicate must have a symbolic image."""
     import sympy as sp
 
-    if not isinstance(operand, Things) or state.required_nonzero or state.figures or state.units:
+    if not isinstance(operand, Things) or state.figures or state.units:
         return None
     letter = operand.letter
     if set(state.things) - {letter}:
@@ -41,4 +41,5 @@ def count_real_inputs(operand: Any, state: State) -> int | None:
             return None
     if not real:
         return None
-    return real_input_count(letter, tuple(dict.fromkeys(rows)), state.functions)
+    return real_input_count(letter, tuple(dict.fromkeys(rows)), state.functions,
+                            required_nonzero=state.required_nonzero)
