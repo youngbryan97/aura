@@ -33,7 +33,7 @@ from core.subject.influence import TEXT
 from core.subject.monotonic_instants import HORIZON_S, PROCESS_START, MonotonicInstant
 from core.subject.snapshot import _EPOCH_CEILING, _EPOCH_FLOOR, _built_services
 
-__all__ = ["TEXT", "held_state", "state_digests"]
+__all__ = ["TEXT", "held_state", "inside_held", "state_digests"]
 
 _WORDS = (str, bytes, bytearray)
 
@@ -84,10 +84,9 @@ class _Reader:
         self.kept: list[Any] = []
         self.numbers = hashlib.blake2b(digest_size=10)
         self.words = hashlib.blake2b(digest_size=10)
-        self.any_number = self.any_word = False
+        self.any_word = False
 
     def number(self, data: bytes) -> None:
-        self.any_number = True
         self.numbers.update(data)
 
     def word(self, value: Any) -> None:
@@ -186,10 +185,13 @@ class _Reader:
 
 
 def state_digests(value: Any, others: frozenset[int] = frozenset()) -> dict[str, str]:
-    """The digest of a value's numbers under "", and of its words under `TEXT`. A kind it holds none of is left out."""
+    """The digest of a value's numbers and make-up under "", and of its words under `TEXT` where it holds any.
+
+    Something empty has a digest too, so that the first thing put into it shows.
+    """
     reader = _Reader(others)
     reader.read(value)
-    out = {"": reader.numbers.hexdigest()} if reader.any_number else {}
+    out = {} if isinstance(value, (*_WORDS, enum.Enum)) else {"": reader.numbers.hexdigest()}
     return {**out, TEXT: reader.words.hexdigest()} if reader.any_word else out
 
 
@@ -200,22 +202,44 @@ def every_part(kernel: Any, organs: Any = None) -> frozenset[int]:
     return frozenset(id(part) for part in named if part is not None) | _module_held_ids()
 
 
-def held_state(kernel: Any, organs: Any = None) -> dict[str, str]:
-    """The digests of all that K* holds, field by field: `state.<unit>.<field>`, and the same with `TEXT` for words."""
-    others = every_part(kernel, organs)
+def _held_parts(kernel: Any, organs: Any) -> list[tuple[str, str, Any]]:
     units = _units(kernel, organs)
     held = [(entry.unit, entry.attribute, units.get(entry.unit)) for entry in HELD]
     held += [(f"organ:{name}", WHOLE, organ) for name, organ in organs_of(organs).items()]
+    return [one for one in held if one[2] is not None]
+
+
+def inside_held(kernel: Any, organs: Any = None) -> frozenset[int]:
+    """The ids of the objects that K*'s parts keep and that have no name of their own. They are K*'s wherever else they are kept.
+
+    The stand-in for the orchestrator is one: the consciousness service keeps it as a field, and so do the heartbeat, which
+    K* holds, and the dreaming process.
+    """
+    others = every_part(kernel, organs)
+    found: set[int] = set()
+    for _unit, attribute, part in _held_parts(kernel, organs):
+        value = part if attribute == WHOLE else getattr(part, attribute, None)
+        reader = _Reader(others - {id(value)})
+        reader.read(value)
+        found.update(id(kept) for kept in reader.kept if _fields_of(kept))
+    return frozenset(found)
+
+
+def held_state(kernel: Any, organs: Any = None) -> dict[str, str]:
+    """The digests of all that K* holds, field by field: `state.<unit>.<field>`, and the same with `TEXT` for words."""
+    others = every_part(kernel, organs)
     out: dict[str, str] = {}
-    for unit, attribute, part in held:
-        if part is None:
-            continue
+    for unit, attribute, part in _held_parts(kernel, organs):
         fields = _fields_of(part)
         if attribute != WHOLE:
-            read = {f"state.{unit}.{attribute}": state_digests(getattr(part, attribute, None), others)}
+            # A held field can be a part under a name of its own, as the unity state is. It is held all the same.
+            value = getattr(part, attribute, None)
+            read = {f"state.{unit}.{attribute}": state_digests(value, others - {id(value)})}
         elif fields:
             read = {f"state.{unit}.{name}": state_digests(value, others) for name, value in list(fields.items())}
         else:
             read = {f"state.{unit}": state_digests(part, others - {id(part)})}
+        if attribute == WHOLE and fields:
+            read[f"state.{unit}"] = state_digests(tuple(sorted(map(str, fields))))
         out.update({f"{name}{kind}": digest for name, kinds in read.items() for kind, digest in kinds.items()})
     return out

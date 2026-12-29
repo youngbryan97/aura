@@ -227,6 +227,7 @@ class Swapped:
     snapshot: Any
     names: tuple[str, ...]
     kept: Mapping[str, frozenset[Path]]
+    fields: tuple[tuple[str, str | None], ...] = ()
 
     def restore(self, runtime: Any) -> None:
         runtime.restore(self.snapshot)
@@ -253,6 +254,12 @@ class Swapped:
                     _restore_services({name: state})
             else:
                 runtime._restore_phases({name: state})
+        for name, key in self.fields:
+            # One object can be in two fields of a part, and the one restored last wrote over the swapped one.
+            state = _saved(self.snapshot, name) if key is not None and name != STORES else None
+            if isinstance(state, dict) and key in state and hasattr(live_part(runtime, name), "__dict__"):
+                given = _without({key: state[key]}, self.kept.get(name, ()))
+                _restore_organ(live_part(runtime, name), given)
 
 
 def standing_as(mine: Any, donor: Any, state: Any) -> Any:

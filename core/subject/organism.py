@@ -170,14 +170,14 @@ async def bring_up(*, with_bridge: bool = True, quiet: bool = False) -> Organism
                 _note(organism, f"register:{key}", exc)
 
     if with_bridge:
-        try:
-            from core.consciousness.consciousness_bridge import ConsciousnessBridge
-
-            organism.bridge = ConsciousnessBridge(organism.consciousness)
-            await organism.bridge.start()
+        # The one the consciousness system started, as in the running app. Until 28 December a second was made here. Its
+        # mesh, chemistry and field took the place of the first one's in the container, while the first stayed registered
+        # as the bridge and pulled the same substrate until the loops were stopped.
+        organism.bridge = getattr(organism.consciousness, "bridge", None)
+        if organism.bridge is not None:
             _note(organism, "consciousness_bridge")
-        except Exception as exc:  # noqa: BLE001
-            _note(organism, "consciousness_bridge", exc)
+        else:
+            _note(organism, "consciousness_bridge", RuntimeError("the consciousness system started without its bridge"))
 
     for name, holder in (("heartbeat_loop", organism.consciousness), ("bridge_loop", organism.bridge)):
         await _cancel_loop(organism, name, holder)

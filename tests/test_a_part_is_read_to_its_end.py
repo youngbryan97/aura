@@ -121,7 +121,13 @@ def test_words_are_read_apart_from_numbers():
     one, two = state_digests(Note(1.0, "a7f3")), state_digests(Note(1.0, "09bc"))
     assert one[""] == two[""] and one[TEXT] != two[TEXT]
     assert state_digests(Mood.CALM)[TEXT] != state_digests(Mood.WARY)[TEXT]
-    assert set(state_digests("a word")) == {TEXT} and set(state_digests(1.0)) == {""} and state_digests(None) == {}
+    assert set(state_digests("a word")) == {TEXT} and set(state_digests(1.0)) == {""}
+
+
+def test_the_first_thing_put_into_something_empty_shows():
+    for empty, first in (([], [None]), ([], ["a"]), ({}, {"a": 1.0}), (None, 1.0), (None, [])):
+        assert state_digests(empty)[""] != state_digests(first)[""]
+    assert "" in state_digests(None) and "" not in state_digests("a"), "a word where nothing was is seen to be there"
 
 
 def test_words_that_run_together_are_two_words():

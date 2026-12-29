@@ -145,10 +145,12 @@ HELD: tuple[Held, ...] = (
     # next, and the gain and noise it answers with. K moved at 16 of 16 swaps on seeds 71 and 31 (up to 0.02, 28 December).
     # It holds still until it can fit that number, and in the first run on seed 71 it never could, so swapping it did nothing.
     Held("criticality_regulator", WHOLE, "C"),
-    # When the bridge between her layers last pulled the substrate toward her chemistry, and the integration it compares the
-    # next reading with. It is a layer no service or organ carries, and no swap had reached it before 28 December (K at 16
-    # of 16 swaps on seed 71, up to 0.24).
-    Held("consciousness", "bridge", "C"),
+    # When the bridge between her layers last pulled the substrate toward her chemistry, the integration it compares the next
+    # reading with, and the count its slower steps go by. A saved moment carried it with the layers of a frame, and no swap
+    # had reached it there before 28 December (K at 16 of 16 swaps on seed 71, up to 0.24). The rest of it is wiring.
+    Held("consciousness_bridge", "_chemistry_tick_seen", "C"),
+    Held("consciousness_bridge", "_prev_phi_for_evolution", "C"),
+    Held("consciousness_bridge", "_tick_count", "C"),
     # The drafts that compete to become what she is aware of.
     Held("module:core.consciousness.multiple_drafts:_engine", WHOLE, "G"),
     # The rhythm of the conversation as it engages her workspace, and what
@@ -354,8 +356,9 @@ def read_held(kernel: Any, units: Mapping[str, Any] | None = None, organs: Any =
         else:
             value, name = getattr(organ, entry.attribute, None), f"held.{entry.unit}.{entry.attribute}"
         # A unit held whole is among the others for every part but itself. Until 28 December it was skipped here too, so
-        # no object her modules keep gave a reading, and no swap could be seen to change one.
-        skipped = others - {id(value)} if entry.attribute == WHOLE else others
+        # no object her modules keep gave a reading, and no swap could be seen to change one. A held field can be a part
+        # under a name of its own as well: the unity state is a service too, and gave no reading for the same reason.
+        skipped = others - {id(value)}
         if isinstance(value, bool):
             out[name] = 1.0 if value else 0.0
         elif isinstance(value, (int, float)):

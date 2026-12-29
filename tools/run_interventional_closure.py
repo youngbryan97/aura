@@ -388,7 +388,7 @@ async def main(argv: list[str] | None = None) -> int:
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
     from core.subject.v25_runtime import _run_turns, collect_anchor_bank
-    from core.subject.whole_state import held_state
+    from core.subject.whole_state import held_state, inside_held
 
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -441,7 +441,8 @@ async def main(argv: list[str] | None = None) -> int:
     # A part that K* holds as a field of another one is held under that name.
     owners = _units(runtime.kernel, runtime.organs)
     held_fields = {id(getattr(owners.get(entry.unit), entry.attribute, runtime)) for entry in HELD if entry.attribute != WHOLE}
-    kept = {name: parts_kept_by(part, frozenset(map(id, live.values()))) for name, part in live.items()}
+    others = frozenset(map(id, live.values())) | inside_held(runtime.kernel, runtime.organs)
+    kept = {name: parts_kept_by(part, others) for name, part in live.items()}
 
     #: What stood outside K* after each roll since this was last emptied.
     outside_read: list[dict[str, str]] = []
@@ -523,7 +524,7 @@ async def main(argv: list[str] | None = None) -> int:
         # And what a saved moment carries that is none of these: the objects some layers of a frame keep to themselves, the
         # budget her noise is drawn from, and what she has written to disk.
         for name in sorted(n for n in named if n.startswith(("layer:", "singleton:"))):
-            if named[name] == name and id(live[name]) not in held_fields:
+            if named[name] == name:
                 yield name, None
         for shelf in shelves(snaps):
             if shelf not in held_attributes_of(STORES):
@@ -549,7 +550,7 @@ async def main(argv: list[str] | None = None) -> int:
         else:
             together = [(name, key)]
             snapshot = hybrid_snapshot(snaps[a], snaps[b], name, key, kept.get(name, ()))
-        return None if snapshot is None else Swapped(snapshot, tuple(dict.fromkeys(n for n, _ in together)), kept)
+        return None if snapshot is None else Swapped(snapshot, tuple(dict.fromkeys(n for n, _ in together)), kept, tuple(together))
 
     one_offs: list[dict[str, Any]] = []
 
@@ -581,7 +582,7 @@ async def main(argv: list[str] | None = None) -> int:
     previous = None
     started = time.monotonic()
     whole: set[str] = set()
-    units = list(swaps())
+    units = [(name, key) for name, key in swaps() if name not in live or id(live[name]) not in held_fields]
     from core.subject.coalitions import plan_coalitions
 
     coalition_plan = plan_coalitions(units, budget=args.coalition_swaps, seed=args.seed)
