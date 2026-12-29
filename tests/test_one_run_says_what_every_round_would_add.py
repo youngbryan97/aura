@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-from collections import deque
 from types import SimpleNamespace
 
-import numpy as np
-
 from core.subject.influence import (
-    _digest,
-    _numbers_of,
+    TEXT,
     changed_parts,
     outside_parts,
     repeatable,
@@ -50,19 +46,8 @@ def test_the_part_that_was_swapped_is_not_said_to_be_reached():
     assert changed_parts(control, swapped, control, "a|x") == ["b|x"]
 
 
-def test_any_kind_of_number_kept_is_read_and_a_change_in_the_last_bit_shows():
-    for one, two in (
-        (0.1, np.nextafter(0.1, 1.0)),
-        (True, False),
-        ([1.0, 2.0], [1.0, 2.5]),
-        ({"a": 1.0}, {"a": 2.0}),
-        (deque([1.0]), deque([1.0, 1.0])),
-        (np.arange(4.0), np.arange(4.0) + 1.0),
-        (SimpleNamespace(level=1.0), SimpleNamespace(level=1.5)),
-    ):
-        assert _digest(_numbers_of(one, frozenset())) == _digest(_numbers_of(one, frozenset()))
-        assert _digest(_numbers_of(one, frozenset())) != _digest(_numbers_of(two, frozenset())), one
-    assert _numbers_of("a word", frozenset()) == {}
+def test_a_part_reached_in_its_words_alone_is_reached():
+    assert rounds(["b"], {"b": [], "c": ["b|name" + TEXT]}) == [["b"], ["c"]]
 
 
 def test_a_swap_that_no_shard_tried_is_named():

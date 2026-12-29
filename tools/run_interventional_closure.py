@@ -164,7 +164,13 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept
     `kept` is where this unit keeps units of another name. Those are the receiver's still (core/subject/interchange.py).
     """
     from core.subject.copies import identical
-    from core.subject.interchange import less_other_parts, with_one_changed
+    from core.subject.interchange import (
+        STORES,
+        less_other_parts,
+        standing_as,
+        with_one_changed,
+        with_shelf_from,
+    )
 
     def own(donor: Any, mine: Any, field: str | None = None) -> Any:
         if field is None:
@@ -185,7 +191,8 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept
             return None
         if identical(given, mine[1]):
             return None
-        return dataclasses.replace(receiver, module_state={**receiver.module_state, held_key: (mine[0], given)})
+        stands = standing_as(mine[0], donor[0], given) if key is None else mine[0]
+        return dataclasses.replace(receiver, module_state={**receiver.module_state, held_key: (stands, given)})
     if name.startswith("organ:"):
         organ = name.split(":", 1)[1]
         mine, donor = receiver.organs.get(organ), source.organs.get(organ)
@@ -195,6 +202,18 @@ def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept
         if identical(given, mine[key]):
             return None
         return dataclasses.replace(receiver, organs={**receiver.organs, organ: with_one_changed(mine, key, given)})
+    if name == STORES:
+        stores = with_shelf_from(getattr(receiver, "stores", None), getattr(source, "stores", None), str(key))
+        return None if stores is None else dataclasses.replace(receiver, stores=stores)
+    if name.startswith(("layer:", "singleton:")):
+        kind, _, which = name.partition(":")
+        mine, donor = (getattr(s, f"{kind}s") or {} for s in (receiver, source))
+        if which not in mine or which not in donor:
+            return None
+        given = own(donor[which], mine[which])
+        if identical(given, mine[which]):
+            return None
+        return dataclasses.replace(receiver, **{f"{kind}s": {**mine, which: given}})
     field = "services" if name in receiver.services else "phases"
     mine, donor = getattr(receiver, field).get(name), getattr(source, field).get(name)
     if mine is None or donor is None:
@@ -267,10 +286,13 @@ async def compare_swap(
         y, g = await roll(swapped, index)
         reapart = float(np.max(np.abs(y - again_x)))
         rechanged = sorted(k for k in comparable if g.get(k) != again_h.get(k))
-        if (apart > 0.0 or changed) and not (reapart > 0.0 or rechanged):
+        # What an untouched roll does not repeat, and what the swap does not do twice, is not the swap's doing.
+        came_back = [k for k in changed if k in set(rechanged) and control_h.get(k) == again_h.get(k)]
+        if (apart > 0.0 or changed) and not (reapart > 0.0 or came_back):
             one_offs.append({"swap": label, "anchor": index, "apart": apart, "kind": "a swap that did not come back",
                              "where": where_apart(x, control_x, names), "readings": changed[:24]})
-            apart, changed = 0.0, []
+            apart, came_back = 0.0, []
+        changed = came_back
         if drift > 0.0 and redrift == 0.0:
             one_offs.append({"swap": label, "anchor": index, "drift": drift, "kind": "an untouched roll that did not come back",
                              "where": where_apart(control_x, baseline[0], names)})
@@ -337,6 +359,8 @@ async def main(argv: list[str] | None = None) -> int:
     from core.subject.carrier_reads import (
         HELD,
         ORGANS_WHOLE,
+        WHOLE,
+        _units,
         held_attributes_of,
         held_whole,
         read_held,
@@ -352,16 +376,19 @@ async def main(argv: list[str] | None = None) -> int:
     )
     from core.subject.influence import changed_parts, outside_parts, repeatable
     from core.subject.interchange import (
+        STORES,
         Swapped,
         live_parts,
         made_late,
         one_name_each,
         part_now,
         parts_kept_by,
+        shelves,
     )
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
     from core.subject.v25_runtime import _run_turns, collect_anchor_bank
+    from core.subject.whole_state import held_state, inside_held
 
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -411,7 +438,11 @@ async def main(argv: list[str] | None = None) -> int:
     held_units = {entry.unit for entry in HELD}
     live = live_parts(runtime, snaps)
     named = one_name_each(live, lambda name: name in held_units)
-    kept = {name: parts_kept_by(part, frozenset(map(id, live.values()))) for name, part in live.items()}
+    # A part that K* holds as a field of another one is held under that name.
+    owners = _units(runtime.kernel, runtime.organs)
+    held_fields = {id(getattr(owners.get(entry.unit), entry.attribute, runtime)) for entry in HELD if entry.attribute != WHOLE}
+    others = frozenset(map(id, live.values())) | inside_held(runtime.kernel, runtime.organs)
+    kept = {name: parts_kept_by(part, others) for name, part in live.items()}
 
     #: What stood outside K* after each roll since this was last emptied.
     outside_read: list[dict[str, str]] = []
@@ -431,6 +462,8 @@ async def main(argv: list[str] | None = None) -> int:
             stood.append(part_now(runtime, part, field, kept.get(part, ())))
         frames = await _run_turns(runtime, CONDITIONS[index % len(CONDITIONS)], args.turns)
         held_readings: dict[str, Any] = read_held(runtime.kernel, organs=runtime.organs)
+        # The numbers say how a held part moved. That anything in it moved is read off all it holds.
+        held_readings.update(held_state(runtime.kernel, runtime.organs))
         if args.follow_outside:
             outside_read.append(outside_parts(runtime.kernel, runtime.organs))
         if observations is not None:
@@ -488,6 +521,14 @@ async def main(argv: list[str] | None = None) -> int:
             for attribute in sorted(captured) if isinstance(captured, dict) else ():
                 if attribute not in held_attributes_of(name):
                     yield name, attribute
+        # And what a saved moment carries that is none of these: the objects some layers of a frame keep to themselves, the
+        # budget her noise is drawn from, and what she has written to disk.
+        for name in sorted(n for n in named if n.startswith(("layer:", "singleton:"))):
+            if named[name] == name:
+                yield name, None
+        for shelf in shelves(snaps):
+            if shelf not in held_attributes_of(STORES):
+                yield STORES, shelf
         names = sorted(set().union(*(s.services.keys() for s in snaps)) | set().union(*(s.phases.keys() for s in snaps)))
         for name in names:
             if named.get(name, name) != name:
@@ -509,7 +550,7 @@ async def main(argv: list[str] | None = None) -> int:
         else:
             together = [(name, key)]
             snapshot = hybrid_snapshot(snaps[a], snaps[b], name, key, kept.get(name, ()))
-        return None if snapshot is None else Swapped(snapshot, tuple(dict.fromkeys(n for n, _ in together)), kept)
+        return None if snapshot is None else Swapped(snapshot, tuple(dict.fromkeys(n for n, _ in together)), kept, tuple(together))
 
     one_offs: list[dict[str, Any]] = []
 
@@ -541,7 +582,7 @@ async def main(argv: list[str] | None = None) -> int:
     previous = None
     started = time.monotonic()
     whole: set[str] = set()
-    units = list(swaps())
+    units = [(name, key) for name, key in swaps() if name not in live or id(live[name]) not in held_fields]
     from core.subject.coalitions import plan_coalitions
 
     coalition_plan = plan_coalitions(units, budget=args.coalition_swaps, seed=args.seed)
@@ -559,7 +600,8 @@ async def main(argv: list[str] | None = None) -> int:
         if key is None and name != "joint-periphery" and name not in coalition_units:
             whole.add(label)
         watched[:] = [] if name == "joint-periphery" or name in coalition_units else [(name, key)]
-        row: dict[str, Any] = {"tested": 0, "took": 0 if watched else None, "moved_k": 0, "moved_held": 0, "max_k": 0.0, "held_keys": []}
+        row: dict[str, Any] = {"tested": 0, "took": 0 if watched else None, "moved_k": 0, "moved_held": 0, "only_in_full": 0, "max_k": 0.0,
+                               "held_keys": []}
         for a in range(len(snaps)):
             if base[a] is None:
                 continue
@@ -588,13 +630,15 @@ async def main(argv: list[str] | None = None) -> int:
                     row["max_k"] = max(row["max_k"], apart)
                 if changed:
                     row["moved_held"] += 1
+                    # Moved in what K* holds and in none of the numbers read off it.
+                    row["only_in_full"] += apart == 0.0 and all(k.startswith("state.") for k in changed)
                     row["held_keys"] = sorted(set(row["held_keys"]) | set(changed[:5]))
         results[label] = row
         previous = label
         if row["moved_k"] or row["moved_held"]:
             moved.append(label)
             print(f"[{time.monotonic() - started:.0f}s] {label} MOVES K* (K {row['moved_k']}/{row['tested']}, max "
-                  f"{row['max_k']:.3g}; held {row['moved_held']}/{row['tested']} {row['held_keys'][:3]})", flush=True)
+                  f"{row['max_k']:.3g}; held {row['moved_held']}/{row['tested']}, {row['only_in_full']} seen only in full {row['held_keys'][:3]})", flush=True)
         await write({"seed": args.seed, "anchors": len(snaps), "results": results, "moves_k_star": moved, "residue": residue,
                "one_offs": one_offs})
 

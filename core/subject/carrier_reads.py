@@ -67,6 +67,9 @@ HELD: tuple[Held, ...] = (
     # The threat, strain and rest the body reported last. The chemistry settles toward them until the report runs out
     # (K moved at 5 of 16 swaps on seed 71, up to 0.02, 28 December).
     Held("neurochemical_system", "_body_exposure", "I"),
+    # What thinking has cost since the body was last felt: the body's sense of exertion is read from it and empties it, and the
+    # drafts weigh it. K moved at 16 of 16 swaps on seed 71 (up to 6.8, 28 December, the first swaps that reached it).
+    Held("module:core.soma.effort:_ledger", WHOLE, "I"),
     # Her running sense of load, which sets the threat her heartbeat signals
     # (the interventional test on seed 23's anchors, at every anchor).
     Held("existential_stakes", "_rolling_cpu_load", "I"),
@@ -134,11 +137,20 @@ HELD: tuple[Held, ...] = (
     Held("module:core.agency.consequence:_MODEL", WHOLE, "D"),
     # The substrate's perturbations and its say in her decisions.
     Held("module:core.consciousness.controlled_chaos:_instances_by_dim", WHOLE, "C"),
+    # The engine the substrate is stirred by, which that table and the substrate keep as well (K at 16 of 16 swaps on seed
+    # 71, up to 0.02, 28 December, the first swaps that reached it).
+    Held("module:core.consciousness.controlled_chaos:_instance", WHOLE, "C"),
     Held("module:core.consciousness.substrate_gates:_GATES", WHOLE, "C"),
     # What steers the mesh toward the edge of runaway: its running account of how far one tick's activity carries into the
     # next, and the gain and noise it answers with. K moved at 16 of 16 swaps on seeds 71 and 31 (up to 0.02, 28 December).
     # It holds still until it can fit that number, and in the first run on seed 71 it never could, so swapping it did nothing.
     Held("criticality_regulator", WHOLE, "C"),
+    # When the bridge between her layers last pulled the substrate toward her chemistry, the integration it compares the next
+    # reading with, and the count its slower steps go by. A saved moment carried it with the layers of a frame, and no swap
+    # had reached it there before 28 December (K at 16 of 16 swaps on seed 71, up to 0.24). The rest of it is wiring.
+    Held("consciousness_bridge", "_chemistry_tick_seen", "C"),
+    Held("consciousness_bridge", "_prev_phi_for_evolution", "C"),
+    Held("consciousness_bridge", "_tick_count", "C"),
     # The drafts that compete to become what she is aware of.
     Held("module:core.consciousness.multiple_drafts:_engine", WHOLE, "G"),
     # The rhythm of the conversation as it engages her workspace, and what
@@ -151,6 +163,9 @@ HELD: tuple[Held, ...] = (
     Held("module:core.interiority.service:_SERVICE", WHOLE, "A"),  # (1.6)
     Held("module:core.interiority.receptors:_BANK", WHOLE, "A"),
     Held("module:core.interiority.cleft:_CLEFT", WHOLE, "A"),
+    # What is usual for each person, and how far each sign of theirs is to be trusted. Her appraisal of what they said rests
+    # on it (held readings at 10 of 16 swaps on seed 71, 28 December, the first swaps that reached it).
+    Held("module:core.interiority.other_minds:_MODEL", WHOLE, "A"),
     # What she feels toward the people she meets, and what drives her.
     Held("module:core.social.warmth:_LEDGER", WHOLE, "A"),
     Held("module:core.social.constancy:_LEDGER", WHOLE, "A"),  # (1.0)
@@ -164,15 +179,15 @@ HELD: tuple[Held, ...] = (
     Held("module:core.memory.reliving:_RETURNS", WHOLE, "M"),  # (7.7)
     Held("module:core.memory.reliving:_MATCHES", WHOLE, "M"),  # (1.0)
     Held("module:core.memory.unbidden:_LEDGER", WHOLE, "M"),  # (7.6)
+    # The memories recall searches, kept in mind as they stand on disk (K at 16 of 16 swaps on seed 71, up to 5.9,
+    # 28 December, the first swaps that reached it).
+    Held("module:core.memory.gateway_record_index:_INDEX", WHOLE, "M"),
     # The exchange handed on last. It decides whether what was just said is new, and so whether her wants for talk and
     # care count it (held readings moved at 2 of 16 swaps on seed 71, 28 December).
     Held("module:core.phases.learning_phase:_HANDED_OVER", WHOLE, "M"),
     # Her development: what the ontogeny core has learned and where it stands.
-    # Held by attribute, not whole: its experience spine is the record each
-    # turn writes, read back only when maintenance trains, which an experiment
-    # stops, and held whole it made every unit that changes what is written a
-    # mover of K* while K itself never moved (26 October). Its locks, threads,
-    # trainer and the instants of its last checkpoint are machinery.
+    # Held by attribute: its locks, threads, trainer and the instants of its
+    # last checkpoint are machinery.
     *(
         Held("module:core.ontogeny.service:_core", attribute, "N")  # (6.2, the core whole)
         for attribute in (
@@ -184,8 +199,19 @@ HELD: tuple[Held, ...] = (
             "_sweeper",
         )
     ),
+    # Her record of what she has lived, with the outcomes she still waits for. As each comes in, how she has done and how far
+    # to trust her own confidence are brought up to date from it. A swap of it reached the episodes held above at 2 of 16
+    # swaps on seed 71 (28 December, the first swaps that reached it).
+    Held("module:core.ontogeny.experience:_spine", WHOLE, "N"),
     # The hierarchy that predicts her own next state.
     Held("module:core.consciousness.predictive_hierarchy:_instance", WHOLE, "C"),
+    # The network that learns to foresee her world. W reads its surprise and its hidden state. The world model keeps it too,
+    # so until 28 December a swap of it was written over. Once it reached the network, K moved at 16 of 16 swaps on seed 71
+    # (up to 1.44).
+    Held("module:core.world_model.learned_world_model:_instance", WHOLE, "W"),
+    # What she has worked out about the other's aims and state of mind, which says what to expect of them (held readings at
+    # 1 of 16 swaps on seed 71, 28 December).
+    Held("other_agent_model", WHOLE, "W"),
     # How she delivers what she says.
     Held("module:core.expression.delivery:_LEDGER", WHOLE, "D"),  # (2.8)
     # Her body: what she carries, her fatigue, what she holds in, her pulse.
@@ -330,8 +356,9 @@ def read_held(kernel: Any, units: Mapping[str, Any] | None = None, organs: Any =
         else:
             value, name = getattr(organ, entry.attribute, None), f"held.{entry.unit}.{entry.attribute}"
         # A unit held whole is among the others for every part but itself. Until 28 December it was skipped here too, so
-        # no object her modules keep gave a reading, and no swap could be seen to change one.
-        skipped = others - {id(value)} if entry.attribute == WHOLE else others
+        # no object her modules keep gave a reading, and no swap could be seen to change one. A held field can be a part
+        # under a name of its own as well: the unity state is a service too, and gave no reading for the same reason.
+        skipped = others - {id(value)}
         if isinstance(value, bool):
             out[name] = 1.0 if value else 0.0
         elif isinstance(value, (int, float)):

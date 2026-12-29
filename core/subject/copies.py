@@ -481,7 +481,12 @@ def _slot_names(klass: type) -> tuple[str, ...] | None:
         declared = vars(base).get("__slots__", ())
         if isinstance(declared, str):
             declared = (declared,)
-        names.extend(name for name in declared if name not in ("__dict__", "__weakref__"))
+        # A private name is kept under its class's name, and asked for by the short one it looks unset on both sides.
+        names.extend(
+            f"_{base.__name__.lstrip('_')}{name}" if name.startswith("__") and not name.endswith("__") else name
+            for name in declared
+            if name not in ("__dict__", "__weakref__")
+        )
     return tuple(names)
 
 

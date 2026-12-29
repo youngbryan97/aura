@@ -8,7 +8,9 @@ nothing.
 from __future__ import annotations
 
 import sys
+import threading
 import types
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
@@ -117,6 +119,102 @@ def test_whether_a_swap_took_is_read_off_the_part(two_moments):
     assert identical(stood[0][1], stood[1][1]), "the service itself was not swapped"
 
 
+@dataclass(frozen=True)
+class Reading:
+    novelty: float
+    seen: int
+
+
+def test_a_value_that_refuses_to_be_written_into_is_replaced(two_moments, monkeypatch):
+    runtime = two_moments[0]
+    module = types.ModuleType("core._reading_probe")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(Reading, "__module__", module.__name__)
+    key = "core._reading_probe:_last"
+    moments = []
+    for reading in (Reading(0.1, 1), Reading(0.7, 2)):
+        module._last = reading
+        moments.append(SimpleNamespace(module_state=_module_state({key}), services={}, phases={}, organs={}))
+    here, there = moments
+    mine, theirs = here.module_state[key][0], there.module_state[key][0]
+    swapped = Swapped(hybrid_snapshot(here, there, f"module:{key}", None), (f"module:{key}",), {})
+    swapped.restore(runtime)
+    assert module._last == Reading(0.7, 2) and mine == Reading(0.1, 1) and theirs == Reading(0.7, 2)
+    runtime.restore(here)
+    assert module._last is mine, "an untouched roll has its own back"
+
+
+def test_an_object_in_two_fields_of_a_part_takes_the_swap_made_under_one(monkeypatch):
+    # The later field is restored last, with this moment's copy of the same object.
+    shared = Body()
+    shared.lock = threading.Lock()  # kept by reference, and so taken apart field by field
+    mind = SimpleNamespace(dreams=shared, pulse=shared, mood=0.5)
+    for place in (snapshot, snapshot_services, interchange):
+        if hasattr(place, "_built_services"):
+            monkeypatch.setattr(place, "_built_services", lambda: {"mind": mind})
+    runtime = Runtime()
+    here = runtime.snapshot()
+    shared.fatigue = 0.9
+    there = runtime.snapshot()
+    monkeypatch.setattr("dataclasses.replace", lambda saved, **new: SimpleNamespace(**{**vars(saved), **new}))
+    hybrid = hybrid_snapshot(here, there, "mind", "dreams")
+    Swapped(hybrid, ("mind",), {}).restore(runtime)
+    assert shared.fatigue == 0.1, "written over by the other field: the fault this guards against"
+    Swapped(hybrid, ("mind",), {}, (("mind", "dreams"),)).restore(runtime)
+    assert shared.fatigue == 0.9 and mind.pulse is shared
+
+
+def test_what_a_held_part_keeps_is_not_offered_as_something_outside(monkeypatch):
+    from core.subject import carrier_reads, whole_state
+
+    shared = Body()
+    mind = SimpleNamespace(dreams=SimpleNamespace(host=shared, journal=1.0), pulse=SimpleNamespace(host=shared))
+    for place in (snapshot, whole_state):
+        monkeypatch.setattr(place, "_built_services", lambda: {"mind": mind})
+    held = (carrier_reads.Held("mind", "pulse", "G"),)
+    monkeypatch.setattr(carrier_reads, "HELD", held)
+    monkeypatch.setattr(whole_state, "HELD", held)
+    inside = whole_state.inside_held(SimpleNamespace(_phases=[]))
+    assert id(shared) in inside and id(mind.dreams) not in inside
+    mind.dreams.lock = threading.Lock()
+    assert parts_kept_by(mind, inside) >= {("dreams", "host")}
+
+
+def test_what_is_on_disk_and_what_a_layer_keeps_are_parts_too():
+    def moment(rows: str, tick: int) -> dict:
+        entries = {
+            "/root/data/notes.jsonl": ("file", (tick, 0), rows),
+            "/root/data/wants.json": ("file", (tick, 0), rows),
+            f"/root/memory/episodic/mem-{tick:08x}.json": ("file", (tick, 0), rows),
+        }
+        return {"module_state": {}, "services": {}, "phases": {}, "organs": {}, "stores": {"root": "/root", "entries": entries},
+                "layers": {"bridge": {"tick": tick}}, "singletons": {"budget": {"left": tick}}}
+
+    @dataclass
+    class Moment:
+        module_state: dict
+        services: dict
+        phases: dict
+        organs: dict
+        stores: dict
+        layers: dict
+        singletons: dict
+
+    here, there = Moment(**moment("one", 1)), Moment(**moment("two", 2))
+    assert interchange.shelves([here, there]) == ["data/notes.jsonl", "data/wants.json", "memory/episodic/"]
+    given = interchange.on_disk(hybrid_snapshot(here, there, "stores", "data/notes.jsonl").stores)
+    assert given["/root/data/notes.jsonl"] == ("file", "two") and given["/root/data/wants.json"] == ("file", "one")
+    # A collection is taken whole: its records of this moment go, and those of the other come.
+    records = interchange.on_disk(hybrid_snapshot(here, there, "stores", "memory/episodic/").stores, "memory/episodic/")
+    assert records == {"/root/memory/episodic/mem-00000002.json": ("file", "two")}
+    again = Moment(**moment("one", 1) | {"stores": {"root": "/root", "entries": {
+        name: (kind, (9, 9), held) for name, (kind, _, held) in here.stores["entries"].items()}}})
+    assert hybrid_snapshot(here, again, "stores", "data/notes.jsonl") is None, "written at another time, and the same"
+    assert hybrid_snapshot(here, there, "layer:bridge", None).layers == {"bridge": {"tick": 2}}
+    given = hybrid_snapshot(here, there, "singleton:budget", None)
+    assert given.singletons == {"budget": {"left": 2}} and given.layers is here.layers and given.stores is here.stores
+
+
 def test_one_object_under_two_names_is_one_part_and_a_held_name_comes_first():
     one, two = Body(), Body()
     parts = {"loop": one, "LoopPhase": one, "organ:world": two, "module:w": two}
@@ -126,8 +224,6 @@ def test_one_object_under_two_names_is_one_part_and_a_held_name_comes_first():
 
 
 def test_a_part_kept_inside_one_that_is_taken_apart_is_found_and_left_alone():
-    import threading
-
     inner = Body()
     engine = SimpleNamespace(lock=threading.Lock(), body=inner, gain=0.3)
     owner = SimpleNamespace(engine=engine, level=1.0)

@@ -8,56 +8,31 @@ are already answered. `rounds` works them out from one run's record.
 
 from __future__ import annotations
 
-import hashlib
-import math
-import struct
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 from core.subject.carrier_reads import WHOLE, held_attributes_of, held_whole, organs_of
 
-__all__ = ["changed_parts", "outside_parts", "repeatable", "rounds", "tried_by_nobody"]
+#: What the name of a digest of words ends with (core/subject/whole_state.py).
+TEXT = "#text"
 
-
-def _digest(numbers: Mapping[str, float]) -> str:
-    """One short name for a set of named numbers. Two readings share it only when every number is the same bits."""
-    h = hashlib.blake2b(digest_size=10)
-    for name in sorted(numbers):
-        h.update(name.encode())
-        h.update(struct.pack("<d", numbers[name]))
-    return h.hexdigest()
-
-
-def _numbers_of(value: Any, others: frozenset[int]) -> dict[str, float]:
-    from core.subject.closure import _contents, _is_array, _is_clock, _numbers, _sketch_array
-
-    out: dict[str, float] = {}
-    if isinstance(value, bool):
-        out["v"] = 1.0 if value else 0.0
-    elif isinstance(value, (int, float)):
-        number = float(value)
-        if math.isfinite(number) and not _is_clock(number):
-            out["v"] = number
-    elif isinstance(value, (list, tuple, dict, set)) or type(value).__name__ == "deque":
-        out["#"] = float(len(value))
-        _contents(value, "v", out, seen=set(others))
-    elif _is_array(value):
-        out.update(_sketch_array(value) or {})
-    elif hasattr(value, "__dict__") and id(value) not in others:
-        _numbers(value, "v", out, depth=0, ceiling=None, seen=set(others))
-    return out
+__all__ = ["TEXT", "changed_parts", "outside_parts", "repeatable", "rounds", "tried_by_nobody"]
 
 
 def outside_parts(kernel: Any, organs: Any = None) -> dict[str, str]:
-    """`unit|attribute` -> digest of its numbers, for every service, phase and module holding, less what K* holds."""
+    """`unit|attribute` -> digest of all it holds, for every service, phase and module holding, less what K* holds.
+
+    Its words are under the same name with `TEXT` after it (core/subject/whole_state.py).
+    """
     from core.subject.snapshot import _built_services, _module_holdings
+    from core.subject.whole_state import state_digests
 
     services = {name: service for name, service in _built_services().items() if service is not None}
     phases = {type(phase).__name__: phase for phase in getattr(kernel, "_phases", []) or []}
     modules = {f"module:{key}": value for key, value in _module_holdings().items()}
     core = {id(organ) for organ in organs_of(organs).values()} if organs is not None else set()
-    others = frozenset({id(v) for group in (services, phases, modules) for v in group.values()} | core)
+    others = frozenset({id(v) for group in (services, phases, modules) for v in group.values()} | core | {id(kernel)})
     out: dict[str, str] = {}
     read: set[int] = set(core)
     # A part held under two names is one part, and is read under the first. A snapshot looks for it as a service before
@@ -68,15 +43,14 @@ def outside_parts(kernel: Any, organs: Any = None) -> dict[str, str]:
         read.add(id(value))
         fields = getattr(value, "__dict__", None)
         if not isinstance(fields, dict):
-            out[f"{unit}|{WHOLE}"] = _digest(_numbers_of(value, others - {id(value)}))
+            whole = state_digests(value, others - {id(value)})
+            out.update({f"{unit}|{WHOLE}{kind}": digest for kind, digest in whole.items()})
             continue
         held = held_attributes_of(unit)
         for name, field in list(fields.items()):
             if name in held:
                 continue
-            numbers = _numbers_of(field, others)
-            if numbers:
-                out[f"{unit}|{name}"] = _digest(numbers)
+            out.update({f"{unit}|{name}{kind}": digest for kind, digest in state_digests(field, others).items()})
     return out
 
 
@@ -109,7 +83,8 @@ def rounds(moved_core: Iterable[str], reached: Mapping[str, Iterable[str]]) -> l
     """
     into: dict[str, set[str]] = defaultdict(set)
     for swap, parts in reached.items():
-        for part in parts:
+        for named in parts:
+            part = named.removesuffix(TEXT)
             into[part].add(swap)
             into[part.split("|", 1)[0]].add(swap)
     held: set[str] = set()
