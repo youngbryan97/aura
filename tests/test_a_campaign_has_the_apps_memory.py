@@ -15,9 +15,17 @@ from tools import whole_environment
 _GB = 1024**3
 
 
+#: What the child process works out, as it is written in tools/whole_environment.py, and the same thing asked for here.
+_WRITTEN = {
+    "AURA_PROCESS_RSS_LIMIT_GB": ("str(round(b.compute_process_rss_limit(memory, app) / 2**30, 3))", "compute_process_rss_limit"),
+    "AURA_METAL_CACHE_CAP_GB": ("str(round(b.compute_mlx_cache_limit(memory, app) / 2**30, 3))", "compute_mlx_cache_limit"),
+}
+
+
 def _pinned(name: str, total_gb: int) -> float:
-    scope = {"b": desktop_boot_safety, "memory": total_gb * _GB, "app": {"AURA_DESKTOP_RESOURCE_GUARD": "1"}}
-    return float(eval(whole_environment._MEMORY[name], scope))  # noqa: S307 - our own constant, as the child runs it
+    written, rule = _WRITTEN[name]
+    assert whole_environment._MEMORY[name] == written
+    return round(getattr(desktop_boot_safety, rule)(total_gb * _GB, {"AURA_DESKTOP_RESOURCE_GUARD": "1"}) / _GB, 3)
 
 
 @pytest.fixture
@@ -64,5 +72,6 @@ def test_freed_buffers_are_bounded_as_in_the_app() -> None:
 
 
 def test_the_pins_are_resolved_with_the_others() -> None:
+    assert set(whole_environment._MEMORY) == set(_WRITTEN)
     assert set(whole_environment._MEMORY).isdisjoint(whole_environment._ISOLATION)
     assert "_MEMORY" in whole_environment.enter_whole_environment.__code__.co_names
