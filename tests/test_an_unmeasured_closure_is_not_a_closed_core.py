@@ -146,13 +146,14 @@ def test_a_missing_key_reads_as_zero_rather_than_dropping_the_frame() -> None:
 
 
 def test_the_cap_covers_what_the_machine_carries() -> None:
-    """It was 400 and the walk is exhausted at 2,758, so closure saw a seventh.
+    """It was 400 when the walk was exhausted at 2,758, and 16,000 when a campaign on 29 December 2026 read 19,949 at its
+    160th turn and was still finding 33 more a turn, about 94,000 by its end.
 
     A bound on cost rather than on what may be looked at. What stops one
     organ's array from swamping the core is the per-source ceiling, and this
     only stops the walk being unbounded.
     """
-    assert MAX_PERIPHERY > 2758
+    assert MAX_PERIPHERY > 94_000
 
 
 def test_hitting_the_cap_is_still_reported() -> None:

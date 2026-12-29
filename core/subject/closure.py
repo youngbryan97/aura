@@ -104,7 +104,12 @@ _COVERAGE: dict[str, Any] = {}
 #: 101 ms a frame against 3.3 ms at the old cap; a gate that is wrong is worse
 #: than a gate that is slow. `coverage()["hit_the_cap"]` still says when a
 #: larger machine binds it.
-MAX_PERIPHERY: int = 16000
+MAX_PERIPHERY: int = 200000
+#: Raised from 16000 on 29 December. Seed 101's campaign read 10,476 numbers;
+#: a campaign on that day's code passed 16,000 in its fourth round and had
+#: read 19,949 after twenty, still rising by 33 a turn as her histories fill,
+#: which comes to about 94,000 over 370 rounds. Twice that.
+#:
 #: Raised from 4000 on 25 October. Once the reader took in deques and nested
 #: containers the machine carried 8,051 to 8,108 numbers over three rounds of
 #: a fresh organism, and the walk, which reads the kernel, phases and organs
@@ -714,70 +719,60 @@ def periphery_by_turn(matrix: np.ndarray, recording: Recording) -> np.ndarray:
 
 
 class PeripheryAccumulator:
-    """Every frame's periphery reading, in one array rather than one dict each.
+    """Every frame's periphery reading, as a row of numbers rather than a dict.
 
-    `read_periphery` returns a fresh dict of up to four hundred entries whose
-    keys it formats fresh every call, so keeping one per frame keeps four
-    hundred new strings per frame as well. Measured on the offline organism it
-    costs 284 KB a frame against 2.5 KB for everything else the recording
-    holds: at sixty rounds that is 4.3 GB and at three hundred it is 21.5 GB,
-    which is what took a campaign to thirty-five gigabytes resident and put the
-    machine into swap at about three hundred seconds a turn.
+    `read_periphery` returns a fresh dict whose keys it formats fresh every
+    call, so keeping one per frame keeps all those new strings per frame as
+    well. Measured on the offline organism it cost 284 KB a frame against
+    2.5 KB for everything else the recording holds: at sixty rounds that is
+    4.3 GB and at three hundred it is 21.5 GB, which is what took a campaign to
+    thirty-five gigabytes resident and put the machine into swap at about three
+    hundred seconds a turn.
 
-    The readings are numbers in a fixed set of slots, so they belong in an
-    array. A key that first appears part way through widens the matrix and its
-    earlier rows read zero, which is what `periphery_matrix` gives them too.
+    Each row is as wide as the names known when it was read, and nothing is
+    copied until the matrix is asked for. Until 29 December the rows were one
+    array of 4,096, and a name not seen before widened it by copying it. Her
+    histories fill as she lives, so there is a new name at almost every turn,
+    and each copy was a little larger than the last. macOS keeps a freed block
+    for a request it can hold and never gave these back: half a gigabyte a turn
+    at 16,000 names, and a campaign at 46 GB in its third minute.
 
-    Columns come out sorted by name, so the array is the one
-    `periphery_matrix` would have built from the same dicts.
+    A key that first appears part way through is a column whose earlier rows
+    read zero, which is what `periphery_matrix` gives them too, and columns
+    come out sorted by name, so the array is the one `periphery_matrix` would
+    have built from the same dicts.
     """
 
-    def __init__(self, *, chunk: int = 4096) -> None:
-        self._chunk = max(64, int(chunk))
+    def __init__(self) -> None:
         self._index: dict[str, int] = {}
-        self._data: np.ndarray = np.zeros((self._chunk, 0), dtype=np.float64)
-        self._rows = 0
+        self._kept: list[np.ndarray] = []
 
     def note(self, reading: Mapping[str, float]) -> None:
-        """Take one frame's reading.
-
-        New columns are added in one step. Widening once per key copied the
-        whole buffer once per key, and the first frame brings four hundred of
-        them at once — which allocated 5.6 GB of transient copies before a
-        single row had been written.
-        """
-        fresh = [name for name in reading if name not in self._index]
-        if fresh:
-            width = self._data.shape[1]
-            for offset, name in enumerate(fresh):
-                self._index[name] = width + offset
-            self._data = np.hstack(
-                [self._data, np.zeros((self._data.shape[0], len(fresh)), dtype=np.float64)]
-            )
-        if self._rows >= self._data.shape[0]:
-            self._data = np.vstack(
-                [self._data, np.zeros_like(self._data)] if self._data.shape[0]
-                else [np.zeros((self._chunk, self._data.shape[1]), dtype=np.float64)]
-            )
-        row = self._data[self._rows]
-        row[:] = 0.0
+        """Take one frame's reading."""
+        for name in reading:
+            self._index.setdefault(name, len(self._index))
+        row = np.zeros(len(self._index), dtype=np.float64)
         for name, value in reading.items():
             try:
                 row[self._index[name]] = float(value)
             except (TypeError, ValueError):
                 continue
-        self._rows += 1
+        self._kept.append(row)
 
     def rows(self) -> int:
-        return self._rows
+        return len(self._kept)
 
     def matrix(self) -> tuple[np.ndarray, tuple[str, ...]]:
         """The readings so far, columns sorted by name."""
-        if not self._index:
-            return np.zeros((self._rows, 0)), ()
         names = tuple(sorted(self._index))
-        order = [self._index[name] for name in names]
-        return np.array(self._data[: self._rows][:, order], copy=True), names
+        out = np.zeros((len(self._kept), len(names)), dtype=np.float64)
+        if not names:
+            return out, ()
+        column = np.empty(len(names), dtype=np.intp)
+        column[[self._index[name] for name in names]] = np.arange(len(names))
+        for at, row in enumerate(self._kept):
+            out[at, column[: row.size]] = row
+        return out, names
 
 
 def periphery_matrix(rows: Sequence[Mapping[str, float]]) -> tuple[np.ndarray, tuple[str, ...]]:

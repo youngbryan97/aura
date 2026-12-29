@@ -23,7 +23,7 @@ from core.subject.closure import PeripheryAccumulator, periphery_matrix
 
 def test_it_builds_what_the_dicts_would_have_built() -> None:
     rows = [{"a": 1.0}, {"a": 2.0, "b": 3.0}, {"b": 4.0, "c": 5.0}]
-    acc = PeripheryAccumulator(chunk=2)
+    acc = PeripheryAccumulator()
     for row in rows:
         acc.note(row)
     matrix, names = acc.matrix()
@@ -49,8 +49,8 @@ def test_columns_come_out_sorted_so_the_array_is_comparable() -> None:
     assert list(names) == sorted(names)
 
 
-def test_it_grows_past_its_first_chunk() -> None:
-    acc = PeripheryAccumulator(chunk=64)
+def test_it_takes_as_many_rows_as_it_is_given() -> None:
+    acc = PeripheryAccumulator()
     for index in range(500):
         acc.note({"x": float(index)})
     matrix, names = acc.matrix()
@@ -76,12 +76,39 @@ def test_a_value_that_is_not_a_number_is_skipped_not_guessed() -> None:
 
 
 def test_a_row_does_not_inherit_the_previous_row() -> None:
-    """The buffer is reused, so a slot a frame did not report must read zero."""
+    """A slot a frame did not report reads zero, whatever the frame before it held."""
     acc = PeripheryAccumulator()
     acc.note({"a": 5.0, "b": 6.0})
     acc.note({"a": 7.0})
     matrix, names = acc.matrix()
     assert matrix[1, names.index("b")] == 0.0
+
+
+def test_a_new_name_at_every_turn_copies_nothing() -> None:
+    """Her histories fill as she lives, so nearly every turn brings a name not seen before.
+
+    The table was one array that each new name copied. macOS never gave the freed copies back, and the campaign of
+    29 December 2026 stood at 46 GB in its third minute.
+    """
+    import tracemalloc
+
+    known = {f"n{index}": 1.0 for index in range(4000)}
+    acc = PeripheryAccumulator()
+    acc.note(known)
+    tracemalloc.start()
+    try:
+        for turn in range(200):
+            known[f"late{turn}"] = float(turn)
+            acc.note(known)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    kept = 200 * len(known) * 8
+    assert peak < 2 * kept, f"{peak} bytes at the peak for {kept} bytes of readings"
+    matrix, names = acc.matrix()
+    assert matrix.shape == (201, 4200)
+    assert matrix[0, names.index("late0")] == 0.0
+    assert matrix[200, names.index("late199")] == 199.0
 
 
 def test_the_array_is_a_copy_the_caller_owns() -> None:
