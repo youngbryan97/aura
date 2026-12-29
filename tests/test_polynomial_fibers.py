@@ -20,6 +20,10 @@ from core.reasoning.polynomial_fibers import real_input_count
     ("Let $p(r)=r^2+1$. How many real numbers $t$ satisfy $p(p(t))=2$?", "1"),
     (r"How many real numbers $x$ satisfy $\frac{x^2-4}{x-2}=4$?", "0"),
     (r"How many real numbers $t$ satisfy $\frac{t}{t-3}=t$?", "2"),
+    (r"Find the number of real solutions to the equation $\frac{x^2-4}{x-2}=4$.", "0"),
+    (r"How many real roots does $\frac{t}{t-3}-t$ have?", "2"),
+    (r"How many real numbers $x$ satisfy $\frac{x-1}{x-1}+\frac{x-2}{x-2}+\cdots+\frac{x-5}{x-5}=x+2$?", "0"),
+    (r"Find the number of real solutions to $\frac{2}{x-1}+\frac{4}{x-2}+\cdots+\frac{50}{x-25}=3x+1$.", "26"),
 ])
 def test_count_in_transported_prose(question, expected):
     packet = read_mathematics(question)
@@ -65,6 +69,18 @@ def test_excludes_poles_in_both_equations_and_inequalities():
     assert real_input_count(x, (roots, sp.Gt(1 / (x - 3), 0)), {}) == 1
     assert real_input_count(x, (roots,), {}, required_nonzero=(x - 3,)) == 2
     assert real_input_count(x, (roots, sp.Ge((x - 5) / (x - 3), 0)), {}) == 2
+
+
+@pytest.mark.parametrize("scale, intercept, sign", product((-2, 0), (-1, 0, 2), (-1, 1)))
+def test_pole_count_matches_polynomial_elimination(scale, intercept, sign):
+    from core.reasoning.monotone_pole_count import count_across_poles
+
+    x = sp.Symbol("x")
+    expression = sign * (scale * x + intercept + 2 / (x + 6) + 3 / (x - 1) + 4 / (2 * x - 5))
+    equation = sp.Eq(expression, 0)
+    numerator, _ = sp.fraction(sp.together(expression))
+    assert count_across_poles(x, equation, ()) == sp.Poly(numerator, x).count_roots()
+    assert count_across_poles(x, equation, (x - 4,)) is None
 
 
 def test_nested_growth_is_bounded_before_expansion():

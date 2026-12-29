@@ -78,6 +78,12 @@ def real_input_count(letter: Any, relations: Sequence[Any], functions: Mapping[s
     """
     import sympy as sp
 
+    if isinstance(letter, sp.Symbol) and len(relations) == 1 and not functions:
+        from core.reasoning.monotone_pole_count import count_across_poles
+
+        count = count_across_poles(letter, relations[0], required_nonzero)
+        if count is not None:
+            return count
     if not isinstance(letter, sp.Symbol) or not 1 <= len(relations) <= 24 or len(required_nonzero) > 24:
         return None
     reader = _RationalFunction(letter, functions)
