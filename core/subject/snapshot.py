@@ -772,7 +772,6 @@ REDIRECTED_FILES: tuple[str, ...] = (
     "AURA_CONTINUOUS_EXPERIENCE_PATH",
     "AURA_CURATED_MEDIA_PROGRESS_PATH",
     "AURA_DEFERRED_RETENTION_PATH",
-    "AURA_KNOWLEDGE_DB",
     "AURA_MEMORY_PERSIST_DEDUP_PATH",
     "AURA_MEMORY_PERSIST_RETRY_QUEUE_PATH",
     "AURA_MESSAGES_DELIVERY_DB",
@@ -784,6 +783,11 @@ REDIRECTED_FILES: tuple[str, ...] = (
     "AURA_SETTINGS_PATH",
     "AURA_SHUTDOWN_REPORT_PATH",
 )
+
+#: Files every arm may read and none may change. Her library is one, and at 55 GB it can't be held: on 29 December 2026 the first
+#: moment a trial saved took all of it into memory, and the system killed the run at 65 GB. A moment keeps its stamp instead, and a
+#: restore that finds another one stops the run, since the next arm would read what this one added.
+READ_BY_EVERY_ARM: tuple[str, ...] = ("AURA_KNOWLEDGE_DB",)
 
 #: Path variables the fork does not follow, and why. Every path variable the
 #: tree reads is in one of these three lists, and a test fails on one that is not.
@@ -826,6 +830,7 @@ NOT_STORES: dict[str, str] = {
     "AURA_STEERING_DIR": "steering vectors, read",
     "AURA_PERCEPTION_FILE_SCAN_ROOT": "a directory perception reads",
     "AURA_CURATED_MEDIA_CORPUS_PATH": "a corpus, read",
+    "AURA_KNOWLEDGE_DB": "her library, read; that no arm changed it is checked, see READ_BY_EVERY_ARM",
     "AURA_RLC_ACTION_CALIBRATION_TRUST_ROOT": "a pinned public key",
     "AURA_RLC_ACTIVATION_TRUST_ROOT": "a pinned public key",
     "AURA_DEEP_SPECIALIST_TRUST_ROOT": "a pinned public key",
@@ -877,6 +882,19 @@ def _sqlite_stamp(path: Path) -> tuple[int, int] | None:
         return None
     wal = _stamp(path.with_name(path.name + "-wal")) or (0, 0)
     return (own[0] + wal[0], max(own[1], wal[1]))
+
+
+def _read_stamps() -> dict[str, tuple[int, int, int, int]]:
+    """What each file that every arm reads looks like now. Opening one makes an empty log beside it, which is no change."""
+    stamps: dict[str, tuple[int, int, int, int]] = {}
+    for name in READ_BY_EVERY_ARM:
+        value = os.environ.get(name, "").strip()
+        own = _stamp(Path(value).expanduser()) if value else None
+        if own is not None:
+            path = Path(value).expanduser()
+            log = _stamp(path.with_name(path.name + "-wal")) or (0, 0)
+            stamps[str(path)] = (*own, *(log if log[0] else (0, 0)))
+    return stamps
 
 
 _SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -990,18 +1008,19 @@ def _store_state() -> dict[str, Any] | None:
             stamp = _sqlite_stamp(item) if is_database else _stamp(item)
             if stamp is None:
                 continue
-            kind, payload = _cached(name, item, stamp, is_database)
-            entries[name] = (kind, stamp, payload)
-            total += len(payload)
+            # Asked before it is read. Asked afterwards, the bound was reached only once all of it was in memory.
+            total += stamp[0]
             if total > STORE_BOUND_BYTES:
                 raise RuntimeError(
                     f"the stores under {place} take the fork past {STORE_BOUND_BYTES} bytes; they are "
                     "not one run's own, and forking them into every arm would copy other runs' history"
                 )
+            kind, payload = _cached(name, item, stamp, is_database)
+            entries[name] = (kind, stamp, payload)
     for name in list(_STORE_CACHE):
         if name not in entries:
             del _STORE_CACHE[name]
-    return {"root": str(root), "places": places, "entries": entries, "directories": directories}
+    return {"root": str(root), "places": places, "entries": entries, "directories": directories, "read": _read_stamps()}
 
 
 #: What the process holds in memory about the stores: each a module and the
@@ -1040,6 +1059,9 @@ def _restore_stores(saved: dict[str, Any] | None, in_mind: Mapping[str, tuple[An
         # The root moved since the snapshot. Writing old bytes into a new root
         # would be writing one run's state into another's.
         return
+    now = _read_stamps()
+    if changed := [name for name, stamp in (saved.get("read") or {}).items() if name in now and now[name] != tuple(stamp)]:
+        raise RuntimeError(f"an arm changed what every arm reads, and it is too big to put back: {changed}")
     from core.runtime.file_write_gateway import get_file_write_gateway
 
     gateway = get_file_write_gateway()

@@ -6,7 +6,8 @@ and that again with her reading of herself withheld. Then the stretch passes, wi
 The pairs are drawn from the subjects she has met by then, by the run's seed. No model chooses or foretells anything. Her
 model finds the words of her turns, and it is in conversation that she meets a subject, so without `--whole` there is
 nothing to ask about. A subject is a thing her library knows, and a run keeps its state apart from hers, where there is no
-library: name one with AURA_KNOWLEDGE_DB, a copy, since a run may write into it. Without one the run refuses to begin.
+library: name one with AURA_KNOWLEDGE_DB, a copy, since a run could write into it. Every arm reads it and none may change it, and a
+restore that finds it changed stops the run. Without a library the run refuses to begin.
 
     python tools/run_choice_prediction.py --whole --anchors 40 --rounds 8 --out ~/subject-core-runs/choice-prediction
 """

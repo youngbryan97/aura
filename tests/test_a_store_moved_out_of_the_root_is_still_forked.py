@@ -108,3 +108,43 @@ def test_the_configured_home_is_forked_when_it_is_not_the_root(root: Path, monke
     (engrams / "written-by-the-arm.json").write_text("{}")
     fork._restore_stores(saved)
     assert list(engrams.iterdir()) == []
+
+
+def _library(place: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(place)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE docs (title TEXT)")
+    connection.execute("INSERT INTO docs VALUES ('Lighthouses')")
+    connection.commit()
+    connection.close()
+    return sqlite3.connect(place)
+
+
+def test_her_library_is_read_by_every_arm_and_held_by_no_moment(root: Path, monkeypatch, tmp_path: Path) -> None:
+    """It is 55 GB, and the first moment a trial saved took all of it into memory."""
+    library = tmp_path / "library" / "corpus.db"
+    library.parent.mkdir()
+    monkeypatch.setenv("AURA_KNOWLEDGE_DB", str(library))
+    connection = _library(library)
+    saved = fork._store_state()
+    assert not any("corpus.db" in name for name in saved["entries"]) and list(saved["read"]) == [str(library)]
+    # Reading it, from the connection that is open and from a new one, changes nothing.
+    assert connection.execute("SELECT title FROM docs").fetchall() == [("Lighthouses",)]
+    connection.close()
+    connection = sqlite3.connect(library)
+    assert connection.execute("SELECT COUNT(*) FROM docs").fetchone() == (1,)
+    fork._restore_stores(saved)
+    # An arm that wrote into it would be read by the next one, so the run stops.
+    connection.execute("INSERT INTO docs VALUES ('Harbours')")
+    connection.commit()
+    with pytest.raises(RuntimeError, match="changed what every arm reads"):
+        fork._restore_stores(saved)
+    connection.close()
+
+
+def test_a_file_past_the_bound_is_refused_before_it_is_read(root: Path, monkeypatch) -> None:
+    (root / "big.bin").write_bytes(b"x" * 64)
+    monkeypatch.setattr(fork, "STORE_BOUND_BYTES", 16)
+    monkeypatch.setattr(fork, "_cached", lambda *_: pytest.fail("it was read first"))
+    with pytest.raises(RuntimeError, match="not one run"):
+        fork._store_state()
