@@ -163,6 +163,9 @@ HELD: tuple[Held, ...] = (
     Held("module:core.interiority.service:_SERVICE", WHOLE, "A"),  # (1.6)
     Held("module:core.interiority.receptors:_BANK", WHOLE, "A"),
     Held("module:core.interiority.cleft:_CLEFT", WHOLE, "A"),
+    # How she has felt over her last turns, which her inner faculties are handed with every reading (what they answered moved at
+    # 16 of 16 swaps on seed 71, seen only once a held part was read to its end, 28 December).
+    Held("module:core.interiority.interoception:_INTEROCEPTION", WHOLE, "A"),
     # What is usual for each person, and how far each sign of theirs is to be trusted. Her appraisal of what they said rests
     # on it (held readings at 10 of 16 swaps on seed 71, 28 December, the first swaps that reached it).
     Held("module:core.interiority.other_minds:_MODEL", WHOLE, "A"),
