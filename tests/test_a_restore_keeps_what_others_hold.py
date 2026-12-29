@@ -199,3 +199,44 @@ def test_the_dynamics_phase_and_every_other_caller_share_one_engine_after_restor
             clock.uninstall()
     assert all(same for same, _ in seen), f"the phase and the accessor hold different engines: {seen}"
     assert len({count for _, count in seen}) == 1, f"the shared engine kept counting across arms: {seen}"
+
+
+class Keeper:
+    """A part that keeps the last reading of something, as the body and the runtime that asks it both do."""
+
+    def __init__(self, last: object) -> None:
+        self.last = last
+
+
+def test_two_parts_that_kept_a_body_reading_each_get_their_own_back() -> None:
+    from core.being.body_state_service import BodyHealthSnapshot
+    from core.subject import snapshot
+
+    body, asker = Keeper(BodyHealthSnapshot(fatigue=0.2)), Keeper(BodyHealthSnapshot(fatigue=0.1))
+    saved = _organ_state(body), _organ_state(asker)
+    body.last = asker.last = BodyHealthSnapshot(fatigue=0.7)  # the asker has just read the body
+    snapshot.MIXED.clear()
+    with snapshot.noticing_mixed_objects():
+        _restore_organ(body, saved[0])
+        _restore_organ(asker, saved[1])
+    assert (body.last.fatigue, asker.last.fatigue) == (0.2, 0.1)
+    assert not snapshot.MIXED
+
+
+def test_a_restore_names_an_object_it_wrote_two_contents_into() -> None:
+    from core.subject import snapshot
+
+    one, two = Keeper(Topic()), Keeper(Topic())
+    one.last.weight = 0.4
+    saved = _organ_state(one), _organ_state(two)
+    snapshot.MIXED.clear()
+    with snapshot.noticing_mixed_objects():
+        _restore_organ(one, saved[0])
+        _restore_organ(two, saved[1])
+    assert not snapshot.MIXED, "each still has its own"
+    one.last = two.last
+    with snapshot.noticing_mixed_objects():
+        _restore_organ(one, saved[0])
+        _restore_organ(two, saved[1])
+    assert snapshot.MIXED == {"Topic": 1} and snapshot._WRITTEN is None
+    snapshot.MIXED.clear()

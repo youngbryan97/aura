@@ -163,6 +163,7 @@ from core.subject.snapshot import (  # noqa: E402
     _store_state,
     _torch_random_state,
     _world_state,
+    noticing_mixed_objects,
 )
 
 #: Every way a turn of this driver reaches into the organism outside the phases
@@ -518,7 +519,7 @@ class SubjectRuntime(_HeldHost):
         # the age it had then, however long the snapshot sat. Seed 71's
         # untouched anchors, restored an hour into the process, read an hour
         # of idle that nobody lived (26 October).
-        with rebased(getattr(snapshot, "monotonic_at", None) if self.clock is None else None):
+        with rebased(getattr(snapshot, "monotonic_at", None) if self.clock is None else None), noticing_mixed_objects():
             self._restore(snapshot)
 
     def _restore(self, snapshot: Snapshot) -> None:
@@ -559,7 +560,7 @@ class SubjectRuntime(_HeldHost):
         self.fork_frame = snapshot.frame_index
         self.spoken = snapshot.spoken
         _restore_world(getattr(self, "_scratch", None), snapshot.world)
-        _restore_stores(snapshot.stores)
+        _restore_stores(snapshot.stores, snapshot.module_state)
         _restore_intentions(self._intentions, snapshot.intentions)
         if self.clock is not None and snapshot.clock_at is not None:
             # The clock is the state as far as a phase reading elapsed time is

@@ -26,8 +26,8 @@ import sqlite3
 import sys
 import time
 import types
-from collections import deque
-from collections.abc import Iterable, Mapping
+from collections import Counter, deque
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -44,6 +44,7 @@ from core.subject.copies import (  # moved when this module crossed the size cei
     _state_is_its_dict,
     _take_away_what_was_added,
     _unchanged_or,
+    identical,
 )
 
 from core.subject.holders import ABSENT, held_at, names_kept_by, put_at
@@ -289,7 +290,43 @@ def _put_back(owner: Any, name: str, saved: Any, seen: set[int]) -> None:
         return
 
 
+#: While a restore runs, all it has written into: each object, and what it was written from.
+_WRITTEN: dict[int, tuple[Any, list[Any]]] | None = None
+
+#: How often one restore wrote two different contents into one object, by the object's type.
+MIXED: Counter[str] = Counter()
+
+
+@contextlib.contextmanager
+def noticing_mixed_objects() -> Iterator[None]:
+    """Name every object that a restore writes two different contents into.
+
+    Two parts can keep one object now where each had its own when the moment was saved. The second write lands on the
+    first, and what comes back depends on what ran before. The body's last reading came back older than it was saved in
+    this way (seed 67, 28 December). A value nobody writes into should be a frozen dataclass, which is replaced whole.
+    """
+    global _WRITTEN
+    outer, _WRITTEN = _WRITTEN, {}
+    try:
+        yield
+        for current, sources in _WRITTEN.values():
+            if any(not identical(sources[0], other) for other in sources[1:]):
+                kind = type(current).__name__
+                MIXED[kind] += 1
+                if MIXED[kind] == 1:
+                    logger.warning("a restore wrote two different contents into one %s", kind)
+    finally:
+        _WRITTEN = outer
+
+
 def _restore_into(current: Any, saved: Any, seen: set[int]) -> bool:
+    done = _write_into(current, saved, seen)
+    if done and _WRITTEN is not None:
+        _WRITTEN.setdefault(id(current), (current, []))[1].append(saved)
+    return done
+
+
+def _write_into(current: Any, saved: Any, seen: set[int]) -> bool:
     """Make `current` hold what `saved` holds without replacing it.
 
     False when that cannot be done in place, and the caller writes a copy over
@@ -979,13 +1016,23 @@ STORE_VIEWS: tuple[tuple[str, str], ...] = (
 )
 
 
-def _reread_store_views() -> None:
+def _reread_store_views(in_mind: Mapping[str, tuple[Any, Any]] | None) -> None:
+    """Read each view again, and put back what the saved moment held of it, where it holds any.
+
+    Read again alone, the index came back in the order of the files' times. In life a new record goes to the end, and
+    some readers take the records as they stand. So a restored moment was not quite the one saved (28 December).
+    """
     for module_name, reader in STORE_VIEWS:
-        getattr(importlib.import_module(module_name), reader)()
+        views = {key: held for key, held in (in_mind or {}).items() if key.split(":", 1)[0] == module_name}
+        put_back = functools.partial(_restore_module_state, views) if views else None
+        getattr(importlib.import_module(module_name), reader)(put_back)
 
 
-def _restore_stores(saved: dict[str, Any] | None) -> None:
-    """Put the run's state files back to what they held when the fork was taken."""
+def _restore_stores(saved: dict[str, Any] | None, in_mind: Mapping[str, tuple[Any, Any]] | None = None) -> None:
+    """Put the run's state files back to what they held when the fork was taken.
+
+    `in_mind` is the moment's module state, which holds what was kept in mind about the files.
+    """
     if not saved:
         return
     root = _store_root()
@@ -1070,7 +1117,7 @@ def _restore_stores(saved: dict[str, Any] | None) -> None:
         # Raised, not skipped. The first version caught these and carried on,
         # and an arm whose store was not put back contaminates every arm after.
         raise RuntimeError(f"the fork could not restore {len(failures)} state file(s): {failures[:6]}")
-    _reread_store_views()
+    _reread_store_views(in_mind)
 
 
 def _loop_lock(loop: Any) -> Any:

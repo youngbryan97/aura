@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -46,6 +47,47 @@ def test_a_resync_reads_the_disk_before_it_returns(tmp_path: Path) -> None:
     gone.unlink()
     index.resync()
     assert _found(index, "harbour light") == {"kept"}
+
+
+def test_a_restored_moment_has_the_index_as_it_was_in_mind(tmp_path: Path, monkeypatch) -> None:
+    from core.subject.snapshot import _module_state, _reread_store_views
+
+    index = GatewayRecordIndex(tmp_path)
+    monkeypatch.setattr(gri, "_INDEX", index)
+    first = _record(tmp_path, "first", "the ferry timetable")
+    os.utime(first, ns=(1_000_000_000, 1_000_000_000))
+    index.resync()
+    second = _record(tmp_path, "second", "the ferry captain")
+    index.note_change(second)
+    in_mind = [str(first), str(second)]
+    assert list(index._entries) == in_mind, "a new record goes to the end"
+    saved = _module_state({"core.memory.gateway_record_index:_INDEX"})
+
+    # An arm writes one of its own, and the restore takes that away and writes the others anew.
+    third = _record(tmp_path, "third", "the ferry sank")
+    index.note_change(third)
+    third.unlink()
+    held = first.read_bytes()
+    first.unlink()
+    third.write_text("only here so that the first gets another number on the disk")
+    first.write_bytes(held)
+    third.unlink()
+    changed = json.loads(second.read_text())
+    changed["payload"]["content"] = "another captain"
+    second.write_text(json.dumps(changed))
+    before = saved["core.memory.gateway_record_index:_INDEX"][1]["_entries"][str(second)].revision
+
+    _reread_store_views(saved)
+    assert list(index._entries) == in_mind
+    assert index._entries[str(first)].revision == index._file_revision(first)
+    # What was in mind stays in mind though its file now says something else, and is not said to be read from that file.
+    assert index._entries[str(second)].content == "the ferry captain"
+    assert index._entries[str(second)].revision == before != index._file_revision(second)
+
+    # With nothing saved of the index, the disk is all there is to go by.
+    _reread_store_views({})
+    assert list(index._entries) == [str(second), str(first)]
+    assert index._entries[str(second)].content == "another captain"
 
 
 def test_a_noted_write_and_removal_are_seen_by_the_next_search(tmp_path: Path) -> None:
@@ -152,8 +194,9 @@ async def test_refresh_only_publishes_completed_gateway_mutations(tmp_path, monk
         await asyncio.to_thread(cold.resync)
         assert _found(cold, "original") == {"stable"}
         assert _found(cold, "replacement") == set()
+        # The process that is writing it recalls neither, until the write is settled (13 December).
         await asyncio.to_thread(index.resync)
-        assert _found(index, "original") == {"stable"}
+        assert _found(index, "original") == set()
         assert _found(index, "replacement") == set()
         if not reject:
             writer.cancel()
