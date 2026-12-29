@@ -1793,9 +1793,9 @@ found faults that Aura's own tests had missed.
 **All rights reserved, with a research-use grant.** The source is public for
 viewing, review, and education. The grant permits downloading, installing,
 running, and making the local changes needed to reproduce, verify, or test the
-results of the ISC paper and the Universal Floor paper, including testing
-other systems. It permits publication of your findings with citation to the
-paper you tested.
+results of the ISC paper, the Universal Floor paper, and *Make the System the
+Calculator*, including testing other systems. It permits publication of your
+findings with citation to the paper you tested.
 
 The grant limits copying to the private copies needed for that work. It
 excludes redistribution, derivative works, commercial use, and training or
