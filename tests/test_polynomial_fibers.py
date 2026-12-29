@@ -18,6 +18,8 @@ from core.reasoning.polynomial_fibers import real_input_count
     ("Let $u(t)=t^2-1$. How many real numbers $x$ satisfy $u(u(x))=0$?", "3"),
     ("How many real numbers $w$ satisfy $w^2+1=0$?", "0"),
     ("Let $p(r)=r^2+1$. How many real numbers $t$ satisfy $p(p(t))=2$?", "1"),
+    (r"How many real numbers $x$ satisfy $\frac{x^2-4}{x-2}=4$?", "0"),
+    (r"How many real numbers $t$ satisfy $\frac{t}{t-3}=t$?", "2"),
 ])
 def test_count_in_transported_prose(question, expected):
     packet = read_mathematics(question)
@@ -54,8 +56,15 @@ def test_unsupported_test_does_not_get_projected_away():
     assert count_real_inputs(domain, state) == 2
     assert count_real_inputs(domain.also(low=0), state) == 1
     assert count_real_inputs(domain, state.holding(holds_where(x, TESTS["rational"]))) is None
-    assert count_real_inputs(domain, state.requiring_nonzero(x)) is None
     assert count_real_inputs(Things(x), state) is None
+
+
+def test_excludes_poles_in_both_equations_and_inequalities():
+    x = sp.Symbol("x")
+    roots = sp.Eq((x - 1) * (x - 3) * (x - 5), 0)
+    assert real_input_count(x, (roots, sp.Gt(1 / (x - 3), 0)), {}) == 1
+    assert real_input_count(x, (roots,), {}, required_nonzero=(x - 3,)) == 2
+    assert real_input_count(x, (roots, sp.Ge((x - 5) / (x - 3), 0)), {}) == 2
 
 
 def test_nested_growth_is_bounded_before_expansion():
