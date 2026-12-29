@@ -2806,3 +2806,7 @@ The table serves the observational closure of v6, which v7 reports and doesn't c
 Trial runs like these are read for whether a stage works, and none of them is a result.
 
 **Seed 109.** The next prime. No run folder, run record, script or note names it as a seed. Everything else in the addendum above stands as written, its list of changes included.
+
+**Correction, 29 December, 3:09 PM, before any stage of this reading had ended but the first two.** The list above says that the clock's valve stayed shut in both practice runs. That is true and shows nothing, because since 27 October the valve can't open (`core/subject/clock.py`). What a slow machine can still do is make a step of a turn run past its limit, which is 12 seconds unless the step has one of its own. The step is then cut off and counted as a failed phase, and the reports of the campaign, the content run, and the carrier refuse themselves authority for any. Neither practice run had one.
+
+The start script looks for the old message about the valve and ends the reading if it finds it. It can't find it, so that check did nothing in seed 101's reading and does nothing in this one. The count of failed phases does its work, at the end of a stage and not at once. The interventional test doesn't report failed phases. There, a step cut off in one copy and not in the other would show as a change to the core, which counts against Aura. No bar, line, or stopping rule changes.
