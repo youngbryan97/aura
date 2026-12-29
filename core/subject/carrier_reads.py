@@ -64,6 +64,9 @@ HELD: tuple[Held, ...] = (
     Held("neurochemical_system", "chemicals", "I"),
     Held("neurochemical_system", "_control", "I"),
     Held("neurochemical_system", "_tick_count", "I"),
+    # The threat, strain and rest the body reported last. The chemistry settles toward them until the report runs out
+    # (K moved at 5 of 16 swaps on seed 71, up to 0.02, 28 December).
+    Held("neurochemical_system", "_body_exposure", "I"),
     # Her running sense of load, which sets the threat her heartbeat signals
     # (the interventional test on seed 23's anchors, at every anchor).
     Held("existential_stakes", "_rolling_cpu_load", "I"),
@@ -185,6 +188,10 @@ HELD: tuple[Held, ...] = (
     Held("module:core.soma.pulse:_LEDGER", WHOLE, "I"),  # (0.69)
     # The faults she reads as threat through her existential stakes (declared to fork with her).
     Held("module:core.runtime.errors:_RECORDS", WHOLE, "I"),
+    # What the immune system can tell apart in a fault. It decides whether a protective act goes ahead, and each act
+    # allowed is charged to the body. Of that system's parts it is the one that moved the core (held readings at 4 of 16
+    # swaps on seed 71 and K at 1, up to 0.0005, 28 December).
+    Held("adaptive_immune_system", "expansion_engine", "I"),
     # Self-state: how she has grown, and the rhythm of a relationship that sets her bond.
     Held("module:core.self.growth:_LEDGER", WHOLE, "S"),
     # The relief of believing somebody cares, and how much of that belief has been tested. Two of S's own readings,

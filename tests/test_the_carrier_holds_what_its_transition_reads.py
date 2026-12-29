@@ -225,3 +225,37 @@ def test_a_cut_holds_a_units_own_state_and_not_a_neighbour_it_keeps_as_a_field()
     clamp.apply()
     assert phase.appraisal.gain == 0.4
     assert neighbour.level == 0.1
+
+
+def test_the_body_report_and_what_the_immune_system_tells_apart_are_held_with_the_body(monkeypatch):
+    """Swapped alone from another moment on seed 71, each moved the core within two turns (28 December)."""
+    from core.adaptation.dimensional_expansion import DimensionalExpansionEngine
+    from core.consciousness.neurochemical_system import NeurochemicalSystem
+    from core.subject import carrier_reads
+    from core.subject.carrier_reads import read_held
+    from core.subject.clamp import Clamp
+
+    chemistry = NeurochemicalSystem()
+    immune = SimpleNamespace(expansion_engine=DimensionalExpansionEngine(initial_dim=16))
+    units = {"neurochemical_system": chemistry, "adaptive_immune_system": immune}
+    real_units = carrier_reads._units
+    monkeypatch.setattr(carrier_reads, "_units", lambda kernel, organs=None: {**real_units(kernel, organs), **units})
+
+    chemistry.observe_body_exposure(threat=0.2, strain=0.3, rest=0.1, valid_for_s=600.0)
+    reported, seen = chemistry._body_exposure, immune.expansion_engine._observation_count
+    runtime = SimpleNamespace(state=SimpleNamespace(), organs=None, kernel=SimpleNamespace(_phases=[]))
+    before = read_held(runtime.kernel)
+    held, free = Clamp(runtime, ["I"]), Clamp(runtime, ["C"])
+
+    chemistry.observe_body_exposure(threat=0.9, strain=0.8, rest=0.7, valid_for_s=600.0)
+    immune.expansion_engine.evaluate_expansion({"error_count": 3.0, "threat_probability": 0.4}, np.zeros(16, np.float32))
+    after = read_held(runtime.kernel)
+    moved = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    assert any(name.startswith("held.neurochemical_system._body_exposure") for name in moved)
+    assert any(name.startswith("held.adaptive_immune_system.expansion_engine") for name in moved)
+
+    free.apply()
+    assert chemistry._body_exposure != reported
+    held.apply()
+    assert chemistry._body_exposure == reported
+    assert immune.expansion_engine._observation_count == seen
