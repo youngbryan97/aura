@@ -174,6 +174,22 @@ def test_substrate_weight_cache_starts_from_numpy_connectome_and_resyncs_when_di
     assert substrate._cached_connectivity_norm == pytest.approx(0.0)
 
 
+def test_another_weight_table_is_noticed_though_it_looks_alike_where_it_is_sampled():
+    # Told by the table and not by its address: a new table can be made where a dropped one stood.
+    substrate = LiquidSubstrate(config=SubstrateConfig(neuron_count=16))
+    substrate._step_torch_math(0.01)
+    assert substrate._cached_connectivity_array is substrate.W
+
+    other = substrate.W.copy()
+    other[0, 1] += 1.0
+    assert substrate._weight_cache_signature(other) == substrate._weight_cache_signature(substrate.W)
+    substrate.W = other
+    substrate._step_torch_math(0.01)
+
+    assert np.allclose(substrate.W_torch.cpu().numpy(), other, atol=1e-6)
+    assert substrate._cached_connectivity_array is other
+
+
 def test_substrate_prompt_marks_stale_snapshot_as_historical():
     config = SubstrateConfig(neuron_count=16)
     substrate = LiquidSubstrate(config=config)

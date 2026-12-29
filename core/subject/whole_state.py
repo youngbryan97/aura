@@ -27,6 +27,7 @@ from typing import Any
 
 import numpy as np
 
+from core.runtime.file_read_gateway import StableFileIdentity
 from core.subject.carrier_reads import HELD, WHOLE, _module_held_ids, _units, organs_of
 from core.subject.copies import _furniture
 from core.subject.monotonic_instants import HORIZON_S, PROCESS_START, MonotonicInstant
@@ -126,6 +127,9 @@ class _Reader:
             self._array(value)
         elif isinstance(value, np.generic):
             self.number(value.tobytes())
+        elif isinstance(value, StableFileIdentity):
+            # Which file this is goes by its number on this disk, and a file written anew has another.
+            self.number(b"%d" % value.size)
         elif not self._library_type(value):
             if isinstance(value, (dict, types.MappingProxyType)):
                 self._items(item for pair in list(value.items()) for item in pair)

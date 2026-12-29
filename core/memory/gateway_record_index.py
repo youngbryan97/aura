@@ -702,8 +702,26 @@ def get_gateway_record_index(root: Path) -> GatewayRecordIndex:
         return _INDEX
 
 
-def resync_gateway_record_index() -> None:
-    """Rebuild the process's index from the disk, if it has one."""
-    index = _INDEX
-    if index is not None:
-        index.resync()
+def resync_gateway_record_index(put_back: Callable[[], None] | None = None) -> None:
+    """Rebuild the process's index from the disk, if it has one.
+
+    `put_back` is for a caller that puts a saved moment back, and restores what the index held in that moment. The index
+    then holds that again, in the order it had, and each record that reads the same stands in its file as it is now. A
+    file written anew has another number on the disk, and under the old one the record would be passed over.
+    """
+    if _INDEX is not None:
+        _INDEX.resync()
+    if put_back is None:
+        return
+    # A copy, for what is put back is written into the same table.
+    read = dict(_INDEX._entries) if _INDEX is not None else {}
+    put_back()
+    if (index := _INDEX) is not None:
+        with index._swap_lock:
+            index._entries = {path: _standing_in(entry, read.get(path)) for path, entry in index._entries.items()}
+
+
+def _standing_in(entry: GatewayRecordEntry, read: GatewayRecordEntry | None) -> GatewayRecordEntry:
+    if read is None or replace(read, revision=entry.revision, written_at=entry.written_at) != entry:
+        return entry
+    return replace(entry, revision=read.revision)

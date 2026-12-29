@@ -13,7 +13,9 @@ back, for the test to see that the swap took effect.
 from __future__ import annotations
 
 import copy
+import enum
 import importlib
+import inspect
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -21,17 +23,18 @@ from pathlib import PurePath
 from typing import Any
 
 from core.subject.as_imported import imported_late
-from core.subject.copies import identical
+from core.subject.copies import _state_is_its_dict, identical
 from core.subject.snapshot import (
     _CONTAINERS,
     _LINK,
     _MODULE_SINGLETONS,
     _NESTED,
     _ORGAN_DEPTH,
-    STORE_VIEWS,
     _built_services,
+    _guards_its_own_writes,
     _held,
     _holds_furniture,
+    _is_process_furniture,
     _is_published_value,
     _organ_state,
     _restore_module_state,
@@ -57,13 +60,10 @@ __all__ = [
     "with_shelf_from",
 ]
 
-Path = tuple[str, ...]
+Path = tuple[Any, ...]
 
 #: The name of what Aura has written to disk: its records and its databases, each a field of this part (`shelf_of`).
 STORES = "stores"
-
-#: The modules that keep in mind what they read off the disk.
-_VIEWS = frozenset(module for module, _reader in STORE_VIEWS)
 
 #: A file named by an identifier made for it is one record of a collection.
 _MADE_UP_NAME = re.compile(r"[0-9a-f]{8}")
@@ -167,27 +167,81 @@ def one_name_each(parts: Mapping[str, Any], held: Callable[[str], bool]) -> dict
 
 
 def parts_kept_by(part: Any, others: frozenset[int], depth: int = 0) -> frozenset[Path]:
-    """Where, among the fields a saved moment takes apart, this part keeps another part."""
+    """Where a restore of this part would write into another part: a field that is one, and one that an object inside it keeps.
+
+    A restore writes into a plain object field by field, and into what that object keeps. The reporter that the integrator
+    of experience keeps holds the record of who matters to her, so swapping the reporter alone swapped that record too
+    (seed 71, 28 December).
+    """
     found: set[Path] = set()
+    known: dict[int, list[Path]] = {}
     for name, value in list(vars(part).items()) if hasattr(part, "__dict__") else ():
         if value is not part and id(value) in others:
             found.add((name,))
         elif depth < _ORGAN_DEPTH and hasattr(value, "__dict__") and _holds_furniture(value):
             found |= {(name, *rest) for rest in parts_kept_by(value, others, depth + 1)}
+        elif value is not part:
+            found |= {(name, *rest) for rest in _kept_inside(value, others - {id(part)}, known)}
     return frozenset(found)
+
+
+def _kept_inside(value: Any, others: frozenset[int], known: dict[int, list[Path]]) -> list[Path]:
+    """Every way from an object or a table to another part, by the steps a restore takes (`_restore_into`)."""
+    if id(value) in known:
+        return known[id(value)]
+    if isinstance(value, dict):
+        steps = list(value.items())
+    elif _is_written_into(value):
+        steps = list(vars(value).items())
+    else:
+        return []
+    known[id(value)] = []  # met again on the way down, it is a cycle, and the restore stops there as well
+    found: list[Path] = []
+    for step, item in steps:
+        if id(item) in others:
+            found.append((step,))
+        else:
+            found.extend((step, *rest) for rest in _kept_inside(item, others, known))
+    known[id(value)] = found
+    return found
+
+
+def _is_written_into(value: Any) -> bool:
+    return (
+        hasattr(value, "__dict__")
+        and not callable(value)
+        and not inspect.ismodule(value)
+        and not isinstance(value, enum.Enum)
+        and not _is_process_furniture(value)
+        and not _guards_its_own_writes(value)
+        and _state_is_its_dict(value)
+    )
+
+
+def _fields(holder: Any) -> dict[Any, Any]:
+    return holder if isinstance(holder, dict) else getattr(holder, "__dict__", None) or {}
+
+
+def _with(holder: Any, step: Any, value: Any) -> Any:
+    """A table, a saved part or an object with one of the things it holds from elsewhere."""
+    if isinstance(holder, dict):
+        return with_one_changed(holder, step, value)
+    other = object.__new__(type(holder))
+    vars(other).update({**vars(holder), step: value})
+    return other
 
 
 def less_other_parts(given: Any, mine: Any, kept: Iterable[Path]) -> Any:
     """The donor's state of a part, with every other part it keeps left as the receiver has it."""
     for name, *rest in kept:
-        if not (isinstance(given, dict) and isinstance(mine, dict) and name in given and name in mine):
+        if name not in _fields(given) or name not in _fields(mine):
             continue
-        ours, theirs = mine[name], given[name]
-        if rest:
-            if not (_is_nested(ours) and _is_nested(theirs)):
-                continue
+        ours, theirs = _fields(mine)[name], _fields(given)[name]
+        if rest and _is_nested(ours) and _is_nested(theirs):
             ours = (_NESTED, less_other_parts(theirs[1], ours[1], [tuple(rest)]))
-        given = with_one_changed(given, name, ours)
+        elif rest:
+            ours = less_other_parts(theirs, ours, [tuple(rest)])
+        given = _with(given, name, ours)
     return given
 
 
@@ -195,8 +249,12 @@ def _is_nested(value: Any) -> bool:
     return isinstance(value, tuple) and len(value) == 2 and value[0] == _NESTED
 
 
-def _without(saved: Any, kept: Iterable[Path]) -> Any:
-    """What a part's own state is, for writing it again: the fields that are other parts are not in it."""
+def _without(saved: Any, kept: Iterable[Path], live: Any = None) -> Any:
+    """What a part's own state is, for writing it again: the fields that are other parts are not in it.
+
+    A field of a plain object can't be left out, for a restore would take it away. It gets what the other part holds now
+    where `live` says so, which writes nothing new, and nothing where the state is only to be compared.
+    """
     if not isinstance(saved, dict):
         return saved
     out = copy.copy(saved)
@@ -204,8 +262,20 @@ def _without(saved: Any, kept: Iterable[Path]) -> Any:
         if not rest:
             out.pop(name, None)
         elif _is_nested(out.get(name)):
-            out[name] = (_NESTED, _without(out[name][1], [tuple(rest)]))
+            out[name] = (_NESTED, _without(out[name][1], [tuple(rest)], _fields(live).get(name)))
+        elif name in out:
+            out[name] = _standing(out[name], rest, _fields(live).get(name))
     return out
+
+
+def _standing(saved: Any, path: Iterable[Any], live: Any) -> Any:
+    name, *rest = path
+    if name not in _fields(saved):
+        return saved
+    now = _fields(live).get(name)
+    if rest:
+        return _with(saved, name, _standing(_fields(saved)[name], rest, now))
+    return _with(saved, name, copy.deepcopy(now))
 
 
 def _saved(snapshot: Any, name: str) -> Any:
@@ -233,15 +303,12 @@ class Swapped:
         runtime.restore(self.snapshot)
         for name in self.names:
             if name == STORES:
-                # The restore writes the files last and has what is kept in mind about them read again. That is a part of
-                # its own and stays as this moment had it.
-                views = {key: held for key, held in (self.snapshot.module_state or {}).items() if key.split(":", 1)[0] in _VIEWS}
-                _restore_module_state(views)
+                # The restore wrote the files, and left what is kept in mind about them as this moment had it.
                 continue
             state = _saved(self.snapshot, name)
             if state is None:
                 continue
-            state = _without(state, self.kept.get(name, ()))
+            state = _without(state, self.kept.get(name, ()), live_part(runtime, name))
             if name.startswith("module:"):
                 key = name.split(":", 1)[1]
                 _restore_module_state({key: (self.snapshot.module_state[key][0], state)})
@@ -258,7 +325,7 @@ class Swapped:
             # One object can be in two fields of a part, and the one restored last wrote over the swapped one.
             state = _saved(self.snapshot, name) if key is not None and name != STORES else None
             if isinstance(state, dict) and key in state and hasattr(live_part(runtime, name), "__dict__"):
-                given = _without({key: state[key]}, self.kept.get(name, ()))
+                given = _without({key: state[key]}, self.kept.get(name, ()), live_part(runtime, name))
                 _restore_organ(live_part(runtime, name), given)
 
 

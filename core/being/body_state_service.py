@@ -51,9 +51,9 @@ class MetabolicBudget:
     last_relief_time: float = 0.0
 
 
-@dataclass
+@dataclass(frozen=True)
 class BodyHealthSnapshot:
-    """Complete body state at a point in time."""
+    """Complete body state at a point in time. A reading once taken stays as it is, and the next one is another object."""
     # Standard pressures (from BodyState)
     cpu_pressure: float = 0.0
     memory_pressure: float = 0.0

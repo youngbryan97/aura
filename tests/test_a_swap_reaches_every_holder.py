@@ -33,7 +33,13 @@ from core.subject.snapshot import (
     _service_state,
 )
 from tools.read_closure_parts import together
-from tools.run_interventional_closure import hybrid_snapshot, never_took, verdict_of
+from tools.run_interventional_closure import (
+    hybrid_snapshot,
+    never_took,
+    spilled,
+    verdict_of,
+    wrote_into_core,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -235,6 +241,52 @@ def test_a_part_kept_inside_one_that_is_taken_apart_is_found_and_left_alone():
     assert given["engine"][1]["gain"] == 0.8 and given["engine"][1]["body"].fatigue == 0.1
 
 
+class Reporter:
+    """A plain object that keeps a part with a name of its own, as the integrator's reporter keeps who matters to Aura."""
+
+    def __init__(self, body: Body) -> None:
+        self.body, self.said = body, 0
+
+
+def test_a_part_kept_by_a_plain_object_inside_is_left_alone_too(two_moments):
+    runtime, body, mind, _here, _there, _kept = two_moments
+    del mind.body
+    mind.reporter, mind.desk = Reporter(body), {"second": Reporter(body)}
+    body.fatigue = 0.1
+    here = runtime.snapshot()
+    body.fatigue, mind.reporter.said, mind.desk["second"].said = 0.9, 5, 6
+    there = runtime.snapshot()
+    parts = live_parts(runtime, [here, there])
+    kept = {name: parts_kept_by(part, frozenset(map(id, parts.values()))) for name, part in parts.items()}
+    assert kept["mind"] == {("reporter", "body"), ("desk", "second", "body")}
+
+    Swapped(hybrid_snapshot(here, there, "mind", None, kept["mind"]), ("mind",), kept).restore(runtime)
+    assert (mind.reporter.said, mind.desk["second"].said, body.fatigue) == (5, 6, 0.1)
+    assert mind.reporter.body is body and mind.desk["second"].body is body
+    Swapped(hybrid_snapshot(here, there, "mind", "reporter", kept["mind"]), ("mind",), kept, (("mind", "reporter"),)).restore(runtime)
+    assert (mind.reporter.said, mind.desk["second"].said, body.fatigue) == (5, 0, 0.1)
+    # Both swapped together: the body keeps its own swap, in whichever order the two are written.
+    for order in (("mind", UNIT), (UNIT, "mind")):
+        both = hybrid_snapshot(hybrid_snapshot(here, there, "mind", None, kept["mind"]), there, UNIT, None, kept[UNIT])
+        Swapped(both, order, kept).restore(runtime)
+        assert (mind.reporter.said, body.fatigue) == (5, 0.9)
+
+
+def test_a_cycle_of_objects_ends():
+    one, two, body = Reporter(None), Reporter(None), Body()
+    one.body, two.body, two.last = two, one, body
+    assert parts_kept_by(SimpleNamespace(first=one), frozenset({id(body)})) == {("first", "body", "last")}
+
+
+def test_a_swap_that_the_restore_wrote_into_the_core_is_told_apart():
+    untouched = {"state.a": "1", "state.b": "1", "state.c": "1"}
+    assert spilled([untouched, untouched], [{**untouched, "state.a": "2"}] * 2) == ["state.a"]
+    assert spilled([untouched, {**untouched, "state.b": "9"}], [{**untouched, "state.b": "2"}] * 2) == [], "it doesn't stand still untouched"
+    assert spilled([untouched], [untouched]) == []
+    rows = {"a": {"spilled": ["state.a"]}, "b": {"spilled": []}, "c": {}}
+    assert wrote_into_core(rows) == ["a"] and verdict_of([], [], True, wrote_into_core(rows)) == "UNRESOLVED"
+
+
 def test_a_part_no_swap_changed_leaves_the_question_open():
     rows = {"a": {"tested": 4, "took": 0}, "b": {"tested": 4, "took": 4}, "c": {"tested": 0, "took": 0}, "d": {"tested": 2, "took": None}}
     assert never_took(rows) == ["a"]
@@ -256,6 +308,7 @@ def test_a_part_made_on_first_use_is_tried_by_every_process_that_has_it(monkeypa
         {**shard, "results": {"module:core.a:_BUS": more}, "reached_outside": {"module:core.a:_BUS": {"z|n": 2}}},
     ])
     assert whole["moved"]["module:core.a:_BUS"] == {
-        "tested": 4, "took": 4, "moved_k": 1, "moved_held": 2, "max_k": 0.1, "held_keys": ["x", "y"],
+        "tested": 4, "took": 4, "moved_k": 1, "moved_held": 2, "max_k": 0.1, "held_keys": ["x", "y"], "spilled": [],
     }
-    assert whole["never_took"] == []
+    assert whole["never_took"] == [] and whole["mixed_objects"] == []
+    assert together([{**shard, "moves_k_star": [], "results": {}, "mixed_objects": {"Topic": 3}}])["mixed_objects"] == ["Topic"]

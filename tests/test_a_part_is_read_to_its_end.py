@@ -165,3 +165,12 @@ def test_what_holds_itself_ends():
     ring: list = [1.0]
     ring.append(ring)
     assert state_digests(ring)[""]
+
+
+def test_which_file_a_record_stands_in_is_no_part_of_what_is_held():
+    from core.runtime.file_read_gateway import StableFileIdentity
+
+    one = StableFileIdentity(device=1, inode=100, size=40, modified_ns=1, changed_ns=1)
+    again = StableFileIdentity(device=1, inode=101, size=40, modified_ns=2, changed_ns=2)
+    longer = StableFileIdentity(device=1, inode=100, size=41, modified_ns=1, changed_ns=1)
+    assert state_digests(one) == state_digests(again) != state_digests(longer)
