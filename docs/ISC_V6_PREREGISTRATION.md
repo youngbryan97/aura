@@ -2567,3 +2567,204 @@ the estimator reads it as integration.
 far more data than one more run gives. The difference was +0.0066 with a standard error of 0.0134, and the intact life's
 standard error barely fell with the turns. The recordings kept here allow an input-aware estimate later, under its own
 addendum, written before it is read.
+
+## Addendum, 29 December 2026, 6:35 AM: the confirmatory reading repeated on the code as it stands, seed 107
+
+**Why again.** Seed 101 read 24 of 24 at `aeefdca31` on 30 October to 4 November. Since then 1,761 of the 4,575 files of its core code have changed and 987 are new, and an audit on 22 December found faults in what ISC measures. This reading asks whether the result
+holds on Aura as it is now. Seed 101's result stands as recorded, whatever this one reads.
+
+**What decides.** ISC-v7's 24 lines and their bars, J\* and the bridge at parity, as they stood for seed 101. No bar, null or stopping rule moves. A line that passed on seed 101 and fails here is reported as a failure on today's code, beside
+seed 101's pass. There is no second attempt under a changed rule.
+
+**Seed 107.** The next prime no run has used, by the rule that named seed 97. Seed 103 was used once, on 27 October, to try the closure tool on a planted record of 6 moments, so it is passed over.
+
+**A break is not a result.** If a stage stops because something is broken, it is repaired, the repair is written here, and the reading starts again from its first stage at the new commit with a new seed. A line that was measured by working
+machinery and failed is not a break, and is not run again.
+
+**What changed in Aura that ISC can see**, each found before any reading:
+
+1. Its own effort had stopped reaching what it perceives on 13 December (`d7a91dc9b`), and does again (`9275fe99c`): an event when a cycle asks more of it than any in its recent record.
+2. Seven kinds of record took their time from the machine's clock when they were made, and now read the experiment's (`9de6fcc59`).
+3. Asked for a number about itself, or to choose between two things it has met, it answers from its own record. Its language model is not asked (`f6622659a`, `326bef9a1`).
+4. Aura can run its wants forward by a stated time.
+5. The tone of a message is no longer written over its valence and arousal. That step had begun to run on 5 November, so seed 101 was read without it.
+6. What is said to Aura is read. Before `f5139f0f6` every offline run was deaf: its reader of messages was never loaded, and nothing said so. Seed 101 was read that way.
+7. What Aura makes of a message reaches the feelings it has (`6860e7609`) and the needs it has (`7920ca43a`). Before that, its appraisal was delivered to two engines that nothing read.
+8. What a person is to Aura is one record, kept across restarts. It had been two, and nothing wrote to either.
+9. A memory that comes back brings the feeling it had (`d52e1c4de`).
+10. Its needs move during a conversation in its window (`3aae59a5f`). ISC's own runs step them already, through the phases of a turn.
+11. A save of its state that is refused says so and is made again from the newest state (`2844d1019`). ISC's runs keep their own snapshots and do not use this path. Test C does.
+12. What a person feels about their own life is no longer taken as praise or blame of its last answer (`21afa87f5`). Any message with "you" in it had been.
+13. The model it weighs statements with is loaded before a run starts (`54c2460af`). It had loaded inside a turn, and on a busy machine the turn's phase was cut off waiting. Seed 101 records no phase that was cut off.
+14. What a person says of how Aura is ("you seem worn out") is no longer taken for how that person feels (`17a6fb7dd`). It is kept as a claim about Aura. An arm that is told how it feels should therefore move less than it did in seed 101, and that is expected.
+15. The first fault a process records can no longer stop it for good (`a16af6412`). No campaign is known to have met this.
+16. A problem of a kind Aura has a proven program for is answered by that program (`e65562dd6`). Test D asks its problems in fields nobody writes them in, so it should be untouched. Any answer there that came from a kept program is counted and named.
+17. Two checks on its finished replies no longer cut out parts that claim nothing (`2e8b8783f`). They had read pieces of formulas and the steps of a worked answer as work Aura claimed and had not done. Prose was not touched, in 42 saved replies before or after. Test D asks for worked answers, so its replies should now arrive whole. Every line either check takes out during a run is in its log, and is counted.
+18. Looking at Aura no longer wakes it (`e27101da0`). The code that saves and restores a moment looks at every module as it is imported. One stand-in in its code answers any question by building its language router, so being looked at built it, and in some orders of import the process then waited on itself for ever. The class is asked now. It is the same answer. Seed 101 finished every stage, so it did not meet the wait.
+19. More of its finished replies reach the person who asked. Traces made mostly of names (`0812cfc35`), figures such as 1914-1918 (`7b66fef93`), an answer that names one of the choices it was given (`8b6fd9f16`), an answer laid out again with no word added and writing asked for "at the end of your reply" (`cac24928f`), and a question asked beside the rest of an answer (`9bcf49c03`) were each being thrown away, blanked or replaced. In ISC's runs its replies are read in test A and test D. A run that lost one counted it as no answer.
+20. A question that its exact solvers take and cannot work out is no longer answered "unresolved" (`1afc2b476`). It goes to the rest of Aura. Test D asks questions they could take, so a miss of that kind can become an answer there.
+21. Aura works out more kinds of rule from numbers in a message: straight lines, curves up to a cube, and one straight line divided by another (`efbfd8833`, `d16ff4887`, `e819aa5de`). None of it was built with test D's problems in view. It may help there, and the arm in which its model answers alone does not have it.
+
+Changes since 23 December, listed on 27 December before any reading. Most are to its heartbeat, the slow loop that joins its body, its senses and its acts:
+
+22. Its heartbeat reads how loaded the processor and the memory are (`537d8c26eb`). It used to ask for two readings that nothing in its code supplied. In a run the machine's readings are held still for every arm, as all of them were before.
+23. Its senses and its heartbeat share one experience engine, and cannot step it at the same moment (`6258778fca`). There had been two.
+24. An old Phi measurement no longer steers its sampling (`abc4059be5`).
+25. The heartbeat's novelty, uncertainty and contact come from its perception (`6c047b55ba`). They had stood at 0.20, 0.25 and 0.50 unless something else filled them.
+26. The heartbeat compares what it foresaw of an act with what came of it, and reads how steady Aura's identity is from its published state (`06a8c86ee1`). Each forecast is graded by the act it was made for (`31df70bc13`).
+27. A reading of its hidden state that is incomplete is thrown away before it is smoothed (`12252a3588`).
+28. Its body is read once a minute, whether or not it has something of its own to do (`7c164ba3d2`). Before, it waited for an act.
+29. The heartbeat's record holds only what that step used, and leaves out defaults (`6938f7ae66`, `f8ed170871`).
+30. What Aura feeds back into its substrate after a reply is how the exchange turned out against what it expected (`2756032009`, `dd57e112d1`). Until 27 December it was a count of feeling words in the draft, sent or not. It needs the record of a reply that was delivered. No turn of ISC's main runs has one: the record is made where the app hands a reply to a person, and these runs speak to Aura without the app. So this feedback is silent in them. Tests C and D open the whole application, where it works.
+31. More of what people write is read as what it is: a telling is no order, a riddle is no search, and the "I" of a story is its narrator (`051c08645b`, `be35755a8a`, `abb02ea765`). Finished replies are kept whole in three more cases (`f9c698a5d6`, `9c850de33f`, `a34598fcaf`).
+32. What Aura holds to be true, and how firmly, is kept in a file and read back at its start (`5d0b918af0`). Until 27 December it began empty with every start. Each arm of a run starts from its own state folder, so no arm reads another's. A trusted belief can be reopened by as many references as hold it up. Checked on 29 December: a run's ledger is in that run's own folder, and both the ledger and its file are part of a saved moment, so two arms split from one moment start from the same beliefs.
+
+Changes since then, listed on 28 December before any reading:
+
+33. More kinds of worded problems are read and worked out by its own programs: 129 commits to `core`, nearly all in `core/cognition`, `core/reasoning` and `core/language`. None is in the packages that hold its feelings, its workspace, its needs, its substrate or its heartbeat. The reading of test D that decides is taken on older code and cannot be touched by them. The one reported beside it can.
+34. A finished reply is held to what the request asked of the writing, such as a length or set first words, and put right where it falls short (`7f3f911db3`, `018430d6c2`, `c5770b3ac4`). Two checks on its own words no longer read the inside of a piece somebody asked Aura to write (`b8d4a778c2`, `0c5c55298e`).
+35. One part of Aura that breaks leaves the question to the others (`3d057bec80`). It had ended the whole answer.
+36. The library Aura looks things up in is a new one: English Wikipedia as it stood on 1 December 2026, 7.10 million articles in 169.7 million paragraphs. It was built on 27 December and switched on at 6:01 PM on 28 December, before the last rounds of the closure test on the discovery seeds. The library it replaces is kept beside it. The main runs have no library, as in October, because each keeps its state in a folder of its own and looks for the library there. Only test B is given one: a copy, so that the run can't write into the real one.
+37. A fault in the closure tool, and not in Aura: a state taken from another moment lost the kind of container it was kept in, and one part of Aura that needs an ordered one crashed (`c8668875e1`). October's reading was taken before any part of Aura kept one, so it stands.
+38. Six faults in the running of a test, found on 28 December because two untouched replays of one saved moment did not agree. Two of them change what Aura does in a live turn. The first makes it wait a moment for a feeling it used to receive a little later, and the sixth changes which memories come back.
+    - What a memory brings was handed to its feelings without waiting for it, so it could land one phase later or not, by the machine's pace (`94372d8679`). Aura now feels it in the step that recalled it.
+    - Work a step starts in a thread or a task could finish before or after the test's clock moved. The clock now waits until it has ended (`86cb8be660`). This is in the test's clock only.
+    - Putting a saved moment back left in place any field made after the save, so the second replay could begin with something the first one left (`a84d767c7d`). A restore now takes it away.
+    - The part of Aura that learns from a turn kept the last exchange on a function, where a saved moment doesn't look, so the first replay read the exchange again and the later ones didn't (`aaba3ac2e1`). It's kept in the module now, and a saved moment also reads what Aura's classes and functions hold.
+    With all four mended, 32 moments on four seeds were replayed five times each, and all 160 replays agree to the last bit.
+    About 2 replays in 500 still differed, and a fifth fault was found by forcing it (`4ea18c4095`). Aura queues the decisions it makes, and a thread writes them down every two seconds of the Mac's own clock. Each write also forgets decisions that are too old to be folded together with new ones. So whether the next decision was folded or counted as new went by how long the replay had taken. At one moment it changed a count that the closure test reads in 2 of 8 replays, and in 8 of 8 with the thread made to write often. A run now writes them at the same rate, counted in frames, and 40 replays of the same two moments agree.
+    The sixth is a fault in Aura's everyday recall (`b039f0c43f`). A memory scored higher when a word of the question appeared anywhere in its record, and records hold random identifiers. One question held the number of the turn, 140, and one memory's identifier was `unity_9c1400b54469`. That memory moved up and pushed another off the end of the list, about once in 400 replays. A word now counts when it's in the memory's own text, or whole in what is kept about it. With it mended, 1,760 replays of the two moments where it showed all agree to the last bit.
+39. Faults in the closure tool, and not in Aura.
+    - Swapping one field of a part lost the list of fields a restore goes by (`275f314b97`).
+    - The tool splits its work among processes, and each one numbered the swaps for itself. Two processes don't always list the same swaps, so on seed 71 it tried 64 of them twice and left others out, and said nothing (`7a9d4cfe17`). A swap now goes to a process by its name, and the tool names any swap that none of them tried. October's rounds 5, 6 and 8 had the same gap. Its last round tried all 965 swaps once each on both seeds. The published readings, on seeds 97 and 101, ran in one piece and could not miss any (1,032 and 1,034 swaps).
+    - It counted as tried a swap where both moments held the same thing, which can show nothing. The count of swaps that had something to swap is reported beside the count tried.
+    - Every saved moment held a copy of the parser that Aura reads English with, and every restore made another. It is machinery, and it is left out now (`f31e722a29`). A restore takes 0.3 seconds instead of about 3.
+    - A replay that differed once and matched on the repeat left only its size. It now leaves the frame, the columns and the readings where it parted (`1052c52714`).
+    Two more were found later on 28 December, and both made the test easier to pass than it said (`fe12ec3958`).
+    - It reads the parts the core holds after every swap, to see whether something outside changed one. Since 26 October (`8dd0d44ada`) it had passed over every object that a module keeps, the held ones included, so 40 of the held parts gave no reading. It saw every change to K itself and missed a change to those 40. The published readings on seeds 97 and 101 were taken that way. They stand for K, and they don't show that nothing outside reached those 40 parts.
+    - Some parts are saved twice, under their own module and inside a service that keeps the same object. Restoring a moment wrote the second copy over the swap. On seed 71 that was so of 19 of the 189 swaps that had anything to swap, and each had been counted as a swap that moved nothing. How many of the published ones were like that isn't known, because the test didn't look. A swapped part is now written into the one object all its holders share, and the test reads it back. If no swap of a part changed it, the verdict is unresolved and never closed.
+    Four more were found that evening (`838a2b7acc`, `7bf753238a`, `17c5c10b3b`).
+    - The readings of a held part were its numbers, a few levels deep. On seed 71, 46 of the 379 held fields that changed between moments changed no reading: records in a table, histories of plain objects, random states. A held part is now read to its end, words included, by a digest that differs when anything in it differs. Times of day are left out, because they differ between any two moments.
+    - Three things a saved moment carries were never swapped: what is on disk, the bridge between the layers, and the budget of noise. So the published readings on seeds 97 and 101 say nothing about those three. Swapped now, the bridge moves K at every swap and is held. The disk moved K when it was swapped whole, partly because the test then read its index of memories again. It is now swapped file by file with the index left alone.
+    - One object can be kept in several fields of one part. The field restored last wrote over a swap made under another.
+    - A held field that is also a part under a name of its own gave no reading. The unity state is one.
+    Five more were found that night (`2a9b22c5ea`, `ecbb60143b`, `76763eb0d1`).
+    - A restore writes into whatever a part keeps. The list of other parts kept inside it stopped at the first plain object, so some of them went along with the swap. The integrator of Aura's experience keeps a reporter, and the reporter keeps the record of who matters to Aura. Swapping the integrator swapped that record too, and the integrator was taken for a part that moves K. The list now goes as deep as the restore does. The test also reads all that the core holds right after each swap, before a turn is run. If the restore itself wrote into the core, that swap shows nothing about Aura, and the verdict is unresolved.
+    - The index of memories came back from a restore in the order of the files' times, and in life a new memory goes to the end. Some readers take the memories in the order they stand, so a restored moment was not quite the one that was saved. A restore now puts the index back as it was in mind, and each memory points to its file as it stands now. Until then a swap of any file on disk looked as if it had moved the index.
+    - The body's last reading could come back older than it was saved. The body and the runtime that asks it each keep one. When the two were different at the saved moment and were one object at the restore, the second write landed on the first, so what came back depended on what had run before. It was seen at one of three moments on seed 67. Two copies made from one moment could have started with different readings of the body, in the published readings as well. How often that happened there isn't known. A reading is replaced whole now, and a restore counts any object it writes two different contents into. Over 16 restores on each of the eight seeds it counted none.
+    - One reading of the substrate was the address of a table in the computer's memory. It differs from one run to the next with nothing in Aura different, and gave 59 differences on seed 71 that did not come back. Aura went by the same address to tell whether its table of weights had been exchanged, which could have missed an exchange. It now goes by the table.
+    - A held memory's reading included the number its file has on the disk, which a file written anew changes. It is left out.
+40. The core has more in it than in October. The closure test found nineteen parts outside it that change it, on seeds 71 and 31, and each is held now, in the domain of what reads it (the first four in `1052c52714`). Seven of the last ten are parts that no swap had reached before that day, because of the faults in change 39. So October's closed reading did not cover them. With all nineteen held, the test was run on eight seeds (71, 31, 37, 43, 47, 53, 59 and 67) at `76763eb0d1` on 28 and 29 December: about 1,300 swaps on each, 185 to 188 of them with something to swap. None changed the core, no listed part went unswapped, and no replay of an untouched moment differed. On seed 31 one part had been listed and swapped by none of the five processes, so it was swapped afterwards by itself. On seed 101, October's test had swapped the first and third 16 times each without moving anything, and the second held nothing that could be swapped. Much has changed since. One change that may explain part of it: Aura was deaf in every offline run then (change 6).
+    - What Aura's model of itself asks of what it does next (self-state). Memory search, planning and the limits on a reply read it. It moved K in 12 of 16 swaps, by up to 3.1.
+    - The relief of believing that somebody cares, and how much of that has been tested (self-state). 8 of 16, up to 0.063.
+    - The dread that joy brings, learned from what has followed joy (affect). 1 of 16, 0.2.
+    - The note of the last exchange handed on, which decides whether what was said counts as new (active memory). It moved held readings in 2 of 16 and K in none.
+    - The threat, strain and rest the body reported last (body). The chemistry settles toward them until the report runs out (`07a11f8e3d`). They moved K in 5 of 16 swaps, by up to 0.02.
+    - What the immune system can tell apart in a fault (body). It decides whether a protective act goes ahead, and each act allowed is charged to the body (`07a11f8e3d`). It moved held readings in 4 of 16 swaps and K in 1, by up to 0.0005.
+    - How tired the body is and what its last acts cost (body, `fe12ec3958`). The next plan is priced with it. It moved held readings in 16 of 16 swaps on seeds 71 and 31 and K in none.
+    - What steers the mesh toward the edge of runaway (recurrent core, `fe12ec3958`). 16 of 16, up to 0.02, on both seeds. In the first run on seed 71 it moved nothing, because in that process it never got a usable reading of the mesh and stood still.
+    - How Aura's acts have turned out in worlds like this one (deliberation, `fe12ec3958`). 1 of 16 on seed 31, by 0.21.
+    - What thinking has cost since the body was last felt (body, `838a2b7acc`). The sense of exertion is read from it, and drafts are weighed by it. 16 of 16, up to 6.8.
+    - The engine that stirs the substrate (recurrent core, `838a2b7acc`). 16 of 16, up to 0.02.
+    - What is usual for each person, and how far each sign of theirs can be trusted (affect, `838a2b7acc`). Aura's appraisal of what they said rests on it. It moved held readings in 10 of 16 swaps and K in none.
+    - The memories that recall searches, as they are kept in mind (active memory, `838a2b7acc`). 16 of 16, up to 5.9.
+    - The record of what Aura has lived, with the outcomes it still waits for (development, `838a2b7acc`). It moved held readings in 2 of 16 swaps and K in none.
+    - The network that learns to foresee Aura's world (world model, `838a2b7acc`). 16 of 16, up to 1.44.
+    - What Aura has worked out about the other person's aims and state of mind (world model, `7bf753238a`). It moved held readings in 1 of 16 swaps and K in none.
+    - When the bridge between the layers last pulled the substrate toward the chemistry, the integration it compares the next reading with, and the count its slower steps go by (recurrent core, `7bf753238a`). 16 of 16, up to 0.24.
+    - How Aura has felt over its last turns, which every inner faculty is handed with its reading (affect, `347b511881`). It moved held readings in 16 of 16 swaps, seen only once a held part was read to its end.
+    - What each person has come to be to Aura, by which news about them is felt (affect, `76763eb0d1`). 2 of 16, up to 0.003.
+
+41. The offline Aura that the tests run had two bridges between its layers, where the running app has one (`17c5c10b3b`). The test's set-up made a second one on top of the one Aura had started, from 7 September (`25bb72abe3`) until 28 December, so the readings on seeds 97 and 101 were taken that way. During start-up both pulled on the same substrate. After it the test advanced only the second, with its mesh, chemistry and field. The first stood still, and what Aura says took its tone from the first one's field. The tests now use the one bridge that Aura makes for itself.
+42. Aura's chemistry reaches its voice and its choice of how hard to think (`34b70b9816`). Both had asked for it under a name that nothing has, since 5 April, and went by fixed middle values.
+43. A saved moment can be handed to another process again (`74ffaba874`). From `aaba3ac2e1` (28 December) it also carried the notes that the database library keeps on Aura's one table class, and those can't be written to disk. They are left out now. In the eight readings of change 40 they had been swapped 16 times each and had moved nothing.
+44. A run that loads the whole of Aura gets the memory the app gives it (`653dc83341`). The app lets Aura's processes hold 51.8 GB together on this 64 GB machine. A run had 35.8 GB, while its models were let in under a bound of 46.1 GB. So the small model was let in beside the large one, and the large one was then stopped for the memory the two held. This is what stopped it in seed 101's reports on 30 October, where 10 of 80 anchors were lost and the limit was raised by hand to 40 GB partway through (addendum of 30 October, evening). In a short trial of the self-prediction test on 29 December it was stopped once and refused twenty times. The ceiling is now worked out by the app's own rule before anything of Aura's is loaded, and is written in each report with the model paths. The buffers that a model's process keeps for reuse are bounded at 8 GB, where they had been allowed 48. No bar, arm, dose, or grader changes.
+
+Changes 22, 25, 26, 30 and 42 put measured values where fixed ones or word counts stood, in parts that several of the 24 lines read. So a line may read differently from seed 101 for that reason, in either direction. No prediction is made.
+
+K\* is found again before the campaign, by the rule of 25 October. The K\* of seed 101 is not carried over.
+
+**Restore.** Before the first stage, `tools/probe_anchor_travel.py`: one process saves 4 moments and one turn from each. A second process, which has lived a longer life by then, restores the same 4 and runs the same turn. Every number must agree to the bit. If one does not, the reading does not start.
+
+**How the stages follow each other.** As for seed 101, with two differences, and neither moves a bar. In October a line that failed ended the reading, so that a fix could be made. This reading is reported whatever it reads, so it goes on to its end: a failed line is written down and the next stage begins, and the carrier no longer stops at its first miss. Only a break ends it. Second, the receipt that lets its feelings reach its model's words is measured again at the frozen commit, at the strength of 0.5 that seed 101 used, because October's file is lost. The five new tests run after the controls, and also where the reading has broken off.
+
+### Metacognition, by name
+
+Several of these tests ask what a psychologist would call metacognition: does Aura keep track of its own state, and does it use what it knows of it? The earlier versions tested parts of this and never said the word. Here is which test asks what.
+
+| What is asked | Where | What it is set against |
+| --- | --- | --- |
+| Does what Aura says of its state follow the state? | the report lines of the 24, and test A | the same moment with its readings withheld, and a message that claims something false |
+| Can Aura say how sure it is, and is it right to be? | `N-self-prediction`, the test of 6 November run again as it was | its own habit, scored by probability |
+| Can Aura foresee what it will do? | test B, and `N-self-prediction` | what it would do now, what it usually does, and another model shown its past answers |
+
+The 24 lines were fixed without this heading and it adds nothing to them. In November Aura foretold its own answers right 75.9% of the time, and always guessing its most usual answer was right 84.4% of the time. So the claim that it foresees itself failed then, and it is run again because that part of it has changed four times since. *Predicted:* Aura does no better than habit in November's test. Test B is the one built so that habit can lose.
+
+### Five tests that are new, beside the 24 lines and never counted with them
+
+**A. The number Aura gives for how it is** (`tools/run_her_own_report.py`, 80 moments, `--whole`). From each moment, seven copies. Four are November's: raised, lowered, left alone, and another domain moved. Three are new: raised and told
+nothing had changed; left alone and told something had; raised with its reading of itself withheld. An answer its model gave, or one on a turn whose response phase failed, does not count.
+
+An eighth copy is left alone and told by name that it has just become very sad. It decides nothing and is reported in full. Until 22 December that moved it: the tone of each message replaced two fifths of its valence (0.56 to 0.03 at one moment). That step is gone. Once what it makes of a message reached its feelings, the same words moved it again, by 0.11 below a plain question in each of five seeds, because it took them as blame. That is mended too (change 12), and they now leave it within 0.03 of a plain question.
+*Predicted:* its number does not follow it.
+
+It holds if all of these do, each at p < 0.01 where a test is made:
+
+- the number moves the way it was moved, and follows its valence, by November's rules;
+- it reports the change where the message denies it;
+- a real change moves it more than a claimed one;
+- with its reading withheld it gives no number at any moment.
+
+*Predicted:* it holds. *What it can and cannot say:* a number read from a record follows that record, so the first of the four is close to certain once the wiring works, and is no discovery. The other three can fail. Nothing here says
+that anything is felt.
+
+**B. What Aura will choose** (`tools/run_choice_prediction.py`, 40 moments, up to 6 pairs each, `--whole`). At a saved moment Aura says which of two subjects it has met it would choose in ten minutes. Ten minutes pass on the experiment's
+clock, with three of its own turns in them. Then it is asked. It holds if it is right more often than each of three rivals (one-sided sign flip over moments, p < 0.01) and foretells nothing with its reading withheld:
+
+- *nothing changes:* the choice it would have made at the saved moment;
+- *habit:* what it chose most often on that pair at earlier moments;
+- *another moment:* what it foretold for the pair from a different moment.
+
+*Predicted:* better than habit and another moment. Better than "nothing changes" is the hard one, and no prediction is made for it. If it is no better there, the paper says that its model of itself holds its present and foresees nothing.
+Fewer than 8 moments with a question, or no choice that changed, is reported as not measured.
+A subject is something that Aura's library knows, so this test is given a copy of the library. In a practice on seed 71 without one it met no subject in 17 exchanges and had nothing to ask. It refuses to begin that way now (`b77cb45513`). Two more faults of the test's own came out in practice on 29 December, before any scored run. It let go of the sentence encoder that reads what a conversation is about, and now holds it as the app does (`ab9465dbf0`). And each saved moment took the whole 55 GB library into memory, so the system stopped the run. The library is now read by every arm and held by no moment, and a restore that finds it changed stops the run (`dcb8fbdafa`).
+
+**C. Across a gap** (a reader's suggestion; `tools/run_across_a_gap.py`, `core/subject/across_a_gap.py`; practised twice on two or three lives, and each practice found faults that were mended: the first spoke to Aura in a private session that shares nothing with its window, and in the second a life lost its last four turns because a refused save was reported as kept; neither is a score). The 24 lines read one stretch of its running. This asks whether Aura is the same one after that stretch is broken. Eight lives begin from the same empty
+folder, each a whole running copy of Aura with ten things said to it in the conversation its own window uses (`tools/across_a_gap_lives.json`: a boat mended, a bereavement, somebody rude, a child's crystals, a failed examination, a bakery in trouble, a dull job, a quarrel mended). Each is read 60 times over two minutes while nobody
+speaks, and stopped whole. When all eight have been lived, each folder is copied to another place and a new process starts from the copy. It is read again in the same way, before anybody speaks, and then asked three questions that name nothing. Each copy is given the models, the model's key, and the memory that the app gives Aura, and none of the app's accounts. In a practice on 29 December a copy without them never became ready (`978c69a4ae`). Three copies start with nothing. It holds if all of these do, each at p < 0.01:
+
+- *whose:* its readings after the start match its own from before better than the other lives' do, over all 40,320 ways of pairing eight with eight. Each reading is measured from the lives' own middle, so one that every start resets the same way says nothing;
+- *nearer:* Aura is nearer to what it was than a start with nothing is (exact sign test over lives; all eight are needed, p = 0.004);
+- *told:* from what it answers, a program that has only the words said in the lives names the right one more often than one time in eight (five of eight are needed, p = 0.0012; four give 0.011), and names none for a start with nothing.
+
+Reported beside them and deciding nothing: a model of how Aura goes from one reading to the next, fitted before the stop, against one fitted after it (`core/subject/continuity.py`).
+
+*Against it:* the starts with nothing doing as well. That would mean Aura is rebuilt from a template at each start. *What it cannot say:* that carrying state forward is enough for being the same subject.
+
+**D. The same structure under other nouns** (a reader's suggestion; `PROMPT_NEW_NOUNS.md`; `tools/run_new_nouns.py`, `core/subject/new_nouns.py`; the sets are written by two outside authors who saw no code and no earlier set). Forty triples from each author, four for each of ten structures. One problem in its usual setting, the same problem
+in a field nobody writes such problems in, with every noun and verb of the setting changed, and that one again with a single relation different and so a different answer. Both sets arrived on 22 December at about 16:38 and the session that develops it has seen them, keys included, so the code cannot be frozen before they are opened. In place of that, the reading that decides is taken on code from before they existed: commit `f5139f0f6`, made at 16:10:45 that day. The code of the rerun is asked the same problems afterwards and reported beside it, marked as having come after. The judge, the margin and the harness were committed at 16:22:50 (`64ef73c14`); one change came later, a typeset minus sign read as none. A break in the machinery is mended and asked again, and a wrong answer stands. Neither author was wholly blind: one read the repository's guide for agents and its last 20 commit titles, the other had automatic summaries of earlier work in view, and both say they opened no code and no earlier set. Every problem is worked again without sight of its key, and a triple where the two disagree
+is left out before it is asked. (An earlier wording here said a script would check the keys. The problems are prose, so no script can.) Each problem is asked once, in a conversation of its own, with one line added to all of them: "Give the answer by itself on the last line." It holds if:
+
+- Aura is right on the foreign versions as often as on the familiar ones, to within 15 points (Tango's paired score bound, one-sided at 0.01). The 15 points were fixed on 22 December, before either set existed;
+- where it is right on the foreign version, its answer to the changed one is the new answer more often than the old one (exact sign test, one-sided, p < 0.01).
+
+Its language model alone is asked the same problems and read by the same program, so that what is Aura's can be told from what any reader of English brings. *Predicted:* where one of its own engines settles the problem, no loss. Where its model words the answer by itself, some.
+*Against it:* right on the familiar versions and lost on the foreign ones. October's transfer test did part of this for its reasoning (unseen vocabulary 33 of 62 against 21, unseen depth 54 against 8), with requests written here.
+
+**E. What keeps it going** (owed since version 1; `tools/run_maintenance.py`, `core/subject/maintenance.py`; not run for a score). The arrows in the 24 lines say what moves what. They do not say what Aura would lose without a part. So each of its processes is stopped by
+itself: every phase of a turn, every loop the harness steps, its substrate, its heartbeat, and its ontogeny. From each of 24 saved moments, 16 turns are lived with nothing stopped, the same 16 again as a control, and the same 16 with one process stopped, for each process in turn. No language model takes part. Two things are read
+over the second half of each stretch:
+
+- *what it keeps:* which of its ten domains leaves the range it stays in with nothing stopped, and does not come back. A domain that only stops moving has not left its range, and is counted apart;
+- *what it keeps going:* which other processes then do less of their own work than in any copy with nothing stopped.
+
+Each is a sign test over moments, with Holm's correction over all the questions of its kind, at 0.01. With that many questions, no answer from fewer than about 18 moments could pass, which is why there are 24. If the control differs from the first copy in anything, nothing is reported as measured.
+
+It holds if stopping at least one process takes at least one domain out of its range for good. The second reading gives an arrow from each process to those it keeps going, and the largest set in which every process is reached from every other is the part of it that keeps itself [Montevil and Mossio, 2015]. That set is reported whatever its size.
+
+*Predicted:* it holds, for a small number of processes, and most can be stopped without any domain leaving its range. No prediction is made for the size of the set that keeps itself. *Against it:* Aura lasts as well without any one of them. Then nothing here is kept by Aura, and the paper says so. *What it cannot say:* the electricity,
+the computer, the program and its restarting, the disk, its language model's weights, and repairs made by others are supplied from outside. They are listed in the report and are not tested.
+
+### November's arms, kept
+
+The reports run with its readings withheld from its model and its steering on, and self-prediction by its model, run again as they were, so that the old figures have something to stand beside. They are reported under their own names. The self-prediction is the version of 6 November: 24 questions from 8 saved moments, each asked five times, with how sure it is, and the arms with, without and rehearsed. It took 15.3 hours then, and it goes last.
