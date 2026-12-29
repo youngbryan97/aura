@@ -1495,10 +1495,22 @@ def _is_a_table_of_methods(value: Any) -> bool:
     return bool(items) and any(isinstance(item, _CALLABLE_TYPES) for item in items)
 
 
+def _is_a_librarys_own(container: Any) -> bool:
+    """A container of a kind that neither Python nor her code defines: what a library notes for itself.
+
+    The database library keeps its account of her one table class on that class, in a dict of its own kind. It is no
+    state of hers, it holds functions made as the class was, and with it in a saved moment none could be written to disk.
+    """
+    home = (getattr(type(container), "__module__", "") or "").partition(".")[0]
+    return home not in sys.stdlib_module_names and not _in_packages(home, _ORGANISM_PACKAGES)
+
+
 def _is_held_state(value: Any) -> bool:
     """Whether a module global is something the organism keeps, as opposed to
     a constant, a class, a function or a handle."""
     if isinstance(value, _CONTAINERS):
+        if _is_a_librarys_own(value):
+            return False
         # A registry of callbacks is wiring. A deep copy of a bound method
         # copies the object it is bound to, and restoring the copy would leave
         # the registry calling an organ nobody else holds.

@@ -8,7 +8,9 @@ its own.
 
 from __future__ import annotations
 
+import collections
 import enum
+import json
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -335,3 +337,31 @@ def test_a_method_of_something_that_travels_goes_with_it() -> None:
     travelled = loads(dumps({"rows": rows, "add": rows.append}))
     travelled["add"](3)
     assert travelled["rows"] == [1, 2, 3] and rows == [1, 2]
+
+
+def test_a_function_that_goes_by_another_ones_name_stays_behind() -> None:
+    """The database library makes a function for each table class and leaves it a name of the library's own."""
+
+    def made_as_it_runs() -> int:
+        return 2
+
+    made_as_it_runs.__module__, made_as_it_runs.__qualname__ = "json", "dumps"
+    carried = loads(dumps({"made": made_as_it_runs, "count": 3}))
+    assert carried["made"] == LiveFunction("dumps") and carried["count"] == 3
+    # One that is found by its name still goes as itself.
+    assert loads(dumps([json.dumps])) == [json.dumps]
+
+
+def test_what_a_library_notes_on_her_class_is_not_carried_with_her() -> None:
+    """On 29 December 2026 no saved moment could be written to disk, for the library's account of one table class."""
+    import core.db.orm
+    from core.subject.snapshot import _is_held_state, _module_holdings
+
+    noted = vars(core.db.orm.SkillExecutionLog)["_sa_class_manager"]
+    assert isinstance(noted, dict) and not _is_held_state(noted)
+    kept = _module_holdings()
+    assert not [key for key in kept if key.startswith("core.db.orm:SkillExecutionLog")]
+    for key, value in kept.items():
+        assert dumps(value), key
+    # Containers of Python's own kinds, and of hers, are still hers.
+    assert _is_held_state({"a": 1}) and _is_held_state(collections.OrderedDict(a=1)) and _is_held_state(collections.deque([1]))

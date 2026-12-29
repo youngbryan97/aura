@@ -26,6 +26,7 @@ import functools
 import io
 import os
 import pickle
+import sys
 import types
 from pathlib import PurePath
 from typing import Any
@@ -51,6 +52,23 @@ class LiveFunction:
 def _importable(function: Any) -> bool:
     qualname = getattr(function, "__qualname__", "")
     return bool(qualname) and "<locals>" not in qualname and "<lambda>" not in qualname
+
+
+def _found_by_its_name(function: Any) -> bool:
+    """Whether a process that imports this function by its name gets this one.
+
+    A library can make a function as it runs and leave it the name of the one it was made from (sqlalchemy gives a
+    table class an `__init__` that says it lives in the library's own module). So can a wrapper, which hands its own
+    name to the function inside it. The pickler looks the name up, finds another function or none, and gives up on
+    the whole moment.
+    """
+    home = getattr(function, "__module__", None)
+    if home is None:
+        return True  # it says of no module that it lives there, and the pickler goes looking for it by itself
+    found: Any = sys.modules.get(home)
+    for step in function.__qualname__.split("."):
+        found = getattr(found, step, None)
+    return found is function
 
 
 def _infrastructure() -> tuple[type, ...]:
@@ -206,7 +224,7 @@ class _Writer(pickle.Pickler):
             name = held.get(id(obj))
             if name is not None:
                 return ("resource", f"singleton:{kind.__module__}:{kind.__qualname__}:{name}")
-        if isinstance(obj, (types.FunctionType, types.LambdaType)) and not _importable(obj):
+        if isinstance(obj, types.FunctionType) and not (_importable(obj) and _found_by_its_name(obj)):
             return ("live-function", getattr(obj, "__qualname__", "?"))
         if isinstance(obj, types.MethodType) and not _importable(obj.__func__):
             return ("live-function", getattr(obj.__func__, "__qualname__", "?"))
