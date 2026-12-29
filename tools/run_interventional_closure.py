@@ -145,7 +145,7 @@ def anchor_schedule(spec: str, anchors: int, spacing: str | int) -> list[int]:
 
 
 def verdict_of(moved: list[str], residue: list[dict[str, Any]], decided: bool, dead: Iterable[str] = ()) -> str:
-    """OPEN when something moved K*, UNRESOLVED on residue, on a part no swap changed or with no anchor decided, CLOSED otherwise."""
+    """OPEN when something moved K*, UNRESOLVED on residue, on a part whose swap says nothing or with no anchor decided, CLOSED otherwise."""
     if moved:
         return "OPEN"
     if residue or not decided or list(dead):
@@ -156,6 +156,18 @@ def verdict_of(moved: list[str], residue: list[dict[str, Any]], decided: bool, d
 def never_took(results: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """The parts that had something to swap and stood as before after every swap. Nothing was learned about them."""
     return sorted(name for name, row in results.items() if row["tested"] and row.get("took") == 0)
+
+
+def wrote_into_core(results: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The parts whose swap was in the core before a turn was run. The restore put it there, and Aura did not."""
+    return sorted(name for name, row in results.items() if row.get("spilled"))
+
+
+def spilled(untouched: list[Mapping[str, str]], swapped: list[Mapping[str, str]]) -> list[str]:
+    """What the core held otherwise right after a swap than after each untouched restore of the same moment."""
+    first = untouched[0]
+    alike = [key for key in first if all(one.get(key) == first[key] for one in untouched)]
+    return sorted(key for key in alike if all(one.get(key) != first[key] for one in swapped))
 
 
 def hybrid_snapshot(receiver: Any, source: Any, name: str, key: str | None, kept: Iterable[tuple[str, ...]] = ()) -> Any:
@@ -387,6 +399,7 @@ async def main(argv: list[str] | None = None) -> int:
     )
     from core.subject.isolation import isolate_state
     from core.subject.recording import build_recording
+    from core.subject.snapshot import MIXED
     from core.subject.v25_runtime import _run_turns, collect_anchor_bank
     from core.subject.whole_state import held_state, inside_held
 
@@ -452,14 +465,21 @@ async def main(argv: list[str] | None = None) -> int:
     #: The part a swap is of, and what it held after each restore since this was last emptied.
     watched: list[tuple[str, str | None]] = []
     stood: list[Any] = []
+    #: All that the core held at the same points, before a turn was run.
+    core_stood: list[dict[str, str]] = []
 
     async def roll(snapshot: Any, index: int) -> tuple[Any, dict[str, Any]]:
         if isinstance(snapshot, Swapped):
+            # A swap mixes two moments on purpose, and what it reaches is read for itself.
+            mixed = MIXED.copy()
             snapshot.restore(runtime)
+            MIXED.clear()
+            MIXED.update(mixed)
         else:
             runtime.restore(snapshot)
         for part, field in watched:
             stood.append(part_now(runtime, part, field, kept.get(part, ())))
+            core_stood.append(held_state(runtime.kernel, runtime.organs))
         frames = await _run_turns(runtime, CONDITIONS[index % len(CONDITIONS)], args.turns)
         held_readings: dict[str, Any] = read_held(runtime.kernel, organs=runtime.organs)
         # The numbers say how a held part moved. That anything in it moved is read off all it holds.
@@ -601,7 +621,7 @@ async def main(argv: list[str] | None = None) -> int:
             whole.add(label)
         watched[:] = [] if name == "joint-periphery" or name in coalition_units else [(name, key)]
         row: dict[str, Any] = {"tested": 0, "took": 0 if watched else None, "moved_k": 0, "moved_held": 0, "only_in_full": 0, "max_k": 0.0,
-                               "held_keys": []}
+                               "held_keys": [], "spilled": []}
         for a in range(len(snaps)):
             if base[a] is None:
                 continue
@@ -612,9 +632,11 @@ async def main(argv: list[str] | None = None) -> int:
                 row["tested"] += 1
                 outside_read.clear()
                 stood.clear()
+                core_stood.clear()
                 _hit, apart, changed, drift = await moves(swapped, a, label)
                 if watched:
                     row["took"] += not identical(stood[0], stood[1])
+                    row["spilled"] = sorted({*row["spilled"], *spilled(core_stood[::2], core_stood[1::2])[:12]})
                 if args.follow_outside:
                     # The untouched roll and the swapped one, and where that moved K*, the same two again.
                     pairs = zip(outside_read[::2], outside_read[1::2], strict=True)
@@ -639,6 +661,8 @@ async def main(argv: list[str] | None = None) -> int:
             moved.append(label)
             print(f"[{time.monotonic() - started:.0f}s] {label} MOVES K* (K {row['moved_k']}/{row['tested']}, max "
                   f"{row['max_k']:.3g}; held {row['moved_held']}/{row['tested']}, {row['only_in_full']} seen only in full {row['held_keys'][:3]})", flush=True)
+        if row["spilled"]:
+            print(f"[{time.monotonic() - started:.0f}s] {label} WAS WRITTEN INTO THE CORE by the restore: {row['spilled'][:4]}", flush=True)
         await write({"seed": args.seed, "anchors": len(snaps), "results": results, "moves_k_star": moved, "residue": residue,
                "one_offs": one_offs})
 
@@ -667,8 +691,11 @@ async def main(argv: list[str] | None = None) -> int:
         print(f"  {label}: the attributes that move K*: {found}", flush=True)
 
     dead = never_took(results)
-    verdict = verdict_of(moved, residue, any(b is not None for b in base), dead)
+    spills = wrote_into_core(results)
+    verdict = verdict_of(moved, residue, any(b is not None for b in base), dead + spills)
     print(f"parts no swap changed, so nothing is known of them: {dead}", flush=True)
+    print(f"parts whose swap the restore wrote into the core as well: {spills}", flush=True)
+    print(f"objects that a restore wrote two contents into: {dict(MIXED)}", flush=True)
     print(f"\ninterventional closure of K*: {verdict}; {len(results)} swaps; moved by: {moved}", flush=True)
     # A unit that is the same in every anchor and its donors is never varied by
     # a swap, so the test says nothing about it (167 of 960 varied on seed 73).
@@ -679,7 +706,7 @@ async def main(argv: list[str] | None = None) -> int:
           "and a donor", flush=True)
     await write({"seed": args.seed, "anchors": len(snaps), "spacing": pattern, "donor_offsets": offsets, "donor_distances": distances, "periods_hidden": hidden, "shard": args.shard,
            "verdict": verdict, "results": results, "moves_k_star": moved,
-           "residue": residue, "one_offs": one_offs, "culprit_attributes": culprits, "coverage": coverage, "never_took": dead})
+           "residue": residue, "one_offs": one_offs, "culprit_attributes": culprits, "coverage": coverage, "never_took": dead, "wrote_into_core": spills, "mixed_objects": dict(MIXED)})
     return 0
 
 
