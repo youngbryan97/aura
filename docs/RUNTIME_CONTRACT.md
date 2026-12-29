@@ -40,7 +40,7 @@ Contract version: `runtime-health-v1`
 | Ulysses Covenant | `ulysses_covenant` | `is_alive` | Volitional self-binding registry enforced at the Will. Without it, precommitments against known failure modes stop holding. |
 | Cognitive Engine | `cognitive_engine` | `is_ready` | Manages cognitive state transitions and working memory. |
 | Affect Engine | `affect_engine` | `is_ready` | Emotional state management. Without it, responses are emotionally flat. |
-| Compute Orchestrator | `compute_orchestrator` | `is_alive` | Resource allocation and thermal pressure control. Without it, long-run survival degrades. |
+| Compute Orchestrator | `compute_orchestrator` | `is_alive` | Tracks observed hardware headroom and computes allocation under thermal pressure. |
 | Database Coordinator | `database_coordinator` | `is_alive` | SQLite connection pool. Without it, persistent storage degrades. |
 | Drive Engine | `drive_engine` | `is_alive` | Motivation and goal management. Without it, autonomous behavior stops. |
 | Agency Core | `agency_core` | `is_alive` | Canonical autonomous agency pathway loop. Without it, initiative and swarm tool use degrade. |

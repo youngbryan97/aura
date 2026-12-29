@@ -85,6 +85,8 @@ class GatewayRecordEntry:
     receipt_id: str = ""
     cues: frozenset[str] = frozenset()
     recorded_at: float | None = None
+    #: The words in what is kept about the memory, each whole. See `_words_about`.
+    words_about: frozenset[str] = frozenset()
 
     def admitted(
         self, *, cause: str | None, times: tuple[tuple[float, float], ...],
@@ -99,6 +101,23 @@ class GatewayRecordEntry:
 
     def detached(self) -> GatewayRecordEntry:
         return replace(self, metadata=deepcopy(self.metadata))
+
+
+def _words_about(metadata: Mapping[str, Any]) -> frozenset[str]:
+    """The words in a record's metadata, whole, and the parts of a name joined by underscores.
+
+    A word of the question counts here only when it is one of these. The
+    metadata holds identifiers and long decimals beside its words, and a
+    question used to match any run of letters inside them. Asked about "turn
+    140", recall ranked a memory higher because its random id was
+    ``unity_9c1400b54469``, so which memories came back went by chance about
+    once in 400 turns (28 December 2026).
+    """
+    import re
+
+    text = json.dumps(metadata, sort_keys=True, default=str, ensure_ascii=False).lower()
+    whole = set(re.findall(r"[a-z0-9_'-]+", text))
+    return frozenset(whole | {part for word in whole if "_" in word for part in word.split("_") if part})
 
 
 def _parse_record(path: Path, revision: StableFileIdentity) -> GatewayRecordEntry | None:
@@ -139,6 +158,7 @@ def _parse_record(path: Path, revision: StableFileIdentity) -> GatewayRecordEntr
         cause=str(payload.get("cause") or ""),
         receipt_id=str(payload.get("memory_write_receipt_id") or ""),
         cues=frozenset(cues),
+        words_about=_words_about(metadata),
         pin_boost=bool(
             metadata.get("session_memory_pin") or metadata.get("explicit_memory_request")
         ),
@@ -419,8 +439,14 @@ class GatewayRecordIndex:
 
     @staticmethod
     def _score(entry: GatewayRecordEntry, terms: list[str]) -> float:
+        """The share of the question's words found in the memory's text, or whole in what is kept about it.
+
+        The archive proposes candidates from the text of both, so it can
+        propose one for a piece of an identifier. It is scored here all the same.
+        """
         if terms:
-            hits = sum(1 for term in terms if term in entry.haystack)
+            said = entry.content.lower()
+            hits = sum(1 for term in terms if term in said or term in entry.words_about)
             if hits <= 0:
                 return 0.0
             score = hits / max(1, len(terms))
