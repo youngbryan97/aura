@@ -43,10 +43,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
-__all__ = ["Fit", "fit_predict", "held_out_loss", "split_rows"]
+__all__ = ["Fit", "NarrowModel", "fit_predict", "held_out_loss", "split_rows"]
 
 #: Ridge strengths tried. The top of this grid matters as much as the bottom.
 #: A cut model is a restriction of the intact model — the same fit with the
@@ -60,6 +61,9 @@ ALPHAS: tuple[float, ...] = (
 )
 
 _FLAT = 1e-9
+
+#: The grid's third place, the penalty of each column, where a fit works from the rows' inner products and needs none.
+_NO_VECTOR: np.ndarray = np.zeros(0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,3 +374,146 @@ def held_out_loss(features: np.ndarray, targets: np.ndarray) -> Fit:
     """The common case: one trajectory, split in time, scored once."""
     train, validate, test = split_rows(features.shape[0])
     return fit_predict(features, targets, train=train, validate=validate, test=test)
+
+
+class NarrowModel:
+    """The narrower model of a comparison under one split, worked out once for every wider model set beside it.
+
+    A closure reading fits the same core several hundred times, each time beside
+    another copy of the outside. The core is tens of thousands of columns now
+    that its organs are read whole, over a few thousand turns, and each of those
+    fits multiplied it out again for all thirty of its penalties: measured on 29
+    December, a reading at the width a campaign ends with had not finished its
+    first fold after nine minutes on four cores.
+
+    Ridge needs only the inner products between rows when there are more columns
+    than rows (`_ridge`'s dual), and a block under one penalty enters those as
+    one matrix divided by that penalty. So the core's matrix is made once per
+    split, the added columns make a small one of their own, and a fit is a solve
+    in the number of turns. The numbers are `fit_predict`'s, penalties, choice,
+    refit and scoring alike.
+
+    `serves` says whether a split has more core columns than fitted rows. Where
+    it hasn't, nothing is saved and `fit_predict` is the one to call.
+    """
+
+    def __init__(self, own: np.ndarray, targets: np.ndarray, *, train: slice, validate: slice) -> None:
+        self.train, self.validate = train, validate
+        fitted = validate.stop - train.start
+        self.serves = bool(
+            train.start == 0 and validate.start == train.stop and validate.stop > validate.start
+            and train.stop >= 4 and own.shape[1] > fitted
+        )
+        self.width = 0
+        if not self.serves:
+            return
+        block, _keep = _standardise(own, own[train])
+        self.width = int(block.shape[1])
+        if self.width <= fitted:
+            self.serves = False
+            return
+        self._gram = block @ block.T
+        reference = targets[train]
+        spread = reference.std(axis=0)
+        keep = spread > _FLAT
+        if not keep.any():
+            self.serves = False
+            return
+        self._targets = (targets[:, keep] - reference.mean(axis=0)[keep]) / spread[keep]
+        self._raw = reference
+        self._validated: dict[float, np.ndarray] = {}
+        self._refitted: dict[float, np.ndarray] = {}
+        self._left: tuple[float, np.ndarray] | None = None
+
+    def _predicted(self, gram: np.ndarray, fitted: slice, scored: slice, columns: Any = slice(None)) -> np.ndarray:
+        """What ridge fitted on `fitted` says of `scored`, from the penalised inner products of the rows."""
+        kernel = gram[fitted, fitted] + np.eye(fitted.stop - fitted.start)
+        wanted = self._targets[fitted][:, columns]
+        try:
+            weights = np.linalg.solve(kernel, wanted)
+        except np.linalg.LinAlgError:
+            weights = np.linalg.pinv(kernel) @ wanted
+        return gram[scored, fitted] @ weights
+
+    def _chosen(self, beside: np.ndarray | None) -> tuple[list[tuple[float, float]], np.ndarray]:
+        """The penalties tried and, for each target, the one its validation rows pick."""
+        grid = [(alpha, math.inf) for alpha in ALPHAS]
+        if beside is None:
+            grid = [(alpha, alpha) for alpha in ALPHAS]
+        else:
+            grid += [(alpha, alpha) for alpha in ALPHAS]
+        wanted = self._targets[self.validate]
+        scores = np.empty((len(grid), wanted.shape[1]))
+        spread = np.zeros_like(scores)
+        for index, (own, other) in enumerate(grid):
+            if beside is not None and other != math.inf:
+                said = self._predicted((self._gram + beside) / own, self.train, self.validate)
+            else:
+                if own not in self._validated:
+                    self._validated[own] = self._predicted(self._gram / own, self.train, self.validate)
+                said = self._validated[own]
+            errors = (said - wanted) ** 2
+            scores[index] = errors.mean(axis=0)
+            if wanted.shape[0] > 1:
+                spread[index] = errors.std(axis=0, ddof=1) / math.sqrt(wanted.shape[0])
+        return grid, _within_one_standard_error(scores, spread, [(own, other, _NO_VECTOR) for own, other in grid])
+
+    def alpha(self) -> float:
+        """The narrow model's own penalty, as its `fit_predict` reports it."""
+        grid, chosen = self._chosen(None)
+        return float(np.median([grid[i][0] for i in chosen]))
+
+    def left_unexplained(self, alpha: float) -> np.ndarray:
+        """What the narrow model at `alpha` leaves of each target on the training rows, at unit spread."""
+        if self._left is not None and self._left[0] == alpha:
+            return self._left[1]
+        rows = self.train
+        spread = self._raw.std(axis=0)
+        wanted = (self._raw - self._raw.mean(axis=0)) / np.where(spread > 1e-12, spread, 1.0)
+        kernel = self._gram[rows, rows] / alpha
+        try:
+            left = wanted - kernel @ np.linalg.solve(kernel + np.eye(rows.stop), wanted)
+        except np.linalg.LinAlgError:
+            left = wanted - kernel @ (np.linalg.pinv(kernel + np.eye(rows.stop)) @ wanted)
+        size = left.std(axis=0)
+        left = left / np.where(size > 1e-12, size, 1.0)
+        self._left = (alpha, left - left.mean(axis=0))
+        return self._left[1]
+
+    def fit(self, added: np.ndarray | None, *, test: slice) -> Fit:
+        """`fit_predict` of the core with `added` beside it, or of the core alone, scored on rows after the fitted."""
+        extra, beside = 0, None
+        if added is not None and added.shape[1]:
+            block, _keep = _standardise(added, added[self.train])
+            extra = int(block.shape[1])
+            beside = block @ block.T if extra else None
+        grid, chosen = self._chosen(beside)
+        whole, after = slice(0, self.validate.stop), slice(self.validate.stop, self._targets.shape[0])
+        if test.start < after.start:
+            raise ValueError("a fit is scored on rows it never saw")
+        scored = slice(test.start - after.start, test.stop - after.start)
+        wanted = self._targets[test]
+        said = np.zeros_like(wanted)
+        for index, (own, other) in enumerate(grid):
+            columns = np.flatnonzero(chosen == index)
+            if columns.size == 0:
+                continue
+            if beside is not None and other != math.inf:
+                said[:, columns] = self._predicted((self._gram + beside) / own, whole, test, columns)
+                continue
+            if own not in self._refitted:
+                self._refitted[own] = self._predicted(self._gram / own, whole, after)
+            said[:, columns] = self._refitted[own][scored][:, columns]
+        missed = (said - wanted) ** 2
+        residual, baseline = float(np.sum(missed)), float(np.sum(wanted**2))
+        return Fit(
+            loss=float(residual / baseline if baseline > _FLAT else 1.0),
+            alpha=float(np.median([grid[i][0] for i in chosen])),
+            n_train=int(whole.stop),
+            n_test=int(wanted.shape[0]),
+            width_in=self.width + extra,
+            width_out=int(wanted.shape[1]),
+            sse=residual,
+            base=baseline,
+            row_sse=tuple(float(v) for v in missed.sum(axis=1)),
+        )

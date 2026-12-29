@@ -40,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from core.subject.estimate import fit_predict
+from core.subject.estimate import NarrowModel, fit_predict
 from core.subject.recording import Recording
 
 # How an array is summarised, shared with the core's own readers so the two
@@ -987,6 +987,54 @@ def _fit_nested(
     )
 
 
+class _Narrow:
+    """The core's own model on each split, made the first time a fit asks for it and shared by the rest."""
+
+    def __init__(self, own: np.ndarray, targets: np.ndarray) -> None:
+        self.own, self.targets = own, targets
+        self._on: dict[tuple[int, int, int, int], NarrowModel] = {}
+
+    def on(self, train: slice, validate: slice) -> NarrowModel:
+        key = (train.start, train.stop, validate.start, validate.stop)
+        if key not in self._on:
+            self._on[key] = NarrowModel(self.own, self.targets, train=train, validate=validate)
+        return self._on[key]
+
+    def alone(self, *, train: slice, validate: slice, test: slice) -> Any:
+        model = self.on(train, validate)
+        if model.serves:
+            return model.fit(None, test=test)
+        return fit_predict(self.own, self.targets, train=train, validate=validate, test=test)
+
+    def beside(self, added: np.ndarray, *, train: slice, validate: slice, test: slice) -> Any:
+        """`_fit_nested` of the core with `added`, by the same steps."""
+        model = self.on(train, validate)
+        if not model.serves or added.shape[1] == 0:
+            return _fit_nested(np.hstack([self.own, added]), self.targets, train=train, validate=validate, test=test,
+                               own_width=self.own.shape[1])
+        left = model.left_unexplained(max(model.alpha(), 1e-3))
+        count = train.stop - train.start
+        rng = np.random.default_rng(int(added.shape[1]) + int(train.stop))
+        turned = int(rng.integers(max(1, count // 10), max(2, count - count // 10)))
+        # The added block turned against the core is the core's residual turned
+        # the other way, so one pass over the columns scores both.
+        both = np.hstack([left, np.roll(left, -turned, axis=0)])
+        real, shifted = np.empty(added.shape[1]), np.empty(added.shape[1])
+        for start in range(0, added.shape[1], _COLUMNS_AT_ONCE):
+            some = added[train, start : start + _COLUMNS_AT_ONCE]
+            size = some.std(axis=0)
+            some = (some - some.mean(axis=0)) / np.where(size > 1e-12, size, 1.0)
+            squared = (some.T @ both / max(1, count)) ** 2
+            real[start : start + _COLUMNS_AT_ONCE] = squared[:, : left.shape[1]].sum(axis=1)
+            shifted[start : start + _COLUMNS_AT_ONCE] = squared[:, left.shape[1] :].sum(axis=1)
+        keep = np.flatnonzero(real > float(shifted.max()))
+        return model.fit(added[:, keep] if keep.size else None, test=test)
+
+
+#: How many outside columns are scored in one product. It bounds what a pass holds and changes no number.
+_COLUMNS_AT_ONCE: int = 4096
+
+
 def _scored(
     now: np.ndarray,
     env: np.ndarray,
@@ -996,13 +1044,14 @@ def _scored(
     seed: int,
     draws: int,
     only: Sequence[int] | None = None,
+    narrow_model: _Narrow | None = None,
 ) -> dict[str, Any]:
     """K + E against K + E + P on the forward folds: pooled leak, bounds, floor, and each fold's reading.
 
     `only` pools over those folds and no others: a planted cause is read on the
     folds the verdict read, not on a fold its own strength rescued.
     """
-    own = np.hstack([now, env]) if env.size else now
+    core = narrow_model or _Narrow(np.hstack([now, env]) if env.size else now, nxt)
     folds = forward_folds(now.shape[0])
     per_fold: list[dict[str, Any]] = []
     gains: list[np.ndarray] = []
@@ -1010,15 +1059,10 @@ def _scored(
     sses: list[tuple[float, float, np.ndarray]] = []
     for index, (train, validate, test) in enumerate(folds):
         rng = np.random.default_rng(seed + index)
-        narrow = fit_predict(own, nxt, train=train, validate=validate, test=test)
-        wide = _fit_nested(
-            np.hstack([own, outside]), nxt, train=train, validate=validate, test=test, own_width=own.shape[1],
-        )
+        narrow = core.alone(train=train, validate=validate, test=test)
+        wide = core.beside(outside, train=train, validate=validate, test=test)
         surrogates = [
-            _fit_nested(
-                np.hstack([own, _surrogate(outside, rng)]), nxt,
-                train=train, validate=validate, test=test, own_width=own.shape[1],
-            )
+            core.beside(_surrogate(outside, rng), train=train, validate=validate, test=test)
             for _ in range(max(1, draws))
         ]
         base = narrow.sse if narrow.sse > 1e-12 else 1.0
@@ -1081,7 +1125,8 @@ def _scored(
 
 
 def _screened(
-    own: np.ndarray, change: np.ndarray, outside: np.ndarray, train: slice, validate: slice, *, limit: int
+    own: np.ndarray, change: np.ndarray, outside: np.ndarray, train: slice, validate: slice, *, limit: int,
+    narrow_model: _Narrow | None = None,
 ) -> list[int]:
     """The periphery columns that could add most to K*'s prediction of K's change, on the fitting rows.
 
@@ -1093,12 +1138,16 @@ def _screened(
     from core.subject.estimate import _ridge, _standardise
 
     rows = slice(train.start, validate.stop)
-    fit = fit_predict(own, change, train=train, validate=validate, test=validate)
+    model = narrow_model.on(train, validate) if narrow_model is not None else None
+    if model is not None and model.serves:
+        alpha = model.alpha()
+    else:
+        alpha = float(fit_predict(own, change, train=train, validate=validate, test=validate).alpha)
     x, _keep = _standardise(own[rows], own[rows])
     y = change[rows]
     spread = y.std(axis=0)
     y = (y - y.mean(axis=0)) / np.where(spread > 1e-12, spread, 1.0)
-    weights = _ridge(x, y, max(float(fit.alpha), 1e-3))
+    weights = _ridge(x, y, max(alpha, 1e-3))
     residual = y - x @ weights
     residual = residual / np.where(residual.std(axis=0) > 1e-12, residual.std(axis=0), 1.0)
     block = outside[rows]
@@ -1116,7 +1165,7 @@ def _opens(scored: Mapping[str, Any]) -> bool:
 
 def _resolution(
     now: np.ndarray, env: np.ndarray, nxt: np.ndarray, outside: np.ndarray, *, seed: int, draws: int,
-    only: Sequence[int] | None = None,
+    only: Sequence[int] | None = None, narrow_model: _Narrow | None = None,
 ) -> dict[str, Any]:
     """The smallest planted leak the same estimator calls open, among the same periphery.
 
@@ -1127,6 +1176,7 @@ def _resolution(
     alone beside K, as the control did until 25 October, it was found more
     easily than any real leak could be.
     """
+    core = narrow_model or _Narrow(np.hstack([now, env]) if env.size else now, nxt)
     order = np.argsort(-np.abs(np.diff(nxt, axis=0)).std(axis=0))
     ladder: list[dict[str, Any]] = []
     resolved: float | None = None
@@ -1147,7 +1197,8 @@ def _resolution(
     target = CLOSURE_MARGIN if CLOSURE_MARGIN is not None else 0.0
     width = 1
     while width < min(len(order), 64):
-        trial = _scored(now, env, nxt, np.hstack([outside, nxt[:, order[:width]]]), seed=seed + 7, draws=1, only=only)
+        trial = _scored(now, env, nxt, np.hstack([outside, nxt[:, order[:width]]]), seed=seed + 7, draws=1, only=only,
+                        narrow_model=core)
         if trial["leak"] >= target:
             break
         width *= 2
@@ -1156,7 +1207,8 @@ def _resolution(
     def rung(noise: float, refined: bool = False) -> bool:
         nonlocal resolved
         planted = plant(carried, noise)
-        scored = _scored(now, env, nxt, np.hstack([outside, planted]), seed=seed + 7, draws=draws, only=only)
+        scored = _scored(now, env, nxt, np.hstack([outside, planted]), seed=seed + 7, draws=draws, only=only,
+                         narrow_model=core)
         found = _opens(scored)
         ladder.append({
             "noise_in_spreads": round(noise, 6),
@@ -1342,11 +1394,12 @@ def closure_gain(
         return ClosureReport(1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0, margin=margin)
     change = nxt - now[:, : nxt.shape[1]]
 
-    scored = _scored(now, env, change, outside, seed=seed, draws=draws)
-    folds = forward_folds(now.shape[0])
     own = np.hstack([now, env]) if env.size else now
+    narrow_model = _Narrow(own, change)
+    scored = _scored(now, env, change, outside, seed=seed, draws=draws, narrow_model=narrow_model)
+    folds = forward_folds(now.shape[0])
     train, validate, test = folds[-1]
-    core = fit_predict(own, change, train=train, validate=validate, test=test)
+    core = narrow_model.alone(train=train, validate=validate, test=test)
     base = core.loss if core.loss > 1e-12 else 1.0
 
     # Which outside variables carry it, one at a time, so the answer names a
@@ -1359,17 +1412,12 @@ def closure_gain(
         # can only carry gain through what K* leaves unexplained, so the columns
         # whose increments correlate most with that residual on the training rows
         # are the ones fitted; the rest cannot rank above them by much.
-        candidates = _screened(own, change, outside, train, validate, limit=max(4 * rank, 40))
+        candidates = _screened(
+            own, change, outside, train, validate, limit=max(4 * rank, 40), narrow_model=narrow_model,
+        )
         for index in candidates:
             name = kept_names[index]
-            single = _fit_nested(
-                np.hstack([own, outside[:, index : index + 1]]),
-                change,
-                train=train,
-                validate=validate,
-                test=test,
-                own_width=own.shape[1],
-            )
+            single = narrow_model.beside(outside[:, index : index + 1], train=train, validate=validate, test=test)
             gain = (core.loss - single.loss) / base
             if gain > 0.0:
                 ranked.append((name, float(gain)))
@@ -1380,7 +1428,8 @@ def closure_gain(
     drawn: dict[str, Any] = {"named": margin}
     if not _opens(scored):
         read = [i for i, fold in enumerate(scored["folds"]) if not fold.get("dropped")]
-        resolution = _resolution(now, env, change, outside, seed=seed, draws=max(8, draws // 4), only=read)
+        resolution = _resolution(now, env, change, outside, seed=seed, draws=max(8, draws // 4), only=read,
+                                 narrow_model=narrow_model)
         if margin is None and CLOSURE_MARGIN_RULE == LEAST_DOMAIN:
             drawn = least_domain_margin(recording, seed=seed, environment=environment)
             margin = drawn["margin"]
@@ -1466,7 +1515,7 @@ def audit_leaks(
     standardises every target column and weights them equally. Both reported
     `detected False` on every recording they were ever run on.
     """
-    from core.subject.estimate import fit_predict, split_rows
+    from core.subject.estimate import split_rows
 
     core_organs = set(_ORGAN_ALIASES.values())
     rows = now.shape[0]
@@ -1476,11 +1525,15 @@ def audit_leaks(
     past_now, past_prev, past_next = now[1:], now[:-1], nxt[1:]
     train, validate, test = split_rows(rows - 1)
     with_past = np.hstack([past_now, past_prev])
-    base_past = fit_predict(with_past, past_next, train=train, validate=validate, test=test)
+    narrow_past = NarrowModel(with_past, past_next, train=train, validate=validate)
+    base_past = (
+        narrow_past.fit(None, test=test) if narrow_past.serves
+        else fit_predict(with_past, past_next, train=train, validate=validate, test=test)
+    )
     index_of = {name: i for i, name in enumerate(names)}
     for name, gain in ranked:
         column = outside[1:, index_of[name] : index_of[name] + 1]
-        single = fit_predict(
+        single = narrow_past.fit(column, test=test) if narrow_past.serves else fit_predict(
             np.hstack([with_past, column]), past_next,
             train=train, validate=validate, test=test, own_width=with_past.shape[1],
         )
