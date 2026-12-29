@@ -29,9 +29,11 @@ import numpy as np
 
 from core.subject.carrier_reads import HELD, WHOLE, _module_held_ids, _units, organs_of
 from core.subject.copies import _furniture
-from core.subject.influence import TEXT
 from core.subject.monotonic_instants import HORIZON_S, PROCESS_START, MonotonicInstant
 from core.subject.snapshot import _EPOCH_CEILING, _EPOCH_FLOOR, _built_services
+
+#: What the name of a digest of words ends with.
+TEXT = "#text"
 
 __all__ = ["TEXT", "held_state", "inside_held", "state_digests"]
 
