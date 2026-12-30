@@ -67,7 +67,8 @@ work. [December board-play results](LEARNING_FROM_GAMES.md#what-to-count-as-evid
 
 ## Recorded demos
 
-All eight demos are listed below. [AuraDemos channel](https://www.youtube.com/@AuraDemos)
+All eight demos are listed below. [AuraDemos channel](https://www.youtube.com/@AuraDemos) ·
+[The same demos on the research gateway](https://aura-research-gateway.citrusdeck4.chatgpt.site/demos)
 
 | Recording | What to watch for |
 |---|---|

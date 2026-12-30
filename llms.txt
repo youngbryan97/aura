@@ -1,0 +1,33 @@
+# Aura
+
+> Aura is an AI system that runs on one Mac laptop. It has its own memory, its own goals, and its own programs for working things out, and it uses a language model to read and to talk. This repository holds the code, the test records, and links to three preprints. The preprints haven't been peer reviewed.
+
+The Aura Research Gateway is a public, read-only catalog of the published research. It doesn't run Aura and can't reach it. Aura itself runs privately on one Mac.
+
+## Aura Research Gateway
+
+- [Website](https://aura-research-gateway.citrusdeck4.chatgpt.site): papers, results with their limits, recorded demos, and where each record came from
+- [Plain-text list of every record](https://aura-research-gateway.citrusdeck4.chatgpt.site/llms.txt): no account needed
+- [Every record as JSON](https://aura-research-gateway.citrusdeck4.chatgpt.site/api/catalog): no account needed
+- [Search, as JSON](https://aura-research-gateway.citrusdeck4.chatgpt.site/api/search?q=stockfish): change the `q` value, no account needed
+- [MCP endpoint](https://aura-research-gateway.citrusdeck4.chatgpt.site/mcp): read-only, asks for an OpenAI sign-in
+- [How to connect, and what we tested](https://github.com/youngbryan97/aura/blob/main/docs/RESEARCH_GATEWAY.md)
+
+## Papers
+
+- [Make the System the Calculator](https://doi.org/10.5281/zenodo.25714286): December 2026 preprint
+- [The Universal Floor That Math, Code, and Language Stand On](https://doi.org/10.5281/zenodo.25708440): December 2026 preprint
+- [A preregistered test of computational subjecthood in a running AI system](https://doi.org/10.5281/zenodo.24075466): November 2026 preprint
+
+## Documentation
+
+- [What Aura can do today](https://github.com/youngbryan97/aura/blob/main/docs/CURRENT_CAPABILITIES.md)
+- [Recorded demos](https://github.com/youngbryan97/aura/blob/main/docs/DEMOS_AND_RELATED_WORK.md)
+- [Research guide](https://github.com/youngbryan97/aura/blob/main/docs/RESEARCH_GUIDE.md)
+- [Claims we don't support](https://github.com/youngbryan97/aura/blob/main/CLAIMS_NOT_SUPPORTED.md)
+- [How to cite](https://github.com/youngbryan97/aura/blob/main/CITATION.cff)
+- [Guide for coding agents working in this repository](https://github.com/youngbryan97/aura/blob/main/AGENTS.md)
+
+## License
+
+- [LICENSE](https://github.com/youngbryan97/aura/blob/main/LICENSE): all rights reserved, with a research-use grant. Training or tuning a model on the code, data, or outputs isn't allowed.

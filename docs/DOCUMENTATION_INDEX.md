@@ -8,6 +8,7 @@ Status: Generated navigation · Updated 2026-11-21
 | Understand how Aura works | [Plain-English tour](PLAIN_ENGLISH_GUIDE.md) · [Variables and examples](VARIABLES_EXPLAINED.md) |
 | Run it or get help | [Install](../INSTALL.md) · [Use the app](USER_GUIDE.md) · [Operate and troubleshoot](OPERATOR_GUIDE.md) |
 | Read about the subjecthood experiments | [What ISC asks](ISC_EXPLAINED.md) · [Results and open questions](ISC_STATUS.md) |
+| Look up the research from an AI assistant | [Research gateway](RESEARCH_GATEWAY.md) |
 | Follow the F-Ledger | [Status](F_LEDGER_STATUS.md) · [Semantic binder](SEMANTIC_BINDER.md) · [Floor](F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Checked transfer](STRUCTURAL_ROSETTA_STONE.md) |
 | Check a project claim | [Research guide](RESEARCH_GUIDE.md) · [Claims and their evidence](../CLAIMS_MATRIX.md) |
 
@@ -15,13 +16,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1034 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1035 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-181 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+182 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -128,6 +129,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [Reliability & Maturity Roadmap — Chrome / Kubernetes / Aerospace](RELIABILITY_MATURITY_ROADMAP.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
 | [How a request becomes work](REQUESTS_AND_WORK.md) | [Architecture and runtime components](PLAIN_ENGLISH_GUIDE.md#architecture) |
 | [Requirement-to-Proof Control Plane (SCOPE-001 / PROGRESS-CONTROL-001)](REQUIREMENT_CONTROL_PLANE.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
+| [Aura Research Gateway: look up Aura's research, by hand or with an AI assistant](RESEARCH_GATEWAY.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Aura — Research Guide](RESEARCH_GUIDE.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Reviewer packet](REVIEWER_PACKET.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Commitment search: what to do when depth stopped working](RLC_COMMITMENT_SEARCH.md) | [Reasoning and checking answers](PLAIN_ENGLISH_GUIDE.md#reasoning) |

@@ -29,6 +29,7 @@ program building, game practice, and source repair.
 
 | Question | Start here | What to keep with an answer |
 |---|---|---|
+| Where can I search the published research? | [Research gateway](RESEARCH_GATEWAY.md) | The record's limits, its sources, and its snapshot date |
 | What is the project claiming? | [Claim boundaries](CLAIM_BOUNDARIES.md), [unsupported claims](../CLAIMS_NOT_SUPPORTED.md) | Exact capability and evidence scope |
 | What scientific work motivates the design? | [Scientific source map](SCIENCE_AND_SOURCES.md), [related work](DEMOS_AND_RELATED_WORK.md) | Original source, relevant mechanism and limits of the adaptation |
 | What does the current ISC result say? | [ISC status](ISC_STATUS.md), [November preprint](https://zenodo.org/records/24075466), [25 October snapshot](evidence/ISC_STATUS_2026-10-25.json) | Source revision, seed, run identity, controls and later isolation correction |

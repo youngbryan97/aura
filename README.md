@@ -54,6 +54,18 @@ does. This game was a draw.
 
 **Papers:** [Make the System the Calculator](https://zenodo.org/records/25714286) (December 2026) · [The Universal Floor That Math, Code, and Language Stand On](https://zenodo.org/records/25708440) (December 2026) · [A preregistered test of computational subjecthood in a running AI system](https://zenodo.org/records/24075466) (November 2026)
 
+**Aura Research Gateway:** [Research website](https://aura-research-gateway.citrusdeck4.chatgpt.site) · [MCP endpoint](https://aura-research-gateway.citrusdeck4.chatgpt.site/mcp) · [How to connect](docs/RESEARCH_GATEWAY.md)
+
+The gateway is a public, read-only catalog of Aura's published research, made
+for people and for AI assistants. An assistant can search it, get the evidence
+behind a result, find all three preprints with their citations, look through
+the recorded demos, and read each result's limits and where it came from. The
+website and its [JSON records](https://aura-research-gateway.citrusdeck4.chatgpt.site/api/catalog)
+are open to anyone. The MCP server asks for an OpenAI sign-in, and
+[we list which clients we've tried](docs/RESEARCH_GATEWAY.md#connect-over-mcp).
+The gateway isn't Aura. Aura runs privately on one Mac, and nothing on the
+gateway can reach it.
+
 [What the learning tests found](#knowledge-procedures-and-learning-in-use) · [Independent Φ audit](https://arxiv.org/html/2610.41604v1#S8) · [Outside reviews](#outside-reviews)
 
 [![License: All Rights Reserved with Research-Use Grant](https://img.shields.io/badge/License-All_Rights_Reserved_(Research_Use)-red.svg)](LICENSE)
@@ -70,7 +82,7 @@ does. This game was a draw.
 | **See how a subsystem works** | [Memory architecture](docs/MEMORY_ARCHITECTURE.md) · [Reasoning engines](docs/REASONING_ENGINES.md) · [Self-improvement architecture](docs/RSI_ARCHITECTURE.md) · [Personality training](#personality-training) · [Data layer](#data-layer) |
 | **Follow the research** | [Research overview](#research-overview) · [Recursive Latent Cortex](#recursive-latent-cortex) · [Intrinsic Subject Core](#intrinsic-subject-core) · [Language and generality](#language-substrate-and-generality) · [Knowledge, procedures and learning](#knowledge-procedures-and-learning-in-use) · [IIT-inspired estimates](#iit-inspired-integration-estimates) · [Consciousness modules](#consciousness-modules) |
 | **Check a claim** | [Evidence boundary](#evidence-boundary) · [Evidence artifacts](#production-evidence-surface) · [Decisive evidence runner](#decisive-evidence-runner) · [Long-run autonomy harness](#long-run-autonomy-harness) · [Independent Φ audit and fix](#independent-audit-and-fix) · [Outside reviews](#outside-reviews) · [Benchmarks](#benchmarks) · [Testing](#testing) · [Limits and open claims](#what-this-isnt) · [Behavioral proof standard](docs/BEHAVIORAL_PROOF_STANDARD.md) · [Physical reach](docs/REALITY_REACH.md) |
-| **Find or cite a document** | [Reading paths](#reading-paths) · [Documentation status map](docs/DOC_STATUS.md) · [Docs index](docs/README.md) · [Changelog](CHANGELOG.md) · [Agent guide](AGENTS.md) · [License and citation](#license) |
+| **Find or cite a document** | [Research gateway](docs/RESEARCH_GATEWAY.md) · [Reading paths](#reading-paths) · [Documentation status map](docs/DOC_STATUS.md) · [Docs index](docs/README.md) · [Changelog](CHANGELOG.md) · [Agent guide](AGENTS.md) · [License and citation](#license) |
 
 <details>
 <summary>Full section outline</summary>

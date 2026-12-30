@@ -2,6 +2,11 @@
 
 Instructions for coding agents working in this repository.
 
+If you came to read about Aura and not to change it, use the public
+[research gateway](docs/RESEARCH_GATEWAY.md) or [llms.txt](llms.txt). The gateway
+is a read-only catalog of the papers, results, and demos. It isn't the live
+instance described below, and it can't reach it.
+
 More than one agent works in this checkout. As of 2026-08-01 the commit log
 shows Zenflow (3,623 commits), Claude (241), and Codex (201), plus Bryan.
 You are probably not alone in here right now.
