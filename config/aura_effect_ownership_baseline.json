@@ -1073,14 +1073,6 @@
       "scope": "<module>.WorldModelEngine._save_beliefs"
     },
     {
-      "callee": "core.runtime.atomic_writer.atomic_write_json",
-      "canonical_owner": false,
-      "category": "direct_atomic_file_write",
-      "count": 1,
-      "path": "core/ghost/ghost_line.py",
-      "scope": "<module>.GhostLine._persist"
-    },
-    {
       "callee": "core.runtime.atomic_writer.atomic_write_text",
       "canonical_owner": false,
       "category": "direct_atomic_file_write",
@@ -11417,14 +11409,6 @@
       "scope": "<module>.WorldModelEngine.__init__"
     },
     {
-      "callee": "self.frames_dir.mkdir",
-      "canonical_owner": false,
-      "category": "raw_file_mutation",
-      "count": 1,
-      "path": "core/ghost/ghost_line.py",
-      "scope": "<module>.GhostLine.__init__"
-    },
-    {
       "callee": "path.unlink",
       "canonical_owner": false,
       "category": "raw_file_mutation",
@@ -17602,6 +17586,6 @@
     }
   ],
   "description": "Exact AST effect-ownership debt ratchet; refresh only after reviewed change",
-  "inventory_sha256": "4ff6f914adb0671e6df7662ce49b1069872804e33664b886f418b1395f89584d",
+  "inventory_sha256": "caa31f935ddb99fe64287500105faa315cc598ed0cf972fa8ada5aa958abc776",
   "schema_version": 1
 }

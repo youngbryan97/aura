@@ -49,6 +49,9 @@ logger = logging.getLogger("core.runtime.audit_chain")
 GENESIS_PREV_HASH = "sha256:" + "0" * 64
 SCHEMA_VERSION = 1
 
+#: Where a line of the log carries the body it vouches for (`append_with_body`).
+BODY = "body"
+
 
 _CANONICAL_ENCODER = json.JSONEncoder(
     sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str,
@@ -81,6 +84,11 @@ class ChainEntry:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> ChainEntry:
+        """The entry in one line of the log. A line can carry the body it vouches for, which is no field of the entry."""
+        return cls(**{name: value for name, value in record.items() if name != BODY})
 
     @staticmethod
     def compute_entry_hash(
@@ -238,14 +246,19 @@ class AuditChain(OwnsDescriptors):
         self._refresh_head_from_disk_locked()
 
     def _read_last_record(self) -> dict[str, Any] | None:
-        if not self.path.exists():
-            return None
+        records = self._read_last_records(1)
+        return records[-1] if records else None
+
+    def _read_last_records(self, count: int) -> list[dict[str, Any]]:
+        """The last lines of the log, oldest first, read from its end."""
+        if count <= 0 or not self.path.exists():
+            return []
         try:
             with open(self.path, "rb") as fh:
                 fh.seek(0, os.SEEK_END)
                 end = fh.tell()
                 if end <= 0:
-                    return None
+                    return []
                 chunk_size = 4096
                 buffer = b""
                 pos = end
@@ -255,16 +268,13 @@ class AuditChain(OwnsDescriptors):
                     fh.seek(pos)
                     buffer = fh.read(read_size) + buffer
                     lines = [line for line in buffer.splitlines() if line.strip()]
-                    if len(lines) >= 2 or pos == 0:
-                        return json.loads(lines[-1].decode("utf-8"))
+                    if len(lines) > count or pos == 0:
+                        return [json.loads(line.decode("utf-8")) for line in lines[-count:]]
         except (OSError, json.JSONDecodeError, IndexError, KeyError, ValueError):
             # Fall back to the slower full iterator so malformed tails still
             # surface through the existing ChainTamperError path when possible.
-            last_record: dict[str, Any] | None = None
-            for record in self._iter_entries():
-                last_record = record
-            return last_record
-        return None
+            return list(self._iter_entries())[-count:]
+        return []
 
     @contextmanager
     def _process_append_lock(self):
@@ -373,13 +383,11 @@ class AuditChain(OwnsDescriptors):
         kind: str,
         timestamp: float,
         body_factory: Callable[[int], dict[str, Any]],
-        body_writer: Callable[[int, dict[str, Any]], None],
     ) -> tuple[ChainEntry, dict[str, Any]]:
-        """Assign a sequence and persist its sidecar body under one process lock.
+        """Assign a sequence and write the entry with its body in the same line, under one process lock.
 
-        The body is written before its chain entry, so a crash can leave only an
-        orphan body at the assigned sequence. A later writer safely overwrites
-        that orphan; it can never produce a receipt pointing at another body.
+        Until 29 December 2026 the body had a file of its own in a folder beside the log. Losing one file left an entry
+        with nothing under it, and a writer that reads the last body before it adds the next could never add another.
         """
         if not receipt_id:
             raise ValueError("receipt_id is required")
@@ -396,7 +404,7 @@ class AuditChain(OwnsDescriptors):
                     raise TypeError("body_factory must return a dictionary")
                 if "seq" in body and int(body["seq"]) != seq:
                     raise ValueError(
-                        f"sidecar body sequence mismatch: assigned {seq}, body has {body['seq']}"
+                        f"body sequence mismatch: assigned {seq}, body has {body['seq']}"
                     )
 
                 content_hash = hash_receipt_body(body)
@@ -419,14 +427,16 @@ class AuditChain(OwnsDescriptors):
                     entry_hash=entry_hash,
                 )
 
-                body_writer(seq, body)
-                self._durable_append(entry, force_sync=True)
+                self._durable_append(entry, force_sync=True, body=body)
                 self._head_hash = entry_hash
                 self._next_seq = seq + 1
                 return entry, body
 
-    def _durable_append(self, entry: ChainEntry, *, force_sync: bool = False) -> None:
-        line = json.dumps(entry.to_dict(), sort_keys=True, ensure_ascii=False) + "\n"
+    def _durable_append(
+        self, entry: ChainEntry, *, force_sync: bool = False, body: dict[str, Any] | None = None,
+    ) -> None:
+        record = entry.to_dict() if body is None else {**entry.to_dict(), BODY: body}
+        line = json.dumps(record, sort_keys=True, ensure_ascii=False, default=str) + "\n"
         # O_APPEND on POSIX guarantees the append is atomic for writes
         # under PIPE_BUF; one JSON line is well under that on every Unix.
         fd, created = self._append_fd_locked()
@@ -516,14 +526,19 @@ class AuditChain(OwnsDescriptors):
 
     def entries(self) -> list[ChainEntry]:
         with self._lock:
-            return [ChainEntry(**r) for r in self._iter_entries()]
+            return [ChainEntry.from_record(r) for r in self._iter_entries()]
 
     def last_entry(self) -> ChainEntry | None:
         """Return the current durable tail after observing external writers."""
         with self._lock:
             self._refresh_head_if_disk_changed_locked()
             record = self._read_last_record()
-            return ChainEntry(**record) if record is not None else None
+            return ChainEntry.from_record(record) if record is not None else None
+
+    def last_records(self, count: int) -> list[dict[str, Any]]:
+        """The last lines of the log as they stand, oldest first, each with its body where it carries one."""
+        with self._lock:
+            return self._read_last_records(count)
 
     def verify(
         self,
@@ -536,7 +551,8 @@ class AuditChain(OwnsDescriptors):
         ``body_loader`` is a callable ``(receipt_id, kind) -> dict | None``
         that returns the on-disk body for a receipt.  When supplied, the
         verifier compares the recomputed body hash against the chain's
-        ``content_hash``; mismatches are reported.
+        ``content_hash``; mismatches are reported. A body that stands in
+        its own line is always compared.
 
         Returns ``(ok, problems)``.  ``problems`` is a list of dicts each
         with ``seq``, ``kind``, ``receipt_id``, ``reason``.
@@ -593,8 +609,8 @@ class AuditChain(OwnsDescriptors):
                             "reason": "entry_hash mismatch (entry tampered)",
                         }
                     )
-                if body_loader is not None:
-                    body = body_loader(r_id, r_kind)
+                if body_loader is not None or BODY in record:
+                    body = record[BODY] if BODY in record else body_loader(r_id, r_kind)
                     if body is None:
                         problems.append(
                             {

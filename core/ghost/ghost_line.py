@@ -49,8 +49,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from core.runtime.atomic_writer import atomic_write_json, read_json_envelope
-from core.runtime.audit_chain import AuditChain, canonical_json, hash_receipt_body, sha256_hex
+from core.runtime.atomic_writer import read_json_envelope
+from core.runtime.audit_chain import (
+    BODY,
+    AuditChain,
+    ChainEntry,
+    canonical_json,
+    hash_receipt_body,
+    sha256_hex,
+)
 from core.runtime.errors import record_degradation
 from core.runtime.lockdep import checked_lock
 from core.runtime.state_ownership import state_root
@@ -67,8 +74,9 @@ _SELF_JUMP_THRESHOLD = 0.35
 # A Shell (substrate) change may wobble the self up to this and still count as
 # continuous — the Ghost survived the transplant.
 _SUBSTRATE_CONTINUITY_TOLERANCE = 0.25
-# Retain this many frame *bodies* on disk; the chain keeps every hash forever, so
-# continuity remains provable even after old bodies age out.
+# Lines written before 29 December 2026 have their bodies in a folder beside the log.
+# Retain this many of those; the chain keeps every hash forever, so continuity
+# remains provable even after old bodies age out.
 _MAX_FRAME_BODIES = 4000
 _PRUNE_EVERY = 200
 
@@ -280,8 +288,8 @@ class GhostLine:
             Path(env_root) if env_root else (state_root() / "data" / "ghost")
         )
         self.chain_dir = self.root / "chain"
+        #: The bodies of older lines. Nothing is written here now: a line carries its own.
         self.frames_dir = self.root / "frames"
-        self.frames_dir.mkdir(parents=True, exist_ok=True)
         self._chain = AuditChain(self.chain_dir)
         self._last: GhostFrame | None = None
         self._advances_since_prune = 0
@@ -298,13 +306,12 @@ class GhostLine:
         if length <= 0:
             return
         last_seq = length - 1
-        env = self._read_frame_body(last_seq)
-        if env is None:
-            return
         try:
-            tail = self._chain.last_entry()
+            tail, env = self._tail()
             if tail is None or tail.seq != last_seq:
                 raise ValueError("ghost chain tail is unavailable or has the wrong sequence")
+            if env is None:
+                return
             if str(env.get("frame_id", "")) != tail.receipt_id:
                 raise ValueError("ghost frame id does not match the chain tail receipt")
             if hash_receipt_body(env) != tail.content_hash:
@@ -316,7 +323,20 @@ class GhostLine:
     def _frame_path(self, seq: int) -> Path:
         return self.frames_dir / f"{seq:08d}.json"
 
+    def _tail(self) -> tuple[ChainEntry | None, dict[str, Any] | None]:
+        """The last entry of the log and its body: from its own line, or from the folder where an older line has it."""
+        records = self._chain.last_records(1)
+        if not records:
+            return None, None
+        entry = ChainEntry.from_record(records[-1])
+        return entry, self._body_of(records[-1])
+
+    def _body_of(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        body = record[BODY] if BODY in record else self._read_frame_body(int(record["seq"]))
+        return body if isinstance(body, dict) else None
+
     def _read_frame_body(self, seq: int) -> dict[str, Any] | None:
+        """The body of an older line, which has a file of its own."""
         path = self._frame_path(seq)
         if not path.exists():
             return None
@@ -412,13 +432,17 @@ class GhostLine:
             frame_id = uuid.uuid4().hex[:12]
             frame_holder: dict[str, GhostFrame] = {}
 
-            def make_body(seq: int) -> dict[str, Any]:
-                self._restore_anchor_for_append(seq)
+            def make_body(seq: int, past_a_gap: bool = False) -> dict[str, Any]:
+                gap = self._restore_anchor_for_append(seq, past_a_gap=past_a_gap)
                 verdict, delta, shell_changed, notes = self._judge(
                     cur_self,
                     cur_shell,
                     trigger=trigger,
                 )
+                if gap:
+                    notes = [gap, *notes]
+                    if self._last is None:
+                        verdict, notes = "discontinuity", [gap]
                 frame = GhostFrame(
                     seq=seq,
                     frame_id=frame_id,
@@ -435,13 +459,12 @@ class GhostLine:
                 frame_holder["frame"] = frame
                 return frame.body()
 
-            def append() -> Any:
+            def append(past_a_gap: bool = False) -> Any:
                 return self._chain.append_with_body(
                     receipt_id=frame_id,
                     kind=_FRAME_KIND,
                     timestamp=now,
-                    body_factory=make_body,
-                    body_writer=self._persist,
+                    body_factory=lambda seq: make_body(seq, past_a_gap),
                 )
 
             try:
@@ -452,6 +475,9 @@ class GhostLine:
                     # it is the recovery path: without one, every later advance
                     # is assigned a sequence the chain does not agree with and
                     # the line stops recording for the rest of the session.
+                    # And where the head is right and the body of an older
+                    # line is lost, no reading brings it back: the line goes on
+                    # from the last entry it can read, and says so.
                     record_degradation(
                         "ghost_line",
                         drift,
@@ -460,7 +486,7 @@ class GhostLine:
                         enforce_failure_policy=False,
                     )
                     self._chain.refresh_from_disk()
-                    entry, _body = append()
+                    entry, _body = append(past_a_gap=True)
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 record_degradation(
                     "ghost_line",
@@ -515,23 +541,30 @@ class GhostLine:
         import asyncio
         return await asyncio.to_thread(lambda: self.advance(*args, **kwargs))
 
-    def _restore_anchor_for_append(self, seq: int) -> None:
+    def _restore_anchor_for_append(self, seq: int, *, past_a_gap: bool = False) -> str:
+        """Take the entry before this one from the log, to judge the new one against.
+
+        Gives what to say of a gap: an older line whose body is lost, which only `past_a_gap` goes beyond. The line's own
+        hash still stands, so `verify` goes on reporting the loss.
+        """
         if seq == 0:
             self._last = None
-            return
-        body = self._read_frame_body(seq - 1)
-        tail = self._chain.last_entry()
+            return ""
+        tail, body = self._tail()
+        if past_a_gap and body is None and tail is not None and tail.seq == seq - 1:
+            return self._anchor_past_a_gap(tail)
         if body is None or tail is None or tail.seq != seq - 1:
+            present = body is not None and tail is not None and tail.seq == seq - 1
             # Say which of the three it was. "unavailable" was recorded 1,074
             # times in one campaign and named none of them, so the state that
             # produced it had to be reconstructed from the files afterwards.
             raise GhostAnchorUnavailable(
                 f"previous retained ghost frame is unavailable: assigned seq {seq}, "
                 f"chain head {'none' if tail is None else tail.seq}, "
-                f"body {seq - 1} {'missing' if body is None else 'present'}",
+                f"body {seq - 1} {'present' if present else 'missing'}",
                 seq=seq,
                 head=None if tail is None else int(tail.seq),
-                body_present=body is not None,
+                body_present=present,
             )
         if str(body.get("frame_id", "")) != tail.receipt_id:
             raise RuntimeError("previous ghost frame id does not match its receipt")
@@ -539,16 +572,19 @@ class GhostLine:
             raise RuntimeError("previous ghost frame body failed receipt verification")
         self._last = self._frame_from_body(body)
 
-    def _persist(self, seq: int, body: dict[str, Any]) -> None:
-        from core.governance_context import local_internal_governed_scope
-
-        with local_internal_governed_scope("ghost_line", domain="state_mutation"):
-            atomic_write_json(
-                self._frame_path(seq),
-                body,
-                schema_version=1,
-                schema_name="ghost_frame",
-            )
+    def _anchor_past_a_gap(self, tail: ChainEntry) -> str:
+        """Where the last line has lost its body: that frame as it is held in mind, or the last one that can be read."""
+        lost = f"the body of entry {tail.seq} is lost"
+        held = self._last
+        if held is not None and held.frame_id == tail.receipt_id and hash_receipt_body(held.body()) == tail.content_hash:
+            return f"{lost}; judged against that entry as it was held in mind"
+        for record in reversed(self._chain.last_records(_MAX_FRAME_BODIES)[:-1]):
+            body = self._body_of(record)
+            if body is not None and hash_receipt_body(body) == record["content_hash"]:
+                self._last = self._frame_from_body(body)
+                return f"{lost}; judged against entry {self._last.seq}, the last one that can be read"
+        self._last = None
+        return f"{lost}, and no entry before it can be read"
 
     def _prune(self) -> None:
         try:
@@ -575,32 +611,25 @@ class GhostLine:
         return self._chain.head_hash()
 
     def recent_frames(self, n: int = 20) -> list[GhostFrame]:
-        length = self._chain.length()
-        out: list[GhostFrame] = []
-        for seq in range(max(0, length - n), length):
-            body = self._read_frame_body(seq)
-            if body is not None:
-                out.append(self._frame_from_body(body))
-        return out
+        bodies = [self._body_of(record) for record in self._chain.last_records(n)]
+        return [self._frame_from_body(body) for body in bodies if body is not None]
 
     def verify(self) -> tuple[bool, list[dict[str, Any]]]:
-        """Verify the hash chain and re-hash every on-disk frame body.
+        """Verify the hash chain and re-hash every frame body.
 
         Returns ``(ok, problems)``. Frame bodies that have aged out are not
         flagged (their hashes still prove they existed); only *present* bodies
         are re-hashed, and any broken link, reordering, or edit is reported.
         """
-        def body_loader(receipt_id: str, kind: str) -> dict[str, Any] | None:
-            # Locate the body whose frame_id matches; bodies are named by seq, so
-            # scan the (bounded) present window. Missing (pruned) → skip check.
-            for seq in range(max(0, self._chain.length() - _MAX_FRAME_BODIES), self._chain.length()):
-                body = self._read_frame_body(seq)
-                if body is not None and body.get("frame_id") == receipt_id:
-                    return body
-            return None
-
         length = self._chain.length()
         retained_start = max(0, length - _MAX_FRAME_BODIES)
+        # The bodies of older lines are named by seq in their folder, and the chain asks by frame id.
+        older = [self._read_frame_body(seq) for seq in range(retained_start, length)]
+        by_id = {str(body.get("frame_id", "")): body for body in older if body is not None}
+
+        def body_loader(receipt_id: str, kind: str) -> dict[str, Any] | None:
+            return by_id.get(receipt_id)
+
         _ok, problems = self._chain.verify(body_loader=body_loader)
         # Missing bodies are legitimate only before the guaranteed retained window.
         real = [

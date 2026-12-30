@@ -67,6 +67,18 @@ def _append_ghost_frame_in_process(args):
         gl.close()
 
 
+def as_older_lines(gl: GhostLine) -> None:
+    """Write the record as it was kept until 29 December 2026: each body in a file of its own beside the log."""
+    gl.frames_dir.mkdir(parents=True, exist_ok=True)
+    kept = []
+    for record in gl._chain.last_records(gl.length()):
+        body = record.pop("body", None)
+        if body is not None:
+            gl._frame_path(record["seq"]).write_text(json.dumps({"schema_version": 1, "payload": body}))
+        kept.append(json.dumps(record, sort_keys=True))
+    gl._chain.path.write_text("\n".join(kept) + "\n")
+
+
 @pytest.fixture()
 def line(tmp_path):
     gl = GhostLine(root=tmp_path)
@@ -245,10 +257,10 @@ def test_edited_frame_body_fails_verification(line):
     assert ok
 
     # Tamper with a frame body on disk (change a self-metric).
-    body_path = line.frames_dir / "00000000.json"
-    env = json.loads(body_path.read_text())
-    env["payload"]["self_digest"]["ghost_strength"] = 0.0001
-    body_path.write_text(json.dumps(env))
+    first, *rest = line._chain.path.read_text().splitlines()
+    record = json.loads(first)
+    record["body"]["self_digest"]["ghost_strength"] = 0.0001
+    line._chain.path.write_text("\n".join([json.dumps(record), *rest]) + "\n")
 
     ok, problems = line.verify()
     assert not ok
@@ -276,6 +288,7 @@ def test_broken_chain_link_is_detected(line):
 def test_missing_retained_frame_body_fails_verification(line):
     line.advance(_self(), _shell(), trigger="genesis")
     line.advance(_self(integration=0.6), _shell(), trigger="tick")
+    as_older_lines(line)
     line._frame_path(1).unlink()
 
     ok, problems = line.verify()
@@ -298,8 +311,8 @@ def test_cross_process_writers_keep_body_sequence_and_receipt_atomic(tmp_path):
         assert sorted(seq for seq, _frame_id in results) == list(range(8))
         entries = line._chain.entries()
         assert [entry.seq for entry in entries] == list(range(8))
-        for entry in entries:
-            body = line._read_frame_body(entry.seq)
+        for entry, record in zip(entries, line._chain.last_records(8), strict=True):
+            body = line._body_of(record)
             assert body is not None
             assert body["seq"] == entry.seq
             assert body["frame_id"] == entry.receipt_id
@@ -316,13 +329,16 @@ def test_pruning_bodies_does_not_break_verification(tmp_path, monkeypatch):
     monkeypatch.setattr(gl_mod, "_MAX_FRAME_BODIES", 5)
     monkeypatch.setattr(gl_mod, "_PRUNE_EVERY", 3)
     gl = GhostLine(root=tmp_path)
-    for i in range(20):
+    for i in range(17):
         gl.advance(_self(integration=(i % 7) / 10.0), _shell(), trigger="tick" if i else "genesis")
-    # Bodies were pruned (bounded, not keeping all 20) but the chain kept every
-    # hash. Between prunes at most cap + (_PRUNE_EVERY-1) bodies accumulate.
+    as_older_lines(gl)
+    for i in range(17, 20):
+        gl.advance(_self(integration=(i % 7) / 10.0), _shell(), trigger="tick")
+    # Bodies of older lines were pruned (bounded, not keeping all of them) but the
+    # chain kept every hash.
     body_files = list(gl.frames_dir.glob("*.json"))
     assert len(body_files) <= gl_mod._MAX_FRAME_BODIES + gl_mod._PRUNE_EVERY
-    assert len(body_files) < 20
+    assert 0 < len(body_files) < 17
     assert gl.length() == 20
     ok, problems = gl.verify()  # pruned bodies must not be reported as missing
     assert ok, problems
