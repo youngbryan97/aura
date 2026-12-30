@@ -1,13 +1,16 @@
 """The interventional closure tool's own rules: what a swap carries, and what the verdict says."""
 from __future__ import annotations
 
+import inspect
 from collections import Counter, OrderedDict, defaultdict, namedtuple
 
 import pytest
 
+from tools import run_interventional_closure
 from tools.run_interventional_closure import (
     aligned,
     donor_offsets,
+    failed_since,
     in_shard,
     periods_in_phase,
     verdict_of,
@@ -157,3 +160,22 @@ def test_a_part_with_one_field_swapped_still_takes_away_what_an_arm_added():
     _restore_organ(part, swapped)
     assert vars(part) == {"count": 1, "level": 0.9}
     assert saved["level"] == 0.5
+
+
+def test_the_report_names_the_steps_that_failed_while_a_swap_was_measured():
+    """A step cut off in one roll and not in its twin can make the two differ, and the report used not to name it."""
+    before = {"heartbeat": 2, "substrate": 1}
+    now = {"substrate": 1, "SlowPhase": 1, "heartbeat": 5}
+    assert failed_since(before, now) == {"SlowPhase": 1, "heartbeat": 3}
+    # What failed while the machine warmed up isn't put down to a swap.
+    assert failed_since(now, dict(now)) == {}
+    assert failed_since({}, {}) == {}
+
+
+def test_a_failed_step_is_reported_and_decides_nothing():
+    """The rule was fixed before the readings: a swap that moves the core reads open, whatever else went on."""
+    source = inspect.getsource(run_interventional_closure.main)
+    judged = source[source.index("verdict = verdict_of("):].split("\n", 1)[0]
+    assert "failed" not in judged
+    assert "failed" not in inspect.signature(verdict_of).parameters
+    assert '"failed_phases": failed_since(failed_before, runtime.failures)' in source

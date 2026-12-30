@@ -32,7 +32,7 @@ from core.subject.snapshot import (
     _restore_organ,
     _service_state,
 )
-from tools.read_closure_parts import together
+from tools.read_closure_parts import both, together
 from tools.run_interventional_closure import (
     hybrid_snapshot,
     never_took,
@@ -312,3 +312,17 @@ def test_a_part_made_on_first_use_is_tried_by_every_process_that_has_it(monkeypa
     }
     assert whole["never_took"] == [] and whole["mixed_objects"] == []
     assert together([{**shard, "moves_k_star": [], "results": {}, "mixed_objects": {"Topic": 3}}])["mixed_objects"] == ["Topic"]
+
+
+def test_joined_shards_add_up_the_steps_that_failed():
+    """A shard from before the count has none to give, and the joined report says so and doesn't read it as zero."""
+    row = {"tested": 2, "took": 2, "moved_k": 0, "moved_held": 0, "max_k": 0.0, "held_keys": [], "spilled": []}
+    shard = {"verdict": "CLOSED", "moves_k_star": [], "residue": [], "enumerated_swaps": ["made_on_use"], "tried_swaps": ["made_on_use"]}
+    one = {**shard, "results": {"made_on_use": {**row, "failed_phases": {"SlowPhase": 1}}}, "failed_phases": {"SlowPhase": 1, "heartbeat": 1}}
+    two = {**shard, "results": {"made_on_use": row}, "failed_phases": {"SlowPhase": 2}}
+    whole = together([one, two])
+    assert whole["failed_phases"] == {"SlowPhase": 3, "heartbeat": 1}
+    assert both(one["results"]["made_on_use"], row)["failed_phases"] == {"SlowPhase": 1}
+    assert "failed_phases" not in both(row, row)
+    older = {name: held for name, held in two.items() if name != "failed_phases"}
+    assert together([one, older])["failed_phases"] is None

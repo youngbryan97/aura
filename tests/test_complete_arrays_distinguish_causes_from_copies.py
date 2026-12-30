@@ -127,7 +127,7 @@ def test_the_interventional_entrypoint_records_an_array_cause_and_its_horizon(tm
         receiver.services.update({"c": {"value": 0}, "d": {"value": 0}})
         donor.services.update({"c": {"value": 1}, "d": {"value": 1}})
     substrate = SimpleNamespace(x=np.zeros(16))
-    runtime = SimpleNamespace(kernel=SimpleNamespace(_phases=[]), organs=Organs(substrate=substrate),
+    runtime = SimpleNamespace(kernel=SimpleNamespace(_phases=[]), failures={}, organs=Organs(substrate=substrate),
                               freeze_host=lambda: None)
     runtime.restore = lambda snapshot: setattr(runtime, "snapshot_used", snapshot)
     horizons = []
@@ -178,4 +178,4 @@ def test_the_interventional_entrypoint_records_an_array_cause_and_its_horizon(tm
         assert "joint-periphery" in result["moves_k_star"]
     assert result["turns_per_roll"] == 3 and set(horizons) == {3}
     assert result["declared_array_observations"]["width"] == 16
-    assert not result["residue"]
+    assert not result["residue"] and result["failed_phases"] == {}

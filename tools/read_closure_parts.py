@@ -17,11 +17,18 @@ from core.subject.influence import rounds, tried_by_nobody  # noqa: E402
 from tools.run_interventional_closure import never_took, wrote_into_core  # noqa: E402
 
 
+def added(one: dict[str, int], two: dict[str, int]) -> dict[str, int]:
+    """Two counts of failed steps as one."""
+    return {name: one.get(name, 0) + two.get(name, 0) for name in sorted({*one, *two})}
+
+
 def both(one: dict[str, Any], two: dict[str, Any]) -> dict[str, Any]:
     """Two shards' rows for one part as one row."""
+    failed = added(one.get("failed_phases") or {}, two.get("failed_phases") or {})
     counts = {name: one[name] + two[name] for name in ("tested", "took", "moved_k", "moved_held") if None not in (one.get(name), two.get(name))}
     return {**one, **counts, "max_k": max(one["max_k"], two["max_k"]), "held_keys": sorted({*one["held_keys"], *two["held_keys"]}),
-            "spilled": sorted({*one.get("spilled", ()), *two.get("spilled", ())})}
+            "spilled": sorted({*one.get("spilled", ()), *two.get("spilled", ())}),
+            **({"failed_phases": failed} if failed else {})}
 
 
 def together(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -29,7 +36,9 @@ def together(parts: list[dict[str, Any]]) -> dict[str, Any]:
     # A part made on first use is tried by every shard that has it, so one name can have a row from each.
     results: dict[str, dict[str, Any]] = {}
     reached: dict[str, dict[str, int]] = {}
+    failed: dict[str, int] = {}
     for part in parts:
+        failed = added(failed, part.get("failed_phases") or {})
         for name, row in part["results"].items():
             results[name] = both(results[name], row) if name in results else row
         for swap, seen in (part.get("reached_outside") or {}).items():
@@ -52,6 +61,8 @@ def together(parts: list[dict[str, Any]]) -> dict[str, Any]:
         "residue": [row for part in parts for row in part["residue"]],
         "one_offs": [row for part in parts for row in part.get("one_offs", [])],
         "rounds": rounds(moved, reached),
+        # A report made before 29 December 2026 has no count, which isn't the same as none.
+        "failed_phases": failed if all("failed_phases" in part for part in parts) else None,
     }
 
 
@@ -72,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"written into the core by the restore: {len(whole['wrote_into_core'])} {whole['wrote_into_core'][:10]}")
     print(f"objects that a restore wrote two contents into: {whole['mixed_objects']}")
     print(f"untouched rolls that moved: {len(whole['residue'])}; one-offs: {len(whole['one_offs'])}")
+    print(f"steps of a turn that failed or were cut off: {'not counted' if whole['failed_phases'] is None else whole['failed_phases']}")
     for name, row in whole["moved"].items():
         print(f"moves K*: {name}: K {row['moved_k']}/{row['tested']}, held {row['moved_held']}/{row['tested']}, "
               f"max {row['max_k']:.3g}")

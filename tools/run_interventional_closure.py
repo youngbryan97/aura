@@ -163,6 +163,16 @@ def wrote_into_core(results: Mapping[str, Mapping[str, Any]]) -> list[str]:
     return sorted(name for name, row in results.items() if row.get("spilled"))
 
 
+def failed_since(before: Mapping[str, int], now: Mapping[str, int]) -> dict[str, int]:
+    """The phases that raised or were cut off at their budget since a count was taken, and how often.
+
+    A step cut off in one roll and not in its twin can make the two differ. `compare_swap` repeats every movement, so a
+    cut that happens once is set aside as a one-off, and one that happens again the same way counts as a movement. Until
+    29 December 2026 nothing in the report said that a step had been cut off. It decides nothing here.
+    """
+    return {name: count - before.get(name, 0) for name, count in sorted(now.items()) if count > before.get(name, 0)}
+
+
 def spilled(untouched: list[Mapping[str, str]], swapped: list[Mapping[str, str]]) -> list[str]:
     """What the core held otherwise right after a swap than after each untouched restore of the same moment."""
     first = untouched[0]
@@ -494,6 +504,7 @@ async def main(argv: list[str] | None = None) -> int:
 
     base: list[Any] = []
     comparable: list[set[str]] = []
+    failed_before = dict(runtime.failures)
     for a, snap in enumerate(snaps):
         outside_read.clear()
         x1, h1 = await roll(snap, a)
@@ -587,6 +598,7 @@ async def main(argv: list[str] | None = None) -> int:
         refuse_if_latched("the interventional closure results")
         await async_atomic_write_text(out / "interventional_closure.json", json.dumps(
             {**payload, "evidence_source": source, "joint_periphery": args.joint_periphery,
+             "failed_phases": failed_since(failed_before, runtime.failures),
              "turns_per_roll": args.turns,
              "reached_outside": reached if args.follow_outside else None,
              "enumerated_swaps": [n if k is None else f"{n}.{k}" for n, k in measured_units],
@@ -622,6 +634,7 @@ async def main(argv: list[str] | None = None) -> int:
         watched[:] = [] if name == "joint-periphery" or name in coalition_units else [(name, key)]
         row: dict[str, Any] = {"tested": 0, "took": 0 if watched else None, "moved_k": 0, "moved_held": 0, "only_in_full": 0, "max_k": 0.0,
                                "held_keys": [], "spilled": []}
+        failed_so_far = dict(runtime.failures)
         for a in range(len(snaps)):
             if base[a] is None:
                 continue
@@ -655,6 +668,10 @@ async def main(argv: list[str] | None = None) -> int:
                     # Moved in what K* holds and in none of the numbers read off it.
                     row["only_in_full"] += apart == 0.0 and all(k.startswith("state.") for k in changed)
                     row["held_keys"] = sorted(set(row["held_keys"]) | set(changed[:5]))
+        failed_here = failed_since(failed_so_far, runtime.failures)
+        if failed_here:
+            row["failed_phases"] = failed_here
+            print(f"[{time.monotonic() - started:.0f}s] {label}: steps of a turn that failed or were cut off: {failed_here}", flush=True)
         results[label] = row
         previous = label
         if row["moved_k"] or row["moved_held"]:
@@ -696,6 +713,7 @@ async def main(argv: list[str] | None = None) -> int:
     print(f"parts no swap changed, so nothing is known of them: {dead}", flush=True)
     print(f"parts whose swap the restore wrote into the core as well: {spills}", flush=True)
     print(f"objects that a restore wrote two contents into: {dict(MIXED)}", flush=True)
+    print(f"steps of a turn that failed or were cut off while measuring: {failed_since(failed_before, runtime.failures)}", flush=True)
     print(f"\ninterventional closure of K*: {verdict}; {len(results)} swaps; moved by: {moved}", flush=True)
     # A unit that is the same in every anchor and its donors is never varied by
     # a swap, so the test says nothing about it (167 of 960 varied on seed 73).
