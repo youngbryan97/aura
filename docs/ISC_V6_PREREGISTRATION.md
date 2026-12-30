@@ -2810,3 +2810,25 @@ Trial runs like these are read for whether a stage works, and none of them is a 
 **Correction, 29 December, 3:09 PM, before any stage of this reading had ended but the first two.** The list above says that the clock's valve stayed shut in both practice runs. That is true and shows nothing, because since 27 October the valve can't open (`core/subject/clock.py`). What a slow machine can still do is make a step of a turn run past its limit, which is 12 seconds unless the step has one of its own. The step is then cut off and counted as a failed phase, and the reports of the campaign, the content run, and the carrier refuse themselves authority for any. Neither practice run had one.
 
 The start script looks for the old message about the valve and ends the reading if it finds it. It can't find it, so that check did nothing in seed 101's reading and does nothing in this one. The count of failed phases does its work, at the end of a stage and not at once. The interventional test doesn't report failed phases. There, a step cut off in one copy and not in the other would show as a change to the core, which counts against Aura. No bar, line, or stopping rule changes.
+
+## Read so far on seed 109, 29 December 2026: the closure line failed
+
+**What was read.** The interventional test ended at 6:41 PM and reads OPEN. Line 3 of the 24, causal closure of the core, fails on this seed. It isn't a break: the test ran to its end, no replay of an untouched moment differed, and every part that differed between moments took its swap. So it isn't run again. The reading goes on to its end, as this document said it would.
+
+- Swapped one at a time, none of the 185 outside parts that had something to swap changed the core.
+- Swapped all at once, they didn't either, at any of 16 pairs of moments.
+- Of the 72 mixed swaps, where about half of the outside is swapped and the rest left, 9 changed it. Each did so at 4 of its 16 pairs, by up to 0.0005 in K, and in the same nine held readings.
+
+**What the nine share.** One condition fits all nine and none of the other 63. All of it concerns one record on disk, in which Aura keeps a trace of its own continuity (`core/ghost/ghost_line.py`). The record has a folder of entries and a log that lists them. In the nine, the folder and the record's place in memory were swapped and the log was left. The log then listed an entry that wasn't in the folder. Aura noticed when it went to write the next one, recorded a fault, and its immune system took the fault in, which is part of the core. The run's log has that fault 252 times, always the same entry. This comes from the saved report and the log, and the three parts haven't yet been swapped by themselves.
+
+**Did Aura change since October?** Not here. The record cut the same way under October's code (`aeefdca31`) and under today's gives the same fault, and in both no further entry is ever written, even after a restart. October's test swapped 961 parts and none of them was on disk. This one swapped 1,297, and 40 of those are.
+
+**The mend.** That one lost file could stop the record for good is a fault in Aura, whatever the test says. Each entry is one line of the log now, with nothing beside it (`f88ef7c217`). A record kept the older way is still read, and it goes on past a loss, which it says once. The test, its swaps, and its rule are as they were. Seed 109 is being read on the code without the mend, and its result stands.
+
+**What it means.** A fault in this record, outside the core, reaches the core. The amount is small and the two halves come apart only when something cuts the record, as the test did. The rule was fixed before the reading and makes no exception for either: a subset that moves the core reads open.
+
+**What follows.** ISC-v7 can't read 24 of 24 on this seed, and v6 can't either. J\* and the bridge need this line, so neither can pass here. The other lines are read and reported as planned. If there is a reading on another seed, this one is reported beside it.
+
+**What we should have said before the start.** The search on eight discovery seeds (change 40) swapped parts one at a time and all at once. It left the 72 mixed swaps out, and the text above doesn't say so. October's mixed swaps passed on seed 101, and what is on disk wasn't among the parts they swapped. So this reading is the first in which mixed swaps reached the disk.
+
+**The content run** ended with one structure and clean authority.
