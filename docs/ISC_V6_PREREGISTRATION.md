@@ -2832,3 +2832,40 @@ The start script looks for the old message about the valve and ends the reading 
 **What we should have said before the start.** The search on eight discovery seeds (change 40) swapped parts one at a time and all at once. It left the 72 mixed swaps out, and the text above doesn't say so. October's mixed swaps passed on seed 101, and what is on disk wasn't among the parts they swapped. So this reading is the first in which mixed swaps reached the disk.
 
 **The content run** ended with one structure and clean authority.
+
+
+## Addendum, 29 December 2026, night: seed 109 was stopped, and the reading starts again on seed 113
+
+**Seed 109 was stopped at 7:53 PM.** The author decided it, to save time, after the closure line had failed. The plan said that a reading goes on to its end whatever it reads, so this departs from the plan. It isn't a break, and nothing it had measured is taken back:
+
+- the synergy line of v6 passed, and saved moments traveled with no number apart;
+- causal closure of the core failed (the section above);
+- the content run gave one structure with clean authority;
+- the synergy line failed in the campaign. Of its four combinations, perception and memory onto the world model moved the world model by enough, and not in one direction (p = 0.20, bar 0.01). The other three passed. This is the combination that read p = 0.60 on one run of seed 101 on a second machine, and between 0.0001 and 0.0052 on this one in October. We found it in the campaign's log at about 9 PM, after the stop. The probe before the campaign had passed all four, on a freshly started Aura. So seed 109 would have read 22 of 24 at most;
+- the campaign was in its lesion stage and the carrier had just saved its moments. Neither had given a verdict, and no total of the 24 exists.
+
+At 7:51 PM one step of the campaign (`CognitiveRoutingPhase`) had run past its 12 seconds and been cut off. Practice for the next reading had been started beside it two minutes before, and memory was short. Nothing else is run beside the new reading.
+
+**A correction to the correction of 3:09 PM.** It says that the reports of the campaign, the content run, and the carrier refuse themselves authority for any failed phase. That holds for the content run and the carrier. The campaign refuses only where one of eight required phases failed on more than a fifth of its turns (`_authority_blockers` in `tools/run_subject_core.py`), and it records the rest. The code is as it was in October. The sentence was wrong.
+
+It also says that a step cut off in one copy and not in the other would show as a change to the core and count against Aura. It would count only if it happened again. The test runs every swap that moves something a second time, and a movement that doesn't come back is listed as a one-off and set aside. October's test did the same. Seed 109's list of one-offs is empty, so a slow machine isn't what failed its closure line.
+
+**What is different from seed 109.** Two things. In Aura, each entry of its continuity record is one line of a log (`f88ef7c217`). In the tools, the interventional test now reports which steps of a turn failed or were cut off, for each swap and for the whole run (`4fdd10e9ee`). The report is there to be read and decides nothing. The list of what the core holds, the swaps, the 24 lines, their bars, the nulls, and the stopping rule are the same.
+
+**What was tried this time.** The practice that was missing before: on seed 109 and the eight discovery seeds (71, 31, 37, 43, 47, 53, 59, 67), at `f88ef7c217`, we ran the ten parts that hold the continuity record alone, everything outside the core at once, and all 72 mixed swaps. That is 82 swaps a seed and 738 in all. All nine read CLOSED. No swap moved the core, not even once. This is practice on seeds already used, and counts toward nothing.
+
+**Is the synergy miss something lost since October?** One seed can't say, so we ran October's code (`aeefdca31`) and today's (`f88ef7c217`) on the same three discovery seeds. Each run recorded as the campaign does and then read only perception and memory onto the world model, with 48 samples and the same bars.
+
+| Seed | October's code, direction p | Today's code, direction p |
+|---|---|---|
+| 71 | 0.2317, fails | 0.0147, fails |
+| 31 | 0.0001, passes | 0.0006, passes |
+| 37 | 0.0656, fails | 0.0001, passes |
+
+October's code passes one of three and today's passes two. So we see no loss, and three seeds are too few to claim a gain. With each side's 144 samples put together, the surprise of the world model moves in one direction at p = 0.00005 on both. The effect is there, and 48 samples don't always show it. Over October's six campaigns compared here, the two runs of seed 101 on the second machine, seed 109, and these six, the combination passes 10 of 15.
+
+We leave the line as it is: 48 samples and the same three bars. More samples would make it steadier, and changing it now would be changing a test after a failure. So seed 113 can fail this line by chance, at something like one time in three, and if it does, that is what is reported.
+
+**Why a second reading, and how both are reported.** The first showed a fault, the fault was mended in Aura, and the same test is put to it again on a seed that no run has used. That is a second try, and a pass on it is worth less than a pass on the first would have been. So wherever seed 113 is reported, seed 109's two failed lines are reported with it. If either line fails here too, it is reported as failed twice.
+
+**Seed 113.** The next prime. No run folder, run record, script or note names it as a seed for ISC. The carrier runs with three workers and one helper, as on seed 109. Everything else in the addendum for seed 107 stands as written.
