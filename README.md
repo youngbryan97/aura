@@ -54,6 +54,9 @@ does. This game was a draw.
 
 **Papers:** [Make the System the Calculator](https://zenodo.org/records/25714286) (December 2026) · [The Universal Floor That Math, Code, and Language Stand On](https://zenodo.org/records/25708440) (December 2026) · [A preregistered test of computational subjecthood in a running AI system](https://zenodo.org/records/24075466) (November 2026)
 
+**Contact:** Bryan A. Young, independent researcher, San Jose, California.
+[youngbryan97@gmail.com](mailto:youngbryan97@gmail.com)
+
 **Aura Research Gateway:** [Research website](https://aura-research-gateway.citrusdeck4.chatgpt.site) · [MCP endpoint](https://aura-research-gateway.citrusdeck4.chatgpt.site/mcp) · [How to connect](docs/RESEARCH_GATEWAY.md)
 
 The gateway is a public, read-only catalog of Aura's published research, made

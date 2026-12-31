@@ -11,6 +11,7 @@ historical records, generated references, and evidence standards.
 ## Contents
 
 - [Research gateway](RESEARCH_GATEWAY.md): look up the papers, results, and demos on the web or from an AI assistant
+- [Why are language models bad at math?](WHY_LANGUAGE_MODELS_ARE_BAD_AT_MATH.md): what to do about it, with the scores
 - [Current capabilities](CURRENT_CAPABILITIES.md) · [Requests and work](REQUESTS_AND_WORK.md) · [Program building](BUILDING_AND_TESTING_PROGRAMS.md) · [Board games](LEARNING_FROM_GAMES.md)
 - [Semantic binder](SEMANTIC_BINDER.md) · [Universal Floor results](F25_SYMBOLIC_REASONING_PLAN.md#december-results) · [Structural Rosetta Stone follow-on](STRUCTURAL_ROSETTA_STONE.md) · [F-Ledger status](F_LEDGER_STATUS.md)
 

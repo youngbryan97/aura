@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "Aura: A Sovereign Cognitive Architecture with IIT 4.0, Contrastive Activation Steering, Active Inference, and Ten Competing Consciousness Theories"
+title: "Aura: an AI system on one laptop that checks its own math, plans, and lookups outside its language model"
 message: "If you reference this work, please cite it as below."
 type: software
 authors:
@@ -10,6 +10,11 @@ repository-code: "https://github.com/youngbryan97/aura"
 url: "https://github.com/youngbryan97/aura"
 keywords:
   - cognitive-architecture
+  - neuro-symbolic
+  - ai-agents
+  - computer-use
+  - persistent-memory
+  - benchmark
   - integrated-information-theory
   - contrastive-activation-addition
   - active-inference

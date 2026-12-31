@@ -1,7 +1,7 @@
 # GitHub Topics
 
 These are the topics **currently set** on the repository, verified against
-the GitHub API on 2026-10-25. An earlier version of this file listed a
+the GitHub API on 2026-12-30. An earlier version of this file listed a
 wishlist that never matched what was actually configured.
 
 GitHub caps topics at 20 and all 20 are in use, so adding one means dropping
@@ -9,25 +9,25 @@ one.
 
 ```
 active-inference
-affective-computing
+agent-memory
+agentic-ai
+ai-agents
 apple-silicon
 artificial-consciousness
-autonomous-agent
+artificial-intelligence
+autonomous-agents
+benchmark
 cognitive-architecture
 cognitive-science
+computer-use
 consciousness
-embodied-ai
-free-energy-principle
-global-workspace-theory
-identity-persistence
-iit-4
-integrated-information-theory
-local-llm-agent
-long-term-memory
+llm
+llm-evaluation
+local-llm
+macos
 mlx
-self-evolving-agent
-self-repair
-sovereign-ai
+neuro-symbolic
+reasoning
 ```
 
 Set them under Repository Settings → About (gear icon) → Topics, or from
