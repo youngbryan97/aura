@@ -21,12 +21,17 @@ The Aura Research Gateway is a public, read-only catalog of the published resear
 
 ## Documentation
 
+- [Why are language models bad at math, and what can you do about it?](https://github.com/youngbryan97/aura/blob/main/docs/WHY_LANGUAGE_MODELS_ARE_BAD_AT_MATH.md)
 - [What Aura can do today](https://github.com/youngbryan97/aura/blob/main/docs/CURRENT_CAPABILITIES.md)
 - [Recorded demos](https://github.com/youngbryan97/aura/blob/main/docs/DEMOS_AND_RELATED_WORK.md)
 - [Research guide](https://github.com/youngbryan97/aura/blob/main/docs/RESEARCH_GUIDE.md)
 - [Claims we don't support](https://github.com/youngbryan97/aura/blob/main/CLAIMS_NOT_SUPPORTED.md)
 - [How to cite](https://github.com/youngbryan97/aura/blob/main/CITATION.cff)
 - [Guide for coding agents working in this repository](https://github.com/youngbryan97/aura/blob/main/AGENTS.md)
+
+## Contact
+
+- Bryan A. Young, independent researcher, San Jose, California: youngbryan97@gmail.com
 
 ## License
 

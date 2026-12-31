@@ -16,13 +16,13 @@ Below is the full inventory. Use a guide for an explanation and a dated record f
 
 [Guides](#guide-or-reference) · [Open work](#living-status-or-append-only-ledger) · [Standards and policies](#standard-policy-or-contributor-reference) · [Generated references](#generated-reference) · [Historical records](#historical-or-frozen-record)
 
-**1035 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
+**1036 Markdown pages indexed.** The links below are relative to their actual repository paths, so they continue to work in a local checkout and on GitHub.
 
 Definitions, examples and reading notes come from [the reviewed topic catalogue](../config/documentation_reading_topics.json). Regenerate navigation with `python tools/render_reader_navigation.py`; verify it with `--check`.
 
 ## Guide or reference
 
-182 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
+183 pages. Read a historical entry against its original date and source, including later corrections; its presence does not certify its truth.
 
 | Page | Plain-language context |
 |---|---|
@@ -157,6 +157,7 @@ Definitions, examples and reading notes come from [the reviewed topic catalogue]
 | [What a mitochondrion teaches](WHAT_A_MITOCHONDRION_TEACHES.md) | [Memory, speed and resource limits](PLAIN_ENGLISH_GUIDE.md#resources) |
 | [What she is like, as something she lives in](WHAT_SHE_IS_LIKE.md) | [Affect and operating condition](PLAIN_ENGLISH_GUIDE.md#affect) |
 | [Whole-system Φ — answering "φ is a telemetry signal, not a consciousness meter"](WHOLE_SYSTEM_PHI.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
+| [Why are language models bad at math, and what can you do about it?](WHY_LANGUAGE_MODELS_ARE_BAD_AT_MATH.md) | [Tests, controls and claims](PLAIN_ENGLISH_GUIDE.md#measurement) |
 | [Writing rules](WRITING_RULES.md) | [Reading records and research plans](PLAIN_ENGLISH_GUIDE.md#documentation) |
 | [Is the interior load-bearing?](phenomenology/README.md) | [ISC and the subjecthood research](PLAIN_ENGLISH_GUIDE.md#isc) |
 | [Aura Runbooks](runbooks/README.md) | [Staying alive and recovering](PLAIN_ENGLISH_GUIDE.md#reliability) |
